@@ -4438,6 +4438,101 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/monitor",
+      "name": "task-monitor",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-monitor.request.json",
+      "response": "api/task-monitor.response.json",
+      "read_resource": "task.monitor",
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/monitor",
+      "name": "task-monitor-put",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-monitor-put.request.json",
+      "response": "api/task-monitor-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitors",
+      "name": "monitors-list",
+      "section": "4.15",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/monitors-list.request.json",
+      "response": "api/monitors-list.response.json",
+      "read_resource": "monitors",
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/runs/{run}",
+      "name": "device-monitor-run-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "run": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-run-put.request.json",
+      "response": "api/device-monitor-run-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/wakes/{wake}",
+      "name": "device-monitor-wake-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "wake": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-wake-put.request.json",
+      "response": "api/device-monitor-wake-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "GET",
       "path": "/v1/support/releases",
       "name": "support-releases",
       "section": "4.14",

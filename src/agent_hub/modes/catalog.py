@@ -69,6 +69,31 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "test": False,
         }
     ),
+    MappingProxyType(
+        {
+            "name": "monitor",
+            "version": 1,
+            "title": {"de": "Monitor", "en": "Monitor"},
+            "summary": {
+                "de": (
+                    "Ein Prüfskript der Aufgabe läuft nach dem Zeitplan des Hubs ohne Modell; nur ein neuer, geänderter"
+                    " oder behobener Treffer weckt die Sitzung. Bis zum Ausführungspaket nur in Testumgebungen."
+                ),
+                "en": (
+                    "A check script of the task runs on the hub's schedule without a model; only a new, changed or"
+                    " cleared hit wakes the session. Test environments only until its execution package."
+                ),
+            },
+            "brief": "Working mode: monitor",
+            "operations": [],
+            "drivers": [],
+            "settings": {"type": "object", "properties": {}, "additionalProperties": False},
+            "needs": {"modes": [], "prerequisites": []},
+            "accesses": [],
+            "passes_on": False,
+            "test": True,
+        }
+    ),
 )
 """The entries of `contracts/modes/INDEX.json`, in its order (`contracts/modes/<name>.json` each)."""
 

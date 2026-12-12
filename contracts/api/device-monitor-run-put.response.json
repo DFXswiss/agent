@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-run-put.response.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/runs/{run} response",
+  "description": "wake_id: the wake the report ordered (null: none); the device delivers it like every wake of the section monitor",
+  "type": "object",
+  "properties": {
+    "wake_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "wake_id"
+  ],
+  "additionalProperties": false
+}

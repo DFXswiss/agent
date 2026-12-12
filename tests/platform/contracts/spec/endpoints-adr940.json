@@ -1,0 +1,55 @@
+{
+  "description": "Endpoints added by ADR-940 (the working mode monitor): a task's monitor for its readers and writers and the list of the user's monitors (03-api.md section 4.15), and the device's report of a run and of a delivered wake (section 6.1).",
+  "rights": [
+    "task:read",
+    "wg:write",
+    "user",
+    "device:wg"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/monitor",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.15"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/monitor",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.15"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/monitors",
+      "rights": [
+        "user"
+      ],
+      "section": "4.15"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/runs/{run}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/wakes/{wake}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

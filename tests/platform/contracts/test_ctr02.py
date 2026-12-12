@@ -67,10 +67,11 @@ SPEC_GUEST = {
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
-        # contracts/changes/GUEST-FSCRYPT.md
+        # contracts/changes/GUEST-FSCRYPT.md; boot_key of the answer:
+        # contracts/changes/ADR-538-P3-boot-key.md
         "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
         " limits profile fs_key",
-        "state",
+        "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
         # access, models_allowed, budget: contracts/changes/GST-04.md
