@@ -19,7 +19,7 @@ every workgroup epoch it holds and names them all in one request instead of one 
   person of a pull request (PR-LIST-OPEN) each task also carries `assignee_id` (the task's responsible user, null
   without one) and `opened`: its oldest `task.meta` events exactly as stored (at most `OPENED_MAX`, oldest first),
   whose first signed author that is a person or an agent account opened the task (the client decides it from the
-  verified events and the organization's log, as "only mine" does).
+  verified events and the organization's log).
 
 The work is the right check of each named workgroup (one or two queries each, as on the workgroup route), one indexed
 query for the named tags, one for the tasks and `involvement.read` per place found (normally one); no GitHub call.
@@ -42,8 +42,8 @@ PLACES_MAX = 200
 Place = tuple[UUID, int, str]
 OPENED_MAX = 3
 """The oldest `task.meta` events of a task the answer carries (`opened`): the client takes the signed author of the
-first one a person or an agent account wrote as the person who opened the task, as "only mine" does (a device may
-write a title first)."""
+first one a person or an agent account wrote as the person who opened the task (a device may write a title
+first)."""
 _TASKS = (
     "SELECT t.id, t.org_id, t.wg_id, t.number, t.state, t.owner_id, a.user_id,"
     " e.scope_seq, e.received_at, e.header_text, e.ct, e.sig, t.assignee_id,"

@@ -3,7 +3,7 @@
 //
 // - The responsible person of a task is its person (`assignee_id`) when it has one, else the person who opened it: the
 //   signed author of its first `task.meta` (`selectOwner`), an agent read as its user through the row's verified org
-//   log (`OrgState.acting`) - the rule of "only mine"; when only devices wrote its `task.meta` (a task a person request
+//   log (`OrgState.acting`) ; when only devices wrote its `task.meta` (a task a person request
 //   captured), the row's `owner_id`, read the same way - the person the hub counts it for (coordinator decision of
 //   Review 2). A captured task without an agent has its opener too, so every
 //   task has a person; a row whose opener is not read yet waits in the group "not read yet" (`UNKNOWN`), never in a

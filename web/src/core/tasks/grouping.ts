@@ -149,7 +149,7 @@ export function groupRows<T>(
  * most open tasks first as the hub orders them - also one whose rows are not loaded yet (no rows then) -, then the
  * people of loaded rows the hub names none for (only closed tasks under the filters), by name, then `unknown` last.
  * Without the hub's counts (`people` null: not read yet or failed) the groups of the rows as they are. While a filter
- * of the browser narrows the rows (`narrowed`: "Only my tasks", the search, labels, the table's filters - the hub's
+ * of the browser narrows the rows (`narrowed`: the search, labels, the table's filters - the hub's
  * figures do not know them) a person without a row that passes is no group: the hub's people keep their order, but only
  * those with rows.
  */

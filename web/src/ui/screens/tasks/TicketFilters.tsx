@@ -4,7 +4,7 @@
 // rows with the bounded scan of the title search (`scan.ts`).
 import { useId, useMemo } from 'react';
 import { formatNumber } from '../../../core/i18n';
-import { filterKey, NONE, type Order, type Overview, OVERVIEWS } from '../../../core/tasks/filters';
+import { filterKey, MINE, NONE, type Order, type Overview, OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
 import { usePeopleOf, useTopicsOf } from './tickets';
@@ -40,9 +40,15 @@ export const ticketFiltered = (values: TicketFilterValues): boolean =>
 
 /**
  * The list key of the hub filters with the state filter `state` and the order `order` (latest activity, the default,
- * stays out of the key: the list is the same one the other screens load).
+ * stays out of the key: the list is the same one the other screens load); `mine`: "My tasks" of the dashboard, the
+ * tasks the reader created or is assigned to (the hub applies and counts it).
  */
-export const hubKey = (state: string | null, values: TicketFilterValues, order: Order = 'activity'): string | null =>
+export const hubKey = (
+  state: string | null,
+  values: TicketFilterValues,
+  order: Order = 'activity',
+  mine = false,
+): string | null =>
   filterKey({
     state,
     status: values.status || null,
@@ -50,6 +56,7 @@ export const hubKey = (state: string | null, values: TicketFilterValues, order: 
     assignee: values.assignee || null,
     topic: values.topic || null,
     overview: values.overview || null,
+    mine: mine ? MINE : null,
     order: order === 'activity' ? null : order,
   });
 

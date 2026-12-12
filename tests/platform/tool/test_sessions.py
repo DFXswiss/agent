@@ -15,7 +15,7 @@ from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.sessions import add_operation, add_session, device_event, state_of
-from .hubfake import HubFake, User
+from .hubfake import HubFake, Request, User
 from .seeding import assign_device, default_wg, new_task, private_org, reader
 
 
@@ -184,6 +184,51 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", f"/v1/orgs/{org}/tasks/counts")] = lambda body, request: (200, {"by_status": {}, "total": 2})
     assert tool.run("task", "overview", "--org", org)[1]["reason"] == "response_invalid"
     assert private_org(hub, account) == org
+
+
+def test_task_overview_mine_is_the_hubs_filter(tool: Tool, hub: HubFake, account: User) -> None:
+    """`--mine` is "My tasks" (contracts/changes/MY-TASKS.md): it asks the hub for the tasks the user created or is
+    assigned to (`mine=1` on every list and on the counters, naming no person); the tool decides nothing about it."""
+    org, wg, _device = assign_device(tool, hub, account)
+    created = new_task(tool, wg, "Created by me")
+    someone = uuid7()
+    row = hub.tasks[created]["task"]
+    assigned, foreign = uuid7(), uuid7()
+    hub.tasks[assigned] = {
+        "task": {**row, "task_id": assigned, "owner_id": someone, "assignee_id": account.id, "last_activity_at": "1"}
+    }
+    hub.tasks[foreign] = {"task": {**row, "task_id": foreign, "owner_id": someone, "last_activity_at": "0"}}
+
+    def asked(suffix: str) -> dict[str, str]:
+        return dict([request for request in hub.requests if request.path.endswith(suffix)][-1].query)
+
+    code, everything = tool.run("task", "overview", "--org", org)
+    assert code == 0, everything
+    assert [item["task_id"] for item in everything["tasks"]] == [created, assigned, foreign]
+    assert everything["counts"]["total"] == 3
+    assert "mine" not in asked(f"/workgroups/{wg}/tasks")
+    assert "mine" not in asked("/tasks/counts")
+    code, mine = tool.run("task", "overview", "--org", org, "--mine")
+    assert code == 0, mine
+    # the task the user created and the one of another person assigned to the user; never the third
+    assert [item["task_id"] for item in mine["tasks"]] == [created, assigned]
+    assert (mine["complete"], mine["read"], mine["counts"]["total"]) == (True, 2, 2)
+    assert asked(f"/workgroups/{wg}/tasks")["mine"] == "1"
+    assert asked("/tasks/counts") == {"mine": "1"}
+    assert not [request for request in hub.requests if account.id in json.dumps(request.query)]
+    # over several organizations the hub's one count takes it as well
+    tool.run("org", "create", "--name", "Acme")
+    across = tool.run("task", "overview", "--mine")[1]
+    assert (across["counts"]["total"], asked("/v1/me/tasks/counts")) == (2, {"mine": "1"})
+    # the tool decides nothing: what the hub lists for `mine=1` is "My tasks", whoever signed a task
+    path = f"/v1/workgroups/{wg}/tasks"
+    hub.hooks[("GET", path)] = lambda body, request: (200, {"tasks": [hub.tasks[foreign]["task"]], "next_before": None})
+    assert [item["task_id"] for item in tool.run("task", "overview", "--org", org, "--mine")[1]["tasks"]] == [foreign]
+    del hub.hooks[("GET", path)]
+    # the double refuses another value as the hub does
+    for target in (path, f"/v1/orgs/{org}/tasks/counts", "/v1/me/tasks/counts"):
+        refused = hub.route(Request("GET", target, {"mine": "yes"}, account.id, None, b""), None)
+        assert refused == (400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}})
 
 
 def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
