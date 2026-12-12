@@ -1515,7 +1515,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(d.sent).toHaveLength(1));
     const first = { mode: 'automatic', subscription_id: id(1), extended: true };
     expect(await d.opened(0)).toEqual(first);
-    await d.respond(0, { step: 'verify', frame: 1, image: IMAGE });
+    await d.verify(0, 1, IMAGE);
     expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
     await d.respond(0, { step: 'failed', code: 'timeout' }, true);
     expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'timeout');
@@ -1523,7 +1523,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await waitFor(() => expect(d.sent).toHaveLength(2));
     expect(await d.opened(1)).toEqual(first);
     expect(screen.queryByTestId('claude.failed')).toBeNull();
-    await d.respond(1, { step: 'verify', frame: 1, image: IMAGE });
+    await d.verify(1, 1, IMAGE);
     expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
     expect(screen.getAllByTestId('sublogin.flow')).toHaveLength(1);
   });

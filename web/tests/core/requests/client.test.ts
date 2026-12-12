@@ -195,6 +195,84 @@ describe('readRequest against the vectors', () => {
   });
 });
 
+describe('the relayed picture of a check for humans', () => {
+  // ADR-100 amendment of 2026-12-12: the hub stores no pictures; it relays the newest one beside the responses
+  const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
+
+  async function pictureWorld(kind: 'claude.login' | 'github.connect' = 'claude.login') {
+    const t = await taskWorld();
+    const device = await actor('dev-p');
+    const prepared: PreparedRequest = {
+      id: '01a1ee56-5e00-7000-8000-0000000000e0',
+      kind,
+      follows: '',
+      device: { device: device.id, ...device.identity.public() },
+      envelope: { header: {}, ct: '', sig: '' },
+    };
+    const seal = (changes: Record<string, unknown>, body: unknown, signer = device) =>
+      sealResponse(
+        {
+          v: 1,
+          id: '01a1ee56-5e00-7000-8000-0000000000e1',
+          user: t.me.id,
+          device: device.id,
+          kind,
+          in_reply_to: prepared.id,
+          seq: 1,
+          final: false,
+          ts: '2026-11-21T12:00:00.000Z',
+          enc_alg: 'HPKE-X25519-A256GCM',
+          ...changes,
+        },
+        t.me.identity.kemPublic(),
+        new TextEncoder().encode(JSON.stringify(body)),
+        signer.identity.sig.privateKey,
+      );
+    const read = async (picture: unknown) => {
+      t.client.routes.clear();
+      t.client.on(`GET /v1/device-requests/${prepared.id}`, () => ({
+        request_id: prepared.id,
+        kind,
+        device_id: device.id,
+        state: 'delivered',
+        created_at: '2026-11-21T12:00:00.000Z',
+        expires_at: EXPIRES,
+        responses: [],
+        ...(picture === undefined ? {} : { picture }),
+      }));
+      return (await readRequest(t.context, prepared)).picture;
+    };
+    return { t, seal, read };
+  }
+
+  it('opens the picture of its frame, signed by the device and sealed to the user', async () => {
+    const { seal, read } = await pictureWorld();
+    const envelope = await seal({ seq: 3 }, { frame: 3, image: IMAGE });
+    expect(await read({ frame: 3, envelope })).toEqual({ frame: 3, image: IMAGE });
+  });
+
+  it('keeps no picture without one, from an older hub, or one that does not verify', async () => {
+    const { t, seal, read } = await pictureWorld();
+    const stranger = await actor('dev-q');
+    expect(await read(undefined)).toBeNull();
+    expect(await read(null)).toBeNull();
+    expect(await read('junk')).toBeNull();
+    const good = await seal({}, { frame: 1, image: IMAGE });
+    expect(await read({ frame: 2, envelope: good })).toBeNull(); // listed under another frame
+    expect(await read({ frame: 1, envelope: await seal({ final: true }, { frame: 1, image: IMAGE }) })).toBeNull();
+    expect(await read({ frame: 1, envelope: await seal({}, { frame: 2, image: IMAGE }) })).toBeNull();
+    expect(await read({ frame: 1, envelope: await seal({}, { frame: 1 }) })).toBeNull();
+    expect(await read({ frame: 1, envelope: await seal({}, { frame: 1, image: IMAGE }, stranger) })).toBeNull();
+    t.store.reset(); // signed out: nothing is opened
+    expect(await read({ frame: 1, envelope: good })).toBeNull();
+  });
+
+  it('reads no picture for another kind', async () => {
+    const { seal, read } = await pictureWorld('github.connect');
+    expect(await read({ frame: 1, envelope: await seal({}, { frame: 1, image: IMAGE }) })).toBeNull();
+  });
+});
+
 /** The task world with an org device assigned to the default workgroup. */
 async function withDevice(): Promise<TaskWorld & { device: Awaited<ReturnType<typeof actor>> }> {
   const t = await taskWorld();

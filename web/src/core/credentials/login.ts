@@ -8,8 +8,10 @@
 //   program reports it) – the token never reaches the browser. In the automatic mode (mailbox automation) the device
 //   reports `progress` stages; when the automation fails it answers `authorize` with `automation: "failed"`, which the
 //   UI shows as `login_automation_failed` and continues as the relay.
-// - KOR-73 (ADR-100 section 4): when the automation meets a check for humans the device answers `verify` with the
-//   sandbox's picture (newest wins); the owner's click into it goes out as the follow-up `{click: {x, y}}` (fractions of
+// - KOR-73 (ADR-100 section 4): when the automation meets a check for humans the device answers `verify {frame}`; the
+//   sandbox's picture of that frame is no stored response but the hub's relayed `picture` of the original request
+//   (ADR-100 amendment of 2026-12-12: the hub stores no pictures; `image` null until it is there and verified); the
+//   owner's click into it goes out as the follow-up `{click: {x, y}}` (fractions of
 //   the picture, `sendClick`), and `{relay: true}` (`sendRelay`) gives the automation up for the link and the code.
 //   `authorize` may name why the automation gave up (`reason`).
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
@@ -17,7 +19,13 @@
 //   (`expired`) or `request_failed` (`failed`).
 // - `startCheck`: `credential.check {kind}` (the API key or the subscription) or `mailbox.check {}`; `checkProgress`
 //   reads `done {valid}` or a failure.
-import { type AutomationReason, REQUEST_FAILED, type ResponseBody, type VerifyImage } from '../requests/bodies';
+import {
+  type AutomationReason,
+  type LoginPicture,
+  REQUEST_FAILED,
+  type ResponseBody,
+  type VerifyImage,
+} from '../requests/bodies';
 import {
   type OpenedResponse,
   type PreparedRequest,
@@ -80,7 +88,8 @@ export type LoginProgress =
       readonly automationFailed: boolean;
       readonly reason: AutomationReason | null;
     }
-  | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage }
+  /** `image` is the relayed picture of this frame, null while it has not arrived (or did not verify). */
+  | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage | null }
   | { readonly step: 'done'; readonly email: string | null }
   | { readonly step: 'failed'; readonly code: string };
 
@@ -96,7 +105,7 @@ function ended(view: RequestView): LoginProgress | null {
   return null;
 }
 
-function fromBody(body: ResponseBody): LoginProgress | null {
+function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgress | null {
   switch (body.step) {
     case 'done':
       return { step: 'done', email: body.email ?? null };
@@ -110,7 +119,7 @@ function fromBody(body: ResponseBody): LoginProgress | null {
         reason: body.reason ?? null,
       };
     case 'verify':
-      return { step: 'verify', frame: body.frame, image: body.image };
+      return { step: 'verify', frame: body.frame, image: picture?.frame === body.frame ? picture.image : null };
     case 'progress':
       return { step: 'progress', stage: body.stage };
     default:
@@ -121,7 +130,7 @@ function fromBody(body: ResponseBody): LoginProgress | null {
 /** The state of a login flow (module comment). */
 export function loginProgress(original: RequestView, followUp: RequestView | null): LoginProgress {
   const last = [...verified(original), ...verified(followUp)].at(-1);
-  const fromLast = last === undefined ? null : fromBody(last.body);
+  const fromLast = last === undefined ? null : fromBody(last.body, original.picture ?? null);
   if (fromLast !== null && (fromLast.step === 'done' || fromLast.step === 'failed')) return fromLast;
   const stopped = ended(followUp ?? original);
   if (stopped !== null) return stopped;

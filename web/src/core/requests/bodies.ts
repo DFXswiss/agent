@@ -135,7 +135,7 @@ export interface GithubBody {
   readonly use?: { readonly wgs: readonly string[] };
 }
 
-/** The sandbox's picture of a check for humans (`verify`, KOR-73). */
+/** The sandbox's picture of a check for humans (`claude.login.picture`, KOR-73; relayed, never stored). */
 export interface VerifyImage {
   readonly width: number;
   readonly height: number;
@@ -157,7 +157,7 @@ export type ResponseBody =
       readonly reason?: AutomationReason;
     }
   | { readonly step: 'progress'; readonly stage: (typeof PROGRESS_STAGES)[number] }
-  | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage }
+  | { readonly step: 'verify'; readonly frame: number }
   | {
       readonly step: 'done';
       readonly login?: string;
@@ -346,19 +346,30 @@ function failed(body: Record<string, unknown>): boolean {
   return keysAre(body, ['step', 'code']) && (FAILURE_CODES as readonly unknown[]).includes(body.code);
 }
 
-/** `verify {frame, image}` of `claude.login` (KOR-73). */
+/** `verify {frame}` of `claude.login` (KOR-73): the stored response names the frame only; its picture comes apart
+ * through the hub's relay (`isLoginPicture`, ADR-100 amendment of 2026-12-12: the hub stores no pictures). */
 function isVerify(body: Record<string, unknown>): boolean {
+  return keysAre(body, ['step', 'frame']) && isInt(body.frame, 1, 100);
+}
+
+/** The relayed picture of a check for humans (`contracts/requests/claude.login.picture.json`). */
+export interface LoginPicture {
+  readonly frame: number;
+  readonly image: VerifyImage;
+}
+
+/** `claude.login.picture {frame, image}`, the plaintext of the relayed picture, or null when it is not one. */
+export function checkLoginPicture(body: unknown): LoginPicture | null {
+  if (!isRecord(body) || !keysAre(body, ['frame', 'image']) || !isInt(body.frame, 1, 100)) return null;
   const image = body.image;
-  return (
-    keysAre(body, ['step', 'frame', 'image']) &&
-    isInt(body.frame, 1, 100) &&
+  const valid =
     isRecord(image) &&
     keysAre(image, ['width', 'height', 'data']) &&
     isInt(image.width, 1, 4096) &&
     isInt(image.height, 1, 4096) &&
     matches(image.data, JPEG_B64_RE, MAX_JPEG_B64) &&
-    (image.data as string).length >= 4
-  );
+    (image.data as string).length >= 4;
+  return valid ? (body as unknown as LoginPicture) : null;
 }
 
 /** The response body of a device for `kind`, or null when it is not one the contracts allow. */

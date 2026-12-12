@@ -1,7 +1,9 @@
 // A check for humans in the login sandbox (KOR-73, ADR-100 section 4): the device's newest picture of the sandbox; the
 // owner clicks into it where they would click on the page, and the click goes to the device as fractions of the
 // picture (`sendClick`). The owner does the check; the platform only carries the click. "Sign in myself" gives the
-// automation up (`sendRelay`): the device answers with the link and the code continues as the relay.
+// automation up (`sendRelay`): the device answers with the link and the code continues as the relay. The picture is
+// no stored response: the hub only relays the newest one (ADR-100 amendment of 2026-12-12: the hub stores no
+// pictures), so until it is there (`image` null) the check says it is waiting for it and offers only the relay.
 import type { MouseEvent } from 'react';
 import type { VerifyImage } from '../../../../core/requests/bodies';
 import { useI18n } from '../../../i18n';
@@ -19,7 +21,7 @@ export function HumanCheck({
   onRelay,
 }: {
   readonly frame: number;
-  readonly image: VerifyImage;
+  readonly image: VerifyImage | null;
   readonly clicked: boolean;
   readonly onClick: (x: number, y: number) => void;
   readonly onRelay: () => void;
@@ -35,15 +37,21 @@ export function HumanCheck({
     <section className="flex flex-col gap-2" data-testid="claude.verify" data-frame={frame}>
       <h5 className="font-semibold">{t('login-check.verify.title')}</h5>
       <p>{t('login-check.verify.intro')}</p>
-      <button type="button" className="block w-full p-0" onClick={click} data-testid="claude.verify.picture">
-        <img
-          className="w-full rounded border border-gray-400"
-          src={`data:image/jpeg;base64,${image.data}`}
-          width={image.width}
-          height={image.height}
-          alt={t('login-check.verify.picture', { frame })}
-        />
-      </button>
+      {image === null ? (
+        <p aria-live="polite" data-testid="claude.verify.loading">
+          {t('login-check.verify.loading')}
+        </p>
+      ) : (
+        <button type="button" className="block w-full p-0" onClick={click} data-testid="claude.verify.picture">
+          <img
+            className="w-full rounded border border-gray-400"
+            src={`data:image/jpeg;base64,${image.data}`}
+            width={image.width}
+            height={image.height}
+            alt={t('login-check.verify.picture', { frame })}
+          />
+        </button>
+      )}
       {clicked && (
         <p aria-live="polite" data-testid="claude.verify.clicked">
           {t('login-check.verify.clicked')}

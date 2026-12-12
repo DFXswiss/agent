@@ -85,8 +85,13 @@ describe('adding one subscription on a parallel device', () => {
     });
     await d.respond(0, { step: 'progress', stage: 'registered' });
     expect(await screen.findByTestId('claude.progress')).toHaveAttribute('data-stage', 'registered');
-    await d.respond(0, { step: 'verify', frame: 1, image: IMAGE });
+    // the stored response names the frame only: until the relayed picture of that frame is there, the check waits
+    await d.verify(0, 1, null);
+    expect(await screen.findByTestId('claude.verify.loading')).toBeVisible();
+    expect(screen.queryByTestId('claude.verify.picture')).toBeNull();
+    await d.verify(0, 1, IMAGE);
     const picture = await screen.findByTestId('claude.verify.picture');
+    expect(screen.queryByTestId('claude.verify.loading')).toBeNull();
     picture.getBoundingClientRect = () => ({ left: 10, top: 20, width: 200, height: 100 }) as DOMRect;
     fireEvent.click(picture, { clientX: 60, clientY: 70 }); // a key press (detail 0) sends nothing
     expect(screen.queryByTestId('claude.verify.clicked')).toBeNull();
@@ -94,7 +99,7 @@ describe('adding one subscription on a parallel device', () => {
     expect(await screen.findByTestId('claude.verify.clicked')).toBeVisible();
     expect(await d.opened(1)).toEqual({ click: { x: 0.25, y: 0.5 } });
     expect(d.sent[1]!.posted.slot).toBeUndefined();
-    await d.respond(0, { step: 'verify', frame: 2, image: IMAGE });
+    await d.verify(0, 2, IMAGE);
     await waitFor(() => expect(screen.getByTestId('claude.verify')).toHaveAttribute('data-frame', '2'));
     expect(screen.queryByTestId('claude.verify.clicked')).toBeNull();
     // a picture without a size yet: the click goes to the middle
@@ -124,7 +129,7 @@ describe('adding one subscription on a parallel device', () => {
     fireEvent.click(screen.getByTestId('subadd.start'));
     await screen.findByTestId('claude.waiting');
     expect(await d.opened(0)).toMatchObject({ mode: 'manual', extended: true });
-    await d.respond(0, { step: 'verify', frame: 1, image: IMAGE });
+    await d.verify(0, 1, IMAGE);
     d.refuse(new HubError('rate_limited', 429));
     fireEvent.click(await screen.findByTestId('claude.verify.picture'), { detail: 1 });
     expect(await screen.findByTestId('claude.code.failed')).toHaveAttribute('data-code', 'rate_limited');

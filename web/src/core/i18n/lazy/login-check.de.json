@@ -2,6 +2,7 @@
   "verify.title": "Bitte bestätige, dass du ein Mensch bist",
   "verify.intro": "Der Anbieter zeigt in der Anmelde-Sandbox eine Prüfung für Menschen. Diese Prüfung erledigst du selbst: Klicke im Bild dorthin, wo du auf der Seite klicken würdest (meist das Kästchen). Die Plattform überträgt nur deinen Klick, sie löst nichts selbst.",
   "verify.picture": "Bild {frame} der Anmelde-Sandbox – klicken, um dort zu klicken",
+  "verify.loading": "Das Bild der Anmelde-Sandbox ist unterwegs.",
   "verify.clicked": "Klick gesendet – das nächste Bild kommt gleich.",
   "verify.relay": "Selbst im eigenen Browser anmelden",
   "reason.disabled": "Die Automatik ist auf dem Gerät ausgeschaltet.",
