@@ -304,10 +304,14 @@ session still writes no context checkpoint. Instead:
   connects the session anew instead of showing a running orchestrator that serves nothing. A kept state that cannot be
   opened on this device - one that does not open (`state_invalid`) or one sealed under a credential key epoch the
   device does not hold (`cred_key_missing`) - is nothing kept: the device reports it missing with nothing kept. The hub
-  also bounds a restore that keeps failing: a claim still `missing` `RESTORE_BOUND_SECONDS` (1800 s) after the hub's
-  time of its first `missing` report (`hub.agent.vm_claim_missing_since`, cleared by a `claimed` report) becomes `lost`
-  and revokes the agent - at the next report, else by the job `agents.restore_bound` (every 60 s), since the device
-  reports a claim only when it or its outcome changed. The bound is the hub's, never the device's. The device view of
+  also bounds a restore that keeps failing: a claim still `missing` `RESTORE_BOUND_SECONDS` (1800 s) of ordered restore
+  becomes `lost` and revokes the agent - at the next report, else by the job `agents.restore_bound` (every 60 s), since
+  the device reports a claim only when it or its outcome changed. The bound counts only while the hub orders the
+  restore, that is while the session is `working` or `idle`: it runs from the later of the hub's time of the first
+  `missing` report and the session's last return into `working` or `idle` (`hub.agent.vm_claim_missing_since`, cleared
+  by a `claimed` report, restarted by the resume), and a paused session (credit, quota, idle suspend) is never revoked
+  by it - the device keeps the state, and after the resume a further full bound applies. The bound is the hub's, never
+  the device's. The device view of
   the session (`GET /v1/device/sessions/{id}/orchestrator`) names the stored claim (`pairing.claim`: `claimed`,
   `missing` or null): the Telegram channel answers a text "reconnecting" at once (ADR-706) only for an `active`
   pairing whose claim the hub stores as `missing`; without that measurement - the first connection, a claim that

@@ -279,6 +279,69 @@ def test_the_job_bounds_a_restore_that_reports_nothing_more(
     assert agent_jobs.restore_bound(context) == 0
 
 
+def test_a_pause_does_not_run_out_the_bound(world: World, fleet: Fleet) -> None:
+    """The bound counts only while the hub orders the restore (`pending`: the session `working` or `idle`). A session
+    paused longer than the bound (credit, quota, idle suspend) keeps its agent - neither the job nor a report revokes
+    it, the device still keeps the state; its resume orders the restore again and starts the bound anew, a move
+    between `working` and `idle` does not, and only a further full bound while it runs revokes the agent."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    context = scene.hub.app.state.hub
+    device = Device(scene)
+    device.claim(agent, "missing", outcome="restore_failed")
+    first = since_of(scene, agent)
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    assert state_work(scene) == []  # no restore is ordered while paused
+    scene.hub.clock.advance(BOUND + 100)
+    assert agent_jobs.restore_bound(context) == 0
+    device.claim(agent, "missing", outcome="import_failed")
+    assert (claim_of(scene, agent), since_of(scene, agent)) == (("missing", "import_failed"), first)
+    paused = agent_row(scene.hub, agent.agent_id)
+    assert paused is not None
+    assert paused["state"] == "active"
+    transition(scene, "resuming")
+    assert since_of(scene, agent) == first  # not yet running: no order, no new bound
+    resumed_at = scene.hub.clock()
+    transition(scene, "working")
+    assert since_of(scene, agent) == resumed_at
+    assert state_work(scene) == restore(scene, agent)
+    scene.hub.clock.advance(10)
+    transition(scene, "idle")  # running before and after: the bound runs on
+    assert since_of(scene, agent) == resumed_at
+    scene.hub.clock.advance(BOUND - 20)
+    assert agent_jobs.restore_bound(context) == 0
+    device.claim(agent, "missing", outcome="restore_failed")
+    assert claim_of(scene, agent) == ("missing", "restore_failed")
+    assert state_work(scene) == restore(scene, agent)
+    scene.hub.clock.advance(10)
+    assert agent_jobs.restore_bound(context) == 1
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")
+
+
+def test_a_report_after_the_bound_while_paused_keeps_the_agent(world: World, fleet: Fleet) -> None:
+    """A report at the bound revokes only while the session runs: the same report of a paused session keeps the agent,
+    the same report after a full bound since the resume revokes it."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    device.claim(agent, "missing")
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    scene.hub.clock.advance(BOUND + 1)
+    device.claim(agent, "missing", outcome="restore_failed")
+    assert claim_of(scene, agent) == ("missing", "restore_failed")
+    transition(scene, "resuming")
+    transition(scene, "working")
+    scene.hub.clock.advance(BOUND)
+    device.claim(agent, "missing", outcome="import_failed")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")
+
+
 def test_the_status_function_needs_the_claim_for_running() -> None:
     now = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
     facts = hosted.Facts("working", None, now, session_state="working", agent_state="active")

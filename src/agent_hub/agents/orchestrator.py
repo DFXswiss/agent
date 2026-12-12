@@ -33,8 +33,9 @@ agents, none is replaced). The flow at the hub:
    of the kept state into the session's VM (`pending`, step `restore`) and the hosted orchestrator's status is
    `connecting`, not `running` (`hosted.status`). Not claimed and nothing kept is `lost`: nothing can bring that claim
    back without the person, so the agent is revoked (`session_ended`) and the page "Orchestrator" connects the session
-   anew (ADR-082 section 9.9). So is a claim still `missing` `RESTORE_BOUND_SECONDS` after its first report: the hub
-   bounds a restore that keeps failing (`report_claim`, `expire_restores`). The device view names the stored claim
+   anew (ADR-082 section 9.9). So is a claim still `missing` `RESTORE_BOUND_SECONDS` after its first report while the
+   session runs: the hub bounds a restore that keeps failing (`report_claim`, `expire_restores`); a pause counts
+   nothing, its resume starts the bound anew (`resumed`). The device view names the stored claim
    (`device_view`, `pairing.claim`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
@@ -92,8 +93,12 @@ LOST = "lost"
 `claimed` (the guest serves the orchestrator), `missing` (not claimed in the VM, and the device keeps its state for a
 restore) or `lost` (not claimed, and no state to restore: the agent is revoked); NULL while nothing was reported."""
 RESTORE_BOUND_SECONDS = 1800
-"""How long the hub orders the restore of a claim that stays `missing` (ADR-320 section 4): counted from the hub's time
-of the first `missing` report without a `claimed` one between (`vm_claim_missing_since`). A restore that has not
+"""How long the hub orders the restore of a claim that stays `missing` (ADR-320 section 4): counted only while the hub
+orders it, that is while the session runs (`RUNNING`, as `pending`), from the later of the hub's time of the first
+`missing` report without a `claimed` one between and the time the session last came back into `RUNNING` (both kept in
+`vm_claim_missing_since`, `resumed`). A paused session (credit, quota, idle suspend) is never revoked by the bound,
+since no restore is ordered and the device keeps the state; after its resume a further full bound applies. A restore
+that has not
 succeeded by then never will without the person (a guest that keeps refusing the state, a device that keeps failing
 it): the claim becomes `lost` and the agent is revoked (`report_claim` at the next report, else the job
 `agents.restore_bound`), so the page "Orchestrator" connects the session anew instead of waiting forever. The hub
@@ -518,9 +523,10 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
     `(user, agent)` when the claim is `lost` and the agent was revoked now, else None. The session must run on the
     device (`404 not_found`, `403 forbidden`). A report of a pairing that is not the session's active orchestrator (an
     older one, one revoked meanwhile) or one older than the stored report changes nothing. A `missing` claim keeps the
-    hub's time of its first report (`vm_claim_missing_since`, cleared by `claimed`); one still missing
-    `RESTORE_BOUND_SECONDS` after it is `lost` as well."""
-    _on_device(connection, device, report.session_id)
+    hub's time of its first report (`vm_claim_missing_since`, cleared by `claimed`, restarted by `resumed`); one still
+    missing `RESTORE_BOUND_SECONDS` after it is `lost` as well, but only while the session runs (`RUNNING`): a paused
+    session takes no restore, so its bound does not run out."""
+    found = _on_device(connection, device, report.session_id)
     row = connection.execute(
         "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
         " AND session_id = %s AND state = 'active' FOR UPDATE",
@@ -531,7 +537,8 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
     user = cast(UUID, row[0])
     value = CLAIMED if report.claim == CLAIMED else (MISSING if report.kept else LOST)
     since = row[3] if row[2] == MISSING else now  # a stored `missing` has its time (`agent_vm_claim_missing_check`)
-    if value == MISSING and now - since >= timedelta(seconds=RESTORE_BOUND_SECONDS):
+    # the bound counts only while the hub orders the restore (`pending`): never while the session is paused
+    if value == MISSING and found.state in RUNNING and now - since >= timedelta(seconds=RESTORE_BOUND_SECONDS):
         value = LOST
     connection.execute(
         "UPDATE hub.agent SET vm_claim = %s, vm_claim_at = %s, vm_claim_outcome = %s, vm_claim_missing_since = %s"
@@ -547,12 +554,15 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
 def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, UUID]]:
     """The bound of the restore (`RESTORE_BOUND_SECONDS`) without a new report (the device reports a claim only when it
     or its outcome changed, so a restore that keeps failing alike reports nothing more): every active agent whose claim
-    is still `missing` the bound after its first report becomes `lost` and is revoked (`session_ended`), in the
-    caller's transaction (the job `agents.restore_bound`); the `(user, agent)` pairs revoked now."""
+    is still `missing` the bound after its first report (or after its session last resumed, `resumed`) and whose
+    session runs (`RUNNING`, the condition under which `pending` orders the restore) becomes `lost` and is revoked
+    (`session_ended`), in the caller's transaction (the job `agents.restore_bound`); the `(user, agent)` pairs revoked
+    now. A paused session keeps its agent: no restore was ordered meanwhile."""
     rows = connection.execute(
-        "SELECT id, user_id FROM hub.agent WHERE state = 'active' AND vm_claim = %s AND vm_claim_missing_since <= %s"
-        " ORDER BY id FOR UPDATE",
-        (MISSING, now - timedelta(seconds=RESTORE_BOUND_SECONDS)),
+        "SELECT a.id, a.user_id FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
+        " WHERE a.state = 'active' AND a.vm_claim = %s AND a.vm_claim_missing_since <= %s"
+        " AND s.state = ANY(%s::text[]) ORDER BY a.id FOR UPDATE OF a",
+        (MISSING, now - timedelta(seconds=RESTORE_BOUND_SECONDS), sorted(RUNNING)),
     ).fetchall()
     revoked = []
     for agent_id, user in rows:
@@ -560,6 +570,17 @@ def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, U
         store.revoke(connection, user, agent_id, now, reason="session_ended")
         revoked.append((user, agent_id))
     return revoked
+
+
+def resumed(connection: Connection, session_id: UUID, now: datetime) -> None:
+    """A session that comes back into `RUNNING` from another state (a pause for credit, a quota, an idle suspend) in
+    the transition's transaction: the hub orders the restore of its active orchestrator's `missing` claim again from
+    now, so the bound (`RESTORE_BOUND_SECONDS`) starts anew (`vm_claim_missing_since`); the time of the pause is no
+    time of a failing restore."""
+    connection.execute(
+        "UPDATE hub.agent SET vm_claim_missing_since = %s WHERE session_id = %s AND state = 'active' AND vm_claim = %s",
+        (now, session_id, MISSING),
+    )
 
 
 def end_session(connection: Connection, session_id: UUID, now: datetime) -> list[tuple[UUID, UUID]]:

@@ -7,9 +7,10 @@
 -- the orchestrator), `missing` (not claimed in the VM, the device keeps the state: the hub orders its restore) or
 -- `lost` (not claimed, nothing kept: the agent was revoked); `vm_claim_at` the device time of that report,
 -- `vm_claim_outcome` the outcome of the device's last restore the hub ordered, `vm_claim_missing_since` the hub's time
--- of the first `missing` report without a `claimed` one between (the bound of the restore,
--- `orchestrator.RESTORE_BOUND_SECONDS`; set whenever the claim is `missing`, kept when it becomes `lost`, cleared by
--- `claimed`). NULL while nothing was reported - every pairing before this change, and the previous hub code never reads
+-- from which the bound of the restore runs (`orchestrator.RESTORE_BOUND_SECONDS`, counted only while the session runs):
+-- the first `missing` report without a `claimed` one between, or the session's later return into `working`/`idle` from
+-- a pause (`orchestrator.resumed`); set whenever the claim is `missing`, kept when it becomes `lost`, cleared by
+-- `claimed`. NULL while nothing was reported - every pairing before this change, and the previous hub code never reads
 -- them.
 --
 -- The outbox receipts accept the item kind `orchestrator_claim`. The row history of `hub.agent` watches the new

@@ -4256,9 +4256,11 @@ No state of the pairing here (`state_missing`), one that does not open (`state_i
 credential key epoch this device does not hold (`cred_key_missing`: it cannot be opened here either) is reported
 `missing` with nothing kept (`moves.UNKEPT`): the hub calls the claim `lost` and revokes the agent (`session_ended`), so
 the page "Orchestrator" connects the session anew; any other failure of the restore is reported with the claim still
-`missing` and kept, and the hub orders it again - within its own bound: a claim still `missing` 1800 s after the hub's
-time of its first `missing` report (`RESTORE_BOUND_SECONDS`, `hub.agent.vm_claim_missing_since`) becomes `lost` and
-revokes the agent, at the next report or by the hub's job `agents.restore_bound`. The device keeps no bound or count of
+`missing` and kept, and the hub orders it again - within its own bound: a claim still `missing` after 1800 s of ordered
+restore (`RESTORE_BOUND_SECONDS`, counted only while the session is `working` or `idle`, from the later of the hub's
+time of its first `missing` report and the session's last resume, `hub.agent.vm_claim_missing_since`) becomes `lost`
+and revokes the agent, at the next report or by the hub's job `agents.restore_bound`; a paused session keeps its agent
+and its kept state, and gets a further full bound after its resume. The device keeps no bound or count of
 its own. The device view `GET /v1/device/sessions/{id}/orchestrator` names the hub's stored claim (`pairing.claim`:
 `claimed`, `missing` or null); §17.8 answers a text "reconnecting" only for an `active` pairing with `claim` `missing`. The session's conversation continues from the task's messages; the agent is the same, no new
 approval. A move to another device does not carry the state: that runner keeps no row of the pairing and measures
