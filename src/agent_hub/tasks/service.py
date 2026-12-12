@@ -83,7 +83,6 @@ from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
 from agent_hub.github import identities
 from agent_hub.handling import task as handling_task
-from agent_hub.handling.settings import role_model
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_model
@@ -217,14 +216,15 @@ def _replayed_create(
     unchanged()
     found = connection.execute(
         "SELECT wg_id, owner_id, github_identity, placement_device_id, placement_vm_id, analysis, urgency,"
-        " assignee_id, topic_id, model_id, handling, org_id FROM hub.task WHERE id = %s",
+        " assignee_id, topic_id, model_id, handling, model_by_role FROM hub.task WHERE id = %s",
         (task_id,),
     ).fetchone()
     if found is None or (found[0], found[1], found[2]) != (wg_id, user, given.github_identity):
         raise HubError("id_conflict")
-    # a request without a model matches the role model the hub stored for it (ADR-1012 section 4)
-    models = {given.model_id} if given.model_id is not None else {None, role_model(connection, found[11], found[10])}
-    if found[9] not in models or given.handling not in (None, found[10]):
+    # a request without a model matches no model or the role model the hub stored for it, whatever the
+    # organization's setting says now (ADR-1012 section 4); a request with one matches only that model
+    same_model = found[9] == given.model_id if given.model_id is not None else found[9] is None or found[11]
+    if not same_model or given.handling not in (None, found[10]):
         raise HubError("id_conflict")
     if tuple(found[6:9]) != given.ticket.stored():
         raise HubError("id_conflict")

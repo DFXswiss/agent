@@ -4,6 +4,9 @@ Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-a
 (2026-12-08): a session never changes its model. Amended by
 [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): sections 2 and 6 - the hub
 resolves the access of a required model and checks the week of its family; the runner carries the hub's order out
+Amended by [ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) (2026-12-12): sections 1 and 2 - while the
+feature `task_handling` is on, a task without a chosen model gets the organization's role model when its first main
+session starts (marked `model_by_role`), and an orchestrator session's child without a `model_id` the executor model
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no

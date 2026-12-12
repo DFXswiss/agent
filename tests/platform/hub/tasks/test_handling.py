@@ -107,6 +107,22 @@ def test_without_a_handling_the_organizations_preselection_and_role_model_apply(
     assert _stored(desk, body["task_id"]) == ("session", "claude-sonnet-5-5")  # the team's role model
 
 
+def test_a_repeat_replays_after_the_setting_changed_but_not_after_the_person_chose_a_model(desk: Desk) -> None:
+    """A lost answer is repeated with the same request: the role model the hub stored then still matches, whatever
+    the organization's setting says now; a model the person chose since does not (ADR-1012 section 4)."""
+    _announce(desk)
+    writer = desk.scene.writer
+    response, body = _create(desk)
+    assert response.status_code == 200, response.text
+    assert _stored(desk, body["task_id"]) == ("session", OPUS)
+    assert _setting(desk, desk.scene.admin, {**DEFAULTS, "session_model": "claude-sonnet-5-5"}).status_code == 200
+    again = writer.browser.post("/v1/tasks", json=body)
+    assert (again.status_code, again.json()["replayed"]) == (200, True)
+    assert writer.browser.put(f"/v1/tasks/{body['task_id']}/model", json={"model_id": OPUS}).status_code == 200
+    refused = writer.browser.post("/v1/tasks", json=body)
+    assert (refused.status_code, refused.json()) == (409, {"error": "id_conflict"})
+
+
 def test_without_the_model_gate_a_chosen_handling_stores_no_model(desk: Desk) -> None:
     desk.execute("UPDATE hub.device SET features = '{}'")
     response, body = _create(desk, handling="orchestrator")
@@ -225,6 +241,15 @@ def test_a_change_of_the_role_brings_its_model_unless_a_person_chose_one(desk: D
     desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE task_id = %s", body["task_id"])
     assert _put(writer, body["task_id"], "orchestrator").status_code == 200
     assert _stored(desk, body["task_id"]) == ("orchestrator", FABLE)
+    # two roles with the same model: a change writes no model and audits none
+    equal = {**DEFAULTS, "orchestrator_model": OPUS}
+    assert _setting(desk, desk.scene.admin, equal).status_code == 200
+    _response, same = _create(desk)
+    desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE task_id = %s", same["task_id"])
+    audited = len(audit_rows(desk, "task.model"))
+    assert _put(writer, same["task_id"], "orchestrator").status_code == 200
+    assert _stored(desk, same["task_id"]) == ("orchestrator", OPUS)
+    assert len(audit_rows(desk, "task.model")) == audited
     # without the model gate the role model cannot apply: the model stays
     desk.execute("UPDATE hub.device SET features = '{}'")
     assert _put(writer, body["task_id"], "session").status_code == 200

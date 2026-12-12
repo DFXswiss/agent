@@ -161,19 +161,20 @@ def _role_switch(
     connection: Connection,
     task: TaskRow,
     handling: str,
-    by_role: bool,
+    by_role: str | None,
     *,
     actor: Actor,
     now: datetime,
     switches: Switches,
     root_key: bytes,
 ) -> None:
-    """A model the hub stored as the role model of the old handling becomes the new handling's role model (ADR-1012
-    section 4); a model a person chose, and every model while the role model cannot apply, stays."""
-    if not by_role:
+    """A model the hub stored as the role model of the old handling (`by_role`, None for a model a person chose or
+    none) becomes the new handling's role model (ADR-1012 section 4); a model a person chose, every model while the
+    role model cannot apply, and a role model equal to the stored one stay, without a write or an audit row."""
+    if by_role is None:
         return
     model = start_model(connection, task.org_id, handling, None, switches=switches, root_key=root_key)
-    if model is None:
+    if model is None or model == by_role:
         return
     connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model, task.id))
     audit(connection, actor, "task.model", task, now, detail={"model_id": model})
@@ -194,8 +195,10 @@ def change(
     three values); the answer `{task}`. A change between `session` and `orchestrator` of a task whose model the hub
     stored as a role model stores the new role's model (`_role_switch`)."""
     stored = cast(
-        tuple[str, bool],
-        connection.execute("SELECT handling, model_by_role FROM hub.task WHERE id = %s", (task.id,)).fetchone(),
+        tuple[str, str | None],
+        connection.execute(
+            "SELECT handling, CASE WHEN model_by_role THEN model_id END FROM hub.task WHERE id = %s", (task.id,)
+        ).fetchone(),
     )
     if stored[0] == handling:
         unchanged()

@@ -2361,7 +2361,9 @@ What stays on the runner is execution, its own check, measurement and reporting:
   order; a list holding a row the runner cannot read is no complete projection and neither ends nor revokes an entry
   it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
-- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (the task's model, else for a
+- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
+  its own `model_id` or the executor model the hub chose for an orchestrator session's child, ADR-1012 §4 -, else the
+  task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
   catalog allows it for the ordered access kind, else the catalog default (`platform`:
   `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default, no `--model`). A required model
@@ -2562,7 +2564,8 @@ what the runner does: it carries the order out and reports facts.
   does not list yet - a subagent starts right after its `subagent.request` - starts on the order the registration
   answer named for it (`child_access`) and on nothing else: no entry of its parent or of its task stands in for a
   decision (the former stand-ins of HOT-31 ended). `sessions[].model_required` (optional, default false; anything
-  but a boolean fails the step) marks `model_id_pref` as the model chosen for the task: the runner never replaces
+  but a boolean fails the step) marks `model_id_pref` as the model chosen for the session (its requested model) or for
+  the task, also one the hub stored as a role model (ADR-1012 §4): the runner never replaces
   it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A subagent's own
   `model_id` is required the same way; the registration names it to the hub (`child_model`). A subagent that names
   none runs the task's model as a required model as well: the hub decides its access for that model and names it
