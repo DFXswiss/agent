@@ -99,6 +99,16 @@
     "body": "This page uses a form the platform no longer accepts.",
     "action": "Reload the page and try again."
   },
+  "combination_fixed": {
+    "title": "Agent of the task is fixed",
+    "body": "A task keeps its agent program, provider and access kind for its whole life; the model can change only within the same provider.",
+    "action": "Choose a model of the task's provider, or start a new task with another agent."
+  },
+  "combination_unavailable": {
+    "title": "Agent cannot run",
+    "body": "The combination of agent program, provider and access this task is pinned to cannot run now – missing is a device runtime for the program, a stored access of the pinned kind, the central model relay, or the feature itself. Nothing is tried with another agent.",
+    "action": "Check the task page for what is missing; the task starts once it is there."
+  },
   "community_epoch_exists": {
     "title": "Community key already exists",
     "body": "Another browser created the community key at the same moment.",

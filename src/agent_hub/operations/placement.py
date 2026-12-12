@@ -110,9 +110,10 @@ def device_for(
         return None
     if _bound(connection, task):
         return parent_device
+    # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.for_model(
         connection,
-        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id),
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id),
         load.task_model(connection, task.id),
     )
     ordered = [item for item, _fit in capacity_room.eligible(found.candidates, now)]

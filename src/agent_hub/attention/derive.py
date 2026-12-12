@@ -123,6 +123,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),
         "unassigned": (NEEDS_DECISION, "device_missing"),
         "model_access_unavailable": (BLOCKED, "model_access_missing"),
+        # the task's pinned combination cannot run (ADR-1027): no record, no relay, or the feature is off
+        "combination_unavailable": (BLOCKED, "model_access_missing"),
         "device_offline": (BLOCKED, "device_unreachable"),
         "device_shutdown": (BLOCKED, "device_unreachable"),
         "vm_start_failed": (BLOCKED, "guest_error"),
@@ -167,6 +169,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         # waiting for a device (03-api.md section 4.6.2, KOR-41): someone must provide or reach one
         "no_device": (NEEDS_DECISION, "device_missing"),
         "platform_access_required": (NEEDS_DECISION, "device_missing"),
+        # no device of the workgroup runs the task's pinned program (ADR-1027): someone must provide one
+        "combination_unavailable": (NEEDS_DECISION, "device_missing"),
         "device_offline": (BLOCKED, "device_unreachable"),
         "placement_offline": (BLOCKED, "device_unreachable"),
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),

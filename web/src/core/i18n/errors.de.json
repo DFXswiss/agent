@@ -99,6 +99,16 @@
     "body": "Diese Seite verwendet ein Format, das die Plattform nicht mehr annimmt.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "combination_fixed": {
+    "title": "Agent des Tasks ist festgelegt",
+    "body": "Ein Task behält Agentenprogramm, Anbieter und Zugangsart sein ganzes Leben lang; das Modell lässt sich nur beim selben Anbieter ändern.",
+    "action": "Wähle ein Modell des Anbieters dieses Tasks oder starte einen neuen Task mit einem anderen Agenten."
+  },
+  "combination_unavailable": {
+    "title": "Agent kann nicht laufen",
+    "body": "Die Kombination aus Agentenprogramm, Anbieter und Zugang, an die dieser Task gebunden ist, kann gerade nicht laufen – es fehlt eine Geräte-Laufzeit für das Programm, ein gespeicherter Zugang der gebundenen Art, das zentrale Modell-Relay oder die Funktion selbst. Mit einem anderen Agenten wird nichts versucht.",
+    "action": "Auf der Task-Seite steht, was fehlt; der Task startet, sobald es da ist."
+  },
   "community_epoch_exists": {
     "title": "Community-Schlüssel existiert bereits",
     "body": "Ein anderer Browser hat den Community-Schlüssel im selben Moment angelegt.",

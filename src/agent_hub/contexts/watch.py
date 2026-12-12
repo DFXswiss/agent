@@ -390,6 +390,7 @@ def _start(connection: Connection, task: TaskRow, *, now: datetime, online_secon
         online_seconds,
         pin=load.task_pin(connection, task.id),
         owner=task.owner_id,
+        task=task.id,
         model=load.task_model(connection, task.id),
     )
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`

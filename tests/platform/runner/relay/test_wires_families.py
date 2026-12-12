@@ -103,7 +103,8 @@ def test_the_error_shape_of_the_wire() -> None:
 
 
 def test_the_families_of_this_release() -> None:
-    assert set(families.FAMILIES) == {"claude", "openrouter"}
+    # ADR-1027 enters `openai` and `google` (tests/platform/runner/relay/test_program_families.py)
+    assert set(families.FAMILIES) == {"claude", "openrouter", "openai", "google"}
     claude, openrouter = families.FAMILIES["claude"], families.FAMILIES["openrouter"]
     assert claude.wire is WIRE
     assert openrouter.wire is WIRE

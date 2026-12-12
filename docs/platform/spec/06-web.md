@@ -876,7 +876,10 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
-  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  §8.2. Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
+  no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
+  `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
+  filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with

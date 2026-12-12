@@ -281,6 +281,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "credential_notice": (Kept((("owner", "owner_id"),), ("device_id", "owner_id", "kind")),),
+        # a model-access record sealed only to the central executor (ADR-1027): its user's; the ciphertext is a secret
+        "central_credential": (Kept(_user("owner_id"), ("id",), excluded=("ct",)),),
         # an org's notification belongs to the org, an account notification (no org) to its user
         "notification": (Kept((("org", "org_id"), ("user", "recipient_id")), ("id",)),),
         "push_subscription": (
@@ -413,6 +415,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "pr_involvement": (Kept(WG, ("id",)),),
+        # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
+        # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
+        # (agents/defaults.py)
+        "task_combination": (Kept(TASK, ("task_id",)),),
+        "wg_agent_default": (Kept(WG, ("wg_id",)),),
         # --- the community (hub-wide, ADR-069) ---
         "community_member": (Kept(HUB, ("user_id",), watched=("muted_at", "muted_by")),),
         "community_moderator": (Kept(HUB, ("user_id",)),),
@@ -541,6 +548,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_budget_word": (
+            "cursor",
+            "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"
+            " each minute's lowest remaining (20261212160512_github_budgets)",
+        ),
+        "github_budget_count": (
+            "additive",
+            "an update only adds counts and holds and takes the longer hold or the lower remaining"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_app_word": (
+            "cursor",
+            "each executor's newest word on a GitHub App's webhook events, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_owner_word": (
+            "cursor",
+            "each executor's newest count of a hooked owner's open pull requests, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
         "child_prompt": (
             "kept",
             "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"

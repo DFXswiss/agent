@@ -275,6 +275,30 @@
       "action": "Lade die Seite neu und versuche es noch einmal."
     }
   },
+  "combination_fixed": {
+    "en": {
+      "title": "Agent of the task is fixed",
+      "body": "A task keeps its agent program, provider and access kind for its whole life; the model can change only within the same provider.",
+      "action": "Choose a model of the task's provider, or start a new task with another agent."
+    },
+    "de": {
+      "title": "Agent des Tasks ist festgelegt",
+      "body": "Ein Task behält Agentenprogramm, Anbieter und Zugangsart sein ganzes Leben lang; das Modell lässt sich nur beim selben Anbieter ändern.",
+      "action": "Wähle ein Modell des Anbieters dieses Tasks oder starte einen neuen Task mit einem anderen Agenten."
+    }
+  },
+  "combination_unavailable": {
+    "en": {
+      "title": "Agent cannot run",
+      "body": "The combination of agent program, provider and access this task is pinned to cannot run now – missing is a device runtime for the program, a stored access of the pinned kind, the central model relay, or the feature itself. Nothing is tried with another agent.",
+      "action": "Check the task page for what is missing; the task starts once it is there."
+    },
+    "de": {
+      "title": "Agent kann nicht laufen",
+      "body": "Die Kombination aus Agentenprogramm, Anbieter und Zugang, an die dieser Task gebunden ist, kann gerade nicht laufen – es fehlt eine Geräte-Laufzeit für das Programm, ein gespeicherter Zugang der gebundenen Art, das zentrale Modell-Relay oder die Funktion selbst. Mit einem anderen Agenten wird nichts versucht.",
+      "action": "Auf der Task-Seite steht, was fehlt; der Task startet, sobald es da ist."
+    }
+  },
   "conflict": {
     "en": {
       "title": "Already there",
