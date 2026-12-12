@@ -1,13 +1,16 @@
 # 15 – Prerequisites: the register of everything a task can wait for or be refused for
 
-Rules [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19); design: ADR-079. Kept
+Rules [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19); design: ADR-079.
+Kept
 complete by `tests/platform/test_prerequisites.py`.
 
 ## 1. Purpose
 What the user or the connected account may do, the AI may do as well, without anything entered, unlocked or confirmed
-first ([E-11](../KONZEPT.md#e-11)). Every code with which a task, a session, an operation or a request can wait or be
+first ([E-11](../KONZEPT.md#e-11)).
+Every code with which a task, a session, an operation or a request can wait or be
 refused is listed here with the reason it must exist and the step the platform starts when it occurs
-([E-05](../KONZEPT.md#e-05)): a missing prerequisite is started, not explained. A code that would need an approval has
+([E-05](../KONZEPT.md#e-05)): a missing prerequisite is started, not explained.
+A code that would need an approval has
 no class here and is a defect.
 
 ## 2. Sources (what the test collects)
@@ -34,27 +37,49 @@ justification or a handling.
 | `input` | the request itself is wrong; the agent or the client corrects it |
 
 ## 4. The former approvals (inventory of KOR-49)
-| # | Former approval | Now |
-|---|---|---|
-| a | a team organization needed the operator's `org_platform_access` before it could use a platform device | root-signed switch `open_platform_access` (ADR-079 §3); off until the owner names it (F1 is answered: no start credit, [E-14](../KONZEPT.md#e-14)); with it off the operators are asked (`operator.request`) |
-| b | a private organization only with a platform invitation | stays: the invitation is the only way onto the platform (§1 Punkt 1, E-18), class `third_party` |
-| c | the operator's subscriptions only for organizations in a fixed list of the runner's environment, changed with a restart | root-signed `org_operator_subscriptions` in the platform log, read by the runner at its next refresh, no restart; all members of a granted organization use them; who outside the operator's organization is granted is the owner's question F2 |
-| d | the operator's GitHub account only for users of a fixed list | not here: KOR-47 makes it the organization's account |
-| e | protected branches `main`, `master`, `develop`, `release/*` even without settings | no default (A17); GitHub's own branch protection applies; the workgroup may set a list |
-| f | platform invitations only with the role `inviter` | root-signed switch `open_platform_invites`; off until the owner names it; without the role a user lists and revokes only its own invitations |
-| g | a session without model access ended `model_access_unavailable` | the chat offers its owner the connection; the hub continues the task by itself once a model credential is stored (ADR-079 §4) |
-| h | an empty balance made the task wait without anybody being told | the operators are asked once per occasion; the person sees that credit has been requested |
-| i | workgroup rights and roles | stay: the rights model of the concept, not an approval; roles come only as a voluntary restriction (KOR-51) |
-| j | a used-up subscription ended the session's turns with the provider's limit error and nobody was told | the next access of the same cost class is taken by itself; a wait names its time and continues by itself; the card `quota_choice` starts the choice of DFX access (ADR-081, KOR-50) |
-| – | a workgroup without a device | an admin's client assigns a platform device before sending; otherwise every admin is asked (`device.needed`) |
+- #: a
+  - Former approval: a team organization needed the operator's `org_platform_access` before it could use a platform device
+  - Now: root-signed switch `open_platform_access` (ADR-079 §3); off until the owner names it (F1 is answered: no start credit, [E-14](../KONZEPT.md#e-14)); with it off the operators are asked (`operator.request`)
+- #: b
+  - Former approval: a private organization only with a platform invitation
+  - Now: stays: the invitation is the only way onto the platform (§1 Punkt 1, E-18), class `third_party`
+- #: c
+  - Former approval: the operator's subscriptions only for organizations in a fixed list of the runner's environment, changed with a restart
+  - Now: root-signed `org_operator_subscriptions` in the platform log, read by the runner at its next refresh, no restart; all members of a granted organization use them; who outside the operator's organization is granted is the owner's question F2
+- #: d
+  - Former approval: the operator's GitHub account only for users of a fixed list
+  - Now: not here: KOR-47 makes it the organization's account
+- #: e
+  - Former approval: protected branches `main`, `master`, `develop`, `release/*` even without settings
+  - Now: no default (A17); GitHub's own branch protection applies; the workgroup may set a list
+- #: f
+  - Former approval: platform invitations only with the role `inviter`
+  - Now: root-signed switch `open_platform_invites`; off until the owner names it; without the role a user lists and revokes only its own invitations
+- #: g
+  - Former approval: a session without model access ended `model_access_unavailable`
+  - Now: the chat offers its owner the connection; the hub continues the task by itself once a model credential is stored (ADR-079 §4)
+- #: h
+  - Former approval: an empty balance made the task wait without anybody being told
+  - Now: the operators are asked once per occasion; the person sees that credit has been requested
+- #: i
+  - Former approval: workgroup rights and roles
+  - Now: stay: the rights model of the concept, not an approval; roles come only as a voluntary restriction (KOR-51)
+- #: j
+  - Former approval: a used-up subscription ended the session's turns with the provider's limit error and nobody was told
+  - Now: the next access of the same cost class is taken by itself; a wait names its time and continues by itself; the card `quota_choice` starts the choice of DFX access (ADR-081, KOR-50)
+- #: –
+  - Former approval: a workgroup without a device
+  - Now: an admin's client assigns a platform device before sending; otherwise every admin is asked (`device.needed`)
 
 ## 5. Register
 
 One account model ([ADR-563](../adr/563-one-account-model.md), rule E-55; built by AUTH-03 … AUTH-07): the rows below
-describe the built state. Where a row says "E-12: a passkey without PRF is refused at registration", a passkey without
+describe the built state.
+Where a row says "E-12: a passkey without PRF is refused at registration", a passkey without
 PRF is kept with a passphrase from AUTH-06 on; `last_passkey` becomes `last_method`; "an agent enters a person's
 account only with that person's passkey gesture (A3, E-27)" becomes a fresh proof of any sign-in method of the account
-(ADR-563 §10.4); the `prf_missing` guidance gains the passphrase. The new codes of ADR-563 get their rows with the
+(ADR-563 §10.4); the `prf_missing` guidance gains the passphrase.
+The new codes of ADR-563 get their rows with the
 packages that add them.
 
 | Code | Where | Class | Why it is needed | Handling: the step the platform starts (E-05) | Started by |

@@ -1,7 +1,8 @@
 # 17 – Working modes
 
 Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32); built by KOR-75 (step 1 of ADR-098
-§9: the foundation, with no mode but a test mode). Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
+§9: the foundation, with no mode but a test mode).
+Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 ## 1. Catalogue
 
@@ -11,16 +12,20 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   `operations`, `drivers`, `settings` (a JSON schema; catalogue v1 admits only the empty closed object), `needs`
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
-- Catalogue v1: `test`, then `auto_merge` (ADR-695, section 8). The hub lists an entry with `test: true` only with
+- Catalogue v1: `test`, then `auto_merge` (ADR-695, section 8).
+  The hub lists an entry with `test: true` only with
   `AGENT_HUB_MODES_TEST=1` (03-api.md §2); E2E and development set it, production does not.
-- Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract. A new mode or a new
+- Hub and runner keep copies (`agent_hub.modes.catalog`); a test holds them equal to the contract.
+  A new mode or a new
   version never switches anything on.
 - `GET /v1/modes` lists each entry with `needs_all` (`contracts/modes/mode.json#/$defs/listed`): every mode it needs,
   directly or through another, each once in dependency order: each mode after the modes it needs, so switching them on
-  in this order and then the entry meets every need (`catalog.needs_all`). Only the hub computes it (E-58): the task
+  in this order and then the entry meets every need (`catalog.needs_all`).
+  Only the hub computes it (E-58): the task
   form and the task page of the web name the modes of `needs_all` that are not chosen and offer to choose them in one
   step (the task page switches them on one by one in that order, then the entry); `agent-platform modes list` prints
-  `needs_all` after `needs:`. The data files never carry it.
+  `needs_all` after `needs:`.
+  The data files never carry it.
 
 ## 2. Choosing and switching off
 
@@ -32,9 +37,11 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 | Passing on | an agent paired inside a session of a task that has the mode (`passes_on`), for a task it created | the person routes | `inherited` |
 
 - An agent whose pairing belongs to a session gets `403 mode_needs_instruction` on the person routes for anything
-  else. A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
+  else.
+  A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
 - Switching off: `DELETE /v1/tasks/{task}/modes/{mode}` (every writer and every agent of a writer, also a session's
-  agent) or `task.mode {on: false}` (any session, no quote). Off takes effect at once: the device state no longer
+  agent) or `task.mode {on: false}` (any session, no quote).
+  Off takes effect at once: the device state no longer
   lists the mode, the driver stops at its next step boundary, the brief is gone from the session's next start or
   resume (as a session notice of a resumed conversation).
 - **The chooser's rights count**: after every membership-log append (signal `log.appended`) the hub switches off each
@@ -45,25 +52,32 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 - Parameters `{mode, on, quote?}` (class `write`); `on: true` needs `quote` (3–1000 characters).
 - The runner's pre-check (`agent_runner.modes.quote`): the newest prompt accepted into the requesting **main**
   session whose verified author is the operation's acting user (the person of the turn) is opened into memory, and
-  the quote must be a part of it with white space collapsed and case folded. Otherwise `rejected`
-  `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question."). A child
+  the quote must be a part of it with white space collapsed and case folded.
+  Otherwise `rejected`
+  `mode_not_instructed` ("Only a person's instruction can switch on a mode; ask with human.question.").
+  A child
   session, a turn of several persons, an unreadable prompt and a turn of text typed into the session's window
   (`runner.session.turn_typed`, migration `20261210131326_session_turn_typed`, stamped on the operation at its receipt as
   `actor_typed`, which decides: typed text is stored nowhere, E-46, so there is no verified instruction to quote;
-  ADR-636) never pass. Target of
+  ADR-636) never pass.
+  Target of
   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the
   party open decision D-538-3 names for verifying a prompt makes this check, and the runner gets only the outcome;
   until then it is the runner's pre-check.
-- The executor reports the outcome with `PUT /v1/device/tasks/{task}/modes/{mode}` `{on, operation_id}`. The hub
+- The executor reports the outcome with `PUT /v1/device/tasks/{task}/modes/{mode}` `{on, operation_id}`.
+  The hub
   accepts it only for an `accepted`/`executing` `task.mode` of that task registered by the calling device; switching
-  on needs the operation's `triggered_by` to hold `wg:write` (`403`), who becomes `chosen_by`. Refusals become the
-  operation's error (`not_found`, `rights_denied`, `mode_needs`). The quote never reaches the hub.
+  on needs the operation's `triggered_by` to hold `wg:write` (`403`), who becomes `chosen_by`.
+  Refusals become the
+  operation's error (`not_found`, `rights_denied`, `mode_needs`).
+  The quote never reaches the hub.
 
 ## 4. Record, audit, visibility
 
 - `hub.task_mode` (migration 0057, 02-data-model.md): one row per task and mode ever chosen – `state`, `version`,
   `chosen_by`, `way`, `op_id`, `origin_task`, `changed_at`, `changed_by`, `reason`, `driver_state`, `settings_sealed`
-  (always NULL in v1). Plaintext classification: 04-crypto.md §7 ("Working modes").
+  (always NULL in v1).
+  Plaintext classification: 04-crypto.md §7 ("Working modes").
 - Audit: `task.mode_on {mode, version, way, chosen_by, operation_id, origin_task}`, `task.mode_off {mode, reason,
   chosen_by, operation_id}`, `task.mode_driver {mode, step}` (a new driver step), `read.modes`.
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and
@@ -75,7 +89,8 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   and one section per catalogue entry ("Working mode: test", "Working mode: auto_merge"); a test checks every entry
   has its section.
 - The runner adds to the context block of a session start the line "Working modes of this task: …" naming the
-  sections (request amender `modes.brief`). Without a mode nothing is added.
+  sections (request amender `modes.brief`).
+  Without a mode nothing is added.
 
 ## 6. Drivers
 
@@ -88,7 +103,8 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
   audit, execution) with the chooser as acting user for the audit only - they act with the task's access (ADR-636) -,
   the wake-up (a paused session is resumed and gets a content-free platform sentence naming the operation, the
   continuation path of ADR-081) and the report `PUT
-  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver). A driver steps only
+  /v1/device/tasks/{task}/modes/{mode}/driver` (metadata only; `{on: false}` stops the driver).
+  A driver steps only
   while the device's verified log still gives the chooser `wg:write` on the session's workgroup
   (`credentials.acting.still_acting`); otherwise the driver holds the mode - no step, no operation, no wake, its state
   unchanged - until the hub's switch-off (`chooser_left`, section 2) reaches the device.
@@ -105,17 +121,20 @@ Design: [ADR-098](../adr/098-working-modes.md); rule [E-32](../KONZEPT.md#e-32);
 - Entry `contracts/modes/auto_merge.json`: version 1, `drivers: []` and `operations: []` - the **hub** decides on the
   watch of linked pull requests (ADR-608, [ADR-820](../adr/820-a-device-decides-nothing.md)), no driver of the runner
   -, empty settings, no needs, `passes_on: false` (a subtask does not inherit the merge of its parent's pull requests),
-  `test: false` (offered everywhere), brief "Working mode: auto_merge". Chosen and switched off like every mode
+  `test: false` (offered everywhere), brief "Working mode: auto_merge".
+  Chosen and switched off like every mode
   (section 2); never on by default.
 - While it is on, every pull-request link of the task whose own setting is `inherit` (the default) wants auto-merge; a
-  link set `on` wants it without the mode, a link set `off` never (the link wins). A link is a **candidate** only when
+  link set `on` wants it without the mode, a link set `off` never (the link wins).
+  A link is a **candidate** only when
   the workgroup's switch is on with a merge account, the task is open, the pull request has no outcome, and the hub has
   not ended auto-merge of the link (`merged`, `stopped`): 03-api.md §4.5 (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`),
   §4.6 (`PUT …/pr-links/{epoch}/{tag}/auto-merge`), §6.1 (`auto_merge` of `GET`/`POST /v1/device/pr-watch`).
 - The hub checks the conditions of ADR-695 §3 on the facts the watching device reports, in the order of
   `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed), keeps the first missing one as the
   link's reason (`hub.auto_merge_state`, 02-data-model.md §2.4) and, when none is missing, orders a merge (`attempt`)
-  that the device carries out at exactly the head and facts the hub decided on. Three refusals of one head stop it
+  that the device carries out at exactly the head and facts the hub decided on.
+  Three refusals of one head stop it
   (`stopped`) until a person sets the link again.
 
 ## 9. Open

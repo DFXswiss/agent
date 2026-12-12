@@ -1,24 +1,30 @@
 # 16 – CI runners: GitHub Actions jobs in throw-away VMs
 
-Rules [E-34](../KONZEPT.md#e-34), [E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36). Also touched:
+Rules [E-34](../KONZEPT.md#e-34), [E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36).
+Also touched:
 [E-32](../KONZEPT.md#e-32) (nothing of agent runs on a user's computer except at most one Claude session; it excludes
-work devices as pool devices, §10.2, D-25). Status: decisions D-1, D-2, D-3, D-4, D-9, D-12 and D-13 taken by the
+work devices as pool devices, §10.2, D-25).
+Status: decisions D-1, D-2, D-3, D-4, D-9, D-12 and D-13 taken by the
 client on 2026-11-27 (§13); **D-2 and D-4 changed on 2026-11-30: CI runs entirely on agent.dfx.swiss, no GitHub
 Actions (§13, plan in §18)**; stage 0 documented ([ci/stage0-inventory.md](../ci/stage0-inventory.md)); the stage 1 of
 §17 was built for the replaced GitHub Actions trigger and is re-aligned by §18; the other decisions of §13 stay open.
 
 This document is the complete concept for running the self-hosted GitHub Actions jobs of the DFX organisations
 through agent.dfx.swiss, on the same devices as its work VMs ([E-35](../KONZEPT.md#e-35) and
-[E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)). Beyond these three rules and
+[E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)).
+Beyond these three rules and
 the interpretation [A20](../KONZEPT.md#a-20) (one VM per job) it decides nothing: recommendations (such as the
 trust classes of §5) are marked as such, and every choice is listed in §13 with its options and the factual tendency
-of the research; every number that is not yet known is listed in §14. Sources are given in square brackets and
-resolved in §16; repository paths are relative to `DFXswiss/agent`. "[OPS]" stands for the operator's infrastructure
+of the research; every number that is not yet known is listed in §14.
+Sources are given in square brackets and
+resolved in §16; repository paths are relative to `DFXswiss/agent`.
+"[OPS]" stands for the operator's infrastructure
 documentation (an internal repository; the concrete assignment of devices, labels and repositories is kept there and
 not repeated here).
 
 **Rule [E-78](../KONZEPT.md#e-78) (2026-12-11) takes precedence over this document:** a runner device is a plain,
-interchangeable VM host. Where this document places the CI controller, its key, a registry token or a build on a pool
+interchangeable VM host.
+Where this document places the CI controller, its key, a registry token or a build on a pool
 device, it describes what is built today, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no
 permission: nothing of it is set up on a device anew or extended.
 
@@ -28,51 +34,76 @@ permission: nothing of it is set up on a device anew or extended.
 - Every job of a repository in a DFX organisation whose `runs-on` today names a self-hosted label runs, after the
   migration (§12), on a runner that agent.dfx.swiss starts for exactly one job (by the assumption of §3.2, any
   matching job GitHub assigns to it) in a fresh VM and deletes afterwards ([E-34](../KONZEPT.md#e-34), VM per job:
-  [A20](../KONZEPT.md#a-20)). The host-bound jobs of §1.3 are not covered by A20; decided (D-1 (c), 2026-11-27):
+  [A20](../KONZEPT.md#a-20)).
+  The host-bound jobs of §1.3 are not covered by A20; decided (D-1 (c), 2026-11-27):
   they move to a signed pull deployment without an Actions runner ([KONZEPT part D](../KONZEPT.md#d-offen) keeps the
   deviation open until it is built).
 - **Which jobs run (D-12):** only jobs that belong to a pull request a session of agent.dfx.swiss created, the push
-  after its merge, and the scheduled runs and deploys of a repository under its fixed task (§17.3). A pull request a
+  after its merge, and the scheduled runs and deploys of a repository under its fixed task (§17.3).
+  A pull request a
   person opens directly on GitHub does not run on agent.dfx.swiss - except the release pull request a release rule of
   the repository names (extension of D-12 of 2026-12-06, §18.2: from the repository's own branch, exactly a configured
   head and base branch), which runs under the fixed task without the Review 1 hold.
-- Organisations in scope: the DFX organisations on GitHub, each with its own installation of the CI app (§4). The
+- Organisations in scope: the DFX organisations on GitHub, each with its own installation of the CI app (§4).
+  The
   exact list of organisations, repositories and labels is the inventory of stage 0 (§12) and is kept in [OPS].
 - Repositories documented with self-hosted CI in [OPS] include a private product repository and `DFXswiss/realunit-app`
   (where the golden tests of the latter run today is open, §8.5, D-17); their current runners and fork-PR settings are
-  part of the stage 0 inventory ([OPS]). `DFXswiss/agent` itself uses GitHub-hosted runners only
+  part of the stage 0 inventory ([OPS]).
+  `DFXswiss/agent` itself uses GitHub-hosted runners only
   (`.github/workflows/platform-runner.yml:17,32-33,68`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
   switched off, the delegation of its pull requests' suites to the platform CI of section 18 (no self-hosted runner).
 - GitHub-hosted jobs stay as they are; moving them is not part of E-34.
 
 ### 1.2 Job classes
 
-| Class | Examples (by kind) | Runs in | Reason |
-|---|---|---|---|
-| Linux, portable | lint, unit and integration tests, PR hygiene checks, guards, Dockerfile lint | Linux CI VM (§7) | Needs nothing of the host |
-| Linux, build | container image builds and publishing | Linux CI VM, trust class T (§5) | Needs Docker/Buildx and short-lived registry credentials only. As built (ADR-865, §18.8): the VM gets no credential and only writes an OCI archive; the CI controller checks it and pushes it with the registry token it keeps; the VM is of kind `ci` in the shared pool, no layer cache |
-| macOS | iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools | macOS CI VM (§8), at most 2 per device | Needs Xcode or macOS/BSD tools |
-| Privileged | infrastructure plans and applies, tunnel token handling | Linux CI VM, class P, last (§12) | Not host-bound in principle: state and provider credentials need a place and a credential concept first (§12 stage 7; current state: [OPS]) |
-| Host-bound | deploy jobs in which a device sets itself up, drift checks of a device, reconcile/ensure jobs against one device, key generation and connector installation on a device | **No VM, no runner** – signed pull deployment: the target device fetches and verifies its update itself (D-1 (c), decided 2026-11-27; deviation open until built, [KONZEPT part D](../KONZEPT.md#d-offen)) | See 1.3 |
+- Class: Linux, portable
+  - Examples (by kind): lint, unit and integration tests, PR hygiene checks, guards, Dockerfile lint
+  - Runs in: Linux CI VM (§7)
+  - Reason: Needs nothing of the host
+- Class: Linux, build
+  - Examples (by kind): container image builds and publishing
+  - Runs in: Linux CI VM, trust class T (§5)
+  - Reason: Needs Docker/Buildx and short-lived registry credentials only.
+    As built (ADR-865, §18.8): the VM gets no credential and only writes an OCI archive; the CI controller checks it and pushes it with the registry token it keeps; the VM is of kind `ci` in the shared pool, no layer cache
+- Class: macOS
+  - Examples (by kind): iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools
+  - Runs in: macOS CI VM (§8), at most 2 per device
+  - Reason: Needs Xcode or macOS/BSD tools
+- Class: Privileged
+  - Examples (by kind): infrastructure plans and applies, tunnel token handling
+  - Runs in: Linux CI VM, class P, last (§12)
+  - Reason: Not host-bound in principle: state and provider credentials need a place and a credential concept first (§12 stage 7; current state: [OPS])
+- Class: Host-bound
+  - Examples (by kind): deploy jobs in which a device sets itself up, drift checks of a device, reconcile/ensure jobs against one device, key generation and connector installation on a device
+  - Runs in: **No VM, no runner** – signed pull deployment: the target device fetches and verifies its update itself (D-1 (c), decided 2026-11-27; deviation open until built, [KONZEPT part D](../KONZEPT.md#d-offen))
+  - Reason: See 1.3
 
 ### 1.3 Why host-bound jobs cannot run in a VM
-- A deploy job of this kind installs operator keys and user-session settings on the device itself [OPS]. A CI VM has
+- A deploy job of this kind installs operator keys and user-session settings on the device itself [OPS].
+  A CI VM has
   no mounts and no forwards (`images/workvm.yaml:20,36-43`); it sees neither the home directory nor the launchd jobs
   of the host.
 - A way back from the VM to the host (SSH) would break boundary B4 ("only the host initiates connections",
   [00 §3](00-overview.md#3-trust-boundaries)).
 - The operator's model "every device deploys itself" is documented with reasons; an SSH fan-out from a central host
   was rejected [OPS].
-- Consequence: these jobs cannot move into a CI VM. Today they run on a deploy runner outside the platform, which
+- Consequence: these jobs cannot move into a CI VM.
+  Today they run on a deploy runner outside the platform, which
   contradicts [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35); [A20](../KONZEPT.md#a-20) does not cover
-  them. **Decided (D-1 (c), 2026-11-27): signed pull deployment.** The target device fetches its update itself and
-  applies it only after verifying the signature; no Actions runner runs on it, and no class H runner exists. Until the
+  them.
+  **Decided (D-1 (c), 2026-11-27): signed pull deployment.**
+  The target device fetches its update itself and
+  applies it only after verifying the signature; no Actions runner runs on it, and no class H runner exists.
+  Until the
   pull deployment is built the deploy runner outside the platform stays an open deviation
   ([KONZEPT part D](../KONZEPT.md#d-offen)); it is not part of stage 1.
 
 ### 1.4 Linux and macOS share
-- Most jobs are Linux jobs. The macOS share is probably small: most script tests inspected use stubs; only a few need
-  real macOS tools (§8.5). **Assumption** (research 2): after moving the portable parts to Linux, a small macOS core
+- Most jobs are Linux jobs.
+  The macOS share is probably small: most script tests inspected use stubs; only a few need
+  real macOS tools (§8.5).
+  **Assumption** (research 2): after moving the portable parts to Linux, a small macOS core
   suite remains.
 - **To be measured:** the share, by running the whole script-test list once under Ubuntu (M-14, §14).
 
@@ -84,42 +115,86 @@ permission: nothing of it is set up on a device anew or extended.
 
 ## 2. Terms
 
-| Term | Meaning |
-|---|---|
-| Job | One job of a GitHub Actions workflow run; the unit GitHub assigns to one runner. |
-| JIT runner | A runner registered with a just-in-time configuration (`generate-jitconfig`, §3); it needs no registration token and takes one job. |
-| Ephemeral runner | A runner that de-registers automatically after one job (`--ephemeral`); a JIT runner behaves the same. |
-| Scale set | A named set of runners with labels in one runner group, served by a listener over a long poll (`actions/scaleset`, ARC). |
-| Runner group | GitHub's access unit for self-hosted runners in an organisation or enterprise: which repositories and workflows may use the runners. |
-| Trust class | U, B, T, P or H (§5): what a job may see and reach. One class = one runner group = one pool. |
-| CI profile | A golden image plus VM size for CI: `ci-linux-arm64` (§7) or the macOS CI image (§8). It differs from the session golden and the work image. |
-| Pool device | An execution device of the operator (macOS, Apple silicon) in the one shared pool ([E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36)): it runs session VMs, work VMs and CI VMs. A role, like "runner device" ([00](00-overview.md)). A device a customer adds is not a pool device. |
-| Workload kind | What a VM is for: **interactive** (session VMs), **work** (work, test run and browser VMs, `13-work-vm.md`) or **CI** (CI VMs). "Agent VMs" are the first two. |
-| CI controller | The process on a pool device that listens for jobs, starts VMs, hands over JIT configurations and deletes VMs (§6). |
-| Markers | **Assumption**, **Unsure** and **To be measured** carry over the markers `Annahme:`, `Unsicher:` and `Messung nötig:` of the two research reports of 2026-11-25 unchanged in meaning; a marker without a research source is this document's own (e.g. the placement order of §6.6). |
+- Term: Job
+  - Meaning: One job of a GitHub Actions workflow run; the unit GitHub assigns to one runner.
+- Term: JIT runner
+  - Meaning: A runner registered with a just-in-time configuration (`generate-jitconfig`, §3); it needs no registration token and takes one job.
+- Term: Ephemeral runner
+  - Meaning: A runner that de-registers automatically after one job (`--ephemeral`); a JIT runner behaves the same.
+- Term: Scale set
+  - Meaning: A named set of runners with labels in one runner group, served by a listener over a long poll (`actions/scaleset`, ARC).
+- Term: Runner group
+  - Meaning: GitHub's access unit for self-hosted runners in an organisation or enterprise: which repositories and workflows may use the runners.
+- Term: Trust class
+  - Meaning: U, B, T, P or H (§5): what a job may see and reach.
+    One class = one runner group = one pool.
+- Term: CI profile
+  - Meaning: A golden image plus VM size for CI: `ci-linux-arm64` (§7) or the macOS CI image (§8).
+    It differs from the session golden and the work image.
+- Term: Pool device
+  - Meaning: An execution device of the operator (macOS, Apple silicon) in the one shared pool ([E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36)): it runs session VMs, work VMs and CI VMs.
+    A role, like "runner device" ([00](00-overview.md)).
+    A device a customer adds is not a pool device.
+- Term: Workload kind
+  - Meaning: What a VM is for: **interactive** (session VMs), **work** (work, test run and browser VMs, `13-work-vm.md`) or **CI** (CI VMs).
+    "Agent VMs" are the first two.
+- Term: CI controller
+  - Meaning: The process on a pool device that listens for jobs, starts VMs, hands over JIT configurations and deletes VMs (§6).
+- Term: Markers
+  - Meaning: **Assumption**, **Unsure** and **To be measured** carry over the markers `Annahme:`, `Unsicher:` and `Messung nötig:` of the two research reports of 2026-11-25 unchanged in meaning; a marker without a research source is this document's own (e.g. the placement order of §6.6).
 
 ## 3. GitHub mechanics
 
 ### 3.1 Documented
 
-| Topic | Finding | Source |
-|---|---|---|
-| JIT | `POST /orgs/{org}/actions/runners/generate-jitconfig` or `/repos/{owner}/{repo}/…`; required: `name`, `runner_group_id`, 1–100 labels; answer carries `encoded_jit_config` | [GH-REST] |
-| `--ephemeral` | De-registers after one job; GitHub recommends autoscaling with ephemeral runners | [GH-RUNNER-REF] |
-| Registration token | Expires after one hour | [GH-REST] |
-| Job acceptance | A job assigned to a runner that does not take it within 60 s is queued again | [GH-RUNNER-REF] |
-| Queue | A job waits at most 24 h | [GH-LIMITS] |
-| Job duration | Up to 5 days | [GH-LIMITS] |
-| Runners per group | 10 000 | [GH-LIMITS] |
-| Registrations | 1 500 per 5 min per repository/organisation/enterprise | [GH-LIMITS] |
-| Orphaned runners | Removed after 14 days; ephemeral ones after 1 day without connection | [GH-REMOVE] |
-| Logs | Runner logs of ephemeral runners must be saved externally | [GH-RUNNER-REF] |
-| `workflow_job` webhook | `queued`, `waiting`, `in_progress`, `completed`; an app needs Actions: read | [GH-WEBHOOK-EVENTS] |
-| Failed webhooks | No automatic redelivery | [GH-WEBHOOK-FAILED] |
-| Webhook autoscaling | Possible, depends on timely delivery; GitHub points to ARC or the scale-set client | [GH-RUNNER-REF] |
-| REST limit of an app installation | 5 000/h, scaling up to 12 500/h; Enterprise Cloud 15 000/h | [GH-RATE] |
-| Secondary limits | 100 concurrent requests, 900 points/min; content-creating requests usually 80/min and 500/h | [GH-RATE] |
-| Job-completed hook | Runs before the job ends; unsuitable for VM teardown | [GH-HOOKS-SCRIPTS] |
+- Topic: JIT
+  - Finding: `POST /orgs/{org}/actions/runners/generate-jitconfig` or `/repos/{owner}/{repo}/…`; required: `name`, `runner_group_id`, 1–100 labels; answer carries `encoded_jit_config`
+  - Source: [GH-REST]
+- Topic: `--ephemeral`
+  - Finding: De-registers after one job; GitHub recommends autoscaling with ephemeral runners
+  - Source: [GH-RUNNER-REF]
+- Topic: Registration token
+  - Finding: Expires after one hour
+  - Source: [GH-REST]
+- Topic: Job acceptance
+  - Finding: A job assigned to a runner that does not take it within 60 s is queued again
+  - Source: [GH-RUNNER-REF]
+- Topic: Queue
+  - Finding: A job waits at most 24 h
+  - Source: [GH-LIMITS]
+- Topic: Job duration
+  - Finding: Up to 5 days
+  - Source: [GH-LIMITS]
+- Topic: Runners per group
+  - Finding: 10 000
+  - Source: [GH-LIMITS]
+- Topic: Registrations
+  - Finding: 1 500 per 5 min per repository/organisation/enterprise
+  - Source: [GH-LIMITS]
+- Topic: Orphaned runners
+  - Finding: Removed after 14 days; ephemeral ones after 1 day without connection
+  - Source: [GH-REMOVE]
+- Topic: Logs
+  - Finding: Runner logs of ephemeral runners must be saved externally
+  - Source: [GH-RUNNER-REF]
+- Topic: `workflow_job` webhook
+  - Finding: `queued`, `waiting`, `in_progress`, `completed`; an app needs Actions: read
+  - Source: [GH-WEBHOOK-EVENTS]
+- Topic: Failed webhooks
+  - Finding: No automatic redelivery
+  - Source: [GH-WEBHOOK-FAILED]
+- Topic: Webhook autoscaling
+  - Finding: Possible, depends on timely delivery; GitHub points to ARC or the scale-set client
+  - Source: [GH-RUNNER-REF]
+- Topic: REST limit of an app installation
+  - Finding: 5 000/h, scaling up to 12 500/h; Enterprise Cloud 15 000/h
+  - Source: [GH-RATE]
+- Topic: Secondary limits
+  - Finding: 100 concurrent requests, 900 points/min; content-creating requests usually 80/min and 500/h
+  - Source: [GH-RATE]
+- Topic: Job-completed hook
+  - Finding: Runs before the job ends; unsuitable for VM teardown
+  - Source: [GH-HOOKS-SCRIPTS]
 
 ### 3.2 Not documented (found in none of the primary sources read)
 - The lifetime of a JIT configuration.
@@ -127,7 +202,8 @@ permission: nothing of it is set up on a device anew or extended.
 - An upper bound per organisation.
 - Whether `generate-jitconfig` counts against the 500/h content-creation limit.
 - **Assumption:** a JIT runner is not bound to a job ID (the request knows only name, group, labels, work folder), so
-  GitHub gives it any matching job. Trust classes must therefore be separated by runner groups (and labels within a
+  GitHub gives it any matching job.
+  Trust classes must therefore be separated by runner groups (and labels within a
   group), never by "the job for which the VM was started".
 - **To be measured:** M-1 and M-2 (§14).
 
@@ -135,7 +211,8 @@ permission: nothing of it is set up on a device anew or extended.
 - Registration needs at least v2.329.0, jobs need a higher version; full enforcement on GitHub Enterprise Cloud from
   2026-09-29 [GH-VERSION-1].
 - Every new release must be installed within 30 days; security updates can pause assignments at once [GH-VERSION-2].
-- Contradiction: the runner reference named 63 days at retrieval [GH-RUNNER-REF]. Planning uses the stricter 30 days.
+- Contradiction: the runner reference named 63 days at retrieval [GH-RUNNER-REF].
+  Planning uses the stricter 30 days.
 - **Unsure:** both changelogs say "GitHub Enterprise Cloud"; whether the same holds for Free and Team organisations on
   github.com is not stated explicitly.
 - Check endpoint: `GET /orgs/{org}/actions/runners/deprecations/{version}` [GH-REST].
@@ -147,13 +224,19 @@ permission: nothing of it is set up on a device anew or extended.
 - ARC: the listener holds an HTTPS long poll, receives "Job Available", checks the target count and acknowledges;
   then JIT configuration and ephemeral runner are created; no webhook [GH-ARC].
 - `actions/scaleset` [SCALESET]: Go client, **Public Preview** ("API is stable", interfaces and examples may change;
-  release section empty at retrieval; Go ≥ 1.25). Scope repository, organisation or enterprise; app authentication
-  preferred; own JWT provider possible (KMS/HSM). Poll held about 50 s, client timeout 2 min; unacknowledged messages
-  are redelivered. Scaling follows `statistics.TotalAssignedJobs`, not single messages (at most 50 per answer). Jobs not
-  taken are reassigned up to three times. Example outside Kubernetes: `examples/dockerscaleset`.
+  release section empty at retrieval; Go ≥ 1.25).
+  Scope repository, organisation or enterprise; app authentication
+  preferred; own JWT provider possible (KMS/HSM).
+  Poll held about 50 s, client timeout 2 min; unacknowledged messages
+  are redelivered.
+  Scaling follows `statistics.TotalAssignedJobs`, not single messages (at most 50 per answer).
+  Jobs not
+  taken are reassigned up to three times.
+  Example outside Kubernetes: `examples/dockerscaleset`.
 - GitHub names VMs and macOS as target platforms and several labels per set [GH-CHANGELOG-FEB].
 - **Unsure:** no stable specification of the wire protocol was found; a Python reimplementation would couple to
-  preview internals. Community ports (Rust, TypeScript) are not official.
+  preview internals.
+  Community ports (Rust, TypeScript) are not official.
 
 ### 3.5 Trigger options
 
@@ -171,18 +254,25 @@ permission: nothing of it is set up on a device anew or extended.
 
 ### 4.1 One app, one installation per organisation
 - A GitHub App with one installation per organisation; per organisation its own installation token, runner groups,
-  scale sets and API budget. The operator's current feeder already serves two organisations this way [OPS].
-- Minimal permission: organisation level **Self-hosted runners: read/write**. Repository level would need
+  scale sets and API budget.
+  The operator's current feeder already serves two organisations this way [OPS].
+- Minimal permission: organisation level **Self-hosted runners: read/write**.
+  Repository level would need
   Administration: read/write plus Metadata: read, which reaches much further; a classic PAT would need `admin:org` or
-  `repo` [GH-ARC-AUTH], [GH-APP-PERMS]. Actions: read is added only for webhooks or job metrics.
+  `repo` [GH-ARC-AUTH], [GH-APP-PERMS].
+  Actions: read is added only for webhooks or job metrics.
 - The CI app is **separate** from the existing user app of [ADR-015](../adr/015-github-app-device-flow-rest-only.md)
-  (Contents, Pull requests, Issues; user-to-server tokens). **Decided (D-4, 2026-11-27):** an own GitHub App "agent CI"
+  (Contents, Pull requests, Issues; user-to-server tokens).
+  **Decided (D-4, 2026-11-27):** an own GitHub App "agent CI"
   owned by DFX, only with the right to register runners; its key lies only with the controller on the pool devices,
-  never in a VM, never at the hub. The client then ordered (2026-11-27) that agent.dfx.swiss creates the app itself
+  never in a VM, never at the hub.
+  The client then ordered (2026-11-27) that agent.dfx.swiss creates the app itself
   through GitHub's app-manifest flow in the platform browser, with only the organisation permission **Self-hosted
-  runners: write** (`organization_self_hosted_runners`; Metadata: read is granted to every app) – §17.9. The scale
+  runners: write** (`organization_self_hosted_runners`; Metadata: read is granted to every app) – §17.9.
+  The scale
   sets are therefore registered at the organisation (its default runner group, available on the Free plan), one per
-  repository; the repository permission Administration is not requested. Tracing a `push` after a merge to its pull
+  repository; the repository permission Administration is not requested.
+  Tracing a `push` after a merge to its pull
   request (D-12) would additionally need **Actions: read** and **Pull requests: read**; without them such jobs are not
   taken (§17.3, open point of §13).
 - **Unsure:** whether one of the operator identities on GitHub is an organisation or a user account [OPS]; a user
@@ -192,29 +282,40 @@ permission: nothing of it is set up on a device anew or extended.
 - Additional organisation runner groups are documented from the Team plan; default access is private repositories
   only; policies restrict repositories and workflows [GH-ACCESS], [GH-GROUPS].
 - **Decided (D-9 (b), 2026-11-27): the Free plan stays, with repository runners** – one scale set per repository
-  (§17.1). With the app's organisation permission (§17.9) each repository's scale set is registered in the
+  (§17.1).
+  With the app's organisation permission (§17.9) each repository's scale set is registered in the
   organisation's default runner group under the repository's label; jobs of other repositories that name it are not
-  taken (§17.3). Repository runners cannot separate classes within one repository; with D-12 no foreign PR code runs (only
+  taken (§17.3).
+  Repository runners cannot separate classes within one repository; with D-12 no foreign PR code runs (only
   pull requests a session of the platform created, and since 2026-12-06 the release pull request a release rule names
   from the repository's own branch, §18.2 - never a fork), so one class per repository suffices and the separation
   problem of the Free plan falls away.
-- Enterprise: groups can be shared across organisations and the scale-set client supports the scope. Whether DFX has
+- Enterprise: groups can be shared across organisations and the scale-set client supports the scope.
+  Whether DFX has
   an enterprise account is not documented; technically it is not needed.
 
 ### 4.3 Cost
 
-| Date | Finding | Source |
-|---|---|---|
-| December 2025 | Announcement of USD 0.002/min for self-hosted from 2026-03-01; later postponed. The page names 15 December for the postponement and 16 December for the announcement (inconsistent) | [GH-PRICING-2026] |
-| same | Public repositories were to stay free under that plan | [GH-PRICING-2026] |
-| 2026-11-25 | Billing documentation: self-hosted "Free"; no new date. Postponed, not visibly cancelled | [GH-BILLING] |
+- Date: December 2025
+  - Finding: Announcement of USD 0.002/min for self-hosted from 2026-03-01; later postponed.
+    The page names 15 December for the postponement and 16 December for the announcement (inconsistent)
+  - Source: [GH-PRICING-2026]
+- Date: same
+  - Finding: Public repositories were to stay free under that plan
+  - Source: [GH-PRICING-2026]
+- Date: 2026-11-25
+  - Finding: Billing documentation: self-hosted "Free"; no new date.
+    Postponed, not visibly cancelled
+  - Source: [GH-BILLING]
 
 - Still billable: artifact and package storage USD 0.25/GB-month; cache above 10 GB per repository USD 0.07/GB-month
-  [GH-BILLING]. The billing page mentions different rates for Copilot code review on ARC runners; to be checked.
+  [GH-BILLING].
+  The billing page mentions different rates for Copilot code review on ARC runners; to be checked.
 - Comparison: GitHub-hosted macOS USD 0.062/min [GH-RUNNER-PRICING]; GitHub-hosted runners are forbidden in the main
   infrastructure repository [OPS].
 - Platform billing (**decided, D-13, 2026-11-27**): "Die Abrechnung erfolgt dann über ci job --> zugehörender pr -->
-  zugehörender task --> Workgroop in dem sich der task befindet". CI VM runtime is billed like work VM runtime
+  zugehörender task --> Workgroop in dem sich der task befindet".
+  CI VM runtime is billed like work VM runtime
   ([ADR-062](../adr/062-prepaid-credit-and-usage-billing.md), [Idee 46](../KONZEPT.md#k-idee-46)) to the workgroup of
   the job's task (§17.6).
 - **To be measured:** M-3 (minutes per organisation and month, the cost risk if the fee returns).
@@ -224,46 +325,95 @@ permission: nothing of it is set up on a device anew or extended.
 **Note after D-9 and D-12 (2026-11-27):** with repository runners every repository is one scale set and one class,
 and only code of pull requests a session of the platform created runs (no fork or foreign PR code; since 2026-12-06
 also the release pull request a release rule names from the repository's own branch, §18.2); classes are kept
-apart by repository, not by runner groups. The class model below stays the reference for D-20 and D-26.
+apart by repository, not by runner groups.
+The class model below stays the reference for D-20 and D-26.
 
-**Recommendation, not decided** (research 1 §4.2; class model: decision D-26, separation per class: D-20). Labels are
-chosen by the workflow author and are therefore **no security boundary**. Every class has its own runner
+**Recommendation, not decided** (research 1 §4.2; class model: decision D-26, separation per class: D-20).
+Labels are
+chosen by the workflow author and are therefore **no security boundary**.
+Every class has its own runner
 group (with repository and workflow policies), its own scale set and its own VM pool; classes share no labels and no
-writable cache. "VM pool" means separate warm VMs and slot accounts per class; the devices below them are the one
+writable cache.
+"VM pool" means separate warm VMs and slot accounts per class; the devices below them are the one
 shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6).
 
-| Class | Examples | Runner group | Secrets | Egress | Cache | Pool |
-|---|---|---|---|---|---|---|
-| **U** untrusted | every job that executes code not yet on a protected branch, public or private: fork PRs, same-repository PR tests, pushes to unprotected branches | own group, only the repositories that need it | none – a requirement on the repository, not something runner group, scale set or VM pool can enforce; without the preconditions of §9.6, U jobs from the same repository are **not** secret-free | strictest (decision D-8) | read-only (image pre-warm, read-only proxy); never writes a shared cache | own; recommended only on a pool device that has passed gate U (§9.3; open, D-7, D-20); never a slot account of another class or workload kind; whether U may run at the same time as T/P on one device: D-24 |
-| **B** bot-trusted | the A38 guard, PR base hygiene checks | own group, base-branch workflows only | only the token the guard needs | runner minimum set, PyPI and setup-python downloads (or both pre-warmed in the image) | none | own |
-| **T** trusted build | image builds on protected branches; tests on pushes to and scheduled runs of a protected branch | own group, protected triggers only | builds: short-lived registry credentials, environment protection where the plan offers it; tests: none. As built for the images of DEV and STG (ADR-865, §18.8): none in the VM - the controller pushes the archive with the token it keeps | registries, package mirrors | writable layer cache per class and repository; as built (ADR-865): no cache, every build starts empty | own; as built (ADR-865): a fresh VM of kind `ci` in the shared pool (§6.6), no own group, scale set or pool |
-| **P** privileged | infrastructure plans and applies from protected branches, tunnel tokens | own group, protected workflow refs only; migrated last (§12 stage 7) | provider credentials after a credential concept (§12 stage 7) | runner minimum set plus provider APIs only | none | own |
-| **H** host | deploy, drift, reconcile on a device | required: own group, only the one repository and its protected workflow refs, no PR trigger | only what the device's own jobs need | only what the device's own jobs need | – | **no VM** (§1.3) |
+- Class: **U** untrusted
+  - Examples: every job that executes code not yet on a protected branch, public or private: fork PRs, same-repository PR tests, pushes to unprotected branches
+  - Runner group: own group, only the repositories that need it
+  - Secrets: none – a requirement on the repository, not something runner group, scale set or VM pool can enforce; without the preconditions of §9.6, U jobs from the same repository are **not** secret-free
+  - Egress: strictest (decision D-8)
+  - Cache: read-only (image pre-warm, read-only proxy); never writes a shared cache
+  - Pool: own; recommended only on a pool device that has passed gate U (§9.3; open, D-7, D-20); never a slot account of another class or workload kind; whether U may run at the same time as T/P on one device: D-24
+- Class: **B** bot-trusted
+  - Examples: the A38 guard, PR base hygiene checks
+  - Runner group: own group, base-branch workflows only
+  - Secrets: only the token the guard needs
+  - Egress: runner minimum set, PyPI and setup-python downloads (or both pre-warmed in the image)
+  - Cache: none
+  - Pool: own
+- Class: **T** trusted build
+  - Examples: image builds on protected branches; tests on pushes to and scheduled runs of a protected branch
+  - Runner group: own group, protected triggers only
+  - Secrets: builds: short-lived registry credentials, environment protection where the plan offers it; tests: none.
+    As built for the images of DEV and STG (ADR-865, §18.8): none in the VM - the controller pushes the archive with the token it keeps
+  - Egress: registries, package mirrors
+  - Cache: writable layer cache per class and repository; as built (ADR-865): no cache, every build starts empty
+  - Pool: own; as built (ADR-865): a fresh VM of kind `ci` in the shared pool (§6.6), no own group, scale set or pool
+- Class: **P** privileged
+  - Examples: infrastructure plans and applies from protected branches, tunnel tokens
+  - Runner group: own group, protected workflow refs only; migrated last (§12 stage 7)
+  - Secrets: provider credentials after a credential concept (§12 stage 7)
+  - Egress: runner minimum set plus provider APIs only
+  - Cache: none
+  - Pool: own
+- Class: **H** host
+  - Examples: deploy, drift, reconcile on a device
+  - Runner group: required: own group, only the one repository and its protected workflow refs, no PR trigger
+  - Secrets: only what the device's own jobs need
+  - Egress: only what the device's own jobs need
+  - Cache: –
+  - Pool: **no VM** (§1.3)
 
-- Egress is in addition to the runner minimum set of §9.4; all egress values are subject to D-8. Class B: the guard
+- Egress is in addition to the runner minimum set of §9.4; all egress values are subject to D-8.
+  Class B: the guard
   installs Python with `actions/setup-python` and PyYAML with pip (`.github/actions/a38-guard/action.yml:51,64`).
 - Class P: recommendation: until stage 7 these jobs run manually (the way back of stage 7), never on the host of a
   pool device; current state: [OPS].
 - Class H on a pool device: the deploy runner is persistent and runs on the host, and neither a label nor a changed
-  `runs-on` in a PR may reach it; hence the own group. If D-9 gives no groups, the recommendation for pool devices is
-  the signed pull deployment (D-1 (c)) instead of a deploy runner. Both stay open (D-1, D-9).
+  `runs-on` in a PR may reach it; hence the own group.
+  If D-9 gives no groups, the recommendation for pool devices is
+  the signed pull deployment (D-1 (c)) instead of a deploy runner.
+  Both stay open (D-1, D-9).
 - U jobs of private repositories are treated as hostile by default, like those of public ones; no class relies on
-  fork-PR approval. Where a repository has no protected branch, every job that executes its code is class U.
+  fork-PR approval.
+  Where a repository has no protected branch, every job that executes its code is class U.
 - GitHub warns that environment reviews do not replace missing isolation [GH-SECURE].
 
 ## 6. Architecture
 
 ### 6.1 Components
 
-| Component | Runs on | Task |
-|---|---|---|
-| CI controller `agent-ci` with the listener sidecar | Pool device, own service with its own macOS account next to `agent-runner` (**decided**, D-3 (b)) | One scale-set session per repository (D-9); long poll to GitHub, outbound only; attributes each job (§17.3); asks the runner for a VM per accepted job; requests the JIT configuration (§17.5) |
-| Key signer | Inside the controller's account (**decided**, D-4) | Holds the key of the app "DFX Agent" (§17.9); signs app JWTs; the key never enters a VM or the hub |
-| VM manager | Pool device (runner area of `agent-runner`, reusing the work VM machinery) | Pool, APFS clone, slot account, pf anchor, start, handover, teardown, sweep (`13-work-vm.md` §6, §7) |
-| Admission | Pool device, one per device for all workload kinds | CPU, RAM, disk and macOS VM budget of the device (§6.6); no VM of any kind starts without it |
-| CI VM | Pool device | Linux (`ci-linux-arm64`) or macOS CI image; GitHub `run.sh` with the JIT configuration; one job |
-| Hub | hub device | Optional: device status and content-free metrics only (§6.3) |
-| Monitoring | Pool device textfile collector | Metrics of §11.2 |
+- Component: CI controller `agent-ci` with the listener sidecar
+  - Runs on: Pool device, own service with its own macOS account next to `agent-runner` (**decided**, D-3 (b))
+  - Task: One scale-set session per repository (D-9); long poll to GitHub, outbound only; attributes each job (§17.3); asks the runner for a VM per accepted job; requests the JIT configuration (§17.5)
+- Component: Key signer
+  - Runs on: Inside the controller's account (**decided**, D-4)
+  - Task: Holds the key of the app "DFX Agent" (§17.9); signs app JWTs; the key never enters a VM or the hub
+- Component: VM manager
+  - Runs on: Pool device (runner area of `agent-runner`, reusing the work VM machinery)
+  - Task: Pool, APFS clone, slot account, pf anchor, start, handover, teardown, sweep (`13-work-vm.md` §6, §7)
+- Component: Admission
+  - Runs on: Pool device, one per device for all workload kinds
+  - Task: CPU, RAM, disk and macOS VM budget of the device (§6.6); no VM of any kind starts without it
+- Component: CI VM
+  - Runs on: Pool device
+  - Task: Linux (`ci-linux-arm64`) or macOS CI image; GitHub `run.sh` with the JIT configuration; one job
+- Component: Hub
+  - Runs on: hub device
+  - Task: Optional: device status and content-free metrics only (§6.3)
+- Component: Monitoring
+  - Runs on: Pool device textfile collector
+  - Task: Metrics of §11.2
 
 ### 6.2 Data flow and VM lifecycle
 
@@ -292,27 +442,37 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
 
 - Pool: at most **one** warm, unassigned clone of a current CI image per device in total, not one per class, like
   the work VM pool (`13-work-vm.md` §7); it is taken for the class it was cloned for and refilled for the class the
-  controller expects next. Its RAM counts in the device admission (§6.6) and it gives way first. A VM never serves
+  controller expects next.
+  Its RAM counts in the device admission (§6.6) and it gives way first.
+  A VM never serves
   two jobs.
 - Handover: the JIT configuration goes after boot over vsock SSH on stdin, never in argv or cloud-init; the work
-  image already forbids Lima parameters (`13-work-vm.md` §4, `images/workvm.yaml:3-5`). The client README demands:
+  image already forbids Lima parameters (`13-work-vm.md` §4, `images/workvm.yaml:3-5`).
+  The client README demands:
   "Treat JIT configs as secrets until consumed" [SCALESET].
 - Teardown: after `run.sh` ends, plus a wall-clock limit; the job-completed hook is unsuitable because it runs before
-  the job ends [GH-HOOKS-SCRIPTS]. Deletion in a `finally` shielded from cancellation, as for test runs
+  the job ends [GH-HOOKS-SCRIPTS].
+  Deletion in a `finally` shielded from cancellation, as for test runs
   (`13-work-vm.md` §12.2); a failed deletion stays `deleting` and is retried by the sweep every minute
-  (`13-work-vm.md` §7). CI VMs use their own name prefix, and the sweep also removes the GitHub runner registration.
-- Reusable: APFS clone, warm pool, FIFO, deletion in `finally` (`13-work-vm.md` §7, §12.2). Slot accounts and pf
+  (`13-work-vm.md` §7).
+  CI VMs use their own name prefix, and the sweep also removes the GitHub runner registration.
+- Reusable: APFS clone, warm pool, FIFO, deletion in `finally` (`13-work-vm.md` §7, §12.2).
+  Slot accounts and pf
   (`13-work-vm.md` §6) are reusable only with the changes of §9.3 (accounts and their pf/wrapper/sudoers entries per
-  job instead of a fixed installed set). Not reusable as is: the `runner.workvm` row requires `task_id`, `org_id` and `wg_id` (and `session_id` for the
+  job instead of a fixed installed set).
+  Not reusable as is: the `runner.workvm` row requires `task_id`, `org_id` and `wg_id` (and `session_id` for the
   scope `session`) (`13-work-vm.md` §8); the session golden forbids Bash and git (`05-runner.md` §4); output through `workvm-job` is
   not needed for jobs (GitHub carries the logs) but useful for diagnosis.
 
 ### 6.3 Role of the hub
-- **Superseded by [E-78](../KONZEPT.md#e-78)** (2026-12-11): the CI loop leaves the devices. As built:
-- Decided with D-3 (b): the CI loop runs without the hub. The hub sees what billing and audit need and nothing more:
+- **Superseded by [E-78](../KONZEPT.md#e-78)** (2026-12-11): the CI loop leaves the devices.
+  As built:
+- Decided with D-3 (b): the CI loop runs without the hub.
+  The hub sees what billing and audit need and nothing more:
   the runtime of a CI VM booked to a session of the job's task (`runtime`, `vm_kind` `ci`) and the audit rows `ci.job`
   (IDs and closed codes, §17.6) – no repository, branch or workflow names, no job payloads, no JIT configuration, no
-  app key. This keeps [§5](../KONZEPT.md#k-5) and the rule that outside services are reached only from the execution
+  app key.
+  This keeps [§5](../KONZEPT.md#k-5) and the rule that outside services are reached only from the execution
   device ([00 §1](00-overview.md#1-architecture-in-one-picture)).
 - The alternative "controller at the hub" (D-3 (d)) is not chosen.
 - If the hub is down, sessions keep running and operations wait ([ADR-002](../adr/002-hub-as-coordinator.md)); the CI
@@ -321,26 +481,32 @@ shared pool of [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (§6.6)
 ### 6.4 How a CI job fits the KONZEPT model (decided, D-12)
 The concern was that a CI job is no user request and belongs to no workgroup ([Grundprinzip](../KONZEPT.md#k-gp),
 [§2 Punkt 5](../KONZEPT.md#k-2-b5), [§16 Punkt 2](../KONZEPT.md#k-16-b2)); a VM per job ([A20](../KONZEPT.md#a-20))
-differs from a VM per workgroup ([§3 Punkt 5](../KONZEPT.md#k-3-b5)). **Decided (D-12, 2026-11-27)**, verbatim: „am
+differs from a VM per workgroup ([§3 Punkt 5](../KONZEPT.md#k-3-b5)).
+**Decided (D-12, 2026-11-27)**, verbatim: „am
 beste ist es, wenn der ci job nur läuft, wenn der pr auch über agent gestartet worden ist, und dann ist die kette klar.
-es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen dann an diesem pr“. Confirmed with it:
+es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen dann an diesem pr“.
+Confirmed with it:
 
 - A push to develop/main after the merge belongs to the merged pull request and so to its task.
 - Scheduled runs and deploys run under a fixed task per repository (e.g. "CI <repository>") in the repository's
   workgroup.
-- A pull request a person opens directly on GitHub does not run on agent.dfx.swiss. **Extended 2026-12-06** (§18.2):
+- A pull request a person opens directly on GitHub does not run on agent.dfx.swiss.
+  **Extended 2026-12-06** (§18.2):
   the release pull request a release rule of the repository names (the repository's own branch, exactly a configured
   head and base branch, never a fork) runs whoever opened it, under the repository's fixed task, without the Review 1
   hold.
 
 So every job has a task, a workgroup and an organization: it is a workload of that task, like a test run
-([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup. Job audit
+([A9](../KONZEPT.md#a-9)), not an infrastructure workload and not a technical workgroup.
+Job audit
 ([§6 Punkt 4](../KONZEPT.md#k-6-b4), [§11](../KONZEPT.md#k-11)): every taken, refused and ended job leaves an audit
 row `ci.job` with time, device, task, workgroup, target (an opaque ID, §18.1) and result; a job that is not taken is a
-blocked attempt ([§10 Punkt 8](../KONZEPT.md#k-10-b8)) and is written under the repository's fixed task (§17.6). It has
+blocked attempt ([§10 Punkt 8](../KONZEPT.md#k-10-b8)) and is written under the repository's fixed task (§17.6).
+It has
 no session of its own; the session that bears its runtime is the one that created the pull request.
 [E-09](../KONZEPT.md#e-09) (no monitoring inside the work VM) holds for CI VMs as for work VMs: no activity is watched
-inside them. A CI VM is a work VM (`runner.workvm`, scope `ci`), so the same resource figures are read from its kernel:
+inside them.
+A CI VM is a work VM (`runner.workvm`, scope `ci`), so the same resource figures are read from its kernel:
 while it runs, every sampling round its memory (ADR-059 addendum 7, 08-monitoring.md §1.1) and its CPU health
 (CPU-HEALTH, 08-monitoring.md §1), and for the check's job the timeline the platform's job helper records (the memory
 and CPU time of its cgroup, the VM's MemAvailable and memory pressure; JOB-TIMELINE, 08-monitoring.md §4.1, ADR-059
@@ -350,67 +516,103 @@ shell do not apply to it.
 
 ### 6.5 Trust boundaries
 
-| Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)) | Effect of CI |
-|---|---|
-| B1 browser ↔ hub, B7 agent tool ↔ hub | None |
-| B2 runner ↔ hub, B3 hub ↔ internet | The hub sees neither app key, nor JIT configuration, nor job payload (default of §6.3) |
-| B4 runner host ↔ VM | Holds: the host starts every connection; the VM holds no device key. New: the VM receives a JIT configuration, `GITHUB_TOKEN` and workflow secrets of its class – a new data class (§9.6) |
-| B5 guest agent ↔ session | Not present in a CI VM (no guest agent, no session) |
-| B6 execution device ↔ outside services | Holds with option A: GitHub is reached from the device |
-| **New: GitHub / workflow author ↔ CI VM** | Workflow code is untrusted input from the author of the commit or PR. The platform's prompt and signature checks do not cover it; isolation (§9.3), classes (§5) and egress (§9.4) are the boundary |
-| **New: CI VM ↔ agent VM on one pool device** | Both kinds run on one host ([E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36): also CI jobs with foreign PR code); the host is the only thing between foreign workflow code and workgroup plaintext – a risk the client carries knowingly by E-36. The recommended gate U (open, D-7, D-20) and the separation rules of §9.3 |
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): B1 browser ↔ hub, B7 agent tool ↔ hub
+  - Effect of CI: None
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): B2 runner ↔ hub, B3 hub ↔ internet
+  - Effect of CI: The hub sees neither app key, nor JIT configuration, nor job payload (default of §6.3)
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): B4 runner host ↔ VM
+  - Effect of CI: Holds: the host starts every connection; the VM holds no device key.
+    New: the VM receives a JIT configuration, `GITHUB_TOKEN` and workflow secrets of its class – a new data class (§9.6)
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): B5 guest agent ↔ session
+  - Effect of CI: Not present in a CI VM (no guest agent, no session)
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): B6 execution device ↔ outside services
+  - Effect of CI: Holds with option A: GitHub is reached from the device
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): **New: GitHub / workflow author ↔ CI VM**
+  - Effect of CI: Workflow code is untrusted input from the author of the commit or PR.
+    The platform's prompt and signature checks do not cover it; isolation (§9.3), classes (§5) and egress (§9.4) are the boundary
+- Boundary ([00 §3](00-overview.md#3-trust-boundaries), [PLATFORM-DESIGN §3](../PLATFORM-DESIGN.md#3-trust-boundaries)): **New: CI VM ↔ agent VM on one pool device**
+  - Effect of CI: Both kinds run on one host ([E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36): also CI jobs with foreign PR code); the host is the only thing between foreign workflow code and workgroup plaintext – a risk the client carries knowingly by E-36.
+    The recommended gate U (open, D-7, D-20) and the separation rules of §9.3
 
 ### 6.6 Shared capacity
 There is one pool ([E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36)): every pool device offers its capacity
 to agent VMs and CI VMs, and none is kept for CI; CI jobs, also with foreign PR code, run on the same devices as the
-work VMs, and an own CI device, even inside the platform, is excluded by E-36. Parameter names below are
+work VMs, and an own CI device, even inside the platform, is excluded by E-36.
+Parameter names below are
 placeholders where the runner does not have them yet; a value is named only where the specification already sets one.
 Every other value is **to be measured** and then set (D-10, D-22).
 
-**One admission per device.** Exactly one admission decides on a device for every kind of VM: workgroup VMs with
+**One admission per device.**
+Exactly one admission decides on a device for every kind of VM: workgroup VMs with
 their sessions, work, browser and test VMs, and later CI VMs ([05 §3.8](05-runner.md#38-device-admission),
-`agent_runner/admission.py`). It counts free RAM after the host reserve, the CPU load and the disk in one
-transaction. CI plugs into this admission as one more kind; there is no second mechanism. No kind has a fixed number
+`agent_runner/admission.py`).
+It counts free RAM after the host reserve, the CPU load and the disk in one
+transaction.
+CI plugs into this admission as one more kind; there is no second mechanism.
+No kind has a fixed number
 or a fixed share, CI included: what is physically free decides ([ADR-075](../adr/075-resource-choice.md) addendum 2).
 The client (2026-11-26): "wenn es nur ci runnerbedarf gibt, dann darf es auch 100% sein, ich glaube wir haben das
 beste ergebnis wenn wir denen den vorrang geben die noch nicht viele plätze haben".
 
-| Resource | Budget of a device | Counted per VM |
-|---|---|---|
-| RAM | Physical RAM − the host's base need (4 GiB measured, or `MEMORY_RESERVE_MIB`; 05 §1.3.1) | Configured memory plus the VM's host share (its Lima helper, about 0.2 GiB), from `starting` until the VM is stopped or deleted; warm pool entries count |
-| CPU | Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes | Configured vCPUs |
-| Disk | Volume quota per workload kind − reserve for image generations | Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7) |
-| macOS VMs | 2 (§8.4) | 1 per macOS VM of any purpose; Linux VMs of any kind 0 [APPLE-FORUM] |
-| Slot accounts | Accounts installed per workload kind and class | 1 per VM that uses one |
+- Resource: RAM
+  - Budget of a device: Physical RAM − the host's base need (4 GiB measured, or `MEMORY_RESERVE_MIB`; 05 §1.3.1)
+  - Counted per VM: Configured memory plus the VM's host share (its Lima helper, about 0.2 GiB), from `starting` until the VM is stopped or deleted; warm pool entries count
+- Resource: CPU
+  - Budget of a device: Enough cores really idle (Release 44, 05-runner.md §3.8): the host's reserve of about 1–2 cores for macOS, the runner and the VMs' I/O (or what `CPU_LOAD_MAX_PERCENT` leaves) and 1 core for a session's start, above the 1 core the CI VM's boot takes
+  - Counted per VM: Configured vCPUs
+- Resource: Disk
+  - Budget of a device: Volume quota per workload kind − reserve for image generations
+  - Counted per VM: Allocated disk or profile size, plus the pool entry reserve (`13-work-vm.md` §7)
+- Resource: macOS VMs
+  - Budget of a device: 2 (§8.4)
+  - Counted per VM: 1 per macOS VM of any purpose; Linux VMs of any kind 0 [APPLE-FORUM]
+- Resource: Slot accounts
+  - Budget of a device: Accounts installed per workload kind and class
+  - Counted per VM: 1 per VM that uses one
 
 - Today's RAM slots are no CPU budget: their vCPUs together may exceed the cores of the device (budgets per device:
-  [OPS]). A CI VM with a constant full load changes the assumption behind that. The ratio of agent VMs next to CI load is
+  [OPS]).
+  A CI VM with a constant full load changes the assumption behind that.
+  The ratio of agent VMs next to CI load is
   **to be measured** (M-19, M-20).
 - All checks and the reservation are one transaction, so that two requests never take the same capacity.
 
-**No fixed shares.** `MIN_SHARE`, `MAX_SHARE`, `HEADROOM_INTERACTIVE`, `CI_ORG_SHARE` and `CI_CLASS_SHARE` do not
-exist. With only CI demand, CI may use a device up to 100 %; so may every other kind alone. A CI VM is not
+**No fixed shares.**
+`MIN_SHARE`, `MAX_SHARE`, `HEADROOM_INTERACTIVE`, `CI_ORG_SHARE` and `CI_CLASS_SHARE` do not
+exist.
+With only CI demand, CI may use a device up to 100 %; so may every other kind alone.
+A CI VM is not
 interrupted, so capacity it holds returns only at a job's end; that time is bounded by the wall-clock limit of the job
-(§6.2). A macOS VM reduces the Linux capacity of its device by its vCPUs, RAM and disk like any other VM.
+(§6.2).
+A macOS VM reduces the Linux capacity of its device by its vCPUs, RAM and disk like any other VM.
 
-**Who goes first: the kind with the fewest active instances.** When room becomes free or several requests come at the
+**Who goes first: the kind with the fewest active instances.**
+When room becomes free or several requests come at the
 same time, the waiting request of the kind with the fewest active instances **on this device** goes first; on a tie
-the older request. Kinds: sessions (workgroup VMs), work, browser and test VMs, later CI VMs. Example of the client:
-80 % of a device run CI, then a new Claude session and a new CI runner arrive - the session goes first. A new request
+the older request.
+Kinds: sessions (workgroup VMs), work, browser and test VMs, later CI VMs.
+Example of the client:
+80 % of a device run CI, then a new Claude session and a new CI runner arrive - the session goes first.
+A new request
 may start only with the room that the waiting requests ahead of it leave (05 §3.8, reason `turn`); with room for all,
 all start.
-1. A running session, work VM job, test run or CI job is **never stopped silently** to make room. The existing stops
-   (idle stop, credit, boundary failure, closed task) keep their reasons and stay visible. Only what is physically free
+1. A running session, work VM job, test run or CI job is **never stopped silently** to make room.
+   The existing stops
+   (idle stop, credit, boundary failure, closed task) keep their reasons and stay visible.
+   Only what is physically free
    is admitted: RAM after the host reserve, CPU, disk, at most 2 macOS VMs per Mac.
 2. A session refused for lack of capacity keeps its place (its age) while the hub places its next attempt, at most a
    short hold; if it fits on another device, the hub may place it there.
 3. What may give way, in this order: the warm pool entry of CI, other warm pool entries, idle agent VMs under the
    existing idle rule ([05 §3.7](05-runner.md#37-work-vm-slots-adr-059-addendum-4)): stopped, disk kept, started
-   again on demand. Whether CI demand may trigger the last step: D-22.
+   again on demand.
+   Whether CI demand may trigger the last step: D-22.
 4. A request that does not fit **waits; the budget is not exceeded** (a CI check of a device short of room may run
-   on another device with room instead, ADR-631 §8; it waits while no device takes it). CI jobs wait at GitHub (at most 24 h, §3.1): the
+   on another device with room instead, ADR-631 §8; it waits while no device takes it).
+   CI jobs wait at GitHub (at most 24 h, §3.1): the
    controller takes a job only for capacity it has reserved, because an untaken job is queued again after 60 s (§3.1).
-   How the scale-set client limits the offered capacity is **to be measured** (M-8). Work VMs keep their queue
+   How the scale-set client limits the offered capacity is **to be measured** (M-8).
+   Work VMs keep their queue
    (`13-work-vm.md` §7); sessions keep `capacity_exhausted` and the new placement by the hub, with the clear message
    of [E-02](../KONZEPT.md#e-02).
 5. Freed capacity goes to the waiting request of the kind with the fewest active instances, then the older one;
@@ -419,38 +621,50 @@ all start.
 **Fairness.**
 - Between the GitHub organisations and between classes the same rule holds: the waiting job of the organisation or
   class with the fewest active CI VMs on the device goes first, on a tie the older; the oldest waiting age is the
-  alarm (§11.2). GitHub's own assignment order inside a scale set is not controlled by the platform (§3.2).
+  alarm (§11.2).
+  GitHub's own assignment order inside a scale set is not controlled by the platform (§3.2).
 - Between organizations of the platform: CI of the operator cannot crowd out the capacity customers pay for, because
   a kind with many active instances always goes after one with few.
 - One wide workflow (matrix) counts as many jobs and as many active instances.
 
-**Pool.** One warm VM per device in total (§6.2), not one per kind or class.
+**Pool.**
+One warm VM per device in total (§6.2), not one per kind or class.
 
-**Visible.** `agent-runner status` (`runner.status.admission kind= active= waiting=`) and the metrics
+**Visible.**
+`agent-runner status` (`runner.status.admission kind= active= waiting=`) and the metrics
 `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` show the active instances per kind
 and the queue.
 
-**Placement.** Deterministic, like [Idee 38](../KONZEPT.md#k-idee-38):
+**Placement.**
+Deterministic, like [Idee 38](../KONZEPT.md#k-idee-38):
 1. Filter: device online and not draining; image of the profile present; class allowed (for class U as decided in D-7/D-20, §9.3);
    D-24 respected; macOS profile only with a macOS counter below 2 and a fitting host version (§10.2).
 2. Filter: CPU **and** RAM **and** disk of the profile fit, after the room the waiting requests ahead of it need
    (fewest active first).
 3. Order: for Linux jobs, devices without use for a macOS profile first, so that macOS-capable capacity stays free;
-   then the most free capacity of the scarcest resource; then the smallest device ID. **Assumption:** this order is
+   then the most free capacity of the scarcest resource; then the smallest device ID.
+   **Assumption:** this order is
    good enough; packing large profiles (fragmentation) is **to be measured** (M-20).
-4. Reserve, then start. If the device loses the reservation before the job is taken, the job returns to the queue.
+4. Reserve, then start.
+If the device loses the reservation before the job is taken, the job returns to the queue.
 
-The CI loop must work without the hub (§6.3), while agent VMs are placed by the hub from the capacity report. Both see
-the same device admission, which has the last word; where the choice between devices is made for CI is D-23. The
+The CI loop must work without the hub (§6.3), while agent VMs are placed by the hub from the capacity report.
+Both see
+the same device admission, which has the last word; where the choice between devices is made for CI is D-23.
+The
 capacity report must therefore show CI use, so that the hub does not offer capacity that CI holds
 (`05-runner.md` §3.4, areas report through `USAGE`).
 
-**Effect on interactive sessions.** CI load may slow sessions through CPU, memory bandwidth, disk, and the shared
-egress path. Criteria, each measured without and with full CI share (M-19): assignment and cold start of a session VM
+**Effect on interactive sessions.**
+CI load may slow sessions through CPU, memory bandwidth, disk, and the shared
+egress path.
+Criteria, each measured without and with full CI share (M-19): assignment and cold start of a session VM
 (target [§3 Punkt 6](../KONZEPT.md#k-3-b6)), time from prompt to first output without the model's share, hook and tool
-call latency, `workvm_exec` start latency, CPU wait in session VMs, disk and egress throughput. The permitted deviation
+call latency, `workvm_exec` start latency, CPU wait in session VMs, disk and egress throughput.
+The permitted deviation
 is a parameter (`LATENCY_BUDGET`, D-22); the 20 % invariant of §11.1 concerns job runtimes and is not carried over
-unchecked. If the budget is exceeded in operation, admission stops **new** CI VMs on the device; running jobs finish.
+unchecked.
+If the budget is exceeded in operation, admission stops **new** CI VMs on the device; running jobs finish.
 
 ## 7. Linux CI profile
 
@@ -462,13 +676,15 @@ unchecked. If the budget is exceeded in operation, admission stops **new** CI VM
 - Not included: Claude Code, the guest agent, `workvm-browse`, Playwright (unless a class needs it), any credential.
 - Template settings as the work image: `mounts: []`, no port forwards, `ssh.overVsock: true`, no SSH agent, no
   `param`, host resolver off (`images/workvm.yaml`, `13-work-vm.md` §6.5).
-- amd64: vz cannot run Intel guests on ARM [LIMA-VZ]; Rosetta is configurable [LIMA-TPL-2.3]. The need for amd64
+- amd64: vz cannot run Intel guests on ARM [LIMA-VZ]; Rosetta is configurable [LIMA-TPL-2.3].
+  The need for amd64
   images is unknown (inventory, stage 0).
 
 ### 7.2 Sizes
 
 > Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a CI run orders CPU cores
-> and RAM, up to what fits on an M6 Mac mini with 32 GB. What follows
+> and RAM, up to what fits on an M6 Mac mini with 32 GB.
+> What follows
 > is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
 | Size | CPU / RAM / disk | Source |
@@ -480,32 +696,51 @@ unchecked. If the budget is exceeded in operation, admission stops **new** CI VM
 - The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest worker - measured [OPS]
   (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with `--maxWorkers=2` 12.7 GiB in 458 s,
   `test:gate:cov` with `--maxWorkers=4` 27.0 GiB in 348 s; the operator's budget plans about 44 GiB for 8 workers
-  (`infrastructure/dfx02/README.md`). With 2-4 workers the job fits the profiles large (16 GiB, 2 workers) to xlarge
+  (`infrastructure/dfx02/README.md`).
+  With 2-4 workers the job fits the profiles large (16 GiB, 2 workers) to xlarge
   (32 GiB, 4 workers), or Jest sharding spreads it over several VMs; only 8 workers in one VM need more than 32 GiB
-  (D-11). Keeping the current host is excluded by [E-35](../KONZEPT.md#e-35).
+  (D-11).
+  Keeping the current host is excluded by [E-35](../KONZEPT.md#e-35).
 - The current large script-test job uses 16 workers and has its host to itself [OPS]; a 16-CPU VM does not reproduce
-  that 1:1. **To be measured:** M-5.
+  that 1:1.
+  **To be measured:** M-5.
 
 ### 7.3 Differences to the work VM and the session golden
 
-| Topic | Session golden | Work VM / test run VM | CI VM |
-|---|---|---|---|
-| Purpose | Claude Code sessions | session commands, test runs ([E-08](../KONZEPT.md#e-08), [A9](../KONZEPT.md#a-9)) | one GitHub job |
-| Shell and git | forbidden: no Bash, Landlock exec allow-list, no git (`05-runner.md` §4) | free as root | free (workflow steps are shell and git by nature) |
-| Guest agent, Claude | yes | no guest agent | no |
-| Credentials | model credential in the memory of the guest gateway (`05-runner.md` §10.2) and a control token handed over at boot (`05-runner.md` §3.2); none in the session sandbox | platform puts none in ([ADR-059](../adr/059-work-vm-on-request.md)) | JIT configuration, `GITHUB_TOKEN`, class secrets (§9.6) |
-| Lifetime | per workgroup | per task/session or per run | per job |
+- Topic: Purpose
+  - Session golden: Claude Code sessions
+  - Work VM / test run VM: session commands, test runs ([E-08](../KONZEPT.md#e-08), [A9](../KONZEPT.md#a-9))
+  - CI VM: one GitHub job
+- Topic: Shell and git
+  - Session golden: forbidden: no Bash, Landlock exec allow-list, no git (`05-runner.md` §4)
+  - Work VM / test run VM: free as root
+  - CI VM: free (workflow steps are shell and git by nature)
+- Topic: Guest agent, Claude
+  - Session golden: yes
+  - Work VM / test run VM: no guest agent
+  - CI VM: no
+- Topic: Credentials
+  - Session golden: model credential in the memory of the guest gateway (`05-runner.md` §10.2) and a control token handed over at boot (`05-runner.md` §3.2); none in the session sandbox
+  - Work VM / test run VM: platform puts none in ([ADR-059](../adr/059-work-vm-on-request.md))
+  - CI VM: JIT configuration, `GITHUB_TOKEN`, class secrets (§9.6)
+- Topic: Lifetime
+  - Session golden: per workgroup
+  - Work VM / test run VM: per task/session or per run
+  - CI VM: per job
 
 Reason for no Landlock ban in the CI guest: [§9 Punkt 5](../KONZEPT.md#k-9-b5), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 and [§10 Punkt 6](../KONZEPT.md#k-10-b6) bind Claude Code sessions; a CI job runs no Claude Code and is workflow code
-by definition. [E-08](../KONZEPT.md#e-08) exempts only the work VM of sessions, so the CI guest needs its own
+by definition.
+[E-08](../KONZEPT.md#e-08) exempts only the work VM of sessions, so the CI guest needs its own
 clarification in KONZEPT (decision D-12).
 
 ### 7.4 Build, pinning, provenance
-- Build like the work image (create, provision, smoke, stop, rename with date and hash; `13-work-vm.md` §4). Smoke for
+- Build like the work image (create, provision, smoke, stop, rename with date and hash; `13-work-vm.md` §4).
+  Smoke for
   CI: runner `--version`, `docker run hello-world` (online), toolcache present.
 - Pinned today: Ubuntu image by digest (`images/workvm.yaml:13-15`), Node and Claude tarballs by SHA (`05-runner.md`
-  §3.1). Gap: apt packages without versions (`13-work-vm.md` §4); no signature or reproducibility documented for the
+  §3.1).
+  Gap: apt packages without versions (`13-work-vm.md` §4); no signature or reproducibility documented for the
   work image.
 - Options for trust in the golden image: digest + SBOM; additionally signed; reproducible build – decision D-15.
 - Rebuild at least every two to three weeks because of the 30-day version rule (§3.3), on every runner security
@@ -514,7 +749,8 @@ clarification in KONZEPT (decision D-12).
 ### 7.5 Start time
 - Measured for the slim session golden (Lima 2.3.0, vz, 4 vCPU/8 GiB): pool assignment 0.10 s, clone + start
   4.3–6.0 s, cold start 8.1–11.5 s, `limactl clone` 0.04 s ([ADR-009](../adr/009-vm-start-under-ten-seconds.md)).
-  Not valid for the CI image and the runner registration. **To be measured:** M-4.
+  Not valid for the CI image and the runner registration.
+  **To be measured:** M-4.
 - vz snapshots are not implemented in Lima v2.3.0 [LIMA-VZ-DRIVER]; about 1 GB host RAM per idle VM, returned only at
   stop ([ADR-009](../adr/009-vm-start-under-ten-seconds.md)).
 
@@ -524,92 +760,151 @@ clarification in KONZEPT (decision D-12).
 Source: macOS 27 software licence agreement (EA2005, 07/11/2026) [APPLE-SLA], read through a text extraction;
 section 2B(iii) is also quoted in [APPLE-FORUM].
 
-| Passage | Wording (excerpt) | Meaning |
-|---|---|---|
-| 2B(iii) | "to install, use and run up to two (2) additional copies or instances of the Apple Software … within virtual operating system environments on each Apple-branded computer you own or control that is already running the Apple Software" | Two VMs in addition to the host, per Mac owned or controlled |
-| 2B(iii) | "(a) software development; (b) testing during software development; (c) using macOS Server; or (d) personal, non-commercial use" | Closed list of purposes |
-| 2B(iii), start | "except as otherwise provided in writing, signed, or issued by an authorized representative of Apple" | More only in writing; Apple DTS named no application route in the forum |
-| after 2B(iii) | "does not permit you to use the virtualized copies … in connection with service bureau, time-sharing, terminal sharing, relay service or other similar types of services" (except section 3) | Services for third parties excluded |
-| 2B(ii) | "If you are a commercial enterprise or educational institution … one (1) copy" | Own rule for enterprises |
-| 3A | "Permitted Developer Services means continuous integration services, including but not limited to software development …" | CI is the leasing purpose of section 3 |
-| 3 | "each lease period must be for a minimum period of twenty-four (24) consecutive hours" | 24 h minimum lease, sole use by the lessee, prior notice to Apple |
-| 3D | "either a Lessor or a Lessee (but not both)" | Only one side may virtualise |
+- Passage: 2B(iii)
+  - Wording (excerpt): "to install, use and run up to two (2) additional copies or instances of the Apple Software … within virtual operating system environments on each Apple-branded computer you own or control that is already running the Apple Software"
+  - Meaning: Two VMs in addition to the host, per Mac owned or controlled
+- Passage: 2B(iii)
+  - Wording (excerpt): "(a) software development; (b) testing during software development; (c) using macOS Server; or (d) personal, non-commercial use"
+  - Meaning: Closed list of purposes
+- Passage: 2B(iii), start
+  - Wording (excerpt): "except as otherwise provided in writing, signed, or issued by an authorized representative of Apple"
+  - Meaning: More only in writing; Apple DTS named no application route in the forum
+- Passage: after 2B(iii)
+  - Wording (excerpt): "does not permit you to use the virtualized copies … in connection with service bureau, time-sharing, terminal sharing, relay service or other similar types of services" (except section 3)
+  - Meaning: Services for third parties excluded
+- Passage: 2B(ii)
+  - Wording (excerpt): "If you are a commercial enterprise or educational institution … one (1) copy"
+  - Meaning: Own rule for enterprises
+- Passage: 3A
+  - Wording (excerpt): "Permitted Developer Services means continuous integration services, including but not limited to software development …"
+  - Meaning: CI is the leasing purpose of section 3
+- Passage: 3
+  - Wording (excerpt): "each lease period must be for a minimum period of twenty-four (24) consecutive hours"
+  - Meaning: 24 h minimum lease, sole use by the lessee, prior notice to Apple
+- Passage: 3D
+  - Wording (excerpt): "either a Lessor or a Lessee (but not both)"
+  - Meaning: Only one side may virtualise
 
 - Section 3 does not fit: per-minute jobs against a 24 h minimum lease with sole use.
 - Enforcement: according to Apple DTS the framework limits macOS VMs (`VZMacPlatformConfiguration`) to two; Linux VMs
-  have no fixed limit [APPLE-FORUM]. The error at the third VM is documented in [ECLECTIC-2022].
+  have no fixed limit [APPLE-FORUM].
+  The error at the third VM is documented in [ECLECTIC-2022].
 - Xcode licence: §2.2A allows "a reasonable number of copies … on Apple-branded computers that are owned or
-  controlled by You", internal use only; §2.7 forbids among others hosting and renting [XCODE-SLA]. VMs are not
-  mentioned: **Unsure** whether Xcode in a guest is covered. Images with Xcode are never distributed publicly.
+  controlled by You", internal use only; §2.7 forbids among others hosting and renting [XCODE-SLA].
+  VMs are not
+  mentioned: **Unsure** whether Xcode in a guest is covered.
+  Images with Xcode are never distributed publicly.
 
-| Case | Assessment (not legal advice) |
-|---|---|
-| DFX repositories on DFX-owned Macs, development and test | Plausibly covered by 2B(iii)(a)/(b) |
-| Production deployments, continuous services in macOS VMs | Not covered by the purposes; excluded |
-| RealUnit, 21gifts | **Open:** group relationship, payment and "own or control" decide whether this is own use or a service to third parties (D-16) |
-| Fork PRs of external contributors to DFX repositories | **Assumption:** DFX tests its own software, so close to the licence; clearly more critical as a security question (§9.2) |
-| Customers of agent.dfx.swiss on DFX Macs | High risk "service bureau"; section 3 does not fit per-minute jobs → **excluded until the legal review** (D-16, D-21) |
-| A customer on its own Mac | The customer would be the licensee; to be reviewed separately |
+- Case: DFX repositories on DFX-owned Macs, development and test
+  - Assessment (not legal advice): Plausibly covered by 2B(iii)(a)/(b)
+- Case: Production deployments, continuous services in macOS VMs
+  - Assessment (not legal advice): Not covered by the purposes; excluded
+- Case: RealUnit, 21gifts
+  - Assessment (not legal advice): **Open:** group relationship, payment and "own or control" decide whether this is own use or a service to third parties (D-16)
+- Case: Fork PRs of external contributors to DFX repositories
+  - Assessment (not legal advice): **Assumption:** DFX tests its own software, so close to the licence; clearly more critical as a security question (§9.2)
+- Case: Customers of agent.dfx.swiss on DFX Macs
+  - Assessment (not legal advice): High risk "service bureau"; section 3 does not fit per-minute jobs → **excluded until the legal review** (D-16, D-21)
+- Case: A customer on its own Mac
+  - Assessment (not legal advice): The customer would be the licensee; to be reviewed separately
 
 Open legal questions (D-21): does 2B(iii) also apply to preinstalled macOS or to macOS installed by DFU/IPSW
 (section 2A separates the cases with "unless you obtained the Apple Software from the Mac App Store, through an
-automatic download"; the installation type of each device: [OPS])? The licence chooses Californian law
+automatic download"; the installation type of each device: [OPS])?
+The licence chooses Californian law
 according to research 2; no Swiss clause was found – how this relates to DFX's own requirements is to be reviewed.
 Is internal charging between group companies already a service?
 
 ### 8.2 Tools
 
-| Tool | Licence | Cost 2 Macs | Cost 10 Macs | Notes |
-|---|---|---|---|---|
-| **Lima** | Apache-2.0 [LIMA-LICENSE] | 0 | 0 | macOS guests experimental since v2.1, ARM only, `vz` the only VM type, guest not newer than host [LIMA-MACOS]; already used by DFX for installation probes (`docs/platform/manual-checks/own-device.md` §1) |
-| **Tart ≥ 2.33.0** | FSL-1.1-ALv2 © OpenAI since 2.33.0 (2026-07-17), each version Apache-2.0 after two years [TART-LICENSE], [TART-RELEASES] | 0 (**Assumption**) | 0 (**Assumption**) | "A Permitted Purpose is any purpose other than a Competing Use"; internal use allowed; "Competing Use" = commercial offer that "offers the same or substantially similar functionality as the Software" – relevant if the platform offered Tart VMs to customers (it sells usage by credit, [ADR-062](../adr/062-prepaid-credit-and-usage-billing.md)) |
-| **Anka Build** | annual subscription per Apple-silicon host [ANKA] | 2 host licences, price on request | 10, on request | Anka Develop is free but limited to laptops and one VM, unsuitable for CI servers |
-| **Orka / Orka Engine** | key required, price through sales [ORKA-PRICING] | on request | on request | Engine on-prem from macOS 15, headless VMs [ORKA-ENGINE] |
-| **UTM** | Apache-2.0 [UTM-LICENSE] | 0 | 0 | Secondary for unattended CI; no advantage over Lima found |
+- Tool: **Lima**
+  - Licence: Apache-2.0 [LIMA-LICENSE]
+  - Cost 2 Macs: 0
+  - Cost 10 Macs: 0
+  - Notes: macOS guests experimental since v2.1, ARM only, `vz` the only VM type, guest not newer than host [LIMA-MACOS]; already used by DFX for installation probes (`docs/platform/manual-checks/own-device.md` §1)
+- Tool: **Tart ≥ 2.33.0**
+  - Licence: FSL-1.1-ALv2 © OpenAI since 2.33.0 (2026-07-17), each version Apache-2.0 after two years [TART-LICENSE], [TART-RELEASES]
+  - Cost 2 Macs: 0 (**Assumption**)
+  - Cost 10 Macs: 0 (**Assumption**)
+  - Notes: "A Permitted Purpose is any purpose other than a Competing Use"; internal use allowed; "Competing Use" = commercial offer that "offers the same or substantially similar functionality as the Software" – relevant if the platform offered Tart VMs to customers (it sells usage by credit, [ADR-062](../adr/062-prepaid-credit-and-usage-billing.md))
+- Tool: **Anka Build**
+  - Licence: annual subscription per Apple-silicon host [ANKA]
+  - Cost 2 Macs: 2 host licences, price on request
+  - Cost 10 Macs: 10, on request
+  - Notes: Anka Develop is free but limited to laptops and one VM, unsuitable for CI servers
+- Tool: **Orka / Orka Engine**
+  - Licence: key required, price through sales [ORKA-PRICING]
+  - Cost 2 Macs: on request
+  - Cost 10 Macs: on request
+  - Notes: Engine on-prem from macOS 15, headless VMs [ORKA-ENGINE]
+- Tool: **UTM**
+  - Licence: Apache-2.0 [UTM-LICENSE]
+  - Cost 2 Macs: 0
+  - Cost 10 Macs: 0
+  - Notes: Secondary for unattended CI; no advantage over Lima found
 
 - Tart cost: the former price page `tart.run/licensing/` answers 404; Cirrus Labs writes "We have also stopped
-  charging licensing fees for them" [CIRRUS]. The old licence (Fair Source 0.9, 100 CPU cores) applies according to a
+  charging licensing fees for them" [CIRRUS].
+  The old licence (Fair Source 0.9, 100 CPU cores) applies according to a
   secondary source [CLODPOD-88] still to 2.32.1.
 
 ### 8.3 Technique
 - Image from Apple's restore image (IPSW): load IPSW, create `VZMacPlatformConfiguration` and auxiliary storage, run
-  `VZMacOSInstaller` [APPLE-INSTALL]. Lima's template uses `UniversalMac_27.2_26B123_Restore.ipsw` with its SHA-256
+  `VZMacOSInstaller` [APPLE-INSTALL].
+  Lima's template uses `UniversalMac_27.2_26B123_Restore.ipsw` with its SHA-256
   [LIMA-MACOS-TPL]; the digest is pinned (recommendation).
 - From macOS 27, `VZMacGuestProvisioningOptions` sets user, password, auto-login and SSH, only at the first start
-  after the restore [APPLE-PROVISIONING]. Tart offers it since 2.33.0 (`--provisioning-opts`); in Lima the switch is
-  open [LIMA-5516]. Lima 2.3 (2026-11-06) can suppress the first-login assistant [LIMA-RELEASES-API].
+  after the restore [APPLE-PROVISIONING].
+  Tart offers it since 2.33.0 (`--provisioning-opts`); in Lima the switch is
+  open [LIMA-5516].
+  Lima 2.3 (2026-11-06) can suppress the first-login assistant [LIMA-RELEASES-API].
 - Lima limits for macOS guests: the video display cannot be switched off [LIMA-4614] (open), no automatic port
   forwarding, no own CA certificates, no passwordless `sudo`; the password lies in the guest at `~/password`
   [LIMA-MACOS].
 - DFX adjustment: the own-device package removes Lima's macOS guest agent ([HOT-20](../decisions/HOT-20.md)); a
-  pool device with macOS VMs needs a Lima build with it. Work and golden templates are Ubuntu only (`13-work-vm.md`
+  pool device with macOS VMs needs a Lima build with it.
+  Work and golden templates are Ubuntu only (`13-work-vm.md`
   §4).
-- Homebrew: template `homebrew-macos` [LIMA-BREW]. Ready Tart images exist as vanilla, base, xcode, runner
+- Homebrew: template `homebrew-macos` [LIMA-BREW].
+  Ready Tart images exist as vanilla, base, xcode, runner
   [TART-IMAGES].
 - Size: Xcode about 30 GB, DerivedData 20–30 GB, simulators 50+ GB [OPS]; a Tart base image is about 25 GB download
-  [TART-README]. Tart has stacked disks with a shared base from macOS 27 [TART-FAQ].
-- Clone per job: APFS clone, as for Linux. The Ubuntu figures (clone 0.044–0.046 s, boot 5.77–5.80 s,
-  [M0](../measurements/M0.md)) do **not** apply to macOS. **To be measured:** M-10.
+  [TART-README].
+  Tart has stacked disks with a shared base from macOS 27 [TART-FAQ].
+- Clone per job: APFS clone, as for Linux.
+  The Ubuntu figures (clone 0.044–0.046 s, boot 5.77–5.80 s,
+  [M0](../measurements/M0.md)) do **not** apply to macOS.
+  **To be measured:** M-10.
 
-| Limit in the macOS guest | Finding |
-|---|---|
-| Nested virtualization | Only for Linux guests [TART-FAQ]; GitHub names the same Apple limit for arm64 runners [GH-HOSTED]; confirmed by DFX ([KOR-59](../decisions/KOR-59.md) point 14) |
-| Docker | Consequence: no local Linux VM, so no usual Docker service in a macOS guest; GitHub requires Linux for container actions anyway [GH-RUNNER-REF] |
-| GPU/Metal | Paravirtualised and limited [ECLECTIC-2023]; behaviour of the iOS simulator: **To be measured** (M-11) |
-| iCloud / App Store | iCloud from host and guest macOS 15 on a fresh install; a second concurrent clone gets a new identity [APPLE-ICLOUD]; App Store apps do not run according to a secondary source [SCALENINJA]. No Apple ID for CI |
-| Network | NAT by default; bridging needs the entitlement `com.apple.vm.networking` [APPLE-BRIDGE] |
-| USB | Pass-through in Apple's macOS 27 sample [APPLE-RUN-MACOS]; off for CI |
-| Start without login | Tart: since macOS 15 an unlocked login keychain is needed [TART-FAQ]. Whether this also affects Lima as a LaunchDaemon: **To be measured** (M-12) – open point |
+- Limit in the macOS guest: Nested virtualization
+  - Finding: Only for Linux guests [TART-FAQ]; GitHub names the same Apple limit for arm64 runners [GH-HOSTED]; confirmed by DFX ([KOR-59](../decisions/KOR-59.md) point 14)
+- Limit in the macOS guest: Docker
+  - Finding: Consequence: no local Linux VM, so no usual Docker service in a macOS guest; GitHub requires Linux for container actions anyway [GH-RUNNER-REF]
+- Limit in the macOS guest: GPU/Metal
+  - Finding: Paravirtualised and limited [ECLECTIC-2023]; behaviour of the iOS simulator: **To be measured** (M-11)
+- Limit in the macOS guest: iCloud / App Store
+  - Finding: iCloud from host and guest macOS 15 on a fresh install; a second concurrent clone gets a new identity [APPLE-ICLOUD]; App Store apps do not run according to a secondary source [SCALENINJA].
+    No Apple ID for CI
+- Limit in the macOS guest: Network
+  - Finding: NAT by default; bridging needs the entitlement `com.apple.vm.networking` [APPLE-BRIDGE]
+- Limit in the macOS guest: USB
+  - Finding: Pass-through in Apple's macOS 27 sample [APPLE-RUN-MACOS]; off for CI
+- Limit in the macOS guest: Start without login
+  - Finding: Tart: since macOS 15 an unlocked login keychain is needed [TART-FAQ].
+    Whether this also affects Lima as a LaunchDaemon: **To be measured** (M-12) – open point
 
 Care: update the host before the guest; rebuild the image on every macOS, Xcode and runner security release, and at
 the latest every two to three weeks (§3.3), with digest and fallback version (recommendation, research 2 §3).
 
 ### 8.4 Enforcement of the licence limit
 - Hard counter: at most **2 macOS VMs per pool device**, counting **every** macOS VM – CI jobs, image builds and
-  installation probes (recommendation). The framework enforces the same limit (§8.1); the counter avoids a third VM
+  installation probes (recommendation).
+  The framework enforces the same limit (§8.1); the counter avoids a third VM
   failing at start and blocking jobs.
-- The limit holds per device of the shared pool. Linux VMs, so also all agent VMs, do not count: the framework limits
-  macOS VMs only, and Linux VMs have no fixed limit [APPLE-FORUM]. They still use CPU, RAM and disk (§6.6).
+- The limit holds per device of the shared pool.
+  Linux VMs, so also all agent VMs, do not count: the framework limits
+  macOS VMs only, and Linux VMs have no fixed limit [APPLE-FORUM].
+  They still use CPU, RAM and disk (§6.6).
 - Placement must know the counter (§6.6): the counter is part of the device's admission, not of the CI controller,
   so that an image build or probe cannot pass it by.
 - A slot reserved for image builds lowers job parallelism temporarily to 1.
@@ -618,22 +913,30 @@ the latest every two to three weeks (§3.3), with digest and fallback version (r
 
 ### 8.5 Which jobs really need macOS
 
-| Kind | Finding |
-|---|---|
-| Script tests of the macOS fleet | Only partly: the current job is on its large label for its size (16 workers), not for macOS [OPS]. Real macOS/BSD needs (`/usr/bin/plutil`, `stat -f` without GNU alternative) in a sample of five tests; several tests are portable or stub `launchctl`, `diskutil`, `plutil`, `sysctl`, `vm_stat`; one test needs Docker and aborts in CI without it [OPS]. The list is **not complete** (BSD `sed`/`date`, bash 3.2) |
-| Deploy, drift, connector installation | Change or inspect the concrete host (`launchctl`/`plutil`) → host-bound (§1.3), not in a VM |
-| A main-suite alarm job | Uses `/usr/bin/lockf` [OPS]; replaceable, no real macOS need |
-| `DFXswiss/agent` `platform-runner.yml` | Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json`, the exclusion of `platform-runner.yml` job `runner`) |
-| `DFXswiss/realunit-app` golden tests | Current location to be clarified ([OPS], D-17) |
-| RealUnit app tier 3 (iOS simulator, Maestro) | Needs Xcode and simulator runtime [OPS]; **Unsure:** today's workflow, repository not checked out |
-| iOS simulator, `flutter build macos` in general | Need full Xcode |
+- Kind: Script tests of the macOS fleet
+  - Finding: Only partly: the current job is on its large label for its size (16 workers), not for macOS [OPS].
+    Real macOS/BSD needs (`/usr/bin/plutil`, `stat -f` without GNU alternative) in a sample of five tests; several tests are portable or stub `launchctl`, `diskutil`, `plutil`, `sysctl`, `vm_stat`; one test needs Docker and aborts in CI without it [OPS].
+    The list is **not complete** (BSD `sed`/`date`, bash 3.2)
+- Kind: Deploy, drift, connector installation
+  - Finding: Change or inspect the concrete host (`launchctl`/`plutil`) → host-bound (§1.3), not in a VM
+- Kind: A main-suite alarm job
+  - Finding: Uses `/usr/bin/lockf` [OPS]; replaceable, no real macOS need
+- Kind: `DFXswiss/agent` `platform-runner.yml`
+  - Finding: Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json`, the exclusion of `platform-runner.yml` job `runner`)
+- Kind: `DFXswiss/realunit-app` golden tests
+  - Finding: Current location to be clarified ([OPS], D-17)
+- Kind: RealUnit app tier 3 (iOS simulator, Maestro)
+  - Finding: Needs Xcode and simulator runtime [OPS]; **Unsure:** today's workflow, repository not checked out
+- Kind: iOS simulator, `flutter build macos` in general
+  - Finding: Need full Xcode
 
 - Goldens: their pixel equality depends on fixed hardware [OPS]; in VMs the baselines must be regenerated and checked
   for stability.
 - The script-test job does not run unchanged in a macOS VM (it needs Docker, which a macOS guest cannot run); the job
   must be split.
 - Recommendation: move the Linux-capable parts to Linux first (the four `stat` places are small changes); keep a small
-  macOS core suite, because a Linux-only run would hide differences to the macOS fleet. **To be measured:** M-14.
+  macOS core suite, because a Linux-only run would hide differences to the macOS fleet.
+  **To be measured:** M-14.
 
 ### 8.6 Recommendation (not decided, D-19)
 
@@ -668,87 +971,116 @@ The recommendation flips (research 2 §7):
 - `pull_request_target` must not check out foreign code.
 - Runner groups limit the damage.
 - Fork approvals that wait more than 30 days expire [GH-FORK-APPROVE].
-- Public fork PRs: not self-hosted, only after A38 approval in class U, or all in class U – decision D-6. Whether the
+- Public fork PRs: not self-hosted, only after A38 approval in class U, or all in class U – decision D-6.
+  Whether the
   former way (fork PRs of the private product repository on GitHub-hosted runners [OPS]) is still allowed under DFX's "no hosted" rule is
   part of D-6.
 
 ### 9.2 Fork PRs and the A38 guard
 
-| Required today (`docs/a38-guard.md`) | Consequence for the service |
-|---|---|
-| The guard never checks out PR code (`:3`) | Own pool B, separate from U |
-| Approval only for the first held `pull_request` runs at the current head/merge commit, after the report and the review rule (`:154-159,178`) | The service **never approves** runs itself |
-| A held run is `completed/action_required` (`:178`) | Only actually assigned jobs start; never a start from run lists |
-| Approval is no test result (`:156,182`) | Monitoring separates "approved" from "green" |
-| Head/base are checked again before the POST; a residual race remains (`:184`) | VM isolation must hold even after a wrong approval |
-| Same-repository PRs get no fork approval (`:159`) | Approval is no general protection |
-| Workflow changes are policy migrations (`:124,130`) | Label changes need maintainer approval, also in a guard-docs change set that touches only `.github/workflows/a38-guard.yml` and/or markdown (`docs/a38-guard.md:133`); the pool B switch also needs its own review |
+- Required today (`docs/a38-guard.md`): The guard never checks out PR code (`:3`)
+  - Consequence for the service: Own pool B, separate from U
+- Required today (`docs/a38-guard.md`): Approval only for the first held `pull_request` runs at the current head/merge commit, after the report and the review rule (`:154-159,178`)
+  - Consequence for the service: The service **never approves** runs itself
+- Required today (`docs/a38-guard.md`): A held run is `completed/action_required` (`:178`)
+  - Consequence for the service: Only actually assigned jobs start; never a start from run lists
+- Required today (`docs/a38-guard.md`): Approval is no test result (`:156,182`)
+  - Consequence for the service: Monitoring separates "approved" from "green"
+- Required today (`docs/a38-guard.md`): Head/base are checked again before the POST; a residual race remains (`:184`)
+  - Consequence for the service: VM isolation must hold even after a wrong approval
+- Required today (`docs/a38-guard.md`): Same-repository PRs get no fork approval (`:159`)
+  - Consequence for the service: Approval is no general protection
+- Required today (`docs/a38-guard.md`): Workflow changes are policy migrations (`:124,130`)
+  - Consequence for the service: Label changes need maintainer approval, also in a guard-docs change set that touches only `.github/workflows/a38-guard.yml` and/or markdown (`docs/a38-guard.md:133`); the pool B switch also needs its own review
 
 ### 9.3 Guest → host isolation
 - Present: slot account per VM, pf anchor fail-closed, no mounts and no forwards (`13-work-vm.md` §6.1, §6.2, §6.5).
 - Known limit: the per-account pf filter does not attribute every packet; a program in a VM can reach, with single
   connections, the device's loopback services, the site network and – while the Cloudflare client is disconnected –
-  the internet with the site address ([13 §6.6](13-work-vm.md#66-known-limit-of-the-per-account-filter)). The
+  the internet with the site address ([13 §6.6](13-work-vm.md#66-known-limit-of-the-per-account-filter)).
+  The
   operator accepted this for work VMs on 2026-11-24.
 - Consequence for class U: foreign PR code runs on the devices that hold workgroup plaintext
   ([E-35](../KONZEPT.md#e-35), [E-36](../KONZEPT.md#e-36)), as far as it runs self-hosted
-  ([E-34](../KONZEPT.md#e-34); public fork PRs: D-6). The research's way out, an own CI device separated from
+  ([E-34](../KONZEPT.md#e-34); public fork PRs: D-6).
+  The research's way out, an own CI device separated from
   workgroup plaintext, is excluded by E-35 and E-36 (D-5), also inside the platform: this co-residency is the client's
-  decision and a risk carried knowingly (§15). What that separation would have given can only come from the boundary
-  of the VM. **Gate U** (recommendation, not decided: D-7,
+  decision and a risk carried knowingly (§15).
+  What that separation would have given can only come from the boundary
+  of the VM.
+  **Gate U** (recommendation, not decided: D-7,
   D-20) – class U should run on a pool device only after all of:
   1. a boundary by **interface** instead of the per-account filter with its known limit, built for the CI VMs of the
      device;
   2. `networkOpts.hostLoopback: false` in the CI templates (Lima 2.3, vz only, not with `user-v2`; it does not protect
-     the site network, hence point 1 [LIMA-TPL-2.3]). `images/workvm.yaml` does not set it and requires only Lima 2.2.0
+     the site network, hence point 1 [LIMA-TPL-2.3]).
+     `images/workvm.yaml` does not set it and requires only Lima 2.2.0
      (`:9`);
-  3. the attack tests M-6 and M-21 passed on this device (and M-18 for macOS guests). These tests themselves run with
+  3. the attack tests M-6 and M-21 passed on this device (and M-18 for macOS guests).
+  These tests themselves run with
      the platform's own test code and agent VMs of a test workgroup only.
 - Gate U goes beyond the boundary of today's work VMs; whether it is ordered is the client's decision
   ([E-25](../KONZEPT.md#e-25), D-20), and accepting the known limit stays an open option for every class (D-7 (a)).
-  **Proposed** default: class U does not start before D-20 is decided. The recommendation does not cover classes B, T
+  **Proposed** default: class U does not start before D-20 is decided.
+  The recommendation does not cover classes B, T
   and P; whether the boundary also applies to them is D-7.
-- How the interface boundary is built (per-VM interface, VLAN, separate physical network) is D-7. Tart's Softnet filters
+- How the interface boundary is built (per-VM interface, VLAN, separate physical network) is D-7.
+  Tart's Softnet filters
   privately addressed traffic but allows the vmnet gateway and needs root at start [SOFTNET].
 - Escape from the VM (hypervisor bug) is out of scope of the platform; damage is limited to the slot account
-  (`docs/platform/security/work-vm-threat-model.md`). On a shared device that account lies next to agent VMs and the
+  (`docs/platform/security/work-vm-threat-model.md`).
+  On a shared device that account lies next to agent VMs and the
   runner; this residual risk follows from E-35 and E-36 and gate U does not remove it.
 - The same threat model (`docs/platform/security/work-vm-threat-model.md:35`) adds: since HOT-18 the Lima `_config`
-  belongs to the slot account, so such an escape can also leave an `override.yaml` for that slot's later VMs. Slot
+  belongs to the slot account, so such an escape can also leave an `override.yaml` for that slot's later VMs.
+  Slot
   accounts are reused between jobs within a class; an escaped class U job could thus influence later U jobs in the same
-  slot, also of other repositories. `_config` is not the only carrier: an escaped job controls the whole slot account –
+  slot, also of other repositories.
+  `_config` is not the only carrier: an escaped job controls the whole slot account –
   its home `/var/agent-workvm/<account>` (0700, `13-work-vm.md` §6.1) and **every** state a macOS account can hold
-  outside it. Examples, expressly not exhaustive: its crontab (`/usr/lib/cron/tabs/<account>`) and `at` jobs, jobs in
+  outside it.
+  Examples, expressly not exhaustive: its crontab (`/usr/lib/cron/tabs/<account>`) and `at` jobs, jobs in
   its launchd user domain (`user/<uid>`, via `launchctl submit` or `bootstrap`), its folders under
-  `/private/var/folders/…`, files it owns in `/tmp`. Such state can restart processes after the account's processes
+  `/private/var/folders/…`, files it owns in `/tmp`.
+  Such state can restart processes after the account's processes
   were killed and survives recreating the home; state bound to the account name also survives recreating an account
-  of the same name. The state of an account cannot be enumerated conclusively, so no list of items to clean is
-  complete. The work VM boundary stops slot processes only when the pf hook is lost (`13-work-vm.md` §6.3,
-  `:192-193`), not between jobs. A root-owned or read-only `_config` is no remedy: `limactl start` then fails with
+  of the same name.
+  The state of an account cannot be enumerated conclusively, so no list of items to clean is
+  complete.
+  The work VM boundary stops slot processes only when the pf hook is lost (`13-work-vm.md` §6.3,
+  `:192-193`), not between jobs.
+  A root-owned or read-only `_config` is no remedy: `limactl start` then fails with
   `_config/networks.yaml: permission denied`, which is why HOT-18 replaced the root-owned `_config`
-  (`docs/platform/decisions/HOT-18.md` point 5, `src/agent_runner/workvm/accounts.py:21-24`). **Recommendation**
+  (`docs/platform/decisions/HOT-18.md` point 5, `src/agent_runner/workvm/accounts.py:21-24`).
+  **Recommendation**
   (part of D-20, not decided): the CI accounts have two mandatory properties; how they are achieved is left to the
   build.
   - **(a) Nothing of a CI job carries over** into a later job or onto the device: neither processes nor files nor any
     other state of the account the job ran under (examples, expressly not exhaustive: the home with Lima `_config` and
-    `override.yaml`, crontab and `at` jobs, the launchd user domain, `/private/var/folders/…`, `/tmp`). Because the
+    `override.yaml`, crontab and `at` jobs, the launchd user domain, `/private/var/folders/…`, `/tmp`).
+    Because the
     state of a macOS account cannot be enumerated conclusively, the obvious implementation is an own account per job
     that is torn down completely afterwards; a root-owned `_config` is excluded by HOT-18 (see above).
   - **(b) Every account is covered by the work VM boundary before its first process**: pf rules per UID, wrapper and
     sudoers allow-list (`13-work-vm.md` §6), fail-closed; at teardown these entries are removed.
   - How this is built (creating and deleting accounts, port assignment, parallelism, teardown without blocking work VM
-    allocations) is open and part of D-20. The recommendation sets no ordering that restricts parallel CI VMs or work VM
+    allocations) is open and part of D-20.
+    The recommendation sets no ordering that restricts parallel CI VMs or work VM
     allocations.
 - Separation between agent VMs and CI VMs on one device:
   - Slot accounts, Lima homes and pf rules are separate per workload kind and, within CI, per class; an account is
     never reused across them.
-  - Nothing writable is shared: no cache, volume, package proxy store, Docker layer store or warm VM (§9.5). CI images
+  - Nothing writable is shared: no cache, volume, package proxy store, Docker layer store or warm VM (§9.5).
+    CI images
     and the work image are separate images; a clone shares blocks only with its own read-only image.
-  - Side channels (shared CPU caches, memory bandwidth, timing of disk and network) remain between VMs of one host. No
-    countermeasure was researched; the effect is **unsure** and the risk is listed in §15. D-24 covers co-residency
+  - Side channels (shared CPU caches, memory bandwidth, timing of disk and network) remain between VMs of one host.
+    No
+    countermeasure was researched; the effect is **unsure** and the risk is listed in §15.
+    D-24 covers co-residency
     of classes, not of workload kinds, which E-35 and E-36 set.
   - Exhaustion: CI has quotas for CPU, RAM, disk and slot accounts (§6.6), its own APFS volume with quota, a wall-clock
-    limit per job, and a limit on egress. Work VMs have no bandwidth limit today (`13-work-vm.md` §6.2), so one is
+    limit per job, and a limit on egress.
+    Work VMs have no bandwidth limit today (`13-work-vm.md` §6.2), so one is
     needed for CI (`CI_EGRESS_LIMIT`, to be measured, M-7).
 - macOS guests: no shared folders, no SSH agent, no clipboard, no USB, no Docker socket; SSH over vsock for macOS
   guests: **To be measured** (M-13).
@@ -758,48 +1090,63 @@ The recommendation flips (research 2 §7):
   (`13-work-vm.md` §6.2, §6.3); no destination list, no bandwidth limit (`13-work-vm.md` §6.2).
 - Minimum set for runners: GitHub API, `*.actions.githubusercontent.com`, `codeload`, results and blob storage,
   release and package domains [GH-RUNNER-REF]; GitHub requires at least 70 kbit/s and port 443 outbound
-  [GH-RUNNER-REF]. Pure IP lists do not fit these wildcards (conclusion of research 1).
+  [GH-RUNNER-REF].
+  Pure IP lists do not fit these wildcards (conclusion of research 1).
 - Only free Cloudflare plans come into question: [E-10](../KONZEPT.md#e-10) excludes paid plans also for other
-  purposes, so CI VMs too. Open is only whether E-10's rule on outgoing addresses (shared provider addresses only)
+  purposes, so CI VMs too.
+  Open is only whether E-10's rule on outgoing addresses (shared provider addresses only)
   applies to CI VMs, or an own CI rule, or a domain allow-list through a proxy, and the destination list: decision
-  D-8. Volume and IP allow-lists of target services
-  are to be checked; the tunnel MTU is 1300 (`13-work-vm.md` §6.3). **To be measured:** M-7.
+  D-8.
+  Volume and IP allow-lists of target services
+  are to be checked; the tunnel MTU is 1300 (`13-work-vm.md` §6.3).
+  **To be measured:** M-7.
 
 ### 9.5 Caches
 
-| Variant | Assessment |
-|---|---|
-| GitHub cache | Scope rules exist (PR caches limited to the merge ref), content unsigned and unchecked; low-trust triggers can poison [GH-CACHE]; egress volume |
-| Pre-warmed in the image | Safest local way: read-only per release |
-| Read-only pull-through proxy (npm, apt, registry) | Fast; needs a network exception at the outside boundary |
-| Writable layer cache per class and repository | Only T; never U → T |
-| Shared writable volume | Rejected |
-| Any cache shared between agent VMs and CI VMs | Rejected, also read-only from the other side (§9.3) |
+- Variant: GitHub cache
+  - Assessment: Scope rules exist (PR caches limited to the merge ref), content unsigned and unchecked; low-trust triggers can poison [GH-CACHE]; egress volume
+- Variant: Pre-warmed in the image
+  - Assessment: Safest local way: read-only per release
+- Variant: Read-only pull-through proxy (npm, apt, registry)
+  - Assessment: Fast; needs a network exception at the outside boundary
+- Variant: Writable layer cache per class and repository
+  - Assessment: Only T; never U → T
+- Variant: Shared writable volume
+  - Assessment: Rejected
+- Variant: Any cache shared between agent VMs and CI VMs
+  - Assessment: Rejected, also read-only from the other side (§9.3)
 
-Today there is no dependency cache across runs (`13-work-vm.md` §12.2). Comparison from the former host: `npm ci`
+Today there is no dependency cache across runs (`13-work-vm.md` §12.2).
+Comparison from the former host: `npm ci`
 1.0 min hosted, 0.6 min in steady state [OPS].
 
 ### 9.6 Secrets per class
 - The platform puts no credential into work VMs ([ADR-059](../adr/059-work-vm-on-request.md)), except the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); CI hands over the JIT
   configuration, `GITHUB_TOKEN` and workflow secrets – a new data class.
-- U: never secrets – as a **requirement on the repository**, not as a property of the runner. GitHub withholds
+- U: never secrets – as a **requirement on the repository**, not as a property of the runner.
+  GitHub withholds
   secrets only from fork PRs; workflows of PRs from the same repository and of pushes to unprotected branches receive
   repository and organisation secrets and a `GITHUB_TOKEN` with the default permissions [GH-SECRETS], [GH-SECURE].
   Runner group, scale set and VM pool (§5) cannot prevent that; the VM receives `GITHUB_TOKEN` in any case (B4,
-  §6.5). Preconditions per repository that runs U jobs:
+  §6.5).
+  Preconditions per repository that runs U jobs:
   - secrets only in environments that are bound to protected branches;
   - organisation secrets only for the repositories that need them;
   - `GITHUB_TOKEN` read-only by default ("Workflow permissions"), write rights only per job where needed.
 
-  Without these preconditions, U jobs from the same repository are **not** secret-free. Whether the plan offers
+  Without these preconditions, U jobs from the same repository are **not** secret-free.
+  Whether the plan offers
   environment protection for the repositories concerned is part of D-9; ordering and checking the preconditions is
   part of D-20; the current settings per repository are part of the stage 0 inventory (§12.2).
-- B: only what the guard needs. T/P: only with environment protection where the plan offers it;
-  short-lived credentials. Signing keys never in PR VMs; signed releases on a separate way.
+- B: only what the guard needs.
+  T/P: only with environment protection where the plan offers it;
+  short-lived credentials.
+  Signing keys never in PR VMs; signed releases on a separate way.
 - The token that creates JIT runners needs organisation admin for runners [GH-REST]; it stays with the controller /
   key signer; only `encoded_jit_config` enters the VM.
 - Decided (D-4): the app key never lies in a VM or at the hub, only with the controller's own account (an external
-  signer stays possible later). Former recommendation: a separate account, better an external
+  signer stays possible later).
+  Former recommendation: a separate account, better an external
   signer (§6.1).
 
 ### 9.7 Supply chain
@@ -811,61 +1158,91 @@ Today there is no dependency cache across runs (`13-work-vm.md` §12.2). Compari
   alert or test data outside it.
 - Actions logs go to GitHub; fixtures must be free of personal data; masking is only a safety net under the same
   rule.
-- Read `_diag` before deletion, bounded, encrypted and kept briefly. Default telemetry: job ID, duration, exit,
-  error class, no step content. No repository, branch or user names as unchecked metric labels.
+- Read `_diag` before deletion, bounded, encrypted and kept briefly.
+  Default telemetry: job ID, duration, exit,
+  error class, no step content.
+  No repository, branch or user names as unchecked metric labels.
 
 ### 9.9 Hardening needs an order ([E-25](../KONZEPT.md#e-25))
-Protection layers beyond what was ordered are built only after the client decided them. The measures of this
+Protection layers beyond what was ordered are built only after the client decided them.
+The measures of this
 section that go beyond today's work VM (interface boundary, `hostLoopback: false`, separate network, egress
-allow-list, signed images, separate key signer) must be ordered explicitly by the client: decision D-20. The first two
-are the build parts of the recommended gate U (§9.3); nothing is built before the client orders it. The fork-PR
+allow-list, signed images, separate key signer) must be ordered explicitly by the client: decision D-20.
+The first two
+are the build parts of the recommended gate U (§9.3); nothing is built before the client orders it.
+The fork-PR
 protection protects third parties and is justified as such under [E-11](../KONZEPT.md#e-11).
 [A16](../KONZEPT.md#a-16) (workflows run with the rights of the connected account) needs a sentence on the boundary to
 host and CI.
 
 ## 10. Hardware requirements
 
-This section describes what a **pool device** must bring for both workloads, agent VMs and CI VMs (§6.6). Devices are
-named by role. The concrete assignment to the fleet is kept in the operator's internal infrastructure repository.
+This section describes what a **pool device** must bring for both workloads, agent VMs and CI VMs (§6.6).
+Devices are
+named by role.
+The concrete assignment to the fleet is kept in the operator's internal infrastructure repository.
 
 ### 10.1 Every pool device
 
-| Resource | Requirement |
-|---|---|
-| CPU | Budget for both workloads (§6.6). CI: no overcommit (the operator's CI policy forbids it [OPS]) or a measured quota per class (D-10). Arithmetic only: without overcommit a device carries at most one standard CI VM (4 vCPU) per four cores, fewer after the host reserve and the agent share; the sustainable mix is **to be measured** (M-5, M-9, M-19, M-20) |
-| RAM | Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI profile sizes of §7.2; RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS]) |
-| Disk | Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against a volume quota (`13-work-vm.md` §7); one APFS volume with quota per workload kind (`13-work-vm.md` §6.1) |
-| Isolation | Work boundary installed (`13-work-vm.md` §6), CI slot accounts apart from the work slots; for class U the interface boundary of gate U is recommended (§9.3; open, D-7, D-20) |
-| Enrollment | Enrolled and certified as execution device ([05 §2.1](05-runner.md#21-enrollment), [device certification](../runbooks/device-certification.md)); no other runner service on it except, if D-1 allows one, the deploy runner of §1.3, and that only in the group of class H (§5); without groups pull deployment is recommended (D-1 (c), D-9) |
-| Network | Egress path of §9.4; parallel image pulls through the tunnel (M-7) |
-| Continuous operation | Restart without login (LaunchDaemon), no sleep (as for runner devices) |
-| Nested virtualization | Not needed: Docker runs natively in the Linux guest. If ever needed: vz on M3 or newer with macOS 15 or newer, off by default [LIMA-TPL-2.3]; **Assumption:** the current Apple-silicon generation of the fleet meets this |
+- Resource: CPU
+  - Requirement: Budget for both workloads (§6.6).
+    CI: no overcommit (the operator's CI policy forbids it [OPS]) or a measured quota per class (D-10).
+    Arithmetic only: without overcommit a device carries at most one standard CI VM (4 vCPU) per four cores, fewer after the host reserve and the agent share; the sustainable mix is **to be measured** (M-5, M-9, M-19, M-20)
+- Resource: RAM
+  - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI profile sizes of §7.2; RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
+- Resource: Disk
+  - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against a volume quota (`13-work-vm.md` §7); one APFS volume with quota per workload kind (`13-work-vm.md` §6.1)
+- Resource: Isolation
+  - Requirement: Work boundary installed (`13-work-vm.md` §6), CI slot accounts apart from the work slots; for class U the interface boundary of gate U is recommended (§9.3; open, D-7, D-20)
+- Resource: Enrollment
+  - Requirement: Enrolled and certified as execution device ([05 §2.1](05-runner.md#21-enrollment), [device certification](../runbooks/device-certification.md)); no other runner service on it except, if D-1 allows one, the deploy runner of §1.3, and that only in the group of class H (§5); without groups pull deployment is recommended (D-1 (c), D-9)
+- Resource: Network
+  - Requirement: Egress path of §9.4; parallel image pulls through the tunnel (M-7)
+- Resource: Continuous operation
+  - Requirement: Restart without login (LaunchDaemon), no sleep (as for runner devices)
+- Resource: Nested virtualization
+  - Requirement: Not needed: Docker runs natively in the Linux guest.
+    If ever needed: vz on M3 or newer with macOS 15 or newer, off by default [LIMA-TPL-2.3]; **Assumption:** the current Apple-silicon generation of the fleet meets this
 
 ### 10.2 Pool device with macOS VMs
 
 In addition to §10.1; a pool device without these properties carries Linux VMs only.
 
-| Resource | Requirement |
-|---|---|
-| CPU / RAM per VM | **To be measured**; comparison GitHub M1 runner 3 cores, 7 GB [GH-HOSTED]. Pilot value (**Assumption**): 4–5 vCPU, 16 GiB, 100 GiB logical |
-| Parallelism | At most 2 macOS VMs per pool device; Linux VMs do not count (§8.4) |
-| Disk | IPSW, two image generations, clones; with Xcode and simulator about 100–110 GB (from the DFX figures of §8.3) |
-| Network | Same rule as Linux aimed for; at least 70 kbit/s and port 443 outbound [GH-RUNNER-REF] |
-| macOS version | Host ≥ guest [LIMA-MACOS]; Lima's current guest image is 27.2 [LIMA-MACOS-TPL]. A device below that version is updated first (versions per device: [OPS]) |
-| Continuous operation | Restart without a person, no sleep; settings per device: [OPS]. With FileVault, auto-login is not available [APPLE-FV-AUTOLOGIN]; unlocking over SSH from macOS 26 is possible [APPLE-FV-DEP] but an intervention. Start without GUI login: M-12 |
-| Power | **To be measured** at the mains under two VMs (M-15) |
+- Resource: CPU / RAM per VM
+  - Requirement: **To be measured**; comparison GitHub M1 runner 3 cores, 7 GB [GH-HOSTED].
+    Pilot value (**Assumption**): 4–5 vCPU, 16 GiB, 100 GiB logical
+- Resource: Parallelism
+  - Requirement: At most 2 macOS VMs per pool device; Linux VMs do not count (§8.4)
+- Resource: Disk
+  - Requirement: IPSW, two image generations, clones; with Xcode and simulator about 100–110 GB (from the DFX figures of §8.3)
+- Resource: Network
+  - Requirement: Same rule as Linux aimed for; at least 70 kbit/s and port 443 outbound [GH-RUNNER-REF]
+- Resource: macOS version
+  - Requirement: Host ≥ guest [LIMA-MACOS]; Lima's current guest image is 27.2 [LIMA-MACOS-TPL].
+    A device below that version is updated first (versions per device: [OPS])
+- Resource: Continuous operation
+  - Requirement: Restart without a person, no sleep; settings per device: [OPS].
+    With FileVault, auto-login is not available [APPLE-FV-AUTOLOGIN]; unlocking over SSH from macOS 26 is possible [APPLE-FV-DEP] but an intervention.
+    Start without GUI login: M-12
+- Resource: Power
+  - Requirement: **To be measured** at the mains under two VMs (M-15)
 
-Requirements by device type. Data, versions and budgets of the concrete devices are kept in [OPS]; which of the
+Requirements by device type.
+Data, versions and budgets of the concrete devices are kept in [OPS]; which of the
 operator's machines become pool devices at which time is D-25:
 
-| Device type | Requirement |
-|---|---|
-| Pool device for Linux VMs | §10.1; RAM above the host reserve for at least one standard profile (arithmetic: 32 + 8 = 40 GiB), otherwise it has no VM capacity |
-| Pool device with macOS VMs | In addition this section; RAM for the pilot value of two macOS VMs above the host reserve (arithmetic: 32 + 2 × 16 = 64 GiB) plus the agent share; the Linux capacity they cost is a question of shares (D-22) |
-| Pool device that already runs sessions | CI only after M-19 and within the shares (§6.6) |
-| CI machine that changes into the pool | Host version ≥ guest (macOS VMs), runner services removed, set up anew before it holds workgroup plaintext (§12.3); heavy jobs: D-11 |
-| Machine with another role (production services, hub) | Not assessed here; D-25 |
-| Work device (a user's computer) | Excluded by [E-32](../KONZEPT.md#e-32): nothing of agent runs on it except at most one Claude session; no pool device |
+- Device type: Pool device for Linux VMs
+  - Requirement: §10.1; RAM above the host reserve for at least one standard profile (arithmetic: 32 + 8 = 40 GiB), otherwise it has no VM capacity
+- Device type: Pool device with macOS VMs
+  - Requirement: In addition this section; RAM for the pilot value of two macOS VMs above the host reserve (arithmetic: 32 + 2 × 16 = 64 GiB) plus the agent share; the Linux capacity they cost is a question of shares (D-22)
+- Device type: Pool device that already runs sessions
+  - Requirement: CI only after M-19 and within the shares (§6.6)
+- Device type: CI machine that changes into the pool
+  - Requirement: Host version ≥ guest (macOS VMs), runner services removed, set up anew before it holds workgroup plaintext (§12.3); heavy jobs: D-11
+- Device type: Machine with another role (production services, hub)
+  - Requirement: Not assessed here; D-25
+- Device type: Work device (a user's computer)
+  - Requirement: Excluded by [E-32](../KONZEPT.md#e-32): nothing of agent runs on it except at most one Claude session; no pool device
 
 ### 10.3 The pool as a whole
 - A profile that only one pool device can run (macOS, large sizes, class U if gate U is ordered) has a
@@ -874,14 +1251,17 @@ operator's machines become pool devices at which time is D-25:
   a parameter (`POOL_FAILURE_RESERVE`, D-22).
 - The research's argument for an own CI device (separation from workgroup plaintext, research 1) is rejected by
   [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36) (D-5); E-36 also excludes an own CI device inside the
-  platform. The recommendation in its place is gate U (§9.3; open, D-7, D-20).
+  platform.
+  The recommendation in its place is gate U (§9.3; open, D-7, D-20).
 
 ## 11. Operations
 
 ### 11.1 Capacity model
-- The model for both workloads is §6.6. Today the runner capacity counts RAM only: `vm_slots_total =
+- The model for both workloads is §6.6.
+  Today the runner capacity counts RAM only: `vm_slots_total =
   floor(budget_mib / VM_MEMORY_MIB)` ([05 §3.4](05-runner.md#34-capacity)); the capacity report may carry `cpus`
-  (optional, same section). The report needs CPU, disk, the macOS counter and the use per workload kind.
+  (optional, same section).
+  The report needs CPU, disk, the macOS counter and the use per workload kind.
 - Admission needs a CPU budget: vCPU per workload kind, class and device, no overcommit or a measured quota (D-10).
 - The operator's acceptance invariant "at most 20 % runtime deviation under load" [OPS] is the acceptance criterion;
   whether it applies unchanged to VM pools is part of D-10 (M-9).
@@ -903,24 +1283,38 @@ operator's machines become pool devices at which time is D-25:
 | macOS VM count per device (0–2) | Licence counter |
 
 Present: 15 s sampling and textfile (`05-runner.md` §14, sinks in `08-monitoring.md`) and the work VM series
-(`13-work-vm.md` §10). No repository, branch or user names as unchecked labels.
+(`13-work-vm.md` §10).
+No repository, branch or user names as unchecked labels.
 
 ### 11.3 Failures
 
-| Case | Today / derived | Required |
-|---|---|---|
-| Hub down | Sessions keep running, operations wait ([ADR-002](../adr/002-hub-as-coordinator.md)) | CI loop independent of the hub; status delivered later |
-| Runner process restarts | Every work VM is deleted (`13-work-vm.md` §7, §12.2) = job lost | Drain (no new jobs, wait up to a deadline) or takeover of running VMs (D-14) |
-| Pool device down | Running job lost; agent VMs of the device too (device failure, [Idee 44](../KONZEPT.md#k-idee-44)) | Never repeat silently; other devices serve new jobs of the same labels within their shares; moved sessions compete with CI for the rest (D-22) |
-| Whole pool down | Both workloads stop; a job waits up to 24 h [GH-LIMITS] | Alarm much earlier; no CI job may be needed to repair the pool (host-bound way, §1.3) |
-| Pool full | – | Queue (§6.6), alarm on the oldest waiting age per workload kind |
-| GitHub poll down | Registered jobs run on (**Assumption**) | Backoff, no mass start |
-| Deletion fails | Row stays `deleting`, sweep every minute (`13-work-vm.md` §7) | Own prefix; remove the GitHub runner as well |
+- Case: Hub down
+  - Today / derived: Sessions keep running, operations wait ([ADR-002](../adr/002-hub-as-coordinator.md))
+  - Required: CI loop independent of the hub; status delivered later
+- Case: Runner process restarts
+  - Today / derived: Every work VM is deleted (`13-work-vm.md` §7, §12.2) = job lost
+  - Required: Drain (no new jobs, wait up to a deadline) or takeover of running VMs (D-14)
+- Case: Pool device down
+  - Today / derived: Running job lost; agent VMs of the device too (device failure, [Idee 44](../KONZEPT.md#k-idee-44))
+  - Required: Never repeat silently; other devices serve new jobs of the same labels within their shares; moved sessions compete with CI for the rest (D-22)
+- Case: Whole pool down
+  - Today / derived: Both workloads stop; a job waits up to 24 h [GH-LIMITS]
+  - Required: Alarm much earlier; no CI job may be needed to repair the pool (host-bound way, §1.3)
+- Case: Pool full
+  - Today / derived: –
+  - Required: Queue (§6.6), alarm on the oldest waiting age per workload kind
+- Case: GitHub poll down
+  - Today / derived: Registered jobs run on (**Assumption**)
+  - Required: Backoff, no mass start
+- Case: Deletion fails
+  - Today / derived: Row stays `deleting`, sweep every minute (`13-work-vm.md` §7)
+  - Required: Own prefix; remove the GitHub runner as well
 
 - Double serving: waiting jobs go to any matching online runner; old and new runners may share labels only on
   purpose (§12).
 - Active-active: whether two listeners can share one scale-set session is not documented; otherwise a leader lease or
-  one set per device. **To be measured:** M-8.
+  one set per device.
+  **To be measured:** M-8.
 
 ### 11.4 Upgrades
 - Host before guest (macOS); rolling, image last.
@@ -932,14 +1326,16 @@ Present: 15 s sampling and textfile (`05-runner.md` §14, sinks in `08-monitorin
   image rebuild proposal; emergency build path for a security release that pauses assignments.
 
 ### 11.6 Logs
-- Job logs live at GitHub. Locally: `_diag` bounded and briefly encrypted (§9.8); controller log lines with job ID,
+- Job logs live at GitHub.
+  Locally: `_diag` bounded and briefly encrypted (§9.8); controller log lines with job ID,
   class, durations and error class only.
 - The operator keeps container stdout out of the central log store on purpose [OPS]; CI keeps that line.
 
 ## 12. Migration
 
 ### 12.1 Necessary changes
-1. New labels, **no** reuse of today's labels during the trial. Proposal: `agent-ci-u`, `agent-ci-b`, `agent-ci-t`
+1. New labels, **no** reuse of today's labels during the trial.
+   Proposal: `agent-ci-u`, `agent-ci-b`, `agent-ci-t`
    plus sizes (the research proposed a DFX prefix; the name is open).
 2. Workflows: `runs-on`, Homebrew paths, home-directory paths of the old host, Colima starters and `DOCKER_HOST`
    removed.
@@ -952,18 +1348,38 @@ Present: 15 s sampling and textfile (`05-runner.md` §14, sinks in `08-monitorin
 
 ### 12.2 Stages (research 1 §8)
 
-| Stage | Content | Exit |
-|---|---|---|
-| 0 | Inventory of real runners, plans, organisations, labels; secret, environment and `GITHUB_TOKEN` settings per repository against the U preconditions of §9.6; clear the label gap of §1.5; amd64 need. Documented as a procedure without production data: [ci/stage0-inventory.md](../ci/stage0-inventory.md) | – |
-| 1 | Test repository, option A, one VM class (Linux, one scale set per repository), attack and failure tests on a pool device; the device serves only a test workgroup with the repository's fixed task (D-12 needs the workgroup of each job's task); admission of §6.6 shared (one admission per device, kind `ci`). Built: §17 | Uninstall the app |
-| 2 | Shadow operation: copy of a light check (e.g. Dockerfile lint) with a new label, not required, trusted triggers only; M-19 and M-20 on a device with agent VMs of a test workgroup | Switch the workflow off |
-| Gate U (recommendation) | D-7 and D-20 put to the client; if ordered: interface boundary, `hostLoopback: false`, M-6 and M-21 passed, M-18 for macOS guests (§9.3) | No class U job on the device |
-| 3 | Light PR checks (class U; proposed default: not before D-20 is decided, §9.3); at least 5 runs per load class [OPS] | Label back |
-| 4 | Pool B (A38 guard), then medium jobs of the private product repository | Label back |
-| 5 | Script tests after separating the macOS parts; its heavy jobs after the size decision (D-11) | Label back, while the old runner service still exists |
-| 6 | Image builds with short-lived registry credentials | Label back, while the old runner service still exists |
-| 7 | Infrastructure plans/applies and tunnel tokens only after remote state and a credential concept | Manual way |
-| Never | Host-bound jobs (§1.3) | – |
+- Stage: 0
+  - Content: Inventory of real runners, plans, organisations, labels; secret, environment and `GITHUB_TOKEN` settings per repository against the U preconditions of §9.6; clear the label gap of §1.5; amd64 need.
+    Documented as a procedure without production data: [ci/stage0-inventory.md](../ci/stage0-inventory.md)
+  - Exit: –
+- Stage: 1
+  - Content: Test repository, option A, one VM class (Linux, one scale set per repository), attack and failure tests on a pool device; the device serves only a test workgroup with the repository's fixed task (D-12 needs the workgroup of each job's task); admission of §6.6 shared (one admission per device, kind `ci`).
+    Built: §17
+  - Exit: Uninstall the app
+- Stage: 2
+  - Content: Shadow operation: copy of a light check (e.g. Dockerfile lint) with a new label, not required, trusted triggers only; M-19 and M-20 on a device with agent VMs of a test workgroup
+  - Exit: Switch the workflow off
+- Stage: Gate U (recommendation)
+  - Content: D-7 and D-20 put to the client; if ordered: interface boundary, `hostLoopback: false`, M-6 and M-21 passed, M-18 for macOS guests (§9.3)
+  - Exit: No class U job on the device
+- Stage: 3
+  - Content: Light PR checks (class U; proposed default: not before D-20 is decided, §9.3); at least 5 runs per load class [OPS]
+  - Exit: Label back
+- Stage: 4
+  - Content: Pool B (A38 guard), then medium jobs of the private product repository
+  - Exit: Label back
+- Stage: 5
+  - Content: Script tests after separating the macOS parts; its heavy jobs after the size decision (D-11)
+  - Exit: Label back, while the old runner service still exists
+- Stage: 6
+  - Content: Image builds with short-lived registry credentials
+  - Exit: Label back, while the old runner service still exists
+- Stage: 7
+  - Content: Infrastructure plans/applies and tunnel tokens only after remote state and a credential concept
+  - Exit: Manual way
+- Stage: Never
+  - Content: Host-bound jobs (§1.3)
+  - Exit: –
 
 - Shadow operation: side effects (push, comment, deploy) switched off; duplicate runs do not share `concurrency`.
   Without a comparison host for a label, historical values are only a plausibility check.
@@ -973,17 +1389,29 @@ Present: 15 s sampling and textfile (`05-runner.md` §14, sinks in `08-monitorin
 One machine at a time, each only after the jobs it serves have a working place in the pool or a stage above is done
 for them:
 
-| Step | Content | Way back |
-|---|---|---|
-| a | Inventory: which labels and host-bound jobs the machine serves; data on it (state, caches, credentials, §1.2) moved or declared dispensable | – |
-| b | Reduce its runner slots while stages 3 to 6 move its jobs; no label served by old and new runners except on purpose (§11.3) | Slots back |
-| c | Remove the runner services, their accounts, caches and credentials; only the deploy runner of §1.3 stays until D-1 is decided (open deviation). Check for class H (§5): its group admits only the one repository and the protected workflow refs, no workflow with a PR trigger, and a test PR with a changed `runs-on` does not reach it | Reinstall the services |
-| d | Operating system to the required version (§10.2); the device is set up anew before it holds workgroup plaintext (recommendation); then work boundary and CI slot accounts installed | – |
-| e | Enroll and certify as execution device only after D-1 is decided; if D-1 does not allow a deploy runner on an execution device, it is removed first (pull deployment, D-1 (c)); first without workgroups, with class B/T load; then M-19 and M-20 with agent VMs of a test workgroup | Decertify |
-| f | Both workloads within the shares; class U as decided in D-7/D-20 (recommendation: only after gate U on this device) | Share of the kind to 0 |
+- Step: a
+  - Content: Inventory: which labels and host-bound jobs the machine serves; data on it (state, caches, credentials, §1.2) moved or declared dispensable
+  - Way back: –
+- Step: b
+  - Content: Reduce its runner slots while stages 3 to 6 move its jobs; no label served by old and new runners except on purpose (§11.3)
+  - Way back: Slots back
+- Step: c
+  - Content: Remove the runner services, their accounts, caches and credentials; only the deploy runner of §1.3 stays until D-1 is decided (open deviation).
+    Check for class H (§5): its group admits only the one repository and the protected workflow refs, no workflow with a PR trigger, and a test PR with a changed `runs-on` does not reach it
+  - Way back: Reinstall the services
+- Step: d
+  - Content: Operating system to the required version (§10.2); the device is set up anew before it holds workgroup plaintext (recommendation); then work boundary and CI slot accounts installed
+  - Way back: –
+- Step: e
+  - Content: Enroll and certify as execution device only after D-1 is decided; if D-1 does not allow a deploy runner on an execution device, it is removed first (pull deployment, D-1 (c)); first without workgroups, with class B/T load; then M-19 and M-20 with agent VMs of a test workgroup
+  - Way back: Decertify
+- Step: f
+  - Content: Both workloads within the shares; class U as decided in D-7/D-20 (recommendation: only after gate U on this device)
+  - Way back: Share of the kind to 0
 
 The last machine outside the pool is gone when every label of the inventory is served by the pool or listed as
-host-bound. Machines with other roles: D-25.
+host-bound.
+Machines with other roles: D-25.
 
 ### 12.4 macOS order (research 2 §7)
 (1) Linux run of the script tests (M-14), (2) split the job, (3) legal review (D-21), (4) Lima spike (M-12, M-16 to
@@ -991,31 +1419,41 @@ M-18, M-9), (5) pilot with one trusted DFX repository, (6) decision on Xcode and
 
 ### 12.5 Host-bound jobs
 Decided (D-1 (c), 2026-11-27): signed pull deployment without an Actions runner – the target device fetches its update
-itself and applies it only after verifying the signature (§1.3). Until it is built, the deploy runner outside the
+itself and applies it only after verifying the signature (§1.3).
+Until it is built, the deploy runner outside the
 platform stays an open deviation against [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35)
-([KONZEPT part D](../KONZEPT.md#d-offen)). The pull deployment is a stage of its own, not part of stage 1.
+([KONZEPT part D](../KONZEPT.md#d-offen)).
+The pull deployment is a stage of its own, not part of stage 1.
 
 ## 13. Open decisions
 
 **Decided by the client:** D-5 by [E-35](../KONZEPT.md#e-35) and [E-36](../KONZEPT.md#e-36); D-1, D-2, D-3, D-4,
-D-9, D-12 and D-13 on 2026-11-27 (after the question back, answer „ok, passt so“). They are decisions within the rules
-E-34 to E-36, not new rules. Where E-35 or E-36 excludes a single option, the row says so. Everything else is open; its
+D-9, D-12 and D-13 on 2026-11-27 (after the question back, answer „ok, passt so“).
+They are decisions within the rules
+E-34 to E-36, not new rules.
+Where E-35 or E-36 excludes a single option, the row says so.
+Everything else is open; its
 tendency is the factual assessment of the research reports, not a choice.
 
 **Changed by the client on 2026-11-30**, verbatim: „Actions müssen vollständig über agent laufen, zwingend! kein
 Github!!!“ CI runs entirely on agent.dfx.swiss: no GitHub Actions workflow runs any more, neither self-hosted nor
-GitHub-hosted. GitHub is only the place of the code and of the pull requests. Consequences, recorded in the rows below:
+GitHub-hosted.
+GitHub is only the place of the code and of the pull requests.
+Consequences, recorded in the rows below:
 
-- **D-2 (changed):** no scale set, no runner registration, no JIT configuration. On a new head of a pull request
+- **D-2 (changed):** no scale set, no runner registration, no JIT configuration.
+  On a new head of a pull request
   (polling by the controller, or a webhook of the app) the platform starts the check runs itself as `test.run`
   operations in fresh work VMs ([ADR-080](../adr/080-test-runs-as-operations.md)) and reports each as a commit status
   or check at the head through the GitHub API.
 - **D-4 (changed):** the app "agent CI" registers no runners; it reads pull requests and code and writes the statuses
-  or checks of its runs, and since 2026-12-06 it opens the release pull requests of the release rules (§18.2). Its key
+  or checks of its runs, and since 2026-12-06 it opens the release pull requests of the release rules (§18.2).
+  Its key
   stays only with the controller on the devices, never in a VM, never at the hub.
 - **D-1 (c) (extended):** the release `develop` → `main` also runs through agent: the controller opens the release
   pull request of each release rule of a repository under the repository's fixed task (§18.2), the check runs run on it
-  as on every pull request, and after the merge into `main` the platform deploys by signed pull deployment. The client
+  as on every pull request, and after the merge into `main` the platform deploys by signed pull deployment.
+  The client
   creates `main` at the live state.
 - **D-12, D-13, D-9 stay:** only pull requests started through agent.dfx.swiss are checked (extended on 2026-12-06
   by the release rules of §18.2, see below); billing follows check
@@ -1028,7 +1466,8 @@ release pull request `develop` → `main` of a configured repository that a pers
 controller refused as `pull_request_not_from_agent` and would have held for a Review 1 comment): **D-12 (extended)**:
 a repository may name release rules (§18.2); a pull request from the repository's own branch (equal repository IDs,
 no fork) with exactly a rule's head and base branch is checked whoever opened it, belongs to the repository's fixed
-task (D-13 books it there) and is not held for Review 1. Every other pull request keeps D-12 as decided. The security
+task (D-13 books it there) and is not held for Review 1. Every other pull request keeps D-12 as decided.
+The security
 review of the rule is in §18.2.
 
 The sections of this document that describe GitHub Actions runners (§3, §5 to §8 as far as they concern runner
@@ -1037,131 +1476,370 @@ the stages of §18.
 
 **Open point from the decisions (for the client, now without object):** D-4 said the app has "only the right to register runners"; D-12
 needs, for a `push` after the merge, the merged pull request of the pushed commit, which GitHub only gives with
-`Actions: read` and `Pull requests: read`. Stage 1 asks for neither: without them push jobs are not taken
-(`push_unattributable`, fail-closed, §17.3) and the pull request jobs, scheduled runs and deploys work. Granting the two
+`Actions: read` and `Pull requests: read`.
+Stage 1 asks for neither: without them push jobs are not taken
+(`push_unattributable`, fail-closed, §17.3) and the pull request jobs, scheduled runs and deploys work.
+Granting the two
 read rights (configuration `push_attribution`) is a decision of the client.
 
-| ID | Decision | Options | Decision or tendency |
-|---|---|---|---|
-| D-1 | Scope, and host-bound jobs (§1.3; not covered by [A20](../KONZEPT.md#a-20)) | (a) Linux, not host-bound only; (b) plus macOS VMs. Host-bound jobs: (c) signed pull deployment without an Actions runner; (d) minimal deploy runner per device outside the platform as an exception to [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35), class H (§5); (e) another way the client names | **Decided 2026-11-27: (a) first, (b) after the spike (§8, §12.4); host-bound jobs (c), signed pull deployment – the target server fetches its update itself, no runner on it.** The deviation stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until the pull deployment is built |
-| D-2 | Trigger | (a) `actions/scaleset`; (b) webhook + JIT; (c) polling + JIT; (d) fixed JIT stock; (e) no GitHub Actions: the platform starts `test.run` itself on a new pull request head and reports status/checks | ~~Decided 2026-11-27: (a)~~ **Changed 2026-11-30: (e)** – „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“; trigger by polling, webhook of the app optional (§18) |
-| D-3 | Location of the controller | (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change | **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78): no service of its own on a runner device; it moves to the central side.** **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1) |
-| D-4 | Owner of the CI app and of the key that creates JIT runners, and where that key lies | operator; separate service account; external signer | **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78) as far as the key lies on a device.** **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.** Created by agent.dfx.swiss itself through the app-manifest flow (§17.9). **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18). **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it. It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4) |
-| D-5 | Hardware | Were: (a) share the productive runner device; (b) idle runner device as own CI host; (c) repurpose the current macOS CI hosts; (d) mixed | **Decided by [E-35](../KONZEPT.md#e-35) (2026-11-25) and [E-36](../KONZEPT.md#e-36) (2026-11-26): one shared pool; CI jobs, also with foreign PR code, run on the same devices as the work VMs.** The research's tendency to an own CI host (separation from workgroup plaintext) is rejected, also as an own CI device inside the platform; reason: E-35 and E-36. What follows for class U is open (D-7, D-20; recommendation: gate U, §9.3). Shares: D-22 |
-| D-6 | Public fork PRs (Linux and macOS) and who approves | (a) not self-hosted; (b) only after A38 approval in U; (c) all in U | open; the service never approves itself |
-| D-7 | pf residual risk | (a) accept for CI, per class (U, B, T, P); (b) `hostLoopback: false` + interface/VLAN boundary before start; (c) own physical network in addition. Includes: how the interface boundary is built | (b); for class U recommended as gate U (§9.3) |
-| D-8 | Egress: rule on outgoing addresses and destination list (only free Cloudflare plans, [E-10](../KONZEPT.md#e-10); §9.4) | (a) adopt E-10's rule on outgoing addresses; (b) own CI rule – must work without a paid plan; (c) domain allow-list through a proxy – must work without a paid plan | open |
-| D-9 | GitHub plan | (a) Team for runner groups; (b) Free with repository runners – cannot meet §5 within one repository: then a repository may carry only one class, otherwise (b) is not viable; (c) Enterprise; in each case: does the plan offer environments bound to protected branches for the repositories with U jobs (§9.6)? | **Decided 2026-11-27: (b) Free stays, repository runners.** With D-12 no foreign PR code runs, so one class per repository suffices (§4.2) |
-| D-10 | CPU and runtime invariant | (a) no overcommit; (b) measured quota per class; does the 20 % invariant apply to VM pools? Which CPU ratio holds for agent VMs on the same device? | open, after M-5/M-9/M-19 |
-| D-11 | Heavy jobs | (a) larger profile; (b) split jobs; (c) keep the current large host – excluded as a machine outside the platform (E-35), and as an own CI device inside it (E-36) | open between (a) and (b) |
-| D-12 | Model in KONZEPT | (a) infrastructure workload without task; (b) technical organisation/workgroup; (c) own product next to the platform – **excluded by [E-35](../KONZEPT.md#e-35)**; plus the CI-guest clarification of §7.3 and the job audit of §6.4 | **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup; a pull request a person opens on GitHub does not run. **Extended 2026-12-06:** a release rule of the repository (§18.2) serves the release pull request from the repository's own branch, whoever opened it, under the fixed task and without the Review 1 hold |
-| D-13 | Billing | (a) internal exemption; (b) internal cost centre | **Decided 2026-11-27: neither; billing follows CI job → its pull request → its task → the workgroup the task is in** (wording in §4.3; §17.6). Since 2026-12-06 a release rule's pull request is billed to the repository's fixed task (§18.2) |
-| D-14 | Upgrade | (a) drain; (b) VM takeover | open |
-| D-15 | Trust in the golden image | (a) digest + SBOM; (b) also signed; (c) reproducible build | open |
-| D-16 | Who counts as own use for macOS | RealUnit and 21gifts own use or third party; customers of agent.dfx.swiss excluded until legal review | customers excluded |
-| D-17 | RealUnit goldens | where they run today; whether they move into VMs | clarify first (§8.5) |
-| D-18 | Experimental Lima feature in production | yes, pinned with spike; no | depends on M-12, M-16 |
-| D-19 | macOS tool | Lima; Tart; Anka/Orka; GitHub-hosted; dedicated Mac without VM (excluded by E-35 as an own machine; deviates from A20, §8.6) | Lima, Tart as fallback (§8.6) |
-| D-20 | Hardening order ([E-25](../KONZEPT.md#e-25)) | order the hardening expressly: which of §9.3–§9.7 and of the separation per class of §5 (own runner group, scale set, VM pool and slot accounts per class) the client orders before which stage; includes the recommended gate U (§9.3) with its two build parts: order it, order parts of it, or not; includes the recommended properties (a) and (b) of the CI accounts (§9.3: nothing of a job carries over; every account covered by the work VM boundary before its first process) and how they are built; includes the repository preconditions for class U (§9.6: secrets only in environments bound to protected branches, organisation secrets only where needed, `GITHUB_TOKEN` read-only by default) | order gate U before stage 3; proposed default: class U does not start before this decision, and not in a repository that misses the §9.6 preconditions |
-| D-21 | Legal review of the Apple licences | 2B(iii) for the installation type (DFU/IPSW), governing law, intra-group charging, Xcode in a guest | review on the original text before the macOS pilot |
-| D-22 | Shares of the pool (§6.6) | values of `MIN_SHARE`, `MAX_SHARE`, `HEADROOM_INTERACTIVE`, organisation and class shares, `LATENCY_BUDGET`, `POOL_FAILURE_RESERVE`; order between workload kinds; may CI demand stop idle agent VMs? how much Linux capacity may the pilot device give up for macOS VMs? | open, after M-19/M-20 |
-| D-23 | Where CI placement is decided | (a) each device offers only its own free capacity to GitHub; (b) one leading controller for all devices; (c) hub (metadata rule, D-3) | open, after M-8 |
-| D-24 | Class U at the same time as T/P on one device | (a) allowed with separate slot accounts; (b) never at the same time; (c) U only on some pool devices, which still carry agent VMs (a device for CI alone is excluded by [E-36](../KONZEPT.md#e-36)) | open |
-| D-25 | Which operator machines become pool devices, and when | machines with production services, the hub device, small machines: (a) all, in an order; (b) machines with another role stay outside as no runner machines (for machines with production services this contradicts [E-35](../KONZEPT.md#e-35) and needs a new rule of the client; keeping the hub device out of the CI pool does not, its capacity already belongs to agent.dfx.swiss); work devices are excluded by [E-32](../KONZEPT.md#e-32) and are no option | open; E-35 names the whole server capacity |
-| D-26 | Trust class model (§5) | (a) the five classes U, B, T, P, H of §5; (b) fewer classes; (c) another split | (a) (research 1 §4.2) |
+- ID: D-1
+  - Decision: Scope, and host-bound jobs (§1.3; not covered by [A20](../KONZEPT.md#a-20))
+  - Options: (a) Linux, not host-bound only; (b) plus macOS VMs.
+    Host-bound jobs: (c) signed pull deployment without an Actions runner; (d) minimal deploy runner per device outside the platform as an exception to [E-34](../KONZEPT.md#e-34) and [E-35](../KONZEPT.md#e-35), class H (§5); (e) another way the client names
+  - Decision or tendency: **Decided 2026-11-27: (a) first, (b) after the spike (§8, §12.4); host-bound jobs (c), signed pull deployment – the target server fetches its update itself, no runner on it.**
+    The deviation stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until the pull deployment is built
+- ID: D-2
+  - Decision: Trigger
+  - Options: (a) `actions/scaleset`; (b) webhook + JIT; (c) polling + JIT; (d) fixed JIT stock; (e) no GitHub Actions: the platform starts `test.run` itself on a new pull request head and reports status/checks
+  - Decision or tendency: ~~Decided 2026-11-27: (a)~~ **Changed 2026-11-30: (e)** – „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“; trigger by polling, webhook of the app optional (§18)
+- ID: D-3
+  - Decision: Location of the controller
+  - Options: (a) inside `agent-runner`; (b) sidecar with its own account; (c) separate host (not as a machine outside the platform (E-35), nor as an own CI device inside it (E-36)); (d) hub with KONZEPT change
+  - Decision or tendency: **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78): no service of its own on a runner device; it moves to the central side.**
+    **Decided 2026-11-27: (b)**, an own service with its own account next to `agent-runner` on the pool devices (§17.1)
+- ID: D-4
+  - Decision: Owner of the CI app and of the key that creates JIT runners, and where that key lies
+  - Options: operator; separate service account; external signer
+  - Decision or tendency: **Superseded 2026-12-11 by [E-78](../KONZEPT.md#e-78) as far as the key lies on a device.**
+    **Decided 2026-11-27: an own GitHub App "agent CI" of DFX, only with the right to register runners, separate from the user app ([ADR-015](../adr/015-github-app-device-flow-rest-only.md)); its key lies only with the controller on the devices, never in a VM, never at the hub.**
+    Created by agent.dfx.swiss itself through the app-manifest flow (§17.9).
+    **Changed 2026-11-30** („Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“): no runner registration; the app reads pull requests and code and writes the statuses or checks of the platform's own check runs (permissions in §18).
+    **Extended 2026-12-06** (owner's order, in translation: "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again via agent.dfx.swiss" - "It does not matter how we do it.
+    It simply has to work."): the app also opens the release pull request of each release rule (Pull requests: write, §18.2, §18.4)
+- ID: D-5
+  - Decision: Hardware
+  - Options: Were: (a) share the productive runner device; (b) idle runner device as own CI host; (c) repurpose the current macOS CI hosts; (d) mixed
+  - Decision or tendency: **Decided by [E-35](../KONZEPT.md#e-35) (2026-11-25) and [E-36](../KONZEPT.md#e-36) (2026-11-26): one shared pool; CI jobs, also with foreign PR code, run on the same devices as the work VMs.**
+    The research's tendency to an own CI host (separation from workgroup plaintext) is rejected, also as an own CI device inside the platform; reason: E-35 and E-36.
+    What follows for class U is open (D-7, D-20; recommendation: gate U, §9.3).
+    Shares: D-22
+- ID: D-6
+  - Decision: Public fork PRs (Linux and macOS) and who approves
+  - Options: (a) not self-hosted; (b) only after A38 approval in U; (c) all in U
+  - Decision or tendency: open; the service never approves itself
+- ID: D-7
+  - Decision: pf residual risk
+  - Options: (a) accept for CI, per class (U, B, T, P); (b) `hostLoopback: false` + interface/VLAN boundary before start; (c) own physical network in addition.
+    Includes: how the interface boundary is built
+  - Decision or tendency: (b); for class U recommended as gate U (§9.3)
+- ID: D-8
+  - Decision: Egress: rule on outgoing addresses and destination list (only free Cloudflare plans, [E-10](../KONZEPT.md#e-10); §9.4)
+  - Options: (a) adopt E-10's rule on outgoing addresses; (b) own CI rule – must work without a paid plan; (c) domain allow-list through a proxy – must work without a paid plan
+  - Decision or tendency: open
+- ID: D-9
+  - Decision: GitHub plan
+  - Options: (a) Team for runner groups; (b) Free with repository runners – cannot meet §5 within one repository: then a repository may carry only one class, otherwise (b) is not viable; (c) Enterprise; in each case: does the plan offer environments bound to protected branches for the repositories with U jobs (§9.6)?
+  - Decision or tendency: **Decided 2026-11-27: (b) Free stays, repository runners.**
+    With D-12 no foreign PR code runs, so one class per repository suffices (§4.2)
+- ID: D-10
+  - Decision: CPU and runtime invariant
+  - Options: (a) no overcommit; (b) measured quota per class; does the 20 % invariant apply to VM pools?
+    Which CPU ratio holds for agent VMs on the same device?
+  - Decision or tendency: open, after M-5/M-9/M-19
+- ID: D-11
+  - Decision: Heavy jobs
+  - Options: (a) larger profile; (b) split jobs; (c) keep the current large host – excluded as a machine outside the platform (E-35), and as an own CI device inside it (E-36)
+  - Decision or tendency: open between (a) and (b)
+- ID: D-12
+  - Decision: Model in KONZEPT
+  - Options: (a) infrastructure workload without task; (b) technical organisation/workgroup; (c) own product next to the platform – **excluded by [E-35](../KONZEPT.md#e-35)**; plus the CI-guest clarification of §7.3 and the job audit of §6.4
+  - Decision or tendency: **Decided 2026-11-27: none of (a)–(c); a CI job runs only when its pull request was started through agent.dfx.swiss, and belongs to that pull request's task** (wording and confirmations in §6.4): push after the merge → the merged pull request's task; scheduled runs and deploys → a fixed task per repository in its workgroup;
+    a pull request a person opens on GitHub does not run.
+    **Extended 2026-12-06:** a release rule of the repository (§18.2) serves the release pull request from the repository's own branch, whoever opened it, under the fixed task and without the Review 1 hold
+- ID: D-13
+  - Decision: Billing
+  - Options: (a) internal exemption; (b) internal cost centre
+  - Decision or tendency: **Decided 2026-11-27: neither; billing follows CI job → its pull request → its task → the workgroup the task is in** (wording in §4.3; §17.6).
+    Since 2026-12-06 a release rule's pull request is billed to the repository's fixed task (§18.2)
+- ID: D-14
+  - Decision: Upgrade
+  - Options: (a) drain; (b) VM takeover
+  - Decision or tendency: open
+- ID: D-15
+  - Decision: Trust in the golden image
+  - Options: (a) digest + SBOM; (b) also signed; (c) reproducible build
+  - Decision or tendency: open
+- ID: D-16
+  - Decision: Who counts as own use for macOS
+  - Options: RealUnit and 21gifts own use or third party; customers of agent.dfx.swiss excluded until legal review
+  - Decision or tendency: customers excluded
+- ID: D-17
+  - Decision: RealUnit goldens
+  - Options: where they run today; whether they move into VMs
+  - Decision or tendency: clarify first (§8.5)
+- ID: D-18
+  - Decision: Experimental Lima feature in production
+  - Options: yes, pinned with spike; no
+  - Decision or tendency: depends on M-12, M-16
+- ID: D-19
+  - Decision: macOS tool
+  - Options: Lima; Tart; Anka/Orka; GitHub-hosted; dedicated Mac without VM (excluded by E-35 as an own machine; deviates from A20, §8.6)
+  - Decision or tendency: Lima, Tart as fallback (§8.6)
+- ID: D-20
+  - Decision: Hardening order ([E-25](../KONZEPT.md#e-25))
+  - Options: order the hardening expressly: which of §9.3–§9.7 and of the separation per class of §5 (own runner group, scale set, VM pool and slot accounts per class) the client orders before which stage; includes the recommended gate U (§9.3) with its two build parts: order it, order parts of it, or not;
+    includes the recommended properties (a) and (b) of the CI accounts (§9.3: nothing of a job carries over; every account covered by the work VM boundary before its first process) and how they are built; includes the repository preconditions for class U (§9.6: secrets only in environments bound to protected branches, organisation secrets only where needed, `GITHUB_TOKEN` read-only by default)
+  - Decision or tendency: order gate U before stage 3; proposed default: class U does not start before this decision, and not in a repository that misses the §9.6 preconditions
+- ID: D-21
+  - Decision: Legal review of the Apple licences
+  - Options: 2B(iii) for the installation type (DFU/IPSW), governing law, intra-group charging, Xcode in a guest
+  - Decision or tendency: review on the original text before the macOS pilot
+- ID: D-22
+  - Decision: Shares of the pool (§6.6)
+  - Options: values of `MIN_SHARE`, `MAX_SHARE`, `HEADROOM_INTERACTIVE`, organisation and class shares, `LATENCY_BUDGET`, `POOL_FAILURE_RESERVE`; order between workload kinds; may CI demand stop idle agent VMs? how much Linux capacity may the pilot device give up for macOS VMs?
+  - Decision or tendency: open, after M-19/M-20
+- ID: D-23
+  - Decision: Where CI placement is decided
+  - Options: (a) each device offers only its own free capacity to GitHub; (b) one leading controller for all devices; (c) hub (metadata rule, D-3)
+  - Decision or tendency: open, after M-8
+- ID: D-24
+  - Decision: Class U at the same time as T/P on one device
+  - Options: (a) allowed with separate slot accounts; (b) never at the same time; (c) U only on some pool devices, which still carry agent VMs (a device for CI alone is excluded by [E-36](../KONZEPT.md#e-36))
+  - Decision or tendency: open
+- ID: D-25
+  - Decision: Which operator machines become pool devices, and when
+  - Options: machines with production services, the hub device, small machines: (a) all, in an order; (b) machines with another role stay outside as no runner machines (for machines with production services this contradicts [E-35](../KONZEPT.md#e-35) and needs a new rule of the client; keeping the hub device out of the CI pool does not, its capacity already belongs to agent.dfx.swiss);
+    work devices are excluded by [E-32](../KONZEPT.md#e-32) and are no option
+  - Decision or tendency: open; E-35 names the whole server capacity
+- ID: D-26
+  - Decision: Trust class model (§5)
+  - Options: (a) the five classes U, B, T, P, H of §5; (b) fewer classes; (c) another split
+  - Decision or tendency: (a) (research 1 §4.2)
 
 ## 14. Measurements before building
 
-| ID | Measurement | Procedure | Acceptance |
-|---|---|---|---|
-| M-1 | JIT lifetime and waiting | In a test organisation create JIT configurations; delay the start by 1, 10, 60 and 180 min; record the behaviour | The usable delay is known and documented; D-2 option (d) assessable |
-| M-2 | Rate limits of `generate-jitconfig` | Increase requests; read the rate headers | Budget per organisation and hour known; class limits set below it |
-| M-3 | Usage per organisation | Usage report and minutes of one month per organisation | Cost risk at USD 0.002/min known |
-| M-4 | Linux start latency | 50 clones each cold/warm: request → boot → Docker ready → runner online → first step; p50, p95, maximum at 1, 5, 10, 20 parallel VMs | Values documented; pickup target set from them |
-| M-5 | Job sizes | Coverage, E2E and script tests in 4/8, 8/16 and 16/32; CPU wait, RSS, disk throughput | Each job has a size; D-10/D-11 decidable |
-| M-6 | Loopback and boundary | `hostLoopback: false` with vsock SSH, Docker DNS and egress; then the work VM attack tests including the site network | All work VM attack probes pass; site network unreachable; part of gate U (§9.3) |
-| M-7 | Egress throughput | Cloudflare throughput with parallel image pulls (tunnel MTU 1300) | Throughput and failure behaviour documented; D-8 decidable |
-| M-8 | Two listeners and offered capacity | Start two listeners; kill one hard; record the behaviour; let a listener offer less capacity than jobs wait, down to zero | Active-active, leader lease or one set per device decided on facts; no job is taken without a reservation (§6.6); D-23 decidable |
-| M-9 | Runtime deviation under load (spike criterion 5) | Repeated runs of a reference job idle and under full pool load | Deviation at most 20 % [OPS] |
-| M-10 | macOS start time and disk | 10 cold and 10 cloned starts: time to SSH and to "runner online" (median, p95); `du` of base and clone after one job | Values documented |
-| M-11 | GPU/simulator in the macOS guest | Run simulator and golden tests in the guest | Stable or documented as unstable (flips §8.6) |
-| M-12 | Start without GUI login (spike criterion 1) | Lima macOS guest as LaunchDaemon after a host restart without GUI login, despite the forced display | VM starts and takes a job without a person |
-| M-13 | vsock SSH for macOS guests | Connect over vsock; hand over a JIT configuration on stdin | Works without forwarded TCP ports |
-| M-14 | Script tests under Linux | Run the whole list (254 commands on 2026-11-06 [OPS]) once under Ubuntu; classify every failure | Every failure classed as portable, small fix, or real macOS need |
-| M-15 | Power | Mains measurement with two macOS VMs under load | Value documented for the device role |
-| M-16 | Clone, boot and JIT stability (spike criterion 2) | 50 runs clone → boot → JIT registration → job → deletion | 50 runs without residue (VM, disk, GitHub runner) |
-| M-17 | Two parallel clones (spike criterion 3) | Two macOS clones at once | No identity or network conflict |
-| M-18 | macOS network boundary (spike criterion 4) | From the guest: host, LAN, other VM, site address | None reachable; part of gate U for macOS guests (§9.3) |
-| M-19 | Session latency next to CI load | The criteria of §6.6 on one pool device with agent VMs of a test workgroup: without CI, then with rising CI share up to the maximum (Linux, then with two macOS VMs) | Deviation per CI share known; `LATENCY_BUDGET` and the shares settable (D-22) |
-| M-20 | Admission and placement under mixed load | Concurrent requests of all workload kinds and sizes on a full pool; large profiles, borrowing and return of shares, one device taken away | No budget exceeded, no running VM stopped, no third macOS VM; waiting times and fragmentation documented |
-| M-21 | Separation of the workloads (gate U) | From a class U VM: other CI classes, work VMs, session VMs, the runner's services, host loopback and slot files; exhaustion of CPU, RAM, disk, egress; continuous prober as in `13-work-vm.md` §6.6, in every state of the Cloudflare client | Nothing reachable, also not intermittently; quotas hold; no CI file or cache visible from an agent VM and vice versa |
+- ID: M-1
+  - Measurement: JIT lifetime and waiting
+  - Procedure: In a test organisation create JIT configurations; delay the start by 1, 10, 60 and 180 min; record the behaviour
+  - Acceptance: The usable delay is known and documented; D-2 option (d) assessable
+- ID: M-2
+  - Measurement: Rate limits of `generate-jitconfig`
+  - Procedure: Increase requests; read the rate headers
+  - Acceptance: Budget per organisation and hour known; class limits set below it
+- ID: M-3
+  - Measurement: Usage per organisation
+  - Procedure: Usage report and minutes of one month per organisation
+  - Acceptance: Cost risk at USD 0.002/min known
+- ID: M-4
+  - Measurement: Linux start latency
+  - Procedure: 50 clones each cold/warm: request → boot → Docker ready → runner online → first step; p50, p95, maximum at 1, 5, 10, 20 parallel VMs
+  - Acceptance: Values documented; pickup target set from them
+- ID: M-5
+  - Measurement: Job sizes
+  - Procedure: Coverage, E2E and script tests in 4/8, 8/16 and 16/32; CPU wait, RSS, disk throughput
+  - Acceptance: Each job has a size; D-10/D-11 decidable
+- ID: M-6
+  - Measurement: Loopback and boundary
+  - Procedure: `hostLoopback: false` with vsock SSH, Docker DNS and egress; then the work VM attack tests including the site network
+  - Acceptance: All work VM attack probes pass; site network unreachable; part of gate U (§9.3)
+- ID: M-7
+  - Measurement: Egress throughput
+  - Procedure: Cloudflare throughput with parallel image pulls (tunnel MTU 1300)
+  - Acceptance: Throughput and failure behaviour documented; D-8 decidable
+- ID: M-8
+  - Measurement: Two listeners and offered capacity
+  - Procedure: Start two listeners; kill one hard; record the behaviour; let a listener offer less capacity than jobs wait, down to zero
+  - Acceptance: Active-active, leader lease or one set per device decided on facts; no job is taken without a reservation (§6.6); D-23 decidable
+- ID: M-9
+  - Measurement: Runtime deviation under load (spike criterion 5)
+  - Procedure: Repeated runs of a reference job idle and under full pool load
+  - Acceptance: Deviation at most 20 % [OPS]
+- ID: M-10
+  - Measurement: macOS start time and disk
+  - Procedure: 10 cold and 10 cloned starts: time to SSH and to "runner online" (median, p95); `du` of base and clone after one job
+  - Acceptance: Values documented
+- ID: M-11
+  - Measurement: GPU/simulator in the macOS guest
+  - Procedure: Run simulator and golden tests in the guest
+  - Acceptance: Stable or documented as unstable (flips §8.6)
+- ID: M-12
+  - Measurement: Start without GUI login (spike criterion 1)
+  - Procedure: Lima macOS guest as LaunchDaemon after a host restart without GUI login, despite the forced display
+  - Acceptance: VM starts and takes a job without a person
+- ID: M-13
+  - Measurement: vsock SSH for macOS guests
+  - Procedure: Connect over vsock; hand over a JIT configuration on stdin
+  - Acceptance: Works without forwarded TCP ports
+- ID: M-14
+  - Measurement: Script tests under Linux
+  - Procedure: Run the whole list (254 commands on 2026-11-06 [OPS]) once under Ubuntu; classify every failure
+  - Acceptance: Every failure classed as portable, small fix, or real macOS need
+- ID: M-15
+  - Measurement: Power
+  - Procedure: Mains measurement with two macOS VMs under load
+  - Acceptance: Value documented for the device role
+- ID: M-16
+  - Measurement: Clone, boot and JIT stability (spike criterion 2)
+  - Procedure: 50 runs clone → boot → JIT registration → job → deletion
+  - Acceptance: 50 runs without residue (VM, disk, GitHub runner)
+- ID: M-17
+  - Measurement: Two parallel clones (spike criterion 3)
+  - Procedure: Two macOS clones at once
+  - Acceptance: No identity or network conflict
+- ID: M-18
+  - Measurement: macOS network boundary (spike criterion 4)
+  - Procedure: From the guest: host, LAN, other VM, site address
+  - Acceptance: None reachable; part of gate U for macOS guests (§9.3)
+- ID: M-19
+  - Measurement: Session latency next to CI load
+  - Procedure: The criteria of §6.6 on one pool device with agent VMs of a test workgroup: without CI, then with rising CI share up to the maximum (Linux, then with two macOS VMs)
+  - Acceptance: Deviation per CI share known; `LATENCY_BUDGET` and the shares settable (D-22)
+- ID: M-20
+  - Measurement: Admission and placement under mixed load
+  - Procedure: Concurrent requests of all workload kinds and sizes on a full pool; large profiles, borrowing and return of shares, one device taken away
+  - Acceptance: No budget exceeded, no running VM stopped, no third macOS VM; waiting times and fragmentation documented
+- ID: M-21
+  - Measurement: Separation of the workloads (gate U)
+  - Procedure: From a class U VM: other CI classes, work VMs, session VMs, the runner's services, host loopback and slot files; exhaustion of CPU, RAM, disk, egress; continuous prober as in `13-work-vm.md` §6.6, in every state of the Cloudflare client
+  - Acceptance: Nothing reachable, also not intermittently; quotas hold; no CI file or cache visible from an agent VM and vice versa
 
 ## 15. Risks
 
-| Risk | Path | Countermeasure |
-|---|---|---|
-| Access to host or site network | Foreign code uses the pf attribution gap (§9.3) | Recommended gate U (§9.3; open, D-7, D-20): interface boundary, `hostLoopback: false`, attack tests (M-6, M-18, M-21) |
-| Deploy runner reached by other workflows | Class H runs persistently on the host of a pool device; a label or a changed `runs-on` in a PR targets it | Own group with one repository and protected workflow refs, no PR trigger; without groups pull deployment (§5, D-1 (c), D-9); check in §12.3 step c |
-| CI load displaces sessions | CI VMs hold capacity or slow the device; session starts wait or fail | Shares, headroom, latency budget, stop of new CI VMs (§6.6, M-19); displacement metrics (§11.2) |
-| Co-residency of foreign code with workgroup plaintext (**carried knowingly**) | CI jobs with foreign PR code run on the devices that hold workgroup plaintext; this is the client's decision ([E-36](../KONZEPT.md#e-36)), not an oversight, and no own CI device separates them | The client carries this risk by E-36; the countermeasures stay a recommendation: gate U (§9.3; open, D-7, D-20), separation rules of §9.3, D-24 |
-| Side channel between workloads | Foreign code and workgroup plaintext on one host: CPU caches, timing, hypervisor bug | Nothing writable shared, separate slot accounts (§9.3); the rest is a residual risk of E-35 and E-36, carried knowingly by the client (E-36), named again with D-20. Residual risk: after an escape the job controls the whole slot account – its processes, its home (Lima `_config` with an `override.yaml`, other files) and every state a macOS account can hold outside it (examples, not exhaustive: crontab and `at` jobs, jobs in its launchd user domain `user/<uid>`, `/private/var/folders/…`, its files in `/tmp`); such state can carry over into later jobs and cannot be enumerated conclusively. Recommended: properties (a) and (b) of §9.3 – nothing of a CI job carries over into a later job or onto the device, and every account is covered by the work VM boundary (pf per UID, wrapper and sudoers allow-list) before its first process, fail-closed; how this is built is left to the build (§9.3; recommendation, open, D-20). The escape from the VM itself (hypervisor bug) stays a residual risk |
-| Pool failure hits both workloads | Device, egress, update or boundary failure stops sessions and CI together | Failure reserve, rolling maintenance (one device at a time), repair way without CI (§11.3) |
-| Mixing U and T | A JIT runner takes another matching job | Groups per class, repository/workflow policy, no shared labels (§5) |
-| Theft of the app key | Key in the runner process or a VM | Own account or signer, organisation runner permission only, rotation (D-4) |
-| Preview breaks | Change of `actions/scaleset` | Pin the version, adapter, JIT fallback |
-| Fleet takes no jobs | Runner older than 30 days or a security pause | Deprecation alarm, automatic image proposal, emergency build (§11.5) |
-| Cache poisoning | U writes, T reads | Separate classes, pre-warmed image, T without U cache (§9.5) |
-| Supply chain | Manipulated runner/apt/image package | SHA, SBOM, signature, staged rollout (D-15) |
-| CPU overload | RAM slots taken as capacity | CPU budget in admission, load test (M-5, M-9) |
-| Job loss at upgrade | Restart deletes VMs | Drain/takeover, alarm, never repeat silently (D-14) |
-| Disk overflow | Docker layers, Xcode/simulator, hanging VMs | Volume quota, reserve, two generations, sweep, disk alarm |
-| Cloudflare outage or throttling | All VMs fail-closed on one exit | Load test (M-7), capacity alarm, D-8 |
-| Double serving | Old and new runners with the same labels | New labels, controlled cut (§12) |
-| Personal data in logs | Real test data or error output | Data-free fixtures, short `_diag` keeping, review (§9.8) |
-| New GitHub fee | Postponed model returns | Measure minutes (M-3), watch the changelog, budget limit |
-| Gap before the start | Labels without active host (§1.5) | Stage 0; interim solution decided separately |
-| Unordered hardening | Conflict with [E-25](../KONZEPT.md#e-25) | Decide the protection scope first and enter it in KONZEPT (D-20) |
-| Licence misread | macOS/Xcode licence interpreted wrongly | Review on the original text, customer jobs blocked (D-16, D-21) |
-| Lima macOS guests experimental | Feature breaks or changes | Pin, spike, Tart as fallback (D-18, D-19) |
-| Third macOS VM blocks jobs | Manual VM or image build exceeds two | Central counter, no manual VMs (§8.4) |
-| Host update delays guest updates | Host must be ≥ guest | Rolling updates, image last |
-| Linux move hides BSD failures | Only Linux runs remain | Keep a small macOS core suite (§8.5) |
-| Tart licence or owner changes | Relicensing | Pin versions, keep the Lima way |
+- Risk: Access to host or site network
+  - Path: Foreign code uses the pf attribution gap (§9.3)
+  - Countermeasure: Recommended gate U (§9.3; open, D-7, D-20): interface boundary, `hostLoopback: false`, attack tests (M-6, M-18, M-21)
+- Risk: Deploy runner reached by other workflows
+  - Path: Class H runs persistently on the host of a pool device; a label or a changed `runs-on` in a PR targets it
+  - Countermeasure: Own group with one repository and protected workflow refs, no PR trigger; without groups pull deployment (§5, D-1 (c), D-9); check in §12.3 step c
+- Risk: CI load displaces sessions
+  - Path: CI VMs hold capacity or slow the device; session starts wait or fail
+  - Countermeasure: Shares, headroom, latency budget, stop of new CI VMs (§6.6, M-19); displacement metrics (§11.2)
+- Risk: Co-residency of foreign code with workgroup plaintext (**carried knowingly**)
+  - Path: CI jobs with foreign PR code run on the devices that hold workgroup plaintext; this is the client's decision ([E-36](../KONZEPT.md#e-36)), not an oversight, and no own CI device separates them
+  - Countermeasure: The client carries this risk by E-36; the countermeasures stay a recommendation: gate U (§9.3; open, D-7, D-20), separation rules of §9.3, D-24
+- Risk: Side channel between workloads
+  - Path: Foreign code and workgroup plaintext on one host: CPU caches, timing, hypervisor bug
+  - Countermeasure: Nothing writable shared, separate slot accounts (§9.3); the rest is a residual risk of E-35 and E-36, carried knowingly by the client (E-36), named again with D-20.
+    Residual risk: after an escape the job controls the whole slot account – its processes, its home (Lima `_config` with an `override.yaml`, other files) and every state a macOS account can hold outside it (examples, not exhaustive: crontab and `at` jobs, jobs in its launchd user domain `user/<uid>`, `/private/var/folders/…`, its files in `/tmp`);
+    such state can carry over into later jobs and cannot be enumerated conclusively.
+    Recommended: properties (a) and (b) of §9.3 – nothing of a CI job carries over into a later job or onto the device, and every account is covered by the work VM boundary (pf per UID, wrapper and sudoers allow-list) before its first process, fail-closed; how this is built is left to the build (§9.3; recommendation, open, D-20).
+    The escape from the VM itself (hypervisor bug) stays a residual risk
+- Risk: Pool failure hits both workloads
+  - Path: Device, egress, update or boundary failure stops sessions and CI together
+  - Countermeasure: Failure reserve, rolling maintenance (one device at a time), repair way without CI (§11.3)
+- Risk: Mixing U and T
+  - Path: A JIT runner takes another matching job
+  - Countermeasure: Groups per class, repository/workflow policy, no shared labels (§5)
+- Risk: Theft of the app key
+  - Path: Key in the runner process or a VM
+  - Countermeasure: Own account or signer, organisation runner permission only, rotation (D-4)
+- Risk: Preview breaks
+  - Path: Change of `actions/scaleset`
+  - Countermeasure: Pin the version, adapter, JIT fallback
+- Risk: Fleet takes no jobs
+  - Path: Runner older than 30 days or a security pause
+  - Countermeasure: Deprecation alarm, automatic image proposal, emergency build (§11.5)
+- Risk: Cache poisoning
+  - Path: U writes, T reads
+  - Countermeasure: Separate classes, pre-warmed image, T without U cache (§9.5)
+- Risk: Supply chain
+  - Path: Manipulated runner/apt/image package
+  - Countermeasure: SHA, SBOM, signature, staged rollout (D-15)
+- Risk: CPU overload
+  - Path: RAM slots taken as capacity
+  - Countermeasure: CPU budget in admission, load test (M-5, M-9)
+- Risk: Job loss at upgrade
+  - Path: Restart deletes VMs
+  - Countermeasure: Drain/takeover, alarm, never repeat silently (D-14)
+- Risk: Disk overflow
+  - Path: Docker layers, Xcode/simulator, hanging VMs
+  - Countermeasure: Volume quota, reserve, two generations, sweep, disk alarm
+- Risk: Cloudflare outage or throttling
+  - Path: All VMs fail-closed on one exit
+  - Countermeasure: Load test (M-7), capacity alarm, D-8
+- Risk: Double serving
+  - Path: Old and new runners with the same labels
+  - Countermeasure: New labels, controlled cut (§12)
+- Risk: Personal data in logs
+  - Path: Real test data or error output
+  - Countermeasure: Data-free fixtures, short `_diag` keeping, review (§9.8)
+- Risk: New GitHub fee
+  - Path: Postponed model returns
+  - Countermeasure: Measure minutes (M-3), watch the changelog, budget limit
+- Risk: Gap before the start
+  - Path: Labels without active host (§1.5)
+  - Countermeasure: Stage 0; interim solution decided separately
+- Risk: Unordered hardening
+  - Path: Conflict with [E-25](../KONZEPT.md#e-25)
+  - Countermeasure: Decide the protection scope first and enter it in KONZEPT (D-20)
+- Risk: Licence misread
+  - Path: macOS/Xcode licence interpreted wrongly
+  - Countermeasure: Review on the original text, customer jobs blocked (D-16, D-21)
+- Risk: Lima macOS guests experimental
+  - Path: Feature breaks or changes
+  - Countermeasure: Pin, spike, Tart as fallback (D-18, D-19)
+- Risk: Third macOS VM blocks jobs
+  - Path: Manual VM or image build exceeds two
+  - Countermeasure: Central counter, no manual VMs (§8.4)
+- Risk: Host update delays guest updates
+  - Path: Host must be ≥ guest
+  - Countermeasure: Rolling updates, image last
+- Risk: Linux move hides BSD failures
+  - Path: Only Linux runs remain
+  - Countermeasure: Keep a small macOS core suite (§8.5)
+- Risk: Tart licence or owner changes
+  - Path: Relicensing
+  - Countermeasure: Pin versions, keep the Lima way
 
 ## 16. Sources
 
-All URLs retrieved on 2026-11-25. Several pages were read through a summarising fetch tool or a text extractor;
+All URLs retrieved on 2026-11-25.
+Several pages were read through a summarising fetch tool or a text extractor;
 quotations are excerpts and are to be checked against the original before any legal use.
 
 ### 16.1 GitHub
-| Key | URL |
-|---|---|
-| GH-REST | https://docs.github.com/en/rest/actions/self-hosted-runners |
-| GH-RUNNER-REF | https://docs.github.com/en/actions/reference/runners/self-hosted-runners |
-| GH-HOSTED | https://docs.github.com/en/actions/reference/runners/github-hosted-runners |
-| GH-LIMITS | https://docs.github.com/en/actions/reference/limits |
-| GH-REMOVE | https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/remove-runners |
-| GH-HOOKS-SCRIPTS | https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts |
-| GH-WEBHOOK-EVENTS | https://docs.github.com/en/webhooks/webhook-events-and-payloads |
-| GH-WEBHOOK-FAILED | https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries |
-| GH-RATE | https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api |
-| GH-ARC-AUTH | https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/authenticate-to-the-api |
-| GH-APP-PERMS | https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps |
-| GH-ARC | https://docs.github.com/en/actions/concepts/runners/actions-runner-controller |
-| GH-ACCESS | https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access |
-| GH-GROUPS | https://docs.github.com/en/actions/concepts/runners/runner-groups |
-| GH-SECURE | https://docs.github.com/en/actions/reference/security/secure-use |
-| GH-SECRETS | https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions (cited 2026-11-26: secrets and forks; "Workflow permissions" for the `GITHUB_TOKEN` default) |
-| GH-CACHE | https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching |
-| GH-FORK-APPROVE | https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks |
-| GH-BILLING | https://docs.github.com/en/billing/concepts/product-billing/github-actions |
-| GH-RUNNER-PRICING | https://docs.github.com/en/billing/reference/actions-runner-pricing |
-| GH-PRICING-2026 | https://github.com/resources/insights/2026-pricing-changes-for-github-actions |
-| GH-VERSION-1 | https://github.blog/changelog/2026-09-28-self-hosted-runner-version-enforcement-date-has-moved/ |
-| GH-VERSION-2 | https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/ |
-| GH-CHANGELOG-FEB | https://github.blog/changelog/2026-02-05-github-actions-early-february-2026-updates/ |
-| GH-RELEASES | https://github.com/actions/runner/releases |
-| SCALESET | https://github.com/actions/scaleset, https://raw.githubusercontent.com/actions/scaleset/main/README.md |
+- Key: GH-REST
+  - URL: https://docs.github.com/en/rest/actions/self-hosted-runners
+- Key: GH-RUNNER-REF
+  - URL: https://docs.github.com/en/actions/reference/runners/self-hosted-runners
+- Key: GH-HOSTED
+  - URL: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+- Key: GH-LIMITS
+  - URL: https://docs.github.com/en/actions/reference/limits
+- Key: GH-REMOVE
+  - URL: https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/remove-runners
+- Key: GH-HOOKS-SCRIPTS
+  - URL: https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts
+- Key: GH-WEBHOOK-EVENTS
+  - URL: https://docs.github.com/en/webhooks/webhook-events-and-payloads
+- Key: GH-WEBHOOK-FAILED
+  - URL: https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries
+- Key: GH-RATE
+  - URL: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+- Key: GH-ARC-AUTH
+  - URL: https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/authenticate-to-the-api
+- Key: GH-APP-PERMS
+  - URL: https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps
+- Key: GH-ARC
+  - URL: https://docs.github.com/en/actions/concepts/runners/actions-runner-controller
+- Key: GH-ACCESS
+  - URL: https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access
+- Key: GH-GROUPS
+  - URL: https://docs.github.com/en/actions/concepts/runners/runner-groups
+- Key: GH-SECURE
+  - URL: https://docs.github.com/en/actions/reference/security/secure-use
+- Key: GH-SECRETS
+  - URL: https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions (cited 2026-11-26: secrets and forks; "Workflow permissions" for the `GITHUB_TOKEN` default)
+- Key: GH-CACHE
+  - URL: https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+- Key: GH-FORK-APPROVE
+  - URL: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks
+- Key: GH-BILLING
+  - URL: https://docs.github.com/en/billing/concepts/product-billing/github-actions
+- Key: GH-RUNNER-PRICING
+  - URL: https://docs.github.com/en/billing/reference/actions-runner-pricing
+- Key: GH-PRICING-2026
+  - URL: https://github.com/resources/insights/2026-pricing-changes-for-github-actions
+- Key: GH-VERSION-1
+  - URL: https://github.blog/changelog/2026-09-28-self-hosted-runner-version-enforcement-date-has-moved/
+- Key: GH-VERSION-2
+  - URL: https://github.blog/changelog/2026-06-12-github-actions-minimum-version-enforcement-timeline-for-self-hosted-runners/
+- Key: GH-CHANGELOG-FEB
+  - URL: https://github.blog/changelog/2026-02-05-github-actions-early-february-2026-updates/
+- Key: GH-RELEASES
+  - URL: https://github.com/actions/runner/releases
+- Key: SCALESET
+  - URL: https://github.com/actions/scaleset, https://raw.githubusercontent.com/actions/scaleset/main/README.md
 
 ### 16.2 Lima, Tart, other tools
 | Key | URL |
@@ -1191,21 +1869,32 @@ quotations are excerpts and are to be checked against the original before any le
 | ORKA-ENGINE | https://docs.macstadium.com/orka/orka-engine/orka-engine-30.md |
 
 ### 16.3 Apple and macOS virtualization
-| Key | URL |
-|---|---|
-| APPLE-SLA | https://www.apple.com/legal/sla/docs/macOS27.pdf (text read through https://r.jina.ai/https://www.apple.com/legal/sla/docs/macOS27.pdf) |
-| XCODE-SLA | https://www.apple.com/legal/sla/docs/xcode.pdf (text read through https://r.jina.ai/https://www.apple.com/legal/sla/docs/xcode.pdf) |
-| APPLE-FORUM | https://developer.apple.com/forums/thread/845455?answerId=906368022 |
-| APPLE-INSTALL | https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine.md |
-| APPLE-PROVISIONING | https://developer.apple.com/documentation/virtualization/vzmacguestprovisioningoptions.md |
-| APPLE-ICLOUD | https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines.md |
-| APPLE-BRIDGE | https://developer.apple.com/documentation/virtualization/vzbridgednetworkdeviceattachment.md |
-| APPLE-RUN-MACOS | https://developer.apple.com/documentation/virtualization/running-macos-in-a-virtual-machine-on-apple-silicon.md |
-| APPLE-FV-AUTOLOGIN | https://support.apple.com/102316 |
-| APPLE-FV-DEP | https://support.apple.com/guide/deployment/intro-to-filevault-dep82064ec40/web |
-| ECLECTIC-2022 | https://eclecticlight.co/2022/08/04/virtualisation-on-apple-silicon-macs-8-how-apple-limits-vms/ |
-| ECLECTIC-2023 | https://eclecticlight.co/2023/10/26/how-good-is-gpu-access-for-apple-silicon-virtual-machines/ |
-| SCALENINJA | https://scaleninja.com/macvisor/virtualization-framework/ (secondary source) |
+- Key: APPLE-SLA
+  - URL: https://www.apple.com/legal/sla/docs/macOS27.pdf (text read through https://r.jina.ai/https://www.apple.com/legal/sla/docs/macOS27.pdf)
+- Key: XCODE-SLA
+  - URL: https://www.apple.com/legal/sla/docs/xcode.pdf (text read through https://r.jina.ai/https://www.apple.com/legal/sla/docs/xcode.pdf)
+- Key: APPLE-FORUM
+  - URL: https://developer.apple.com/forums/thread/845455?answerId=906368022
+- Key: APPLE-INSTALL
+  - URL: https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine.md
+- Key: APPLE-PROVISIONING
+  - URL: https://developer.apple.com/documentation/virtualization/vzmacguestprovisioningoptions.md
+- Key: APPLE-ICLOUD
+  - URL: https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines.md
+- Key: APPLE-BRIDGE
+  - URL: https://developer.apple.com/documentation/virtualization/vzbridgednetworkdeviceattachment.md
+- Key: APPLE-RUN-MACOS
+  - URL: https://developer.apple.com/documentation/virtualization/running-macos-in-a-virtual-machine-on-apple-silicon.md
+- Key: APPLE-FV-AUTOLOGIN
+  - URL: https://support.apple.com/102316
+- Key: APPLE-FV-DEP
+  - URL: https://support.apple.com/guide/deployment/intro-to-filevault-dep82064ec40/web
+- Key: ECLECTIC-2022
+  - URL: https://eclecticlight.co/2022/08/04/virtualisation-on-apple-silicon-macs-8-how-apple-limits-vms/
+- Key: ECLECTIC-2023
+  - URL: https://eclecticlight.co/2023/10/26/how-good-is-gpu-access-for-apple-silicon-virtual-machines/
+- Key: SCALENINJA
+  - URL: https://scaleninja.com/macvisor/virtualization-framework/ (secondary source)
 
 ### 16.4 Repository `DFXswiss/agent`
 - Concept and rules: [KONZEPT.md](../KONZEPT.md) (E-34, E-35, E-36 and the passages of their "Bezug"; A20, A21).
@@ -1223,28 +1912,36 @@ quotations are excerpts and are to be checked against the original before any le
 
 ### 16.5 Operator documentation
 [OPS]: the operator's internal infrastructure repository (runner policy, CI runner policy, fleet inventory, host
-READMEs, runbooks and records). It is private; this public document neither names its paths nor its devices. The
+READMEs, runbooks and records).
+It is private; this public document neither names its paths nor its devices.
+The
 two research reports of 2026-11-25 that this concept is built from cite it line by line.
 
 ## 17. Stage 1 as built
 
-Stage 1 of §12.2 after the decisions of 2026-11-27 (§13). It runs Linux jobs of configured repositories in
-throw-away VMs of the shared pool and ties every job to a task. Contract changes: `contracts/changes/CI-01.md`.
+Stage 1 of §12.2 after the decisions of 2026-11-27 (§13).
+It runs Linux jobs of configured repositories in
+throw-away VMs of the shared pool and ties every job to a task.
+Contract changes: `contracts/changes/CI-01.md`.
 
 **Replaced in R2 (§18):** after the decision of 2026-11-30 the scale-set trigger of §17.1 to §17.5 and §17.7 (listener,
 JIT runners, runner process, rebind, push attribution) was removed from the code; what was built in its place is
 §18.1. §17.6 (billing, audit, monitoring) and §17.9 (the app created by agent.dfx.swiss) hold with the changes named
-in §18.1 and §18.4. The text below is kept as the record of the first cut.
+in §18.1 and §18.4.
+The text below is kept as the record of the first cut.
 
 ### 17.1 Parts and configuration
 - **`agent-ci`** (`src/agent_runner/ci/controller.py`, entry point `agent-ci --config <file> [--textfile-dir <dir>]`,
   the same as `python -m agent_runner.ci.controller`):
-  the controller, a service of its own under its own macOS account (D-3 (b)). Its JSON configuration
+  the controller, a service of its own under its own macOS account (D-3 (b)).
+  Its JSON configuration
   (`src/agent_runner/ci/repos.py`) names the app's client ID and key file, the listener binary, the runner's socket and
   one entry per repository: installation ID, scale-set name (= label), the repository's fixed task (organization,
-  workgroup, task and its main session; D-12) and the VM size. One scale set per repository (D-9).
+  workgroup, task and its main session; D-12) and the VM size.
+  One scale set per repository (D-9).
 - **`agent-ci-listener`** (`cmd/agent-ci-listener`, Go, `github.com/actions/scaleset` pinned in `go.mod`): one process
-  per scale set; it holds the message session and speaks JSON lines with the controller. It decides nothing (§17.2).
+  per scale set; it holds the message session and speaks JSON lines with the controller.
+  It decides nothing (§17.2).
 - **The CI area of `agent-runner`** (`src/agent_runner/ci/area.py`, daemon task `ci`): switched on by
   `<HOME>/ci/area.json` (`{socket, gid}`, written by `agent-ci install`, §18.7); a Unix socket with mode 0660 and
   the controller's group
@@ -1256,8 +1953,10 @@ in §18.1 and §18.4. The text below is kept as the record of the first cut.
 ### 17.2 Listener and acquisition
 Every message of the service goes to the controller as one `batch` (available, assigned, started, completed jobs and
 the statistics); the sidecar acknowledges it only after the controller answered `acquire` with the request IDs to
-take, acquires them and reports `acquired`. The controller asks the sidecar for a JIT configuration (`jit`) and sets
-the offered capacity (`capacity`, `SetMaxRunners`: 1 while a CI VM would start on the device, else 0). The app key is
+take, acquires them and reports `acquired`.
+The controller asks the sidecar for a JIT configuration (`jit`) and sets
+the offered capacity (`capacity`, `SetMaxRunners`: 1 while a CI VM would start on the device, else 0).
+The app key is
 read by the sidecar from the key file of the controller's account and never leaves the process.
 
 ### 17.3 Attribution: job → pull request → task → workgroup (D-12)
@@ -1273,56 +1972,71 @@ read by the sidecar from the key file of the controller's account and never leav
 
 A pull request counts only when a session created it (`github.create_pull_request` succeeded, origin `device`); a
 pull request a person opened on GitHub or merely linked to a task is not taken - except, in the controller of §18,
-the release pull request a release rule names (§18.2, since 2026-12-06). Neither is one a request only found already
-open (its result `existing`), and such a request never takes it over. The lookup is the runner's own record of the
+the release pull request a release rule names (§18.2, since 2026-12-06).
+Neither is one a request only found already
+open (its result `existing`), and such a request never takes it over.
+The lookup is the runner's own record of the
 operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
 deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
 created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
-before the hub's link. A job that is not taken is not acquired and stays at GitHub.
+before the hub's link.
+A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
 - `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
   (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota - or, on a device short of room, the
-  hub's hint `handover_room` that another device would take the check now (ADR-631 §8). The controller acquires a
+  hub's hint `handover_room` that another device would take the check now (ADR-631 §8).
+  The controller acquires a
   job only while this holds (§6.6: no job without capacity); a check the area refuses with `handover_deferred` (the
   hub took no handover after all) stays queued, and the hint no longer counts for its size until it comes on again
-  or 5 minutes passed (`DEFER_S`). The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
-  it uploads a check, so a refusal costs no upload. A check whose owner's session is not in the runner's own records
+  or 5 minutes passed (`DEFER_S`).
+  The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
+  it uploads a check, so a refusal costs no upload.
+  A check whose owner's session is not in the runner's own records
   (`runner.session`; a session of another device, which `pull` resolved through the hub's pull links, §18.6) is never
   handed - the hub hands only checks of the calling device's own sessions (`403 forbidden`): the area refuses it with
   `handover_deferred` but sets no back-off, so it stays queued at the controller (never in this device's VM queue,
   which would end it `error` after `WORKVM_QUEUE_SECONDS`), the other checks of its size of the same and earlier
   heads are still handed, the checks of later heads stay queued behind it until it starts (strict order, ADR-817),
-  and it starts here once `can_start` holds. The records outlive a restart of the runner, so this holds also for the heads
+  and it starts here once `can_start` holds.
+  The records outlive a restart of the runner, so this holds also for the heads
   the controller kept across it; a `403` of the room request refuses a check the same way, without a back-off.
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
-  that bears its runtime. An organization without credit gets none (`credit_exhausted`).
+  that bears its runtime.
+  An organization without credit gets none (`credit_exhausted`).
 - `run`: the runner starts as a job of the VM's job helper; the JIT configuration goes on standard input into
-  `ACTIONS_RUNNER_INPUT_JITCONFIG`, never into an argument on the host. The runner area follows it and deletes the VM
+  `ACTIONS_RUNNER_INPUT_JITCONFIG`, never into an argument on the host.
+  The runner area follows it and deletes the VM
   when it exits (`ci_ended`), after 360 minutes (`ci_timeout`, GitHub's default job limit) or when the VM stops
   answering; `end` deletes it at once (`ci_cancelled`).
 - GitHub may give an accepted job to another idle runner of the scale set (§3.2): the controller then re-binds the
-  rows of both VMs to the job each carries (`rebind`), so runtime follows the right chain. A job the controller did not
+  rows of both VMs to the job each carries (`rebind`), so runtime follows the right chain.
+  A job the controller did not
   accept on one of its runners ends the VM at once (`job_not_accepted`).
-- A runner without a job for 600 s is ended (`runner_idle`). A restart of the runner deletes all CI VMs (D-14 open);
+- A runner without a job for 600 s is ended (`runner_idle`).
+  A restart of the runner deletes all CI VMs (D-14 open);
   the job fails at GitHub and is never repeated silently.
 
 ### 17.5 Failure handling
-Failed steps of a runner start (`vm_refused`, `jit_failed`, `run_failed`) end its VM and are audited. A listener that
+Failed steps of a runner start (`vm_refused`, `jit_failed`, `run_failed`) end its VM and are audited.
+A listener that
 exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: no capacity, nothing acquired.
 
 ### 17.6 Billing, audit, monitoring
 - **Billing (D-13):** the runtime meter bills a running CI VM to the second as `runtime` with `vm_kind` `ci` and its
   size to the session its row names (`src/agent_runner/workvm/billing_vms.py`); the hub books it to that session's task
-  and workgroup by the price of the size (`agent_hub.billing.outbox.book_runtime`). Pull request job → the session that
+  and workgroup by the price of the size (`agent_hub.billing.outbox.book_runtime`).
+  Pull request job → the session that
   created the pull request → its task → its workgroup; scheduled runs and deploys → the fixed task's main session.
 - **Audit:** the runner audit action `ci.job` (`contracts/audit/ci.job.json`) with `task_id` (the hub takes the
   workgroup and organization from the task and requires that the device serves it), target `ci_job` with an opaque
   keyed ID (`ci:<24 hex>`, §18.1; the former form `run:<run id>:<request id>` is refused), and the detail `stage`
   (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, size, duration, work
   VM and - for an ended check (JOB-TIMELINE) - its `job_id`, which names the check's memory and CPU timeline
-  (08-monitoring.md §4.1; absent from a controller before it). Refused jobs are written under the repository's fixed
-  task. No repository, branch, workflow or person names reach the hub.
+  (08-monitoring.md §4.1; absent from a controller before it).
+  Refused jobs are written under the repository's fixed
+  task.
+  No repository, branch, workflow or person names reach the hub.
 - **Monitoring:** `agent_ci.prom` in the textfile directory (offered, accepted by basis, refused by reason,
   deferred, ended by reason, start failures by stage, running, waiting, oldest waiting age, listeners up, pickup, VM
   ready and job duration sums) and the admission's `agent_runner_admission_active{kind="ci"}` /
@@ -1332,14 +2046,16 @@ exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: n
 `tests/platform/runner/ci/` against doubles of GitHub: the REST surface of the app (`agent_doubles.ci.github`:
 installation tokens from the app JWT, workflow runs, pull requests of a commit, missing permissions, faults) and the
 listener sidecar (`agent_doubles.ci.listener`); the runner area with the real PostgreSQL store and the fake Lima of
-the work VM tests. The sidecar has its own Go tests (`cd cmd/agent-ci-listener && go test ./...`).
+the work VM tests.
+The sidecar has its own Go tests (`cd cmd/agent-ci-listener && go test ./...`).
 
 ### 17.8 Not in stage 1
 macOS jobs (D-1 (b), after the spike), the signed pull deployment (D-1 (c)), cross-device lookup of pull requests
 (built in §18.6), separate CI image profile, gate U and the hardening of D-20, drain or takeover on upgrades (D-14).
 
 ### 17.9 The app "DFX Agent" is created by agent.dfx.swiss (`agent-ci setup`)
-Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person creates the app by hand. DFX's app is
+Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person creates the app by hand.
+DFX's app is
 App 6080269, "DFX Agent" (slug `dfx-agent`, bot `dfx-agent[bot]`) since 2026-12-10, before that "DFX agent CI"
 (`dfx-agent-ci`); it is also the platform's one GitHub App of [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md)
 section 1. Up to that day the manifest's default name was "agent CI".
@@ -1354,22 +2070,28 @@ section 1. Up to that day the manifest's default name was "agent CI".
    Manifest: name "DFX Agent" (or `--name`, §18.4), webhook off, no events, `public` only when several organisations install it, and only
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
    which is what an organisation scale set needs.
-2. **Convert**: GitHub redirects with a one-time code. The controller reads it from the browser's answer over the
+2. **Convert**: GitHub redirects with a one-time code.
+The controller reads it from the browser's answer over the
    local socket, checks `state` and exchanges it itself (`POST /app-manifests/{code}/conversions`, no credential).
    The private key goes from GitHub straight into the key file of the controller's account (0600, atomic); it is never
-   in a VM, at the hub, in a chat or a log. Client secret and webhook secret are dropped. The browser record (row and
+   in a VM, at the hub, in a chat or a log.
+   Client secret and webhook secret are dropped.
+   The browser record (row and
    `browser.action` event) masks `code` and `state` of every URL (`workvm.browser.redact_url`); the code is used up
    within seconds.
 3. **Install** in every organisation of the configuration (from the stage 0 inventory):
-   `apps/<slug>/installations/new/permissions?target_id=<organisation ID>`, "Install". The installation IDs are read
+   `apps/<slug>/installations/new/permissions?target_id=<organisation ID>`, "Install".
+   The installation IDs are read
    with the app's JWT (`GET /app/installations`).
 4. The controller's configuration gets the client ID and the installation IDs; `agent-ci` serves only then.
 
 **Where GitHub wants a person** – signing in as an owner of the organisation, two-factor, passkey, device
 verification, "Confirm access" – the flow stops (`ci.setup person_needed step=<step> reason=<sign_in|confirm>`), the
 owner takes the browser over per remote control (VNC, PR #276) and completes the step there; the flow looks every 10 s and
-goes on by itself once the page no longer needs a person (at most 30 min, then `person_timeout`). The flow never types
-anything into a page and holds no credential of the owner. A person who is not an owner of the organisation ends the
+goes on by itself once the page no longer needs a person (at most 30 min, then `person_timeout`).
+The flow never types
+anything into a page and holds no credential of the owner.
+A person who is not an owner of the organisation ends the
 setup (`not_an_owner`).
 
 **By the operator** (ordered 2026-12-05, for a pool device without the platform browser of the fixed task): the same
@@ -1379,10 +2101,13 @@ setup` without a step):
 1. `setup manifest [--org <org>] [--form <file>] [--name <app name>]` keeps a new random `state` with its time and
    organisation in the private file `<config>.setup.json` (0600) and prints the manifest JSON, the URL of GitHub's
    form (`https://github.com/organizations/<org>/settings/apps/new?state=<state>`) and the state; `--form` also writes
-   an HTML page that posts the manifest there. The operator opens it in a browser signed in as an owner of the
-   organisation and confirms "Create GitHub App". When GitHub first asks the owner to "Confirm access" (sudo mode),
+   an HTML page that posts the manifest there.
+   The operator opens it in a browser signed in as an owner of the
+   organisation and confirms "Create GitHub App".
+   When GitHub first asks the owner to "Confirm access" (sudo mode),
    the posted manifest is lost; after confirming, the owner opens the page again (the state stays valid for the
-   hour). `--name` names the app (default "DFX Agent", §18.4).
+   hour).
+   `--name` names the app (default "DFX Agent", §18.4).
 2. `setup convert` reads GitHub's redirect URL (or its query `code=...&state=...`, or `<code> <state>`) from standard
    input, takes it only with the stored state of the last hour (`state_missing`, `state_expired`, `state_mismatch`),
    exchanges the code itself (`POST /app-manifests/{code}/conversions`), writes the private key straight into the key
@@ -1395,45 +2120,59 @@ setup` without a step):
 
 Tests: `tests/platform/runner/ci/test_setup.py` against doubles of GitHub's pages (`agent_doubles.ci.web`: sign-in,
 manifest form, "Confirm access", redirect, installation) and API (`agent_doubles.ci.github`: conversion, organisations,
-installations), for both ways. The live run follows after the merge of #276 and this stage; until #276 is merged the owner opens the
+installations), for both ways.
+The live run follows after the merge of #276 and this stage; until #276 is merged the owner opens the
 remote control of the fixed task's browser session.
 
 ## 18. Re-alignment after the decision of 2026-11-30: CI entirely on agent.dfx.swiss
 
-„Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13). GitHub keeps the code and the pull
-requests; no workflow runs there. The platform checks, reports and deploys itself.
+„Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“ (§13).
+GitHub keeps the code and the pull
+requests; no workflow runs there.
+The platform checks, reports and deploys itself.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
 > private key of the GitHub App "DFX Agent", the installation tokens and every GitHub call of this section (open pull
 > requests, definitions, head tarballs, statuses, release pull requests) move to the central executor; the controller
 > on the pool device runs the CI VMs with the jobs, definitions and archives it receives as data and reports the
-> results back. The key file `app.pem` leaves the pool device with the strip (P6). This section and §17 describe the
+> results back.
+> The key file `app.pem` leaves the pool device with the strip (P6).
+> This section and §17 describe the
 > state built today.
 
 ### 18.1 Flow (built in R2)
 Two processes on a pool device as in §17.1 (D-3 (b)): the controller `agent-ci` under its own account and the CI area
-of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, no webhook, nothing under
+of `agent-runner` behind the local socket.
+No GitHub Actions, no GitHub runner, no webhook, nothing under
 `.github/workflows/` is read or written.
 
-1. **Trigger** (`src/agent_runner/ci/controller.py`, `poll`). Every `poll_seconds` (15–3600, default 60) the controller
-   lists the open pull requests of each configured repository through the app (`GET /repos/{repo}/pulls`). A pull
+1. **Trigger** (`src/agent_runner/ci/controller.py`, `poll`).
+   Every `poll_seconds` (15–3600, default 60) the controller
+   lists the open pull requests of each configured repository through the app (`GET /repos/{repo}/pulls`).
+   A pull
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull
    request (`github.create_pull_request` succeeded and opened it, not `existing`, as in §17.3: the runner's own
    `runner.operation`, else the link the creating device registered at the hub, read and opened with the workgroup
-   key, §18.6). Every other
+   key, §18.6).
+   Every other
    pull request is not checked, gets no status and is audited when it is refused (`ci.job` `refused` under the
-   repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`). Before that the
+   repository's fixed task, reason `pull_request_not_from_agent` or `repository_not_served`).
+   Before that the
    repository's **release rules** apply (§18.2): a pull request from the repository's own branch with exactly a rule's
    head and base branch is served whoever opened it and attributed to the fixed task (`ci.job` `accepted` with basis
    `repository_task` and reason `release_rule`).
 3. **Definition** (`definition.py`): `.agent/ci.json` on the base branch of the pull request, read through the app
-   (contents API). The checks and their commands are those the base defines; they run on the head's code (step 4). A
-   change of the file in a pull request takes effect after its merge. The file is read again on every poll for each
+   (contents API).
+   The checks and their commands are those the base defines; they run on the head's code (step 4).
+   A
+   change of the file in a pull request takes effect after its merge.
+   The file is read again on every poll for each
    followed head (conditional requests); when the base changed it, the head's unfinished checks end (`superseded`,
    status `error` "superseded by a changed .agent/ci.json on the base") and the head is checked again with the new
-   definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does not
+   definition.
+   Statuses an earlier definition left on the head stay until its next head; the merge gate does not
    count them (step 7):
 
    ```json
@@ -1444,16 +2183,23 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
    status context `agent/<name>`), `command` up to 4096
    characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
-   3600), `cwd` a relative path without `..`. JSON, not YAML: the runner has no YAML parser and needs none. Without the
+   3600), `cwd` a relative path without `..`.
+   JSON, not YAML: the runner has no YAML parser and needs none.
+   Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
    JSON pointer of the first problem, behind the digest of that file (step 6).
-4. **Archive.** The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
+4. **Archive.**
+The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
    redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
-4a. **CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10). Every check of
-   `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`). A pull request that is a draft without the label
-   `ci` (compared without case) is not attributed and gets no archive, status or VM. A head's light checks are queued
+4a.
+**CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10).
+Every check of
+   `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`).
+   A pull request that is a draft without the label
+   `ci` (compared without case) is not attributed and gets no archive, status or VM.
+   A head's light checks are queued
    while its pull request is not a draft or carries the label `ci` (also a release rule's head) and start only once the
    head's Review 1 comment exists (step 5, ADR-902; a release rule's head is not held); setting the label, or
    marking a draft ready whose head never ran them, queues them on the next poll - once per head: leaving draft never
@@ -1463,29 +2209,36 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    is stopped in the runner (`cancel`, reason `stopped`, log line `ci.check_paused`, audited `ended` `cancelled`),
    waits the same way and later starts under the key `.../<name>#<n>` (the `n`-th stop), so the runner never joins the
    stopped check - also after a restart of the controller: the ledger keeps the head with the count while the draft
-   waits, without attributing it, until the label, ready for review or a command attributes the head again. A light check a command names runs also on an unlabelled draft, also one that already waits there.
+   waits, without attributing it, until the label, ready for review or a command attributes the head again.
+   A light check a command names runs also on an unlabelled draft, also one that already waits there.
    A heavy check is never queued by the
    controller itself - not by a Review 1 comment, a release rule, a label or ready for review - only by the **manual
    platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
-   person or on a person's explicit order. The controller reads the newest 100 comments of the repository once per poll
+   person or on a person's explicit order.
+   The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
    heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
    head is not the current one, and applies once it is (it is read again every poll); a check already run on the head
-   is not started twice. A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
-   `statuses` `aggregate` (step 6, `controller.posts_check`). A replay never starts a check again; only a new comment
+   is not started twice.
+   A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
+   `statuses` `aggregate` (step 6, `controller.posts_check`).
+   A replay never starts a check again; only a new comment
    does: the controller's ledger (`open-heads.json`) keeps every handled command (comment ID, head and names) as long
    as the read of the newest 100 comments returns it, and every command not applied yet, and a restarted controller
    skips the comments it names; a ledger without handled commands (written before #895) makes the first successful and
    complete read after the deploy mark the commands it returns handled without applying them; a read with a comment it cannot judge
    (`ci.order_unjudged`) applies its other commands but forgets nothing and, while the repository is still seeding,
-   applies nothing and ends no seeding. A heavy check queued or running at the restart comes back from the ledger's heads
+   applies nothing and ends no seeding.
+   A heavy check queued or running at the restart comes back from the ledger's heads
    (`Controller._resume`), also on an unlabelled draft, which is followed again for exactly that; for one that had
    ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the same
    digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the restart,
-   which the merge gate counts (step 7). A newer head of the pull request ends every check of the older head in the
+   which the merge gate counts (step 7).
+   A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
-5. **Run** (`area.py`, op `check`). A check, light or heavy, starts only once the defect-free Review 1 comment of its
+5. **Run** (`area.py`, op `check`).
+A check, light or heavy, starts only once the defect-free Review 1 comment of its
    head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift
    that, a new head needs its own comment; a release rule's head is not held; this replaces "a light check needs none"
    of ADR-889 and the queuing of step 4a only decides which checks wait)
@@ -1499,11 +2252,14 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    counts only when its author's numeric user ID is the pull request author's, its machine block is well-formed, names
    exactly the head and reports 0 defects, and the A38 guard's own check counts it as the first run on that head
    (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
-   `agent_ci_checks_held_total` counts the ticks. The head of a release rule's pull request (§18.2) is not held: its
-   commits were each reviewed in their own pull request. It then starts only while a CI VM of its size would start now
+   `agent_ci_checks_held_total` counts the ticks.
+   The head of a release rule's pull request (§18.2) is not held: its
+   commits were each reviewed in their own pull request.
+   It then starts only while a CI VM of its size would start now
    (`capacity`, the device's admission, kind `ci`, §6.6) or the hub hints that a device with room would take it
    (`handover_room`, ADR-631 §8: the check is handed over with the head archive, and a refused handover leaves it
-   queued); otherwise it waits in the controller. A check handed over (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`,
+   queued); otherwise it waits in the controller.
+   A check handed over (ADR-631 §8, behind `AGENT_HUB_CAPACITY_MOVE`,
    only while the hub sends `capacity_move`): the runner of a device short of room - its device state carries
    `handover_room: true` while it is short for a check and another device has room, a hint on which the area may
    answer the controller's capacity probe with fits - first asks `POST /v1/device/ci-handovers/room` whether the hub
@@ -1514,43 +2270,56 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    check and stores the log for the owner's task (`agent_runner.handover.ci`; target of ADR-538 §4a, rule E-62, last
    steps of P7: no runner seals or opens the head archive or the log with the workgroup key; the log is sealed by the
    central executor under `k_log` (D-538-3), and where the archive is opened for the CI VM is placed with the
-   inventory of P7). The controller's `result` and `cancel`
+   inventory of P7).
+   The controller's `result` and `cancel`
    go through this runner and the hub to the target (a cancel that did not reach the hub is sent again with every
    reconcile of the device state until the hub took it or lists the check ended); the source reads the state, the
-   result and `started_at` from `ci_handovers_out` of its device state. After a restart of this runner, or of the
+   result and `started_at` from `ci_handovers_out` of its device state.
+   After a restart of this runner, or of the
    target once the check started there (`started_at` set), the check is gone and `result` answers `not_found` (D-14
-   open). A check `gone` before it started there (a target whose CI area did not start after all, a booking the hub
+   open).
+   A check `gone` before it started there (a target whose CI area did not start after all, a booking the hub
    expired after an hour, or one whose copy it cannot read now: `restore_failed`, `context_unavailable`) is taken
    back: it stays queued at the controller (`result` answers `queued`) and starts on
    the source from a later `result` or `check` once a CI VM of its size would start there (`can_start`) - never
-   before, since the source is short and its VM queue would end it `error`; a cancel ends it `cancelled` at once. The
-   controller sets the commit status as before. A handover whose answer was lost (a timeout, a transport error, a
+   before, since the source is short and its VM queue would end it `error`; a cancel ends it `cancelled` at once.
+   The
+   controller sets the commit status as before.
+   A handover whose answer was lost (a timeout, a transport error, a
    `5xx`) is kept with its check's size: the capacity probe answers fits for that size whatever the hint, and the next
    `check` of its key sends it again with the same handover ID and object ID before the admission decides, which the
    hub answers as the first one, so a booking it made is never booked twice; once the hub lists it in
    `ci_handovers_out` that `check` joins it without a request - also once it is listed ended, so the check takes the
    target's result and never runs a second time - and the source keeps it until that `check` took it or the hub no
-   longer lists it. Each lost send restarts its clock: only a device state received an hour after the last lost send
+   longer lists it.
+   Each lost send restarts its clock: only a device state received an hour after the last lost send
    (the hub's `checks.KEEP`, the shortest time a booking stays listed) that does not list it drops it, never the clock
-   alone, and its size then no longer fits. One listed open whose key the controller no longer asks for ten minutes
-   is cancelled `superseded` (no controller `cancel` can reach a check the source refused). Else the source gives it
+   alone, and its size then no longer fits.
+   One listed open whose key the controller no longer asks for ten minutes
+   is cancelled `superseded` (no controller `cancel` can reach a check the source refused).
+   Else the source gives it
    up only when the hub refuses the repeat with a `4xx` (the handover is then cancelled at the hub) or answers it with
-   `target: null`. The kept handover lives in the runner's memory only: after a restart of the
-   runner a lost answer can let the check run twice (as D-14). Without a device with room (`target: null`) the check
+   `target: null`.
+   The kept handover lives in the runner's memory only: after a restart of the
+   runner a lost answer can let the check run twice (as D-14).
+   Without a device with room (`target: null`) the check
    stays queued in the controller (`handover_deferred`); so does a check whose owner is a session of another device (not in the
    runner's `runner.session`; the hub's pull links, §18.6) or that the room request refuses with `403`: it is never
    handed and backs off no size, also after a restart of the runner, and it starts here once a CI VM of its size would
-   start (`can_start`, §17.4). The
+   start (`can_start`, §17.4).
+   The
    area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session
    (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs
    the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test
    run
    ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
    organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
-   stops answering (`error`, `vm_lost`). As for a test run (HOT-45), a poll without an answer does not end the check:
+   stops answering (`error`, `vm_lost`).
+   As for a test run (HOT-45), a poll without an answer does not end the check:
    the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two
    minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`),
-   at once when the VM no longer knows the job or its row is no longer `running`. Always: the output is kept as an encrypted log of the task (`Capturer`, like a
+   at once when the VM no longer knows the job or its row is no longer `running`.
+   Always: the output is kept as an encrypted log of the task (`Capturer`, like a
    work VM job's log, its `ref` the job ID), the counts of the summary line are read (`testrun.summarize`) and the VM is deleted (`ci_ended`).
    Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check`
    (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as
@@ -1565,15 +2334,20 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
    first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back,
-   it runs anew. A restart of the runner ends every check; the controller marks it `error`
+   it runs anew.
+   A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
-6. **Report.** Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
+6. **Report.**
+Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
-   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below). Each description - per
+   2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below).
+   Each description - per
    check, the aggregate below and the `error` of an invalid file - starts with the digest of the definition it belongs
-   to (`[<12 hex>] `, `definition.stamped`, the first 12 hex digits of the SHA-256 of the base's file). No line of the
-   output goes to GitHub. A status GitHub did not take is posted again on the next tick (10 s).
+   to (`[<12 hex>] `, `definition.stamped`, the first 12 hex digits of the SHA-256 of the base's file).
+   No line of the
+   output goes to GitHub.
+   A status GitHub did not take is posted again on the next tick (10 s).
    **One status per head** (owner decision of 2026-12-06, `aggregate.py`): towards GitHub the checks of a head are
    one status on `agent/ci` - `pending` while a check is held for Review 1 ("waiting for the defect-free Review 1
    comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
@@ -1585,18 +2359,24 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
    while a check was open, or when its checks had all ended but a light check never ran (its aggregate was still
    `pending`); any other superseded head whose checks had all ended gets its final aggregate when GitHub had not taken
-   it yet, so a `failure` or `error` of its ended checks stays its last word. The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
+   it yet, so a `failure` or `error` of its ended checks stays its last word.
+   The last word of a superseded head is posted again every tick until GitHub takes it (dropped when
    that head comes back and is checked anew, when GitHub refuses it for good - `not_found`, `unprocessable`, `gone` -,
-   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`. Its link is the head's page, as for
-   every status of a check. A check may not be named `ci` (`definition.RESERVED`). The
+   after 1 h, and the oldest beyond 200 waiting), so it does not stay `pending`.
+   Its link is the head's page, as for
+   every status of a check.
+   A check may not be named `ci` (`definition.RESERVED`).
+   The
    repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (`agent/ci`, and `agent/<name>` only for a heavy check that has a run on the head, ADR-889); the
    runbook ci-controller.md §9 names the switch.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
-   of repositories, default empty). The app's account is no setting: the controller reads the app's slug at GitHub
+   of repositories, default empty).
+   The app's account is no setting: the controller reads the app's slug at GitHub
    once (`GET /app` with the app's JWT) and names it to the runner on every tick (op `app` of the CI area), which
-   keeps `<slug>[bot]` in memory only (`Area.app_login`). For a gated repository
+   keeps `<slug>[bot]` in memory only (`Area.app_login`).
+   For a gated repository
    `github.merge` needs the checks of `head_sha` `success` - leaving out every context whose newest status the app's
    account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
    defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
@@ -1606,19 +2386,24 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    is no missing check, one that ran and failed blocks, and a base whose checks are all heavy and none ran requires
    no status of agent CI), the newest status on
    `agent/<name>` that the app's account `<slug>[bot]` created `success` under the digest of that file (step 6;
-   `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator). A status
+   `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator).
+   A status
    another account posts never counts, also when it is newer, and
    neither does a `success` of an earlier definition the controller has not checked again yet, nor one of the app
-   without a digest. The aggregate `agent/ci` that the app's account created `success` under that digest stands for
+   without a digest.
+   The aggregate `agent/ci` that the app's account created `success` under that digest stands for
    every required check (it is `success` only when every check that ran passed and every light check of that
    definition has a run that passed, `controller.Head.summary`), so a repository whose setting
    `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
    head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
-   of a restarted controller still refuses, step 4). `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
+   of a restarted controller still refuses, step 4).
+   `github.get_checks` keeps GitHub's combined state (its contract is unchanged), so a status an
    earlier definition left on the head shows there until the next head; the gate's refusal names the state the gate
-   read. A base without a
+   read.
+   A base without a
    valid definition, or a runner whose CI area the controller has named no app to yet (also right after a restart of
-   the runner, until the next tick), is a refusal. Otherwise `rights_denied`, whatever the workgroup's
+   the runner, until the next tick), is a refusal.
+   Otherwise `rights_denied`, whatever the workgroup's
    criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then the owner's rule applies: one review is enough, green checks are not required.
@@ -1627,16 +2412,21 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
    this reads names and runs nothing - gets the status `agent/migrations` on its head: `failure` "not mergeable: …"
    with the number to take when a migration number is taken on the base, doubled, leaves a gap or when a migration of
    the base is changed; else `success` with the numbers and the other open pull requests that take the same number, or
-   "no migration". The base's declaration and directories are read on every poll (conditional requests), a pull
-   request's files once per head; a status is posted only when it changes. A read that fails is
+   "no migration".
+   The base's declaration and directories are read on every poll (conditional requests), a pull
+   request's files once per head; a status is posted only when it changes.
+   A read that fails is
    `agent_ci_github_errors_total{call="migrations_<read>"}` and waits for the next poll.
    A series that the base's `.agent/migration-ids.json` names takes IDs
    ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6): its findings are `changed`, `name`, `duplicate`
    (an ID twice across the ID series, or an ID a pull request with a lower number adds too - the tie-break of §1) and
    `requires` (a `-- requires:` header line on no older stem of the series); the status names a suggested ID and, as
-   information, a late ID. The `-- requires:` lines are read from the blobs of the new ID files, once per head. On a
+   information, a late ID.
+   The `-- requires:` lines are read from the blobs of the new ID files, once per head.
+   On a
    base with an ID series, a pull request that cannot be read holds the status of every pull request of that base that
-   adds an ID for that poll. A pull request that renames migrations next to a duplicate on the base is a repair
+   adds an ID for that poll.
+   A pull request that renames migrations next to a duplicate on the base is a repair
    (ADR-504 §7): `released.txt` of that series is read once per poll and base, and each rename of the series is judged
    in this order - while the series would not end unique and gapless, `changed` with "the series is not unique and
    gapless after it"; a file `released.txt` lists or one before the duplicate, `changed` with "changes <file>, already
@@ -1654,17 +2444,22 @@ broke after it) tie a target to its pull request number on the device (the lines
 line of the controller: where one controller serves several repositories, the number alone does not name the pull
 request).
 Within one start of the controller a head and each of its checks keep their targets, so every row the controller
-writes for them carries the same target, however often it is written. A restart of the controller draws a new key:
+writes for them carries the same target, however often it is written.
+A restart of the controller draws a new key:
 the rows it writes for a head after the restart carry other targets than its rows before it, and nothing at the hub
 ties the two (the rows share the task; only the `ci.audit` and `ci.audit_failed` lines of the device's log tie both
-targets to the pull request number). Rows the hub stored before this form keep their former targets: the audit chain
-is append-only and nothing rewrites them. Roll-out of this form: first `agent-ci` on every device that runs it,
+targets to the pull request number).
+Rows the hub stored before this form keep their former targets: the audit chain
+is append-only and nothing rewrites them.
+Roll-out of this form: first `agent-ci` on every device that runs it,
 updated with `install --source <release commit> --start` (a restart keeps its program environment and with it the old
 controller), before the hub and at the latest together with that device's runner; then the hub; then the runners (the
 hub before
-the runners, as for every contract change, §18.6). An older runner and an older hub take the opaque form (their
+the runners, as for every contract change, §18.6).
+An older runner and an older hub take the opaque form (their
 former pattern covers it); a newer runner and a newer hub refuse the rows of an older controller, which are then lost
-(`contracts/changes/CI-01.md`). Stages `accepted` (a head whose checks run),
+(`contracts/changes/CI-01.md`).
+Stages `accepted` (a head whose checks run),
 `refused`, `ended` (one per check, result the check's state); metrics `agent_ci_heads_accepted_total`,
 `agent_ci_heads_refused_total{reason}`, `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`,
 `agent_ci_checks_held_total`, `agent_ci_checks_ended_total{state}`, `agent_ci_check_failures_total{stage}`,
@@ -1673,7 +2468,8 @@ former pattern covers it); a newer runner and a newer hub refuse the rows of an 
 Review 1 comment was found), `agent_ci_poll_age_seconds`, pickup and check duration
 sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
 `direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log
-line of every start, `ci.started commit=<sha>`, names it too, so a stale controller on a device is seen). Labels are
+line of every start, `ci.started commit=<sha>`, names it too, so a stale controller on a device is seen).
+Labels are
 closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
@@ -1681,51 +2477,70 @@ requests, contents, tarball with the codeload redirect, commit statuses, missing
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
-**The page of a head** ([ADR-691](../adr/691-ci-check-page.md)). GitHub gets states only; the detail of every check
-is on agent.dfx.swiss. Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
-every acceptance). Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
+**The page of a head** ([ADR-691](../adr/691-ci-check-page.md)).
+GitHub gets states only; the detail of every check
+is on agent.dfx.swiss.
+Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
+every acceptance).
+Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
 `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
 encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
 end, duration, exit code, test counts and the log; for a check handed to another device, ADR-631 §8, the source's area
 takes them from `ci_handovers_out`: the start is the hub time the target reported it `running`, the rest the target's
-result once it ended, which names no job, so the event names no `job_id` and the page offers no log for it). The web
+result once it ended, which names no job, so the event names no `job_id` and the page offers no log for it).
+The web
 shows the runs on the task's tab **CI**; one run alone is
 `<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`):
-the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`. The status of a definition that does
+the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`.
+The status of a definition that does
 not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with
-`unknown_op` (an older runner, whose page would stay empty), until the controller restarts. The
+`unknown_op` (an older runner, whose page would stay empty), until the controller restarts.
+The
 log of an ended check is the encrypted log of step 5, stored under the job ID of the check's command (its `ref`
 `j-<12 hex>`, `04-crypto.md` §4.12; before ADR-691 it named the check ID, which the log format refuses, so no CI log
-was kept); there is no live log. The event carries names, states, closed reasons, times and counts - never the
+was kept); there is no live log.
+The event carries names, states, closed reasons, times and counts - never the
 command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for
 a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
-device wrote first; devices never pull it. The readers are the task's readers. A report that fails changes no check
-and no status. A running check is reported once more when its VM is ready (its start); a final report waits while the
+device wrote first; devices never pull it.
+The readers are the task's readers.
+A report that fails changes no check
+and no status.
+A running check is reported once more when its VM is ready (its start); a final report waits while the
 area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
-15 minutes. A restarted controller follows
+15 minutes.
+A restarted controller follows
 a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as
 replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
   "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again
-  via agent.dfx.swiss" - asked which way: "It does not matter how we do it. It simply has to work."). It replaces the
-  release workflows the repositories ran on GitHub Actions before D-2 (e). On every poll (§18.1 step 1, controller
+  via agent.dfx.swiss" - asked which way: "It does not matter how we do it.
+  It simply has to work.").
+  It replaces the
+  release workflows the repositories ran on GitHub Actions before D-2 (e).
+  On every poll (§18.1 step 1, controller
   step 6 of `ci/controller.py`), for each release rule `(head, base)` of a configured repository (below): when the
   complete list of the repository's open pull requests holds none of exactly that pair from the repository's own branch
   (equal repository IDs; one a person opened counts, a fork's does not), the controller compares the two branches
   through the app (`GET /repos/{repo}/compare/{base}...{head}`, `ahead_by`) and, when the head branch has commits the
   base branch lacks, opens the pull request itself (`POST /repos/{repo}/pulls`, title `Release: <head> -> <base>`, a
   body with the commit count and the checklist of the old workflows: review all changes, verify CI passes, approve and
-  merge when ready for the base - "production" for `main`). The next poll serves it by its release rule: attributed to
-  the fixed task and its session, billed there (D-13), not held for Review 1, its checks as in 18.1. The controller
+  merge when ready for the base - "production" for `main`).
+  The next poll serves it by its release rule: attributed to
+  the fixed task and its session, billed there (D-13), not held for Review 1, its checks as in 18.1.
+  The controller
   never merges, never pushes, never updates a branch and never touches a fork; while a branch of the pair is missing it
   opens nothing (`ci.release_branch_missing rule=<index>`, logged once until it changes,
-  `agent_ci_release_pulls_total{outcome="branch_missing"}` per poll). "Keeps it current" needs no write: a pull
-  request follows its head branch, and a new head supersedes the old one's checks (18.1 step 1). No duplicate: GitHub
+  `agent_ci_release_pulls_total{outcome="branch_missing"}` per poll).
+  "Keeps it current" needs no write: a pull
+  request follows its head branch, and a new head supersedes the old one's checks (18.1 step 1).
+  No duplicate: GitHub
   keeps at most one open pull request per head and base (`422` "A pull request already exists"), so a restart (the
   controller reads GitHub's open pull requests first), a list read just before another controller opened it, or a
-  second controller opens no second one; that refusal is counted and logged like every failed call. Failures are
+  second controller opens no second one; that refusal is counted and logged like every failed call.
+  Failures are
   `agent_ci_github_errors_total{call="release_compare"|"release_open"}` with the log line `ci.github_failed
   call=<call> error=<kind>` (`forbidden` while the app holds Pull requests: read only); an opened pull request is
   `ci.release_opened number=<n> commits=<k> task_id=<fixed task>` and `agent_ci_release_pulls_total{outcome="opened"}`.
@@ -1736,32 +2551,41 @@ replaced (a run of another device never replaces one).
   from the identity's fork (ADR-078), whose head is never a release rule's own branch, and the fork's branch would lag
   the repository's; (3) attribution and billing hold without it, because the release rule attributes the pull request
   to the fixed task whoever opened it (D-12 as extended below, D-13); (4) it needs no new path from the controller into
-  the operation pipeline of a session on another device. Cost: the app needs **Pull requests: write** instead of read
-  (§18.4); an owner of the organisation approves it once (runbook ci-controller.md). Bounds of that right: it lets the
+  the operation pipeline of a session on another device.
+  Cost: the app needs **Pull requests: write** instead of read
+  (§18.4); an owner of the organisation approves it once (runbook ci-controller.md).
+  Bounds of that right: it lets the
   app open, edit, close and comment on pull requests and submit reviews, never merge (that needs Contents: write, which
   the app does not hold) or push; the controller uses only the `POST /repos/{repo}/pulls` above, and the key stays on
   the device (D-4).
 - **Release rule** (extension of D-12, decided 2026-12-06 by the owner's order, in translation: "I want CI to run
   there again", about a release pull request `develop` → `main` of a configured repository that a person opened on
-  GitHub). Each repository of the controller's configuration may name release rules (`releases`:
-  `[{"head": "develop", "base": "main"}]`; `agent-ci install --repository ...,release=develop>main`, §18.7). Several
+  GitHub).
+  Each repository of the controller's configuration may name release rules (`releases`:
+  `[{"head": "develop", "base": "main"}]`; `agent-ci install --repository ...,release=develop>main`, §18.7).
+  Several
   pairs are allowed, each matched exactly: a repository that moves to `develop` → `staging` → `main` names
   `release=develop>staging,release=staging>main`, and then `develop` → `main` is no release pull request unless it is
-  named too. Branch names are strict (`repos.branch_name`: segments of letters, digits, `.`, `_`, `-` that start with a
+  named too.
+  Branch names are strict (`repos.branch_name`: segments of letters, digits, `.`, `_`, `-` that start with a
   letter or digit, at most 100 characters, no `..`, not ending in `.` or `.lock`); head and base differ, each rule
-  once. An open pull request whose head repository is the base repository - GitHub's numeric repository IDs of `head`
+  once.
+  An open pull request whose head repository is the base repository - GitHub's numeric repository IDs of `head`
   and `base` are equal, never the names; a fork never matches - with exactly that head branch and base branch is
   served **whoever opened it**: attributed to the repository's fixed task and its session (`attribution.
   release_attribution`; billing, logs and audit as the fixed task's other rows, the audit row `accepted` with basis
   `repository_task` and reason `release_rule`, the log line `ci.head_accepted ... rule=release_rule`), and its checks
   are **not held** for a Review 1 comment (§18.1 step 5), since each of its commits was reviewed in its own pull
-  request. Everything else is unchanged: a fork, another pair of branches or a head branch GitHub does not name follows
+  request.
+  Everything else is unchanged: a fork, another pair of branches or a head branch GitHub does not name follows
   §18.1 (D-12, the Review 1 hold); a new head supersedes the old one; `.agent/ci.json` is read on the base branch
   (§18.1 step 3), so a release pull request runs the checks of the file on the rule's base branch (`main`): a change
   of the file on the head branch counts only once the release is merged, and while the base branch has no valid
   file no check runs (`ci.head_without_checks`) and a gated `github.merge` refuses.
-- **Security review of the release rule.** Whoever can push to the head branch (`develop`) decides what runs in the
-  CI VM of a release pull request, without a review comment of the platform. Bounds:
+- **Security review of the release rule.**
+  Whoever can push to the head branch (`develop`) decides what runs in the
+  CI VM of a release pull request, without a review comment of the platform.
+  Bounds:
   - the CI VM is a fresh work VM of scope `ci` (§18.1 step 5): it holds no secret - no app key, no installation token,
     no credential of the platform or of a person, no workgroup key; it gets the head's archive only, its output stays
     in the encrypted log of the fixed task, and it is deleted after the check;
@@ -1770,54 +2594,80 @@ replaced (a run of another device never replaces one).
   - the app's token stays in the controller; what the VM could change is its own state, which goes with it.
   What an attacker with push rights to that branch can do: spend CI minutes billed to the repository's fixed task
   (bounded by the device's admission of kind `ci`, the timeouts of `.agent/ci.json` and the organization's credit) and
-  run code of their choice in an isolated VM (the network boundary of §9 as for every CI VM). Accepted, because push
+  run code of their choice in an isolated VM (the network boundary of §9 as for every CI VM).
+  Accepted, because push
   rights to `develop` already imply far more: that code reaches `main` and every deployment through the release, and
-  every pull request a session opens into `develop` already runs its code in the same kind of VM. A fork cannot use the rule (the
+  every pull request a session opens into `develop` already runs its code in the same kind of VM.
+  A fork cannot use the rule (the
   repository IDs differ), so a person without push rights to the repository gains nothing.
 - After the merge into `main` the platform builds and signs the release artifact in a run VM; each target server
-  fetches and verifies it itself (signed pull deployment, D-1 (c)); no runner on the server, no push to it. The client
+  fetches and verifies it itself (signed pull deployment, D-1 (c)); no runner on the server, no push to it.
+  The client
   creates `main` at the live state.
 
 ### 18.3 What stayed, what went (R2)
-| Part of stage 1 | Fate |
-|---|---|
-| Attribution pull request → task → workgroup (§17.3), fixed task per repository, refusal of foreign pull requests | stays; the trigger is a pull request head instead of a job |
-| Billing along the chain (§17.6) | stays; CI VMs (scope `ci`, `vm_kind` `ci`) are billed to the creating session of the pull request |
-| One admission per device, kind `ci`, `can_start` (§17.4) | stays |
-| Audit `ci.job`, metrics `agent_ci.prom` | stay, with the targets and metrics of 18.1 |
-| Controller `agent-ci` (own account), local socket to the runner, app key only on the device, `agent-ci setup` by manifest in the platform browser with the owner per VNC | stay; the manifest permissions changed (18.4); the operator's setup steps (§17.9) and `agent-ci install` (§18.7) added |
-| Go sidecar `cmd/agent-ci-listener`, `actions/scaleset`, `bridge.py`, `jobs.py`, acquisition, JIT configuration, rebind | removed |
-| GitHub runner in the work image (`provision.sh`), runner process in the CI VM, `make ci-listener-test` | removed; a check is a job of the job helper |
-| `push_attribution`, workflow-run reads, scheduled runs and `workflow_dispatch` under the fixed task | removed; a push needs no run, its pull request was checked |
-| Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github` | removed; the double serves pulls, contents, tarball, codeload and statuses |
+- Part of stage 1: Attribution pull request → task → workgroup (§17.3), fixed task per repository, refusal of foreign pull requests
+  - Fate: stays; the trigger is a pull request head instead of a job
+- Part of stage 1: Billing along the chain (§17.6)
+  - Fate: stays; CI VMs (scope `ci`, `vm_kind` `ci`) are billed to the creating session of the pull request
+- Part of stage 1: One admission per device, kind `ci`, `can_start` (§17.4)
+  - Fate: stays
+- Part of stage 1: Audit `ci.job`, metrics `agent_ci.prom`
+  - Fate: stay, with the targets and metrics of 18.1
+- Part of stage 1: Controller `agent-ci` (own account), local socket to the runner, app key only on the device, `agent-ci setup` by manifest in the platform browser with the owner per VNC
+  - Fate: stay; the manifest permissions changed (18.4); the operator's setup steps (§17.9) and `agent-ci install` (§18.7) added
+- Part of stage 1: Go sidecar `cmd/agent-ci-listener`, `actions/scaleset`, `bridge.py`, `jobs.py`, acquisition, JIT configuration, rebind
+  - Fate: removed
+- Part of stage 1: GitHub runner in the work image (`provision.sh`), runner process in the CI VM, `make ci-listener-test`
+  - Fate: removed; a check is a job of the job helper
+- Part of stage 1: `push_attribution`, workflow-run reads, scheduled runs and `workflow_dispatch` under the fixed task
+  - Fate: removed; a push needs no run, its pull request was checked
+- Part of stage 1: Double `agent_doubles.ci.listener`, scale-set parts of `agent_doubles.ci.github`
+  - Fate: removed; the double serves pulls, contents, tarball, codeload and statuses
 
 ### 18.4 Permissions of the app "DFX Agent"
 Repository permissions: Pull requests: write (reading the open pull requests, their files and comments, §18.6, and,
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
-directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`). An app created
+directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`).
+An app created
 before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
 approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
-before and only the opening fails (`forbidden`, §18.2). Metadata: read is granted to every app. No organisation permission, no Actions permission, no
+before and only the opening fails (`forbidden`, §18.2).
+Metadata: read is granted to every app.
+No organisation permission, no Actions permission, no
 events, webhook off.
 
 Name: "DFX Agent" is the default name of the manifest (DFX's App 6080269 holds it since 2026-12-10, §17.9); app
 names are unique on GitHub, so where it is taken,
 `agent-ci setup [manifest] --name <app name>` gives another one (up to 34 letters, digits, spaces, `.`, `_` or `-`;
-`name_invalid` otherwise), for example "Example agent CI". The app's slug - what its installation URLs and the
-configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name. The
+`name_invalid` otherwise), for example "Example agent CI".
+The app's slug - what its installation URLs and the
+configuration's `app.slug` name - is always taken from GitHub's conversion answer, never derived from the name.
+The
 statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` per check, by the repository's
 `statuses` (§18.1 step 6) - whatever the app is called.
 
 ### 18.5 Stages
-| Stage | Content | Exit |
-|---|---|---|
-| R1 | Decisions recorded (§13), this plan | – |
-| R2 | PR #285 re-cut as in 18.1 and 18.3: controller polls pull requests, reads `.agent/ci.json`, runs each check in a fresh CI VM with the head archive under the bearing session, reports commit statuses; manifest permissions of 18.4; merge gate per repository, off; doubles and tests | app uninstalled |
-| R3 | One test repository: checks of agent pull requests of any pool device (§18.6), side by side with its existing workflows, the controller installed on one pool device (§18.7); then its merge gate on | configuration entry removed, gate off |
-| R4 | Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG built from every new head of a build rule's branch in a fresh CI VM and published under the commit SHA and the channel tag (§18.8, ADR-865, built 2026-12-09); build and signing of the production release in a run VM (open, R5) | release rule or build rule removed from the configuration (nothing is opened or built any more) |
-| R5 | Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source | old deploy path kept until R5 holds |
-| R6 | Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository | Actions on again |
+- Stage: R1
+  - Content: Decisions recorded (§13), this plan
+  - Exit: –
+- Stage: R2
+  - Content: PR #285 re-cut as in 18.1 and 18.3: controller polls pull requests, reads `.agent/ci.json`, runs each check in a fresh CI VM with the head archive under the bearing session, reports commit statuses; manifest permissions of 18.4; merge gate per repository, off; doubles and tests
+  - Exit: app uninstalled
+- Stage: R3
+  - Content: One test repository: checks of agent pull requests of any pool device (§18.6), side by side with its existing workflows, the controller installed on one pool device (§18.7); then its merge gate on
+  - Exit: configuration entry removed, gate off
+- Stage: R4
+  - Content: Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG built from every new head of a build rule's branch in a fresh CI VM and published under the commit SHA and the channel tag (§18.8, ADR-865, built 2026-12-09);
+    build and signing of the production release in a run VM (open, R5)
+  - Exit: release rule or build rule removed from the configuration (nothing is opened or built any more)
+- Stage: R5
+  - Content: Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source
+  - Exit: old deploy path kept until R5 holds
+- Stage: R6
+  - Content: Own pull request, only after R3 to R5 hold: remove `.github/workflows/` (legacy files, R-P.2: an exception with its own review) and switch Actions off per repository
+  - Exit: Actions on again
 
 ### 18.6 Pull requests of every pool device (decided 2026-12-05)
 
@@ -1827,30 +2677,40 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
 > This section describes the state built today.
 
 Ordered by the owner: a pull request a platform session created gets its `agent/<name>` statuses whichever pool device
-created it and posted its Review 1 comment. Before, both lookups of the controller's runner read only that device's
+created it and posted its Review 1 comment.
+Before, both lookups of the controller's runner read only that device's
 `runner.operation`, so a pull request of another device was refused (`pull_request_not_from_agent`) or held for ever.
 
 **Options weighed** (decision review by a separate read-only session; it chose (a) with the corrections below):
 
-| Option | Content | Verdict |
-|---|---|---|
-| (a) | Attribution through the hub's existing opaque link of each pull request (04-crypto.md §4.11a), opened by the controller's runner; Review 1 from GitHub, judged by the A38 guard's own check | chosen |
-| (b) | Review 1 through the hub as well: a new hub table of reviewed heads that every runner registers | not chosen: a migration, two routes and a registration loop only to keep "posted through the platform", which the merge guard does not need |
-| (c) | One controller per device sharing one app | not chosen: the app key on three devices, three controllers polling and writing the same statuses |
-| (d) | Attribution from GitHub alone (the pull request's author) | not chosen: no creating session, so D-12 and D-13 break |
+- Option: (a)
+  - Content: Attribution through the hub's existing opaque link of each pull request (04-crypto.md §4.11a), opened by the controller's runner; Review 1 from GitHub, judged by the A38 guard's own check
+  - Verdict: chosen
+- Option: (b)
+  - Content: Review 1 through the hub as well: a new hub table of reviewed heads that every runner registers
+  - Verdict: not chosen: a migration, two routes and a registration loop only to keep "posted through the platform", which the merge guard does not need
+- Option: (c)
+  - Content: One controller per device sharing one app
+  - Verdict: not chosen: the app key on three devices, three controllers polling and writing the same statuses
+- Option: (d)
+  - Content: Attribution from GitHub alone (the pull request's author)
+  - Verdict: not chosen: no creating session, so D-12 and D-13 break
 
 **Attribution** (`ci/links.py`, `Area.pull`): the runner's own record first - a succeeded `github.create_pull_request`
 that did not adopt a pull request open already (`result.existing`); else, for every workgroup of the repository's
 organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
 whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
-(`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing). A link counts only when a session
+(`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing).
+A link counts only when a session
 registered it (`session_id` set, no `linked_by`), it carries a sealed body (a link of an older runner without one
 authenticates no task), the body opens with that epoch's key under the origin `device:<session_id>` and the row's task,
 names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
-billed to that session, D-12). A session that asks again for a pull request it created itself (`existing` with a
+billed to that session, D-12).
+A session that asks again for a pull request it created itself (`existing` with a
 succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
-without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created. `existing`
+without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created.
+`existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
 GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
@@ -1858,36 +2718,48 @@ have sent the `POST` without getting its answer, each end widened by `github.pul
 from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
 pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
 request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
-as `timeout` after a restart) from its `created_at` to its `updated_at`. Its link is then sealed as created; a pull
-request of the same account opened outside every such span stays an adoption. An adoption is registered
+as `timeout` after a restart) from its `created_at` to its `updated_at`.
+Its link is then sealed as created; a pull
+request of the same account opened outside every such span stays an adoption.
+An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body
 again, so an adopter of the same task that registered first would keep a late creator's registration from counting;
-waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled. A creator's
+waiting lets the creation's link arrive first, and the adopter's registration then finds it and is settled.
+A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
-request by then). The consequence for an adopted pull request: the task's link, the clearing of its "No PR" mark, its
+request by then).
+The consequence for an adopted pull request: the task's link, the clearing of its "No PR" mark, its
 attention record ("waiting for the merge") and its HOT-53 outcomes come up to 30 minutes after the operation instead of
-within seconds; a created pull request is registered at once as before. Links
+within seconds; a created pull request is registered at once as before.
+Links
 registered before this change were sealed as created: the runner registers its
 adopted links once more after the update (migration `0070_adopted_pr_links`), the hub replaces the body of such a
 replay by the same session and task (`contexts.store.link_pr`), the runner marks the registration done only once the
 device read answers the body sealed as adopted, and a link sealed as adopted vetoes every link of the same session
 under any epoch (a rotated epoch gets a link of its own), so no older link of the adopter names a creator either; the
 link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
-under different epochs). Until the device that adopted the
-pull request runs this version against an updated hub, its older link still counts. The owner is the workgroup's
-organization (verified logs), the workgroup, the task and the session. Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
-request), so every lookup reads the links anew. A hub that does not answer is
+under different epochs).
+Until the device that adopted the
+pull request runs this version against an updated hub, its older link still counts.
+The owner is the workgroup's
+organization (verified logs), the workgroup, the task and the session.
+Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
+request), so every lookup reads the links anew.
+A hub that does not answer is
 `hub_unavailable`: the controller asks again on its next poll and refuses nothing.
 
 **Late links:** the creating device registers its link a few seconds after the operation, after a hub outage with a
-backoff of 5 s doubling. A pull request without an owner is therefore asked again on every poll for
+backoff of 5 s doubling.
+A pull request without an owner is therefore asked again on every poll for
 `ci.bounds.LINK_WAIT_S` (30 minutes) after GitHub's `created_at`, logged once as `ci.head_unattributed`, and refused
 and audited (`pull_request_not_from_agent`) only after that; a pull request without a readable `created_at` is refused
-at once. The bound covers a hub outage of about 20 minutes during the registration; a link that arrives later is taken
+at once.
+The bound covers a hub outage of about 20 minutes during the registration; a link that arrives later is taken
 for the pull request's next head.
 
-**Deploy order - a hard requirement: the hub before the runners.** A runner of this version against a hub from
+**Deploy order - a hard requirement: the hub before the runners.**
+A runner of this version against a hub from
 before it: (1) its CI area's lookups get `404` (the device read route is missing) and take that for "no link", so
 pull requests of other devices are refused after `LINK_WAIT_S`; (2) the hub refuses a CI VM's metric samples and logs
 that name another device's session, and with one such sample the device's whole metrics item; (3) the
@@ -1899,7 +2771,8 @@ still name a creator until the hub is updated - nothing is lost, the runner goes
 is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
 The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its
 CI VMs are billed to the repository's fixed task and its session.
-What changed is that the creating session may run on another device than the controller. The hub therefore accepts
+What changed is that the creating session may run on another device than the controller.
+The hub therefore accepts
 from the controller's device a `workvm` metric sample, a `job_memory` item (JOB-TIMELINE) and a `kind: log` upload
 that name a session of a workgroup the
 device is assigned to on another device, when that session registered a pull-request link
@@ -1911,7 +2784,8 @@ takes that check's `job_memory` item also from the device it was handed to, open
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`; target of ADR-538 §4a, last steps of P7: the central
 executor gives the `review` answer instead of the runner, note in §18.1): the runner's record of this device first, every tick;
-else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read). A
+else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read).
+A
 comment on GitHub releases the checks of a head only when **all** of these hold (decided by the orchestrator on
 2026-12-05 under the owner's order to finish the work without him - in translation: "Report when CI runs in the
 [private product repository], do everything on your own!"):
@@ -1924,12 +2798,15 @@ comment on GitHub releases the checks of a head only when **all** of these hold 
 
 and the A38 guard's own check (`agent_cli.a38_review.check_comment`, the check `github.comment` runs before it posts a
 review, as posted by that author at its time, its reads through the app's token `github.a38.GuardApi`) counts it as
-the first run on that head without a reason. Anything else releases nothing. Changed meaning: a Review 1 comment the
+the first run on that head without a reason.
+Anything else releases nothing.
+Changed meaning: a Review 1 comment the
 pull request's author posted outside the platform now releases the checks too - the same account the guard accepts
 for the merge, so no new party can release them.
 
 Follow-ups, not built here: the holds of `workvm_exec` and `test.run` (ADR-655 §3) still read only the records of the
-session's own device. A release pull request `develop` -> `main` that no session created (opened by a person or a
+session's own device.
+A release pull request `develop` -> `main` that no session created (opened by a person or a
 bot) is served since 2026-12-06 by the repository's release rule (§18.2) - attributed to the fixed task and not held
 for Review 1; without a rule it is still not checked.
 
@@ -1940,8 +2817,10 @@ for Review 1; without a rule it is still not checked.
 [ci-controller.md](../runbooks/ci-controller.md) names the exact commands.
 
 - **Account**: the controller's own hidden account and group (`--account`, default `agentci`; D-3 (b)) with one free ID
-  of at least 600 for both; an existing account is taken as it is. The runner's account (`--runner-account`, default
-  `agentrunner`) becomes a member of that group, so the runner can give its socket the group and read the spool. The
+  of at least 600 for both; an existing account is taken as it is.
+  The runner's account (`--runner-account`, default
+  `agentrunner`) becomes a member of that group, so the runner can give its socket the group and read the spool.
+  The
   record (below) keeps both names: every later run repeats the same `--account` and `--runner-account` (or the same
   defaults), a different one is refused as `account_changed` before anything changes, and changing an account means
   `agent-ci uninstall` first, then `agent-ci install`.
@@ -1957,17 +2836,21 @@ for Review 1; without a rule it is still not checked.
   a branch name or pair that does not fit; `build=` repeatable, the build rules of §18.8, e.g.
   `build=develop>example-org/example-api:beta`, `build_branch_production` for a rule on `main` or `master`),
   `task_url`, `poll_seconds`, `socket`, `spool`, `images`, `app.key_file` (`<base>/app.pem`) and, once a repository has
-  build rules, the registry entry of Docker Hub (§18.8; an existing one stays). An existing `client_id`, `app_id`,
+  build rules, the registry entry of Docker Hub (§18.8; an existing one stays).
+  An existing `client_id`, `app_id`,
   `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
   repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
   puts the repository back on the default `both` (§18.1 step 6), and one without `--repository` keeps the
   repositories and their rules.
 - **The runner's switch** `<runner home>/ci/area.json` (runner, 0640): `socket`, `gid`, `spool`, `images`; every other
-  key, above all `merge_gate`, stays and is never written by install. The runner reads it at its next start.
+  key, above all `merge_gate`, stays and is never written by install.
+  The runner reads it at its next start.
 - **Program** (decided 2026-12-06, after the first installs on pool devices): install no longer assumes that the
-  controller's account can run the program the operator started install with. The runner account's home is 0750 and
+  controller's account can run the program the operator started install with.
+  The runner account's home is 0750 and
   its checkout, `.venv` and the uv-managed interpreter below it are 0700, and an older editable install of the runner
-  has no console script `agent-ci` at all. Therefore:
+  has no console script `agent-ci` at all.
+  Therefore:
   - With `--source <commit|path>` install provisions the controller's **own program environment**: a virtual
     environment `<program dir>/<id>` (`--program-dir`, default `/usr/local/agent-ci`, root, group of the controller,
     0750; checked before anything is recorded, else `program_dir_invalid`: absolute, without `..`, at least two levels
@@ -1981,39 +2864,52 @@ for Review 1; without a rule it is still not checked.
     `profiling.install.check_tree`), and so is every entry below it: found by `lstat` without following a link, each
     one root's and not writable by group or others, a symbolic link only one leading to a place inside the checkout,
     so no other account can change the code root builds (`source_untrusted` with the first path that is not,
-    `source_invalid` for anything that is neither a commit nor a checkout). The program directory lies outside the base, which the controller's account owns and could rename, and
+    `source_invalid` for anything that is neither a commit nor a checkout).
+    The program directory lies outside the base, which the controller's account owns and could rename, and
     outside the runner's home; everything in it belongs to root, so the service cannot rewrite its own program (and
-    root never runs code the service could have changed). Its interpreter is `--python` or the first usable of
+    root never runs code the service could have changed).
+    Its interpreter is `--python` or the first usable of
     `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, the python.org framework and `/usr/bin/python3`; usable
     means not below the runner's home, not owned by the runner's or the controller's account, and starting as the
     controller's account with Python 3.11 or later and `venv`; none usable is refused as `python_unusable`, before
     anything changes, with the reason of each interpreter tried and the way out: a Python 3.11 or later that meets
     these rules, as `--python` or one of these paths (the runbook's section 1.1 installs the python.org framework,
-    which root owns). Install never downloads an interpreter itself. A build that fails (`program_build_failed`) or whose program the controller's account cannot
-    run is removed again and the plist stays as it was. The same commit again reuses the environment; another commit
-    (or a path) builds a new one. Environments are removed **only by a run with `--start`**, after the service was
-    loaded successfully: every one except the loaded one and the one made before it (the fallback). A run without
+    which root owns).
+    Install never downloads an interpreter itself.
+    A build that fails (`program_build_failed`) or whose program the controller's account cannot
+    run is removed again and the plist stays as it was.
+    The same commit again reuses the environment; another commit
+    (or a path) builds a new one.
+    Environments are removed **only by a run with `--start`**, after the service was
+    loaded successfully: every one except the loaded one and the one made before it (the fallback).
+    A run without
     `--start` never removes an environment - the plist has `RunAtLoad`, so after a reboot launchd runs whatever the
-    plist names (the record's `current`), whether a `--start` loaded it or not. `--start` also records the environment
-    it loaded (`loaded`; a `--start` of a program that is no such environment drops it). The record keeps the program directory, its environments, `current`, `loaded`, the source and the program the plist
+    plist names (the record's `current`), whether a `--start` loaded it or not.
+    `--start` also records the environment
+    it loaded (`loaded`; a `--start` of a program that is no such environment drops it).
+    The record keeps the program directory, its environments, `current`, `loaded`, the source and the program the plist
     starts (`service_program`); another
     `--program-dir` later is refused as `program_dir_changed`.
   - Without `--source` the service starts `--program`, else the program the record names as the one the plist starts
     (`service_program`, written with every plist: a run that changes only the configuration, such as a release rule,
     keeps the program and says so, `keep the recorded program ...`, also in a dry run), else - for a record from before
     `service_program` - the recorded program environment, else the interpreter install runs with (`<python> -m
-    agent_runner.ci.controller`). `--program` names an executable that is the controller itself (such as
-    `<env>/bin/agent-ci`), never a bare interpreter. `--python` without `--source` is refused as
+    agent_runner.ci.controller`).
+    `--program` names an executable that is the controller itself (such as
+    `<env>/bin/agent-ci`), never a bare interpreter.
+    `--python` without `--source` is refused as
     `python_without_source` (it names the interpreter of a program environment only).
   - In every case install runs that program as the controller's account (its uid and group, also before the account
     exists) with the plist's own `--config <file> --textfile-dir <dir>` and `--help`, before anything changes (for a
     new environment: right after its build), instead of writing a plist that cannot start: `program_not_executable`
     when it does not end with 0 (the account cannot reach it - mode bits alone do not show a home or an interpreter
     the account cannot reach -, or it is a bare interpreter, which refuses `--config`), `program_not_controller` when
-    its answer does not begin with the controller's usage (`usage: agent-ci `). Install itself runs as `python -m
+    its answer does not begin with the controller's usage (`usage: agent-ci `).
+    Install itself runs as `python -m
     agent_runner.ci.controller`, so no console script is needed anywhere.
 - **App name**: install names no app; the app is made afterwards by `agent-ci setup manifest` (§17.9), whose
-  `--name <app name>` replaces the default name "DFX Agent" where GitHub already knows it (§18.4). Install keeps the
+  `--name <app name>` replaces the default name "DFX Agent" where GitHub already knows it (§18.4).
+  Install keeps the
   configuration's `app` entries, the slug among them, which comes from GitHub's conversion answer.
 - **Service** `/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the program with `--config <file> --textfile-dir
   <dir>` as the controller's account (for a program environment `<env>/bin/python -m agent_runner.ci.controller`),
@@ -2031,18 +2927,21 @@ for Review 1; without a rule it is still not checked.
 - **Exit status**: every refusal and failure of `install` and `uninstall` ends the process with 1 (2 for an option the
   parser or `--repository` refuses), a run that is done or a dry run with 0, so an operator's script can rely on it.
 - Every step is idempotent; `--dry-run` prints every step and changes nothing (as root it also runs the checks of the
-  program as the controller's account). What install creates is recorded in
+  program as the controller's account).
+  What install creates is recorded in
   `/var/db/agent-ci/install.json` (root's own directory, 0700, outside the base the controller's account owns),
   written **before** each step that creates something, so an install that fails half-way leaves a record of what it
   may have created and a second run with the same `--account`, `--runner-account`, `--base`, runner home
   (`--runner-home`, or the one the runner's account names) and `--program-dir` goes on from there; another account is
   refused as `account_changed`, another base as `base_changed`, another runner home as `runner_home_changed`, another
   program directory as `program_dir_changed`, each before anything changes (uninstall first, then install, to change
-  one). `agent-ci uninstall` removes exactly that (the service, the plist, the configuration, the program
+  one).
+  `agent-ci uninstall` removes exactly that (the service, the plist, the configuration, the program
   environments, the membership, account and group it created, the record and its directories when empty) and puts
   back the four keys of `area.json` it changed; it takes only paths where install puts them (the configuration given,
   below the base, the record directory, a recorded textfile directory, the runner's `ci/` directory, environments
-  below the recorded program directory; `record_invalid` otherwise). `--purge` also removes the app key, the setup
+  below the recorded program directory; `record_invalid` otherwise).
+  `--purge` also removes the app key, the setup
   state and the registry tokens the configuration names in `<base>/registry/` (§18.8); without it `registry/` with a
   token in it is kept and named.
 - Root writes into directories less privileged accounts own (the runner's home, the controller's base): every file
@@ -2056,37 +2955,46 @@ from GitHub with the guard's real check against `agent_doubles.ci.github`), the 
 `tests/platform/hub/contexts/` and `tests/platform/hub/outbox/test_workvm_metrics.py`.
 
 ### 18.8 Container images of branch heads (ADR-865, built 2026-12-09)
-[ADR-865](../adr/865-container-images-of-branch-heads.md) decides it; this section is the flow as built. GitHub Actions
+[ADR-865](../adr/865-container-images-of-branch-heads.md) decides it; this section is the flow as built.
+GitHub Actions
 stays off (D-2 (e)); the DEV and STG hosts of a product repository follow a channel tag of its image by a pull agent of
 their own, outside this repository.
 
 1. **Build rules** (`repos.py`, operator configuration only): `builds: [{"branch", "image", "tag"}]` of a repository
    entry (`--repository ...,build=develop>example-org/example-api:beta`, repeatable), with `build_size` (default
-   `large`), `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600). A rule on `main` or `master`,
+   `large`), `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
+   A rule on `main` or `master`,
    or on a name that is not the plain branch name (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic
    ref such as `HEAD`; any case), is refused (`build_branch_production`), and a head is taken only when GitHub's answer
    names exactly the configured branch; each branch and each image tag once per repository; an image belongs to
-   one repository; a tag of 40 hexadecimal digits is refused (those are the commit tags). Every rule's image is at
+   one repository; a tag of 40 hexadecimal digits is refused (those are the commit tags).
+   Every rule's image is at
    Docker Hub (`registry-1.docker.io`), whose entry in `registries` names the token file and the token service's host
-   (`auth.docker.io`). No file of the repository decides any of this.
+   (`auth.docker.io`).
+   No file of the repository decides any of this.
 2. **Trigger** (`controller.py` step 7): on every poll the head of each rule's branch (`GET
    /repos/{repo}/branches/{branch}`, Contents: read); a missing branch is logged once (`ci.build_branch_missing
-   rule=<index>`). A head not judged in this start of the controller is queued; one build per rule at a time; a newer
-   head replaces a waiting one that has not started (`superseded`), never a running one. A head that ended in any way
-   is not built again in this start; the next head or a restart is. A build is a deploy step, not a check of
+   rule=<index>`).
+   A head not judged in this start of the controller is queued; one build per rule at a time; a newer
+   head replaces a waiting one that has not started (`superseded`), never a running one.
+   A head that ended in any way
+   is not built again in this start; the next head or a restart is.
+   A build is a deploy step, not a check of
    `.agent/ci.json`: the CI start rule of [ADR-889](../adr/889-one-ci-start-rule.md) leaves its category "deploy"
    unchanged, so a build has no kind (light or heavy), starts on a new branch head without a manual start, is never
    held for Review 1, never paused for a draft or a label, never named by `/agent-ci run`, and has no entry in the
    ledger `open-heads.json` (ADR-865 §2).
 3. **Restart without state**: before it builds, the controller asks the registry (`HEAD` of the manifests of
    `<sha>` and `<tag>`): both name the same digest - nothing to do (`unchanged`); only the commit tag - the channel tag
-   is moved (`retagged`); else it builds. A registry that does not answer leaves the head waiting until the next poll.
+   is moved (`retagged`); else it builds.
+   A registry that does not answer leaves the head waiting until the next poll.
 4. **Build** (runner, op `build` of the CI area, `build.py`): a fresh CI VM of kind `ci` and the rule's size (it ranks
    with the release pull requests' checks, first), the head's archive unpacked into `/workspace`, the platform's fixed
    command - `docker-buildx` installed when missing, a `docker-container` builder of the BuildKit image pinned in
    `images/versions.json` (`buildkit_image`), `docker buildx build --platform linux/arm64 --file Dockerfile
    --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` -, no
-   credential. The archive is copied out into `<base>/images/` (at most `build_max_bytes`, else `image_too_large`;
+   credential.
+   The archive is copied out into `<base>/images/` (at most `build_max_bytes`, else `image_too_large`;
    within 30 minutes, `area.IMAGE_COPY_TIMEOUT`, else `image_missing`), its name, size and SHA-256 reported; log, VM
    deletion and end states as for a check.
 5. **Check and push** (`publish.py`, in the controller, in a thread): the archive read as a stream (only `oci-layout`,
@@ -2094,22 +3002,28 @@ their own, outside this repository.
    `linux/arm64`; every blob with its digest and size; manifest, index and configuration at most 4 MiB; `archive_*`
    otherwise, the build ends `failed`); then the OCI distribution v2 push: the `Bearer` challenge answered at the
    realm only when it is on the configured token host, with the scope `repository:<image>:pull,push`; missing blobs
-   uploaded; the manifest under `<sha>`, confirmed by its digest, only then under `<tag>`. A push that fails ends
-   `error` (`publish_<call>`) and leaves the channel tag where it was. The archive is deleted whatever the outcome;
+   uploaded; the manifest under `<sha>`, confirmed by its digest, only then under `<tag>`.
+   A push that fails ends
+   `error` (`publish_<call>`) and leaves the channel tag where it was.
+   The archive is deleted whatever the outcome;
    archives older than 6 h are swept with the spool.
 6. **Report**: the commit status `agent/image` (informational) - `pending` "building", `success` "published
    <image>:<sha12> and :<tag>", `failure`, `error` - with the link of the fixed task; audit rows `ci.job` (`accepted`,
    `ended`; event `push`, basis `repository_task`, an opaque target of repository, branch and head; the `ended` row
    names the build command's `job_id` when the runner reported one, JOB-TIMELINE) and the VM's log
-   under the repository's fixed task. Log lines and metrics name the rule's index and closed codes, never the image,
-   the tag or the token. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
+   under the repository's fixed task.
+   Log lines and metrics name the rule's index and closed codes, never the image,
+   the tag or the token.
+   Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
    `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
 7. **The registry token** (withdrawn by [E-78](../KONZEPT.md#e-78): none is set up any more; as built, the former exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
    until P4): `agent-ci --config <file> registry set
    --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
    token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`
-   (controller, 0600, directory 0700). Only the controller reads it, only to answer a challenge; no VM, no runner, no
-   pull request and no hub row sees it. The runbook [ci-controller.md](../runbooks/ci-controller.md) names how to
+   (controller, 0600, directory 0700).
+   Only the controller reads it, only to answer a challenge; no VM, no runner, no
+   pull request and no hub row sees it.
+   The runbook [ci-controller.md](../runbooks/ci-controller.md) names how to
    create the token at Docker Hub and the strip check of the file.
 
 Tests: `tests/platform/runner/ci/test_builds.py` (the controller's flow), `test_publish.py` (archive checks and the push

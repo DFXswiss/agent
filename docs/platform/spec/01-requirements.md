@@ -2,11 +2,15 @@
 
 > As built: the register [`spec-deviations.md`](../spec-deviations.md) has no entries for this document (DOC-01).
 
-Status: binding. The concept and the client's binding rules are [`KONZEPT.md`](../KONZEPT.md) (German; first
-source for everyone working on agent.dfx.swiss). Every requirement of its concept (Grundprinzip, §1–§14 and idea 26;
+Status: binding.
+The concept and the client's binding rules are [`KONZEPT.md`](../KONZEPT.md) (German; first
+source for everyone working on agent.dfx.swiss).
+Every requirement of its concept (Grundprinzip, §1–§14 and idea 26;
 built after the short version of 21 November 2026) is listed sentence by sentence;
-bullets that contain several requirements are split. "Vorschläge" and optional points are decided here and
-justified in the cited ADR. Block R-P lists the binding guardrails of the assignment (`PROJECT.md`).
+bullets that contain several requirements are split.
+"Vorschläge" and optional points are decided here and
+justified in the cited ADR.
+Block R-P lists the binding guardrails of the assignment (`PROJECT.md`).
 
 Columns: **ID** | **Ref** (link to the anchor in `KONZEPT.md`, numbered as in its full version: § and bullet/sentence,
 `b3` = third bullet, `s2` = second sentence; the short version's §13–§15 are idea 26, §13.N and §14 there) |
@@ -241,7 +245,8 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 ## R-16 Ideas 27–47, changed sentences and §16 (status)
 
 Built after the full concept version ([E-01](../KONZEPT.md#e-01)); status from the concept audit of 2026-11-23
-(gebaut = built, teils = partly, offen = open), updated by the packages since. These rows are not yet in the E2E matrix: the package that builds a
+(gebaut = built, teils = partly, offen = open), updated by the packages since.
+These rows are not yet in the E2E matrix: the package that builds a
 row adds `R-` rows with their tests and replaces the row here.
 
 | ID | Ref | Requirement | Status | As built today | Package |
@@ -273,8 +278,10 @@ row adds `R-` rows with their tests and replaces the row here.
 
 ## R-E Rules of the client (`KONZEPT.md` part B)
 
-Younger than the concept; where they contradict it, the rule holds. Wording, date and reference in
-[`KONZEPT.md`](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers); a new rule is entered there first. The
+Younger than the concept; where they contradict it, the rule holds.
+Wording, date and reference in
+[`KONZEPT.md`](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers); a new rule is entered there first.
+The
 interpretations A1–A21 (part C) have no rows of their own; the rows above and below cite them where they apply.
 
 | ID | Ref | Rule (short) | Status | Where |
@@ -402,7 +409,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 | **Total** | **153** (130 from Grundprinzip and §1–§12 and idea 26); R-16 (24 rows) and R-E (38 rows) are tracked separately |
 
 Every row of R-0 to R-13 names at least one `E2E-*` test; R-14, R-15 and R-P rows name the test or gate that
-proves the decision. Every milestone of `09-milestones.md` lists the R-IDs that must be green at its exit; the
-traceability test checks this per milestone. The file `e2e/platform/traceability.json` mirrors this matrix (ID → test IDs); the test
+proves the decision.
+Every milestone of `09-milestones.md` lists the R-IDs that must be green at its exit; the
+traceability test checks this per milestone.
+The file `e2e/platform/traceability.json` mirrors this matrix (ID → test IDs); the test
 `test_traceability.py` fails if a requirement has no E2E test, if a referenced test ID does not exist in the
 E2E suite, or if an E2E test references an unknown requirement ID.
