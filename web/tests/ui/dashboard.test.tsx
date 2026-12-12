@@ -174,6 +174,9 @@ function mount(t: TaskWorld) {
 }
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
+/** The chips of the active filters behind "More filters": key and text. */
+const chips = () =>
+  screen.queryAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]);
 const count = (id: string) => screen.getByTestId(`dashboard.count.${id}`).getAttribute('data-count');
 const countCalls = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/tasks/counts'));
 
@@ -243,6 +246,14 @@ describe('task dashboard', () => {
     fireEvent.click(await screen.findByTestId('tasks.bar.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
+    // the chosen organization is a chip that removes it
+    fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
+    await waitFor(() => expect(titles()).toEqual(['Write docs']));
+    expect(chips()).toEqual([['org', 'Organization: Beta']]);
+    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
+    expect(chips()).toEqual([]);
   });
 
   it("names the workgroup column's choices as the select above: the organization first, workgroups alike", async () => {
@@ -344,6 +355,12 @@ describe('task dashboard', () => {
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('*several');
     expect(within(screen.getByTestId('tasks.filter.wg')).getByRole('option', { name: '2 chosen' })).toBeDisabled();
+    // several organizations and workgroups are named by their number
+    expect(chips()).toEqual([
+      ['org', 'Organization: 2 chosen'],
+      ['workgroup', 'Workgroup: 2 chosen'],
+    ]);
+    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('2 active');
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
     // the counters of exactly the two workgroups, counted once by the hub (rule E-58), never summed here
     await waitFor(() =>
@@ -372,6 +389,11 @@ describe('task dashboard', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
+    // one workgroup is named as the select names it: the organization first
+    expect(chips()).toEqual([
+      ['org', 'Organization: 2 chosen'],
+      ['workgroup', 'Workgroup: Acme · Default'],
+    ]);
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: '' } });
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
     await waitFor(() => expect(titles()).toHaveLength(3));

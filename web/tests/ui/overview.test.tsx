@@ -2,7 +2,7 @@
 // readable workgroups only (an unreadable one is never requested nor offered), the merged rows with their workgroup,
 // the filters (state, workgroup, only mine, title search), the empty states, errors with retry, "Load more", and the
 // fallback when the chosen workgroup is no longer readable. The Playwright spec runs the same screen against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -453,11 +453,30 @@ describe('task overview', () => {
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
     await waitFor(() => expect(titles()).toEqual(['Market report']));
-    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
+    // a filter behind "More filters" alone: its chip removes it, and the chips line offers the reset
+    const chip = (key: string) =>
+      screen.queryAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === key);
+    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
+    expect(screen.getByTestId('tasks.active-filters.reset')).toBeInTheDocument();
+    expect(chip('workgroup')).toHaveAccessibleName('Remove the filter Workgroup: Research');
+    fireEvent.click(chip('workgroup')!);
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.getByTestId('tasks.filters.more.toggle')).not.toHaveTextContent('active');
+    await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'working' } });
     await waitFor(() =>
       expect(t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?state=working`))).toBe(true),
     );
+    // the state filter is a chip as well; cleared by its chip or by its select
+    expect(chip('state')).toHaveTextContent(/^State: Working$/);
+    fireEvent.click(chip('state')!);
+    expect(screen.getByTestId('tasks.filter')).toHaveValue('');
+    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'idle' } });
+    expect(chip('state')).toHaveTextContent(/^State: Idle$/);
+    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: '' } });
+    expect(chip('state')).toBeUndefined();
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
   });
 
   it('falls back to all workgroups when the chosen one is no longer readable', async () => {
@@ -594,6 +613,59 @@ describe('task overview', () => {
     fireEvent.change(barSelect('situation')!, { target: { value: 'working' } });
     expect(await screen.findByTestId('attention.group.working')).toHaveTextContent('Running');
     expect(router.state.location.search).toBe('?situation=working');
+    // the bar's search narrows the situation's list by title; "Reset" clears it and returns to all tasks
+    fireEvent.change(barSelect('situation')!, { target: { value: 'mine' } });
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'nothing like it' } });
+    expect(await screen.findByTestId('attention.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention.item')).toBeNull();
+    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'WEEKLY' } });
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveTextContent('Situation: Waiting for me');
+    fireEvent.click(screen.getByTestId('tasks.bar.reset'));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByTestId('tasks.bar.search')).toHaveValue('');
+    expect(barSelect('situation')).toHaveValue('');
+    // a chip of the bar removes the situation alike
+    fireEvent.change(barSelect('situation')!, { target: { value: 'blocked' } });
+    fireEvent.click(await screen.findByTestId('tasks.bar.chip'));
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('opens with what the landing page asked for: a counter as its filter, "Capture task" as the form', async () => {
+    const { t } = await world();
+    const chips = () =>
+      screen.queryAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]);
+    // a clicked status counter: the ticket status is set, named as a chip, and sent to the hub
+    mount(t, 'en', '?status=todo');
+    await waitFor(() => expect(chips()).toEqual([['status', 'Ticket status: To do']]));
+    await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('status=todo'))).toBe(true));
+    expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
+    expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    // the chip removes it
+    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('');
+    expect(chips()).toEqual([]);
+    cleanup();
+    // the urgent counter, and "Capture task" of the landing page
+    mount(t, 'en', '?urgency=urgent&capture=1');
+    await waitFor(() => expect(chips()).toEqual([['urgency', 'Urgency: Urgent']]));
+    expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tickets.capture')).toBeVisible();
+    cleanup();
+    // values the address cannot name are ignored
+    mount(t, 'en', '?status=later&urgency=soon&capture=yes');
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(chips()).toEqual([]);
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
+    expect(t.client.calls.some((call) => call.target.includes('status=later'))).toBe(false);
   });
 
   it('ignores an unknown situation in the address, in German too', async () => {

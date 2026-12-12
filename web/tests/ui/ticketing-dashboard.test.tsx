@@ -757,6 +757,14 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'list');
     expect(screen.getByTestId('tasks.order')).toHaveValue('created');
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
+    // every filter of the view behind "More filters" is a chip; a topic no longer known is named by its ID
+    expect(
+      screen.getAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]),
+    ).toEqual([
+      ['org', 'Organization: Acme'],
+      ['workgroup', 'Workgroup: Default'],
+      ['topic', 'Topic: 0190f000-0000-7000-8000-0000000000c9'],
+    ]);
     await waitFor(() =>
       expect(
         t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('order=created')),
@@ -1367,6 +1375,10 @@ describe('the dashboard of ADR-455', () => {
     chooseView(OWN);
     // both labels chosen: "2 chosen", not "Any"; no task holds both
     await waitFor(() => expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('2 chosen'));
+    // the label filter stands behind "More filters": one chip names the number chosen
+    const labelChip = () =>
+      screen.queryAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === 'labels');
+    expect(labelChip()).toHaveTextContent(/^Label: 2 chosen$/);
     fireEvent.click(screen.getByTestId('tasks.filter.label'));
     expect(offered()).toEqual([
       [LABEL, 'Backend'],
@@ -1379,5 +1391,11 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('1 chosen');
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
     expect(offered()).toEqual([[LABEL, 'Backend']]);
+    // the chip clears the label filter as a whole
+    expect(labelChip()).toHaveTextContent(/^Label: 1 chosen$/);
+    fireEvent.click(labelChip()!);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(labelChip()).toBeUndefined();
+    expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('All');
   });
 });

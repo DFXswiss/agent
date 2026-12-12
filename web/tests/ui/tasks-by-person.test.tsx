@@ -234,6 +234,12 @@ describe('the dashboard by responsible person', () => {
     fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     await waitFor(() => expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked());
     expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    // its chip removes it alike
+    fireEvent.click(screen.getByTestId('tasks.filter.open'));
+    expect(screen.getByTestId('tasks.filter.open')).toBeChecked();
+    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked();
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
     // the table groups the same way, with the same figures
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
