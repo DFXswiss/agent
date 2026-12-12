@@ -887,7 +887,10 @@ sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.js
 `analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
 `no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
 is open or merged; contracts/changes/DRAFT-PR.md) carries the red badge "kein PR" / "No PR" in the task lists and the
-situation view once the list's clock reaches that time, with the time as tooltip. Analysis tasks carry the
+situation view once the list's clock reaches that time. In a task list the badge is a small control below the row's
+link (`tasks.row.no_pr`; a control never stands inside the link) that shows "Changes a repository without a pull
+request (marked since <time>)" on a press, by keyboard and by touch (C7: no tooltip); in the detail of an entry of the
+situation view the mark and that sentence are plain text. Analysis tasks carry the
 badge "Analyse" in lists and on the task page; the task's profile (`analysis`) is shown without the change button
 (with the sentence that an analysis only reads and a way to start an ordinary task). On every output of an analysis
 task the chat offers "Übernehmen": the person chooses the workgroup's or the organization's whiteboard (only where

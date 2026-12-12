@@ -5,8 +5,10 @@
 // task's first user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04), and the last activity as a relative
 // time without milliseconds (the calm time label, ADR-796 C7: a button that shows the exact local time on a press, by
 // keyboard and by touch; it stands beside the row's link, never inside it). An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
-// names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
-// tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
+// names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time: ten minutes after
+// its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md). The badge is a small
+// control below the row's link – never inside it – that shows what it means and since when on a press, by keyboard
+// and by touch (C7: nothing is reachable by hover only); in the detail of a situation entry it is plain text.
 // The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
 // section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each
 // with its name:
@@ -180,6 +182,36 @@ export const ROW_AGENT: AgentNameIds = {
   handle: 'tasks.row.agent.handle',
 };
 
+const NO_PR = 'rounded bg-red-100 px-2 text-xs text-red-900';
+
+/** What "No PR" means for the row and since when, once the row's clock reached the hub's time; null before that and
+ *  for a row the hub names no time for. */
+function useNoPr(item: TaskItemData): string | null {
+  const { t, locale } = useI18n();
+  const marked = item.row.no_pr_at;
+  if (marked === undefined || item.now < parseTime(marked)) return null;
+  return t('tasks.no-pr.title', { time: exactTime(parseTime(marked), { locale, timeZone: localTimeZone() }) });
+}
+
+/**
+ * "No PR" of a row that is one link: the badge as a small control below the link (a control never stands inside a
+ * link) that opens what it means and since when (C7: by keyboard and by touch, not by hover).
+ */
+function NoPr({ text }: { readonly text: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 px-4 text-xs text-gray-700">
+      <Disclosure
+        inline
+        summary={<span className={`inline-block ${NO_PR}`}>{t('tasks.no-pr')}</span>}
+        testId="tasks.row.no_pr"
+      >
+        {text}
+      </Disclosure>
+    </div>
+  );
+}
+
 /**
  * The last activity of a row: the relative time as the calm time label, whose button shows the exact local time (C7).
  * In the overview it is the row's last cell (labelled on a phone, where the cells stand one below the other).
@@ -216,9 +248,9 @@ function Columns({
   /** The caller shows the title itself (the entry of the situation view): the title is never shown twice. */
   readonly untitled?: boolean;
 }) {
-  const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null } = item;
-  const zone = { locale, timeZone: localTimeZone() };
+  const { t } = useI18n();
+  const { row, title, owner, workgroup, assignee = null, topic = null } = item;
+  const noPr = useNoPr(item);
   // The hub situation and its status mark from the task's attention record; loading while the hub has no record.
   const attention = item.attention;
   const titleFacts = (
@@ -244,14 +276,17 @@ function Columns({
           )}
         </span>
         <AnalysisBadge row={row} testId="tasks.row.analysis" />
-        {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
-          <span
-            className="self-start rounded bg-red-100 px-2 text-xs text-red-900"
-            data-testid="tasks.row.no_pr"
-            title={t('tasks.no-pr.title', { time: exactTime(parseTime(row.no_pr_at), zone) })}
-          >
-            {t('tasks.no-pr')}
-          </span>
+        {/* outside a link (the detail of a situation entry) the mark and what it means are plain text; a row that
+            is one link shows them below the link (`NoPr`) */}
+        {!link && noPr !== null && (
+          <>
+            <span className={`self-start ${NO_PR}`} data-testid="tasks.row.no_pr">
+              {t('tasks.no-pr')}
+            </span>
+            <span className="text-xs text-gray-700" data-testid="tasks.row.no_pr.text">
+              {noPr}
+            </span>
+          </>
         )}
       </span>
     </span>
@@ -317,11 +352,12 @@ const OVERVIEW_COLUMNS =
 /**
  * The row of a task list: the link to the task's tab "Details" (06-web.md section 5.2b) over every column but the
  * last activity, which stands beside it as a control of its own (the exact time on a press, C7: no control inside a
- * link) and, in a list ordered by a consumption figure, that figure below with the other five on request
- * (`RowFigures`). In the overview the row is a card on a phone and the columns of the table from `md`: the link spans
+ * link) and, below it, "No PR" where the hub marks the task (`NoPr`) and, in a list ordered by a consumption figure,
+ * that figure with the other five on request (`RowFigures`). In the overview the row is a card on a phone and the columns of the table from `md`: the link spans
  * the first four of them and takes their widths from the row (a subgrid).
  */
 export function TaskItem({ item }: RowProps<TaskItemData>) {
+  const noPr = useNoPr(item);
   const to = `/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`;
   const row =
     item.overview === true ? (
@@ -344,11 +380,13 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
         <Activity item={item} />
       </div>
     );
-  if (item.figures === undefined || item.figures === null) return row;
+  const figures = item.figures ?? null;
+  if (noPr === null && figures === null) return row;
   return (
     <div className="flex min-w-0 flex-col">
       {row}
-      <RowFigures row={item.row} order={item.figures} />
+      {noPr !== null && <NoPr text={noPr} />}
+      {figures !== null && <RowFigures row={item.row} order={figures} />}
     </div>
   );
 }

@@ -736,12 +736,24 @@ describe('a task list row and the entry of a task outside a list', () => {
     expect(screen.getByTestId('tasks.row.wg').textContent).toBe('Default');
     expect(screen.getByTestId('tasks.row.wg')).toHaveAttribute('data-wg', t.wg);
     expect(screen.getByTestId('tasks.row.owner').textContent).toBe('Member');
-    // ten minutes after the first change of a repository without a pull request: the badge, with its time
-    expect(screen.getByTestId('tasks.row.no_pr').textContent).toBe('No PR');
-    expect(screen.getByTestId('tasks.row.no_pr')).toHaveAttribute(
-      'title',
+    // ten minutes after the first change of a repository without a pull request: the badge, a control below the
+    // row's link – never inside it – that says what it means and since when on a press (C7: no tooltip)
+    const noPr = screen.getByTestId('tasks.row.no_pr');
+    expect(noPr.textContent).toBe('No PR');
+    expect(noPr.closest('a')).toBeNull();
+    expect(noPr).not.toHaveAttribute('title');
+    const noPrToggle = screen.getByTestId('tasks.row.no_pr.toggle');
+    expect(noPrToggle.tagName).toBe('BUTTON');
+    expect(noPrToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(noPrToggle).toHaveClass('min-h-11', 'min-w-11');
+    expect(screen.getByTestId('tasks.row.no_pr.panel')).toBeEmptyDOMElement();
+    fireEvent.click(noPrToggle);
+    expect(noPrToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tasks.row.no_pr.panel').textContent).toBe(
       `Changes a repository without a pull request (marked since ${exact(MARKED)})`,
     );
+    fireEvent.click(noPrToggle);
+    expect(screen.queryByTestId('tasks.row.no_pr.text')).toBeNull();
     // the ticket fields share the one wrapping line of the row's facts
     expect(screen.getByTestId('tasks.row.ticket')).toHaveClass('contents');
     expect(screen.getByTestId('tasks.row.ticket').parentElement).toHaveClass('flex-wrap');
@@ -800,7 +812,7 @@ describe('a task list row and the entry of a task outside a list', () => {
   it('shows the entry as one line with its detail closed, the time there with its exact time on request', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
-    const row = taskRow(t, { task_id: TASK, last_activity_at: ACTIVITY, status: 'todo' }) as TaskRow;
+    const row = taskRow(t, { task_id: TASK, last_activity_at: ACTIVITY, status: 'todo', no_pr_at: MARKED }) as TaskRow;
     const entry = (props: { testId?: string; openId?: string; detail?: string }) => (
       <ul>
         <TaskEntry
@@ -837,6 +849,13 @@ describe('a task list row and the entry of a task outside a list', () => {
     expect(screen.getByTestId('tasks.row.owner').textContent).toBe('Member');
     expect(screen.queryByTestId('tasks.row.status')).toBeNull();
     expect(screen.queryByTestId('tasks.row.state')).toBeNull();
+    // "No PR" in the entry's detail: the mark and what it means as plain text, no control and no tooltip
+    expect(screen.getByTestId('tasks.row.no_pr').textContent).toBe('No PR');
+    expect(screen.getByTestId('tasks.row.no_pr')).not.toHaveAttribute('title');
+    expect(screen.queryByTestId('tasks.row.no_pr.toggle')).toBeNull();
+    expect(screen.getByTestId('tasks.row.no_pr.text').textContent).toBe(
+      `Changes a repository without a pull request (marked since ${exact(MARKED)})`,
+    );
     // outside a link the time is a control: relative, the exact local time beside it on request, no tooltip
     const activity = screen.getByTestId('tasks.row.activity');
     expect(activity.parentElement).not.toHaveAttribute('title');
