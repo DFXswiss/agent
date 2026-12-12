@@ -3540,6 +3540,14 @@
    "/properties/github_approvals/maximum": "setting",
    "/properties/quiet_minutes/maximum": "setting"
   },
-  "contracts/api/me-host-poll.request.json": {}
+  "contracts/api/me-host-poll.request.json": {},
+  "contracts/api/org-usage-hours.response.json": {
+   "/$defs/rest/oneOf/1/properties/count/maximum": "answer",
+   "/$defs/tokens/maximum": "integer",
+   "/$defs/values/maxItems": "page",
+   "/properties/categories/maxItems": "answer",
+   "/properties/hours/maxItems": "page",
+   "/properties/people/maxItems": "answer"
+  }
  }
 }
