@@ -128,6 +128,10 @@ NEXT: dict[str, str] = {
         'connect` (token on stdin) or in the web (settings "Telegram").'
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
+    "sign_in_failed": (
+        "The sign-in at the mailbox's provider did not finish (`reason`); nothing was stored. Run `agent-platform "
+        "mailbox signin` again."
+    ),
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
     "internal": "An unexpected error happened; run the command again.",
     "mac_unsupported": (
@@ -175,6 +179,14 @@ NEXT: dict[str, str] = {
         "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
         "the provider could not be reached: run the command again later."
     ),
+    "telegram_refused": (
+        "Telegram refused the sign-in (see `reason`), so nothing was stored. `code`: the code was wrong or ran out, "
+        "run `agent-platform vault telegram` again and enter the newest code; `password`: the two-step password was "
+        "wrong; "
+        "`phone`: Telegram knows no account of that number; `app`: check api_id and api_hash at my.telegram.org; "
+        "`flood`: Telegram asks to wait, try again later; `refused`: try again later."
+    ),
+    "telegram_unreachable": "Telegram could not be reached, so nothing was stored; run the command again later.",
     "github_app_refused": (
         "GitHub refused the App or answered in a form this tool does not read (see `reason`), so nothing was stored. "
         "`jwt_refused`: the key file is no key of this App (or `--client-id` names another App); `app_mismatch`: "
@@ -222,6 +234,43 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("install_failed", "handler_foreign_app"): (
         'Another program already lies at the handler\'s place (`path`): it is not the "DFX Agent Link" of this tool, '
         "so it is left alone. Move it away, then run `agent-platform window install` again."
+    ),
+    ("invalid_argument", "provider_sign_in"): (
+        "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
+        "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "
+        "is refused."
+    ),
+    ("invalid_argument", "sign_in_options"): (
+        "`mailbox signin` needs your client's ID (`--client-id`, the client you registered at the provider) and the "
+        "provider's addresses: `--provider microsoft|google`, or `--authorize-url`, `--token-url` (https) and "
+        "`--scope`; a new mailbox also `--name`, `--email` and, without `--provider`, `--imap-host`. With `--id` the "
+        "stored client and addresses are used."
+    ),
+    ("sign_in_failed", "timeout"): (
+        "No sign-in arrived from the browser in time. Run `agent-platform mailbox signin` again on the computer whose "
+        "browser signs in (or forward the printed port with `ssh -L`)."
+    ),
+    ("sign_in_failed", "denied"): (
+        "The provider did not grant the sign-in (declined, or the client is not allowed for this account); check the "
+        "client's registration at the provider, then run `agent-platform mailbox signin` again."
+    ),
+    ("sign_in_failed", "state"): "The browser returned a sign-in of another attempt; run `mailbox signin` again.",
+    ("sign_in_failed", "no_refresh_token"): (
+        "The provider issued no refresh token: the scope must ask for offline access (for example `offline_access`, or "
+        "the provider's own parameter, which `--provider` sets); run `agent-platform mailbox signin` again."
+    ),
+    ("sign_in_failed", "token_refused"): (
+        "The provider refused to exchange the sign-in (client ID, secret or redirect not accepted); check the client's "
+        "registration - the redirect is `http://localhost` for `--provider microsoft` (a mobile and desktop platform), "
+        "a desktop client for `--provider google`, else `http://127.0.0.1` with any port - then run `agent-platform "
+        "mailbox signin` again."
+    ),
+    ("invalid_argument", "primary_mailbox"): (
+        "This is the mailbox of the automatic login, which signs in with an IMAP password; it cannot sign in at its "
+        "provider. Add the provider's mailbox as a new mailbox: `agent-platform mailbox signin --name <name> ...`."
+    ),
+    ("sign_in_failed", "unreachable"): (
+        "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."
     ),
     ("invalid_argument", "link_invalid"): (
         'The handler takes only the links of the button "tmux starten", exactly '

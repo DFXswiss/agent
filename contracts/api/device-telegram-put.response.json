@@ -2,6 +2,35 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-telegram-put.response.json",
   "title": "PUT /v1/device/telegram/{owner} response",
-  "description": "Body of a successful response to PUT /v1/device/telegram/{owner} (ADR-706): the state is stored.",
-  "$ref": "../common.json#/$defs/empty"
+  "description": "Body of a successful response to PUT /v1/device/telegram/{owner} (ADR-706): the state is stored. forwarded_group (ADR-911) tells the serving device how it groups the user's own text with the messages forwarded with it: gap_s, the most seconds between the Telegram dates of two messages of one group, and wait_s, how long after the date of the newest message the device waits before it hands the group over.",
+  "type": "object",
+  "properties": {
+    "forwarded_group": {
+      "$ref": "#/$defs/forwarded_group"
+    }
+  },
+  "required": [
+    "forwarded_group"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "forwarded_group": {
+      "type": "object",
+      "properties": {
+        "gap_s": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wait_s": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "gap_s",
+        "wait_s"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

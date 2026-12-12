@@ -135,6 +135,10 @@
         "fallback": {
           "$ref": "#/$defs/fallback_settings",
           "description": "always sent by a hub of KOR-50 or later; absent from an older hub (the defaults apply)"
+        },
+        "theme": {
+          "$ref": "#/$defs/theme",
+          "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
         }
       },
       "required": [
@@ -143,6 +147,15 @@
         "locale"
       ],
       "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "description": "the theme a person chose for the web client (ADR-906 section 10, WM-04): system follows the device and is the value of a person who chose nothing",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
     },
     "task_link": {
       "type": "object",
@@ -5924,7 +5937,7 @@
                 "$ref": "../common.json#/$defs/vault_tool"
               },
               "minItems": 0,
-              "maxItems": 8
+              "maxItems": 9
             },
             {
               "type": "null"
@@ -5975,7 +5988,7 @@
     },
     "vault_item": {
       "type": "object",
-      "description": "an item of the agent vault: the routing metadata the hub sees (ADR-003) and the sealed record (04-crypto.md section 4.4a); name, purpose, tags and fields stay inside the record",
+      "description": "an item of the agent vault: the routing metadata the hub sees (ADR-003) and the sealed record (04-crypto.md section 4.4a); name, purpose, tags and fields stay inside the record; send: the owner's confirmation per message of an item that sends messages (ADR-904 stage S2b; sent by the hub since that stage)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6055,6 +6068,9 @@
         },
         "record": {
           "$ref": "../common.json#/$defs/vault_record"
+        },
+        "send": {
+          "$ref": "#/$defs/vault_send"
         }
       },
       "required": [
@@ -6739,6 +6755,93 @@
         "truncated",
         "tasks",
         "tasks_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "vault_send": {
+      "type": "object",
+      "description": "the setting of an item that sends messages as its owner (kind telegram_account, ADR-904 stage S2b, decision 8): confirm - every telegram.send with the item waits for the confirmation of the user who switched it on (set_by, null while it is off); optional, off by default (E-11)",
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "set_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "confirm",
+        "set_by"
+      ],
+      "additionalProperties": false
+    },
+    "vault_confirmation": {
+      "type": "object",
+      "description": "a telegram.send the hub holds for the confirmation of the user who switched the item's confirmation on (ADR-904 stage S2b, decision 8): the operation, the item, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
+      "properties": {
+        "operation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "item_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "asked_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "allow": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "item_id",
+        "task_id",
+        "session_id",
+        "org_id",
+        "wg_id",
+        "asked_at",
+        "until",
+        "allow",
+        "decided_at"
       ],
       "additionalProperties": false
     }

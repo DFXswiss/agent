@@ -72,6 +72,11 @@
 # runner.workvm admission_wait (or runner.vm.slot_refused) names the reason
 # and its numbers (Release 44).
 #
+# agent-hub-device-start-failing (warning, 0m). A device has 3 or more start
+# failures (sessions or work VMs that did not come up) within 30 minutes
+# (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
+# hub gives no new work there while another device can take it.
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -2150,3 +2155,54 @@ groups:
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
                   type: query
+      - uid: agent-hub-device-start-failing
+        title: Starts keep failing on a device
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Starts keep failing on a device; it takes no new work
+          description: >-
+            agent_hub_device_start_failures of a device is 3 or more: sessions
+            or work VMs failed to start there within 30 minutes. The hub gives
+            the attempts to other devices and places no new work there while
+            another device can take it (rule E-78 point 6). Look at the device;
+            it takes work again by itself once its failures leave the window.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, device) (agent_hub_device_start_failures)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2] }
+                  operator: { type: and }
+                  query: { params: [C] }

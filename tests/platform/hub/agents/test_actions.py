@@ -62,7 +62,8 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
     client = agent.client(hub)
     assert client.get("/v1/me").json() == session.get("/v1/me").json()
     settings = {"model_access": "auto", "model_id": None, "locale": "de"}
-    stored = {**settings, "fallback": {"own_to_dfx": False, "operator_to_platform": True}}
+    # `theme`: the hub of the tests has work management switched on (WM-04)
+    stored = {**settings, "fallback": {"own_to_dfx": False, "operator_to_platform": True}, "theme": "system"}
     assert client.put("/v1/me/settings", json=settings).json() == stored
     assert session.get("/v1/me").json()["settings"] == stored
     # settings are no account change: nothing is notified

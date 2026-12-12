@@ -72,7 +72,22 @@ function refuse(code: string): never {
 const PRINTABLE_RE = /^[!-~]{1,4096}$/;
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 const IMAP_USER_RE = /^[ -~]{1,256}$/;
-const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email', 'name', 'purpose', 'use'];
+const MAILBOX_KEYS = [
+  'imap_host',
+  'imap_port',
+  'imap_user',
+  'imap_password',
+  'oauth',
+  'email',
+  'name',
+  'purpose',
+  'use',
+];
+const OAUTH_KEYS = ['token_url', 'authorize_url', 'client_id', 'client_secret', 'refresh_token', 'scope', 'provider'];
+const OAUTH_PROVIDERS: readonly unknown[] = ['microsoft', 'google'];
+const OAUTH_URL_RE = /^https:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(\/[!-~]{0,1024})?$/;
+const OAUTH_TEXT_RE = /^[!-~]{1,512}$/;
+const OAUTH_SCOPE_RE = /^[!-~]([ -~]{0,1022}[!-~])?$/;
 
 const keysAre = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
   Object.keys(value).sort().join(',') === [...keys].sort().join(',');
@@ -84,11 +99,28 @@ export interface ApiKeyBody {
   readonly key: string;
 }
 
+/**
+ * The provider's own sign-in of a mailbox (ADR-904 stage S2c): made once by its owner with `agent-platform mailbox
+ * signin`; the web client shows that a mailbox signs in this way and never shows or makes one.
+ */
+export interface MailboxOAuth {
+  readonly token_url: string;
+  readonly authorize_url?: string;
+  readonly client_id: string;
+  readonly client_secret?: string;
+  readonly refresh_token: string;
+  readonly scope?: string;
+  /** The preset of `mailbox signin --provider` (`microsoft`, `google`). */
+  readonly provider?: string;
+}
+
 export interface MailboxBody {
   readonly imap_host: string;
   readonly imap_port: number;
   readonly imap_user: string;
-  readonly imap_password: string;
+  /** Exactly one of `imap_password` and `oauth` (ADR-904 stage S2c). */
+  readonly imap_password?: string;
+  readonly oauth?: MailboxOAuth;
   readonly email: string;
   /** KOR-74 (ADR-099 section 2): optional; checked by `core/credentials/mailboxes.ts`. */
   readonly name?: string;
@@ -130,6 +162,32 @@ export const isPersonalRulesBody = (value: unknown): value is PersonalRulesBody 
 export const isApiKeyBody = (value: unknown): value is ApiKeyBody =>
   isRecord(value) && keysAre(value, ['key']) && typeof value.key === 'string' && PRINTABLE_RE.test(value.key);
 
+const isPassword = (value: unknown): boolean =>
+  typeof value === 'string' && [...value].length >= 1 && [...value].length <= 1024;
+
+const textOf = (value: Record<string, unknown>, key: string, pattern: RegExp, optional: boolean): boolean => {
+  const found = value[key];
+  return found === undefined ? optional : typeof found === 'string' && pattern.test(found);
+};
+
+/** `oauth` exactly as `contracts/credentials/mailbox.json` allows it (ADR-904 stage S2c). */
+export const isOAuth = (value: unknown): value is MailboxOAuth =>
+  isRecord(value) &&
+  Object.keys(value).every((key) => OAUTH_KEYS.includes(key)) &&
+  textOf(value, 'token_url', OAUTH_URL_RE, false) &&
+  textOf(value, 'authorize_url', OAUTH_URL_RE, true) &&
+  textOf(value, 'client_id', OAUTH_TEXT_RE, false) &&
+  textOf(value, 'client_secret', OAUTH_TEXT_RE, true) &&
+  textOf(value, 'refresh_token', PRINTABLE_RE, false) &&
+  textOf(value, 'scope', OAUTH_SCOPE_RE, true) &&
+  (value.provider === undefined || OAUTH_PROVIDERS.includes(value.provider));
+
+/** Exactly one sign-in: an IMAP password or the provider's own (`oauth`). */
+const signsIn = (value: Record<string, unknown>): boolean =>
+  value.oauth === undefined
+    ? isPassword(value.imap_password)
+    : value.imap_password === undefined && isOAuth(value.oauth);
+
 export const isMailboxBody = (value: unknown): value is MailboxBody =>
   isRecord(value) &&
   // name, purpose and release of KOR-74 are checked in full by `core/credentials/mailboxes.ts` (ADR-099 section 2)
@@ -141,9 +199,7 @@ export const isMailboxBody = (value: unknown): value is MailboxBody =>
   (value.imap_port as number) <= 65535 &&
   typeof value.imap_user === 'string' &&
   IMAP_USER_RE.test(value.imap_user) &&
-  typeof value.imap_password === 'string' &&
-  [...value.imap_password].length >= 1 &&
-  [...value.imap_password].length <= 1024 &&
+  signsIn(value) &&
   isEmail(value.email);
 
 const isHeaderTime = (value: unknown): boolean => {

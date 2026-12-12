@@ -36,7 +36,8 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   `approval_policy`: a base that takes only named heads; true when the policy does not load);
 - `draft_hold` as lifecycle reconciliation reads it (`agent_cli.a38_guard.load_draft_hold`, released by a first-run
   review comment on the head that is newer than the hold, as `agent_cli.pr_lifecycle._draft_hold_state` classifies it):
-  `none`, `held`, `pending`, else `unavailable`;
+  `none`, `held`, `pending` (no person's hold and the timeline ends on a Ready while the pull request is still a draft;
+  on a ready pull request that is `none`, as reconciliation lets it hold, `hold_state`), else `unavailable`;
 - `guard`: the newest commit status `A38 / report (<base>)` on the head that one of the guard's accounts posted
   (`approval_policy` `a38.accounts`, `approval_gate.trusted_states`): `success`, `failure` (also `error`), `pending`,
   `missing`; unread `failure`;
@@ -670,13 +671,19 @@ class FactsApi(approval_gate.GateApi):
         return user, login
 
 
-def hold_state(status: str, hold: Any, *, head: str, first_head: str, first_created_at: str) -> str:
-    """The draft hold as `agent_cli.pr_lifecycle._draft_hold_state` classifies it (that module is not the runner's to
-    import): a hold is released by a first-run review comment that names the current head and is newer than it."""
+def hold_state(status: str, hold: Any, *, draft: bool, head: str, first_head: str, first_created_at: str) -> str:
+    """The draft hold as `agent_cli.pr_lifecycle._draft_hold_state` classifies it and lifecycle reconciliation lets it
+    hold (that module is not the runner's to import): a hold is released by a first-run review comment that names the
+    current head and is newer than it. `load_draft_hold`'s `pending` - no person's hold, and the newest draft or ready
+    event is a Ready - holds only while the pull request is a draft (`draft`: the timeline has not caught up), as
+    reconciliation holds it; a ready pull request it leaves unheld, else every pull request that ever was a draft would
+    wait forever."""
     from agent_cli.a38_review import _utc  # noqa: PLC0415 - the guard's own time reader
 
+    if status == "pending":
+        return "pending" if draft else "none"
     if status != "ok":
-        return "unavailable" if status != "pending" else "pending"
+        return "unavailable"
     if hold is None:
         return "none"
     named, held = _utc(first_created_at) if first_created_at else None, _utc(hold.created_at)
@@ -792,7 +799,9 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
         raise
     except Exception:
         return Guarded("unavailable", review2, guard_id, people, guard_login)
-    found = hold_state(status, hold, head=head, first_head=first_head, first_created_at=first_created_at)
+    found = hold_state(
+        status, hold, draft=snap.draft, head=head, first_head=first_head, first_created_at=first_created_at
+    )
     return Guarded(found, review2, guard_id, people, guard_login)
 
 
