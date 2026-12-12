@@ -74,14 +74,16 @@ seen.
 | `github.create_issue` with `labels` (`POST /repos/{r}/issues`) | the contract (`params_github_create_issue` refuses `ci` in its pattern, as the guest checks it) and the hub (`requested` without a target to carry it) |
 | `web.request` with a vault item to a GitHub (or GitHub-shaped) API | the hub, on `requested` (`label_names.adds_ci_text`, every host). The path is not matched against GitHub's routes, which accept more spellings than a list keeps up with (`POST` as well as `PATCH`, `/repositories/{id}`, issue numbers like `5abc`, escaped slashes, dot segments): every `POST`, `PUT` or `PATCH` whose path names `issues` or `labels` in any case and in any decoding of its escapes counts when its body, at any depth (the Issue Import API takes `{"issue": {"labels": [...]}}`), sends labels that may name `ci` (a list, a single string, or objects - one given by its ID counts, and any other shape of labels counts) or names `ci` as `name` or `new_name`, or its query string (split on `&` and `;`) has a value `ci` or a label key other than a list of names (`labels[][id]`), and a body that is no JSON, names a key of an object twice or nests deeper than 64 levels counts there as well; a GraphQL request counts when any decoded text of its body or its query string - query or variables, also a batch, and the texts of every text that is itself JSON - holds `mutation` and `label` or `template` (an issue template assigns its labels; no word boundary, so a keyword after a newline counts), or when they cannot be read to the end (nested deeper than 64 levels or than four JSON texts in one another, a key twice, escapes left); a web request never carries a Review 1, so it never adds `ci`, also after a clean Review 1 (stricter than the rule; `github.update_pull_request` is the way then) |
 | `POST`/`PUT /repos/{r}/issues/{n}/labels`, `PATCH /repos/{r}/labels/{name}` with `new_name` `ci`, GraphQL mutations that name a label or an issue template in their query or their variables (also in a batch) | no operation of the platform sends them; through `web.request` they count as `requested` |
-| `github.create_pull_request`, `github.comment` and every other type | they carry no labels |
+| `github.create_pull_request`, `github.comment` and every other type | they carry no labels; `host.exec` and `host.file` run in the owner's own account and stay outside, below |
 
 The platform has no generic GitHub pass-through for a session. What stays outside the platform's reach is code a
 session runs in its own work VM with a credential of its own or a vault item released into the VM as a variable or
 file (13-work-vm.md: "Credentials you choose to use there are your own responsibility"): the platform cannot judge what
 an arbitrary program sends. The same holds for a session that sets a label in GitHub's web interface through the
 platform browser signed in to GitHub, and for a workflow a pushed branch adds that labels the pull request with the
-repository's own token (`on: push` with `issues: write`). Closing these paths needs a decision of the owner (for example no GitHub token as
+repository's own token (`on: push` with `issues: write`), and for a command or file of the owner's laptop bridge
+(`host.exec`, `host.file`, ADR-904) or a session's dedicated Mac, which can reach GitHub with the owner's own sign-in;
+the harness rules forbid the bridge for GitHub, but the hub cannot judge what such a command sends. Closing these paths needs a decision of the owner (for example no GitHub token as
 a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR does not take it.
 
 ### 4. The contract
