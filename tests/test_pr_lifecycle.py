@@ -86,7 +86,7 @@ def test_visible_transition_sentences_conflicts_and_ci_failed():
     assert " oder " not in de
 
 
-def test_visible_transition_sentences_backend_5498_shape():
+def test_visible_transition_sentences_product_pull_request_shape():
     en, de = visible_transition_sentences({
         "state": "draft",
         "reasons": [

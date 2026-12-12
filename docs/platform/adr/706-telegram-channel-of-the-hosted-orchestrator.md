@@ -237,7 +237,27 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   is not connected and that the page "Orchestrator" connects it, the session is not resumed for it, and `/status`
   says the same - instead of waking the session and ending "not delivered" after 60 silent passes (production
   2026-12-11). While the hub names the connection on its way, or gives no answer that is its view of this session, a
-  running session's text is held as before, with the reason in the log, and a paused session is resumed as before. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
+  running session's text is held as before, with the reason in the log, and a paused session is resumed as before.
+  **Amended 2026-12-11 (no silent hold where waiting cannot help):** three more paths held a text silently for the 60
+  passes and then answered "not delivered". Each is now judged by the hub's view of the connection (with the live
+  pairing's ID and state) and the device's own row: (1) a pairing that waits for the owner's approval (`open` at the
+  hub, the device's own) gets at once the fixed text that the connection waits for that approval in the page
+  "Orchestrator"; one that expired unapproved or unclaimed (no live pairing, no request, though the device holds a row
+  of it - also when the guest refuses the text because its orchestrator is not claimed) gets the not-connected text at
+  once; a `confirmed` pairing, whose handover comes within the hub's claim deadline, is a real short transition and
+  is held with its reason in the log. (2) A live pairing at the hub without the device's row, or another than the
+  row's, is never handed over or relayed by the device, so it gets the not-connected text at once. Its cause was a
+  registration of keys whose answer was lost (a timeout, an unsigned answer at a restart of the hub): the hub stored
+  the pairing, the device wrote no row and refused the handover as not its own. The device now writes the row also
+  when the registration's outcome is unknown (05-runner §17.1 step 3); it never restores a row from the hub's word,
+  as the hub is untrusted and its device view carries no proof that the device registered the pairing. (3) A main
+  session waiting in its terminal (started without a prompt, none on its way to it, KONZEPT E-56) cannot get an
+  orchestrator before a prompt of the web client makes it run, so it gets at once the fixed text that it waits for
+  its first message in the web client; one whose first prompt is on its way (open in the device's queue, or stored
+  for its task and not routed yet) is held with its reason. `/status` answers the same texts where it judges the same
+  state - a main session waiting in its terminal, and a paused or running session without an orchestrator row or
+  with one whose keys are only registered (§12); for a handed-over orchestrator it reads the device's state without
+  asking the hub. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
   claimed, running orchestrator session; each one is logged with its outcome (`handed_over`, `handover_refused` with
   the guest's checked codes). An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
@@ -330,7 +350,11 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   the orchestrator is not running – open the Orchestrator page (for an ended
   orchestrator; the bridge never restarts it and never pairs it); the orchestrator is not connected yet, so the
   message was not passed on – open the Orchestrator page once to connect it and send the message again (for a running
-  or paused session nobody connected, §4, amendment of 2026-12-11); the end-to-end notice; the message may not have
+  or paused session nobody connected, or whose pairing expired or is not the device's own, §4, amendments of
+  2026-12-11); the orchestrator's connection waits for the approval - open the Orchestrator page to approve it and send
+  the message again (a pairing still open, §4); the orchestrator has started but waits for its first message in the
+  web client - write to it there once, connect it in the Orchestrator page and send the message again (a main session
+  waiting in its terminal, §4); the end-to-end notice; the message may not have
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
   send it again later; some answers could not be delivered and are in the
   web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
@@ -339,7 +363,7 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   The fixed text that settles a prompt, a voice message or a file is sent as a reply to that message
   (`reply_parameters` with `allow_sending_without_reply`), so a text held for minutes is never taken for the answer to
   a later one (production 2026-12-11), and the runner logs every hold of such an update with its reason and every
-  settle with a fixed text after it waited, was refused or could not be handed over (`runner.telegram held|not_delivered|not_fetched|not_running|not_connected|answered|uncertain`,
+  settle with a fixed text after it waited, was refused or could not be handed over (`runner.telegram held|not_delivered|not_fetched|not_running|not_connected|not_approved|first_message|answered|uncertain`,
   IDs, counts and fixed words only).
 - Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
   clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram
@@ -517,9 +541,10 @@ inventory of pull request #907). This section takes over the parts that need no 
 - **`/help` and `/status`** of a linked account, alone (`/help@<bot>` only for the record's username, as `/start`): a
   fixed text in English and German, never a prompt; `/status` names the state of the orchestrator's session as the
   serving device holds it - working on a turn, waiting for a message, paused (a message wakes it when it can be resumed), starting, or
-  not running (the fixed text of §6); for a paused or running session without an orchestrator row on the device it
-  asks the hub once and answers the not-connected text of §6 when nobody connected its orchestrator (§4, amendment of
-  2026-12-11). With more text, or addressed to another bot, they are prompts like any text.
+  not running (the fixed text of §6); for a paused or running session without an orchestrator row on the device, or
+  with a row whose keys are only registered, it asks the hub once and answers the text a message would get where
+  waiting cannot connect its orchestrator - not connected, or waiting for the approval -, and for a main session
+  waiting in its terminal the first-message text of §6 (§4, amendments of 2026-12-11). With more text, or addressed to another bot, they are prompts like any text.
   Strangers stay refused silently (§6).
 - **Receipt** (nanobot's `react_emoji`): a prompt or voice message, and since ADR-908 a picture or a file, the
   orchestrator took (`accepted`) gets the reaction
