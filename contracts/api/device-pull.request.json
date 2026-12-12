@@ -18,7 +18,8 @@
     "kinds": {
       "type": "string",
       "pattern": "^[a-z_]+(\\.[a-z_]+)?(,[a-z_]+(\\.[a-z_]+)?){0,31}$",
-      "maxLength": 1024
+      "maxLength": 1024,
+      "description": "query parameter text: comma-separated event kinds; beyond this pattern the hub checks that each is a kind of the event matrix that it serves - a kind of a feature that is off in its environment is refused like a name that is no kind (400 request_invalid /kinds, ADR-906 section 11)"
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_log"

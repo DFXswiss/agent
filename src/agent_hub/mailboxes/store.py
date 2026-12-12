@@ -94,7 +94,8 @@ def rows_for(connection: Connection, user: UUID) -> list[dict[str, Any]]:
 
 
 def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[str], now: datetime) -> None:
-    """The mirror of a mailbox's sealed release (module docstring)."""
+    """The mirror of a mailbox's sealed release (module docstring). Every write of the record sends the mirror again:
+    the same workgroups change nothing, so `set_at` stays the time they were released (rule E-66, task 01a2699c)."""
     if not wgs:
         connection.execute("DELETE FROM hub.mailbox_use WHERE credential_id = %s", (record_id,))
         return
@@ -102,7 +103,8 @@ def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[s
         raise HubError("forbidden")
     connection.execute(
         "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (credential_id) DO UPDATE SET wgs = EXCLUDED.wgs, set_at = EXCLUDED.set_at",
+        " ON CONFLICT (credential_id) DO UPDATE SET wgs = EXCLUDED.wgs, set_at = EXCLUDED.set_at"
+        " WHERE hub.mailbox_use.wgs IS DISTINCT FROM EXCLUDED.wgs",
         (record_id, owner, Jsonb(sorted(set(wgs))), now),
     )
 

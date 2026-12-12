@@ -355,6 +355,7 @@ SPEC_EVENT_MATRIX = [
     ("topic.fields", "org", "user", "org_member"),
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
+    ("filter.profile", "org", "user", "org_member"),  # ADR-906 section 6 (contracts/changes/WM-10.md)
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -413,6 +414,7 @@ SPEC_EVENT_KINDS = (
     " rules.org rules.workgroup"  # ADR-478 section 2
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
+    " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
 )
 
 

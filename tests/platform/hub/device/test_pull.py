@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
 from agent_hub.device import pull, routes
 from agent_hub.errors import HubError
+from agent_hub.events import store as event_store
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.events.test_page_bytes import sized
@@ -37,6 +40,59 @@ def fill(scene: Scene) -> str:
     )
     assert scene.post(scene.writer, default).status_code == 200
     return session
+
+
+@pytest.fixture
+def every_kind_after() -> Iterator[None]:
+    """The gate of the event kinds is one per process (`agent_hub.events.store.configure`): taken again afterwards."""
+    yield
+    event_store.configure()
+
+
+@switched_off
+def test_switched_off_a_device_names_a_kind_of_the_feature_like_an_unknown_one(
+    world: World, fleet: Fleet, every_kind_after: None
+) -> None:
+    """Off (ADR-906 section 11): the device pull refuses a kind of a switched-off feature exactly like a name that
+    is no kind - the same status and body bytes -, alone and among kinds it serves, through the real route with a
+    device's signed request. The kinds a device pulled before are answered as before."""
+    scene = org_device_scene(world)
+    fill(scene)
+    client = fleet.client(scene.device)
+    assert event_store.switched_off() == frozenset({"filter.profile"})
+    assert "filter.profile" in pull.KNOWN_KINDS
+    cursor = [f"{scene.wg}:0", f"{scene.org}:0"]
+    for named in ("{}", "prompt,{}", "{},org.profile"):
+        off = client.get(
+            "/v1/device/pull",
+            params={"cursor": cursor, "kinds": named.format("filter.profile")},
+            extensions=NOT_CONTRACT,
+        )
+        unknown = client.get(
+            "/v1/device/pull", params={"cursor": cursor, "kinds": named.format("nope.kind")}, extensions=NOT_CONTRACT
+        )
+        assert (off.status_code, off.content) == (unknown.status_code, unknown.content), named
+        assert (off.status_code, off.json()) == (400, {"error": "request_invalid", "detail": {"pointers": ["/kinds"]}})
+    prompts = client.get("/v1/device/pull", params={"cursor": cursor, "kinds": "prompt,org.profile"})
+    assert kinds(prompts.json()) == [(scene.wg, 1, "prompt"), (scene.org, 1, "org.profile")]
+    assert len(client.get("/v1/device/pull").json()["events"]) == 6
+    with pytest.raises(HubError):
+        pull.check_kinds(["filter.profile"])
+    pull.check_kinds(["prompt"])
+    pull.check_kinds(None)
+
+
+def test_a_device_names_the_kind_of_the_feature_while_it_is_on(world: World, fleet: Fleet) -> None:
+    """On: the kind is a kind of the hub, so a pull may name it. No device receives it - it is no kind of the
+    organization a device pulls (`ORG_KINDS`) -, so the answer is empty."""
+    scene = org_device_scene(world)
+    fill(scene)
+    assert event_store.switched_off() == frozenset()
+    named = fleet.client(scene.device).get(
+        "/v1/device/pull", params={"cursor": f"{scene.org}:0", "kinds": "filter.profile"}
+    )
+    assert (named.status_code, named.json()) == (200, {"events": [], "more": False})
+    assert "filter.profile" not in pull.ORG_KINDS | pull.WG_KINDS
 
 
 def test_pull_everything_the_device_reads(world: World, fleet: Fleet) -> None:

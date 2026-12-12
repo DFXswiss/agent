@@ -5693,6 +5693,12 @@
         },
         "total": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "groups": {
+          "$ref": "#/$defs/task_count_groups"
+        },
+        "people": {
+          "$ref": "#/$defs/task_count_people"
         }
       },
       "required": [
@@ -5701,6 +5707,95 @@
         "by_overview",
         "by_situation",
         "total"
+      ],
+      "additionalProperties": false
+    },
+    "task_count_groups": {
+      "type": "object",
+      "description": "The tasks that total counts, per value of one hub field of the query language (ADR-906 section 6; only in an answer to a request that names group): the largest count first, then the value, a task without a value under null; at most 200 values, complete false when there are more.",
+      "properties": {
+        "field": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "values": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "an ID or a code of the field; null: the tasks without a value"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "value",
+              "count"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "field",
+        "values",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "task_count_people": {
+      "type": "object",
+      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "person_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "active": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "person_id",
+              "open",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
+        "complete"
       ],
       "additionalProperties": false
     },
@@ -6756,6 +6851,310 @@
         "tasks",
         "tasks_truncated"
       ],
+      "additionalProperties": false
+    },
+    "query_duration": {
+      "type": "object",
+      "description": "A duration of the query language: now moved by it (d and w move the wall clock of the request's time zone, h and m the instant).",
+      "properties": {
+        "duration": {
+          "type": "string",
+          "pattern": "^[+-]?[0-9]{1,5}[dwhm]$"
+        }
+      },
+      "required": [
+        "duration"
+      ],
+      "additionalProperties": false
+    },
+    "query_task": {
+      "type": "object",
+      "description": "A task named by the number of its handle #n, in the organization of the row.",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "query_person_call": {
+      "type": "object",
+      "description": "A person given as a function, as the argument of another function: a function that answers a person (currentUser) with no arguments - {fn, args: []} or {fn}. Nothing nests deeper.",
+      "properties": {
+        "fn": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$"
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "required": [
+        "fn"
+      ],
+      "additionalProperties": false
+    },
+    "query_call": {
+      "type": "object",
+      "description": "A function of the query language with its arguments (contracts/query/fields.json, functions): a duration, a task (its ID or {number}), a code, or a person - a user ID, or a function that answers a person and is given no arguments (query_person_call). A function is always written {fn, args}; args may be left out when it is empty. Beyond this schema the hub checks that the function exists, is of the form and kind its place takes, and that each argument is of the kind the function declares.",
+      "properties": {
+        "fn": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$"
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              {
+                "$ref": "#/$defs/query_duration"
+              },
+              {
+                "$ref": "#/$defs/query_task"
+              },
+              {
+                "$ref": "#/$defs/query_person_call"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "fn"
+      ],
+      "additionalProperties": false
+    },
+    "query_value": {
+      "description": "what the field's kind takes (contracts/query/fields.json): an ID, a code, a calendar day YYYY-MM-DD or an instant in the API's time form as a string - a day and an instant of the calendar in the years 1900 to 2999, which the hub checks beyond this schema; an integer; a task as its ID or {number}; now moved by a duration as {duration}; a function of one value as {fn, args}",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "$ref": "#/$defs/query_duration"
+        },
+        {
+          "$ref": "#/$defs/query_task"
+        },
+        {
+          "$ref": "#/$defs/query_call"
+        }
+      ]
+    },
+    "query_node": {
+      "description": "A node of a query_tree: and, or, not, or one clause. A clause over a field without a value is false, also != and not_in; not is the plain negation; empty asks for the missing value.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "and": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "$ref": "#/$defs/query_node"
+              }
+            }
+          },
+          "required": [
+            "and"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "or": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "$ref": "#/$defs/query_node"
+              }
+            }
+          },
+          "required": [
+            "or"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/query_node"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "description": "a hub field of the query language by its name (contracts/query/fields.json)"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "=",
+                "!=",
+                "<",
+                "<=",
+                ">",
+                ">="
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/query_value"
+            }
+          },
+          "required": [
+            "field",
+            "op",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "description": "a hub field of the query language by its name (contracts/query/fields.json)"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "in",
+                "not_in"
+              ]
+            },
+            "values": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "$ref": "#/$defs/query_value"
+              }
+            }
+          },
+          "required": [
+            "field",
+            "op",
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "description": "a hub field of the query language by its name (contracts/query/fields.json)"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "in",
+                "not_in"
+              ]
+            },
+            "list": {
+              "$ref": "#/$defs/query_call"
+            }
+          },
+          "required": [
+            "field",
+            "op",
+            "list"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "field": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "description": "a hub field of the query language by its name (contracts/query/fields.json)"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "empty",
+                "not_empty"
+              ]
+            }
+          },
+          "required": [
+            "field",
+            "op"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "query_tree": {
+      "type": "object",
+      "description": "The hub part of a query of the query language (ADR-906 section 6), sent as the JSON text of the query parameter query: the condition (absent: every task) and the order of the list (absent: the order of the request). It holds IDs, codes, numbers and dates only; the client resolves every name before. Bounds beyond the schema: at most 8192 characters of text, 8 nodes deep, 50 clauses. Which operator and value a field takes is contracts/query/fields.json; the hub refuses anything else with the pointer of its place.",
+      "properties": {
+        "where": {
+          "$ref": "#/$defs/query_node"
+        },
+        "order": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                "description": "a hub field of the query language by its name (contracts/query/fields.json)"
+              },
+              "dir": {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ]
+              }
+            },
+            "required": [
+              "field",
+              "dir"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
       "additionalProperties": false
     },
     "vault_send": {

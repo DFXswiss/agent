@@ -405,6 +405,48 @@ describe('reading position', () => {
     }
   });
 
+  it('keeps the first staying row in view where it is, also when rows come in below a row above the view', () => {
+    // a scroll box at the top of the window, its rows 10 px high and scrolled by 25 px: the third row is the first in
+    // view (pull request #1014: older lines of a session load below its header, which stays at the top)
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    let measured = 0;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      measured += 1;
+      if (this.dataset.testid === 'box') return { top: 0, bottom: 100 } as DOMRect;
+      const top = [...this.parentElement!.children].indexOf(this) * 10 - 25;
+      return { top, bottom: top + 10 } as DOMRect;
+    };
+    const tree = (items: readonly Item[]) => (
+      <I18nProvider value={createI18n('en')}>
+        <div data-testid="box" style={{ overflowY: 'auto' }}>
+          <List items={items} newest="end" size={8} maxRows={8} />
+        </div>
+      </I18nProvider>
+    );
+    try {
+      const view = render(tree(make(0, 5)));
+      const box = screen.getByTestId('box');
+      Object.defineProperty(box, 'scrollHeight', { value: 500 });
+      Object.defineProperty(box, 'clientHeight', { value: 100 });
+      const scrollBy = vi.fn();
+      box.scrollBy = scrollBy;
+      // two rows after the first one: the first row in view (t2) moved from -5 to 15
+      const inserted = [make(0, 1)[0]!, ...make(10, 2), ...make(1, 4)];
+      view.rerender(tree(inserted));
+      expect(texts()).toEqual(['t0', 't10', 't11', 't1', 't2', 't3', 't4']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 20);
+      // a row added at the end moves nothing above: nothing is measured or corrected
+      scrollBy.mockClear();
+      measured = 0;
+      view.rerender(tree([...inserted, ...make(20, 1)]));
+      expect(texts()).toHaveLength(8);
+      expect(measured).toBe(0);
+      expect(scrollBy).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
   it('scrolls the nearest scrollable ancestor', () => {
     const outer = document.createElement('div');
     const flat = document.createElement('div');

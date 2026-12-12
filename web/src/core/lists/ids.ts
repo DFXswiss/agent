@@ -40,8 +40,10 @@ export const LIST_IDS = [
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup
   'support.releases',
   'support.tasks',
-  // "Who used how much" (ADR-103, calm pages ADR-796): its full list of subscriptions, the people of one subscription
-  // and the sessions of one person on it
+  // "Who used how much" (ADR-103, calm pages ADR-796): its full list of people across subscriptions (decision of the
+  // owner, 2026-12-11), its full list of subscriptions, the people of one subscription and the sessions of one person
+  // on it
+  'subscriptions.usage.persons',
   'subscriptions.usage',
   'subscriptions.usage.people',
   'subscriptions.usage.sessions',

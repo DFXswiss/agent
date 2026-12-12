@@ -1,16 +1,29 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the sub-pages of "Who used how much" (ADR-103) under the
-// large data set – the full list of the subscriptions of the period, the page of one subscription with its people,
-// and the sessions of a person on it, which are listed only on request.
+// large data set – the full list of the people of the period (ADR-103 §7), the full list of the subscriptions of the
+// period, the page of one subscription with its people, and the sessions of a person on it, which are listed only on
+// request.
 import { test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 
 export const COVERS = [
+  'route:/subscriptions/usage/people',
+  'list:subscriptions.usage.persons',
   'route:/subscriptions/usage/all',
   'route:/subscriptions/usage/:subscription',
   'list:subscriptions.usage',
   'list:subscriptions.usage.people',
   'list:subscriptions.usage.sessions',
 ];
+
+test('route:/subscriptions/usage/people', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/subscriptions/usage/people',
+    path: '/subscriptions/usage/people',
+    ready: (page) => page.getByTestId('subusage.people.person').first(),
+    primary: (page) => page.getByTestId('subusage.period.week'),
+    also: ['list:subscriptions.usage.persons'],
+  });
+});
 
 test('route:/subscriptions/usage/all', async ({ volume }, info) => {
   await openView(volume, info, {
