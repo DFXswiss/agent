@@ -24,6 +24,10 @@
 //    `RESUME_MS` after the prompt, and any state that lasts longer than `START_MS` (a long start, a stop, a failover)
 //    end the start with `Held`: the page shows why and since when, when it continues by itself, follows it live and
 //    offers "Continue now" where possible.
+// 2a. `reconnect`: `connecting` with the reason `claim_missing` (`reconnecting`; ADR-320 section 4): the agent is
+//    connected and the session moved to another VM, which the hub restores the orchestrator into by itself. The page
+//    never pairs then: it follows the status (every `POLL_MS`) until it is `running` (step 4), `connecting` without that
+//    reason (the hub revoked the agent: step 3 as usual), another phase or `START_MS` passed (`Held`, followed live).
 // 3. `pairing`: unless the status is `running` (its agent `active`), the steps of ADR-082 section 6 without a dialog: the
 //    request (`requestOrchestrator`), the keys the session's device registers (`waitForPairing`), the check of the
 //    private organization, the keys' fingerprint and the device's signature under the device key of the verified
@@ -71,8 +75,16 @@ export const CLAIM_MS = 3 * 60_000;
 /** How long a paused orchestrator may stay paused after the resume prompt before the page shows it as held. */
 export const RESUME_MS = 60_000;
 
-export const STEPS = ['other', 'find', 'create', 'session', 'resume', 'pairing', 'ready'] as const;
+export const STEPS = ['other', 'find', 'create', 'session', 'resume', 'reconnect', 'pairing', 'ready'] as const;
 export type Step = (typeof STEPS)[number];
+
+/** The hub's `reason` of `connecting` while the orchestrator's agent is connected and its session's new VM does not
+ * serve it yet (ADR-320 section 4): the hub restores it there, the page waits and never pairs anew. */
+export const CLAIM_MISSING = 'claim_missing';
+
+/** Whether the hub says the orchestrator reconnects by itself (`CLAIM_MISSING`); the page derives nothing else. */
+export const reconnecting = (status: HostedStatus): boolean =>
+  status.phase === 'connecting' && status.reason === CLAIM_MISSING;
 
 /** The phases of `status` (`contracts/api/me-orchestrator-get.response.json`). */
 export const PHASES = [
@@ -333,6 +345,24 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
   }
 }
 
+/** Step 2a of the module comment: the orchestrator reconnects by itself (`reconnecting`); the hub's status is read every
+ * `POLL_MS` until it says otherwise - the orchestrator once it is `running` or `connecting` without that reason (its
+ * agent was revoked: the page pairs as usual), `Held` for any other phase or after `START_MS` (the page follows it
+ * live). Nothing is sent. */
+async function reconnect(env: HostedEnv, first: Hosted, progress: Progress): Promise<Hosted | Held> {
+  const until = env.now() + START_MS;
+  let current = first;
+  while (reconnecting(current.status)) {
+    going(env);
+    if (env.now() >= until) return { held: current.status, resumed: false };
+    await env.sleep(POLL_MS);
+    current = await find(env, first.taskId);
+    progress('reconnect', current.taskId, current.status);
+  }
+  const { phase } = current.status;
+  return phase === 'running' || phase === 'connecting' ? current : { held: current.status, resumed: false };
+}
+
 /** Step 3 of the module comment for the running session `sessionId` of `org`. */
 async function pair(env: HostedEnv, org: string, sessionId: string): Promise<void> {
   const { client, store } = env.tasks;
@@ -411,6 +441,12 @@ async function run(env: HostedEnv, progress: Progress): Promise<Started | Held> 
   const followed = await follow(env, hosted, progress);
   if ('held' in followed) return followed;
   hosted = followed;
+  if (reconnecting(hosted.status)) {
+    progress('reconnect', task, hosted.status);
+    const back = await reconnect(env, hosted, progress);
+    if ('held' in back) return back;
+    hosted = back;
+  }
   // `running` and `connecting` name a running main session
   const session = hosted.session!;
   if (hosted.status.phase !== 'running') {

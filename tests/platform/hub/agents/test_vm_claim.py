@@ -91,7 +91,8 @@ def test_a_missing_claim_is_restored_on_the_hubs_order_and_the_status_follows(wo
     # the session moved to another VM (golden switch, VM made anew, move for lack of room): the claim is missing
     assert device.claim(agent, "missing")["status"] == "ok"
     assert claim_of(scene, agent) == ("missing", None)
-    assert status_of(scene)["phase"] == "connecting"
+    reconnecting = status_of(scene)
+    assert (reconnecting["phase"], reconnecting["reason"]) == ("connecting", "claim_missing")
     assert me_agent(scene)["state"] == "active"
     assert state_work(scene) == restore(scene, agent)
     assert state_work(scene) == restore(scene, agent)  # repeated until the device reports it claimed
@@ -134,7 +135,8 @@ def test_a_lost_claim_revokes_the_agent_and_the_page_connects_anew(
     assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
     # the guest ends the revoked orchestrator, and the owner's page can connect the session anew
     assert state_work(scene) == [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
-    assert status_of(scene)["phase"] == "connecting"
+    after = status_of(scene)
+    assert (after["phase"], after["reason"]) == ("connecting", None)  # the page pairs anew
     scene.hub.clock.advance(1)
     assert scene.request().json()["available"] is True
     assert state_work(scene) == [{"session_id": scene.session, "step": "keys", "pairing_id": None}]
@@ -180,5 +182,8 @@ def test_the_status_function_needs_the_claim_for_running() -> None:
     now = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
     facts = hosted.Facts("working", None, now, session_state="working", agent_state="active")
     assert hosted.status(facts, now).phase == "running"
-    assert hosted.status(replace(facts, claim_missing=True), now).phase == "connecting"
-    assert hosted.status(replace(facts, agent_state=None), now).phase == "connecting"
+    missing = hosted.status(replace(facts, claim_missing=True), now)
+    assert (missing.phase, missing.reason) == ("connecting", hosted.CLAIM_MISSING)
+    # no agent yet: connecting without a reason, the page pairs
+    unpaired = hosted.status(replace(facts, agent_state=None, claim_missing=True), now)
+    assert (unpaired.phase, unpaired.reason) == ("connecting", None)

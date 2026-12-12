@@ -43,8 +43,14 @@ export const HELD_POLL_MS = 15_000;
 /** The pause reasons of a session that the error catalog (`core/i18n/errors.*.json`) has no words for; they have their
  * own (`hosted.reason.<reason>`). Every other reason - each session failure reason and each scheduling reason of a
  * task - is said with the error catalog's words (`error(code)`, as the session and countdown views say them); a code
- * it does not know is named by its code there. */
-export const OWN_REASONS: ReadonlySet<string> = new Set(['model_switched', 'vm_lost', 'device_restart']);
+ * it does not know is named by its code there. `claim_missing` is the hub's reason of `connecting` while the session's
+ * new VM takes the orchestrator over by itself (ADR-320 section 4): the page waits then and never pairs anew. */
+export const OWN_REASONS: ReadonlySet<string> = new Set([
+  'model_switched',
+  'vm_lost',
+  'device_restart',
+  'claim_missing',
+]);
 
 /** The reason of a status in plain words (`OWN_REASONS`, else the error catalog's title and text). */
 function useReasonText(): (reason: string) => string {

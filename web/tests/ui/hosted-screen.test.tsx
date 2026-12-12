@@ -310,6 +310,20 @@ describe('OrchestratorScreen', () => {
     }
   });
 
+  it('says that the orchestrator reconnects by itself and names no approval (ADR-320 section 4)', async () => {
+    mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+      progress('reconnect', TASK, status({ phase: 'connecting', reason: 'claim_missing' }));
+      return new Promise(() => undefined);
+    });
+    await show();
+    await waitFor(() =>
+      expect(screen.getByTestId('hosted.step')).toHaveTextContent('die Plattform verbindet ihn selbst wieder'),
+    );
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('es muss nichts neu freigegeben werden');
+    expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'reconnect');
+    expect(screen.queryByText('Der Orchestrator wird freigegeben')).toBeNull();
+  });
+
   it('says the approval only once', async () => {
     mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
       progress('pairing', TASK, status({ phase: 'connecting' }));

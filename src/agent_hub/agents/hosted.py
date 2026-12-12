@@ -227,6 +227,9 @@ ENDED = frozenset({"stopped", "failed"})
 CREDIT = frozenset({"credit_exhausted", "budget_exceeded"})
 """Pause reasons only new credit ends: a prompt would wait as well (`billing.pause`), so no resume is offered."""
 QUOTA = "model_quota_exhausted"
+CLAIM_MISSING = "claim_missing"
+"""The `reason` of `connecting` while the agent is active and its claim is missing in the session's VM (ADR-320 section
+4): the hub restores it, so the page waits and does not pair anew."""
 
 
 @dataclass(frozen=True)
@@ -288,8 +291,8 @@ def status(facts: Facts, now: datetime) -> Status:
     - `paused`: the session is suspended (`reason`: the pause reason, null for an idle suspend; `until`: when a quota
       pause ends by itself);
     - `connecting`: the session runs and its agent is not active yet (the page approves it in the background), or it is
-      active and the session's device measured its claim missing in the session's VM (`claim_missing`: after a move to
-      another VM, until the hub-ordered restore is reported claimed);
+      active and the session's device measured its claim missing in the session's VM (`reason` `claim_missing`: after a
+      move to another VM, until the hub-ordered restore is reported claimed; the page waits instead of pairing);
     - `running`: the session runs, its agent is active and claimed in the session's VM (or no measurement says
       otherwise).
 
@@ -330,8 +333,10 @@ def _live(facts: Facts, session: str, since: datetime, now: datetime) -> Status:
         ahead = until is not None and until > now
         resumable = reason not in CREDIT and not ahead and not waiting
         return Status("paused", since, reason=reason, until=until, resumable=resumable, prompt_waiting=waiting)
-    running = facts.agent_state == "active" and not facts.claim_missing
-    return Status("running" if running else "connecting", since, prompt_waiting=waiting)
+    if facts.agent_state == "active" and facts.claim_missing:
+        # the agent is connected, its VM serves it again once the hub-ordered restore is claimed: no new pairing
+        return Status("connecting", since, reason=CLAIM_MISSING, prompt_waiting=waiting)
+    return Status("running" if facts.agent_state == "active" else "connecting", since, prompt_waiting=waiting)
 
 
 def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict[str, Any]:

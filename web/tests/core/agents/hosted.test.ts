@@ -5,6 +5,7 @@
 // start with its code, a locked identity with `unauthorized`.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CLAIM_MISSING,
   CLAIM_MS,
   type HostedEnv,
   type HostedLocks,
@@ -15,6 +16,7 @@ import {
   lockName,
   parseHosted,
   privateOrg,
+  reconnecting,
   RESUME_MS,
   START_MS,
   type Started,
@@ -665,5 +667,59 @@ describe('startHosted across tabs and waits', () => {
     const caught = await startHosted(s.env).catch((error: unknown) => error);
     expect(stopOf(caught)).toBe('keys');
     expect(mocks.confirmPairing).not.toHaveBeenCalled();
+  });
+});
+
+describe('startHosted while the orchestrator reconnects by itself (ADR-320 section 4)', () => {
+  /** `connecting` with the hub's reason `claim_missing`: the agent is active, the session's new VM takes it over. */
+  const RECONNECTING = { ...statusOf(running(), ACTIVE, 'working'), phase: 'connecting', reason: 'claim_missing' };
+  const reconnectingAnswer = (t: TaskWorld) => hosted(t, running(), ACTIVE, 'working', RECONNECTING);
+
+  it('never pairs: it follows the status until the hub says running and then opens the orchestrator', async () => {
+    const s = await scene();
+    s.answers.push(reconnectingAnswer(s.t), reconnectingAnswer(s.t), hosted(s.t, running(), ACTIVE));
+    const steps: [Step, string | null][] = [];
+    const started = await startHosted(s.env, (step, task) => steps.push([step, task]));
+    expect(started).toEqual({ orgId: s.t.org, taskId: TASK, sessionId: SESSION });
+    expect(steps.map(([step]) => step)).toEqual(['find', 'session', 'reconnect', 'reconnect', 'reconnect', 'ready']);
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+    expect(mocks.confirmPairing).not.toHaveBeenCalled();
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+  });
+
+  it('pairs as usual once the hub no longer names the reconnect (the agent was revoked)', async () => {
+    const s = await scene();
+    s.answers.push(reconnectingAnswer(s.t), hosted(s.t, running()));
+    agentsSay(s.t, 'active');
+    const steps: Step[] = [];
+    await startHosted(s.env, (step) => steps.push(step));
+    expect(steps).toEqual(['find', 'session', 'reconnect', 'reconnect', 'pairing', 'ready']);
+    expect(mocks.requestOrchestrator).toHaveBeenCalledTimes(1);
+    expect(mocks.confirmPairing).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands another phase or a reconnect longer than START_MS to the live view, and stops when the page left', async () => {
+    const paused = await scene();
+    paused.answers.push(reconnectingAnswer(paused.t), hosted(paused.t, running('suspended'), ACTIVE));
+    expect(await startHosted(paused.env)).toMatchObject({ held: { phase: 'paused' }, resumed: false });
+    const slow = await scene();
+    slow.answers.push(reconnectingAnswer(slow.t));
+    expect(await startHosted(slow.env)).toMatchObject({
+      held: { phase: 'connecting', reason: 'claim_missing' },
+      resumed: false,
+    });
+    expect(slow.t.clock.now - START_MS).toBeGreaterThanOrEqual(0);
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+    const left = await scene();
+    left.answers.push(reconnectingAnswer(left.t));
+    await expect(startHosted({ ...left.env, live: () => false })).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('reads the reconnect from the hub only: connecting without its reason is no reconnect', () => {
+    const status = (phase: string, reason: string | null) => ({ phase, reason }) as HostedStatus;
+    expect(reconnecting(status('connecting', 'claim_missing'))).toBe(true);
+    expect(reconnecting(status('connecting', null))).toBe(false);
+    expect(reconnecting(status('running', 'claim_missing'))).toBe(false);
+    expect(CLAIM_MISSING).toBe('claim_missing');
   });
 });
