@@ -286,6 +286,11 @@ A session of a monitor:
 Until P2 the mode is offered only on hubs configured for tests. A monitor there records its settings and shows
 `running` without a check version, and the hub orders no run.
 
+P3 is split: P3a (the tool commands `monitor list|show`, `task pause|resume`, `task create --monitor`, the hosted
+orchestrator's pause and resume through `PUT /v1/tasks/{task}/monitor` and the guide's routing of monitor questions)
+needs P1 and P2 and is merged after P2; the orchestrator notices of P3 (`hub.monitor_notice` and its delivery) are
+built with P2.
+
 ## Migration of the two existing monitors
 
 After P1 to P3 are deployed (hub first, then runners and goldens), the user migrates each task. The order is a prompt
