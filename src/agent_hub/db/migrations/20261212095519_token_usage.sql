@@ -13,7 +13,7 @@
 --   else the session's owner (the rule of `subscription_usage`);
 -- - `access`: whose model access served the request (`agent_hub.subscriptions.tokens.ACCESS`): `pool` (the operator's
 --   subscriptions and token files), `shared` (a member's subscription shared with the organization), `own_subscription`
---   (the person's own subscription), `own_key` (an own API key), `platform` (the platform's model access) or `unknown`
+--   (the person's own subscription), `own_key` (a member's API key), `platform` (the platform's model access) or `unknown`
 --   (an older runner that names nothing);
 -- - `model_id`: the model of the request (the item's, else the session's; '' when neither is known);
 -- - the counts: requests, the four token counts and the `cost_micro_usd` delta.

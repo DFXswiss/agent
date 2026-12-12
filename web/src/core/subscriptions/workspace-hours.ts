@@ -2,7 +2,7 @@
 // "Ich will hier beim Tokenverbrauch den Gesamtverbrauch sehen, nicht nur meinen."). While the hub has the feature
 // `workspace_usage` on, the bar chart "Token use per hour" reads `GET /v1/orgs/{org}/usage/hours` of the active
 // organization instead of the subscriptions' hours (`hours.ts`): per hour every session of the organization on any
-// access – the pool, a member's shared or own subscription, an own API key, the platform's access –, the hour's total,
+// access – the pool, a member's shared or own subscription, a member's API key, the platform's access –, the hour's total,
 // one line per person (the largest first) and one per access kind. The hub sums every figure; the browser sums nothing:
 // it asks for the span of the range switch (`hoursWindow`, the hours of the viewer's clock), draws one series per line
 // of the chosen split, stacked, and shows the hub's totals.

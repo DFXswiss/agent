@@ -72,8 +72,8 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
    needs a change of the runner. (Amended by §8: the chart of a workspace counts them, from `hub.token_usage`.)
 8. **The whole workspace in the chart** (amendment of 2026-12-12, WS-HOURS). The owner on the page "My subscriptions",
    2026-12-12: "Ich will hier beim Tokenverbrauch den Gesamtverbrauch sehen, nicht nur meinen." The chart of §6 counted
-   only subscriptions the page lists: the use of a member whose sessions ran on the member's own subscription, an own
-   API key or the platform's access was invisible to every other member (the measured answer of that day listed 74
+   only subscriptions the page lists: the use of a member whose sessions ran on the member's own subscription, the
+   member's API key or the platform's access was invisible to every other member (the measured answer of that day listed 74
    subscriptions of 2 people; three members with open tasks were missing).
    a. **Recording.** Every `usage` item - with or without a subscription record, whether `subscription_usage` keeps
       it or not - adds its delta to `hub.token_usage` per five-minute slot, session, person, access kind and model
