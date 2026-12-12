@@ -2593,6 +2593,10 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 - Method and path: `POST /v1/platform/github-hooks/{id}/retire`
   - Auth, right: browser, `platform:operator`
   - Answer: `{}` → `{id, retired:true}`; an unknown or ended hook `404 not_found`; audit `github_hook.retire {owner}`
+- Method and path: `GET /v1/platform/github-budgets`
+  - Auth, right: browser, `platform:admin`
+  - Answer: `{budgets:[{identity, resource, limit, remaining, reset_at, sessions, devices, rates, floors, held, longest, low, person_held}], apps:[{slug, missing}], owners:[{owner, open, silent_s, silent}]}` (the webhook alarms of ADR-1051 §7 besides): every GitHub budget a central executor reported within two minutes, merged across the executors (ADR-1051):
+    the requests per hour and the floors of the lanes, the holds and the longest hold per lane of the last 15 minutes, and the alarms (`low`: below 30 % more than 15 minutes before the reset; `person_held`: a read or a write was held) (read resource `platform.github_budgets`)
 
 The event `issues` is stored as well (ADR-1035: the count of open issues of the repository overview).
 
@@ -2995,6 +2999,14 @@ receive → browser frame: p95 < 300 ms on LAN.
     the device opens them, the hub keeps none in the clear) (absent: none, `next` the current end), oldest first, at most 500 (`more`: ask again after `next`), the epoch new deliveries are sealed for (top-level `epoch`, absent while none is certified: a device counts the hooks live only while it holds its key), and the owners of the active hooks with their last delivery (`delivered_at`;
     a runner of before the sealing reads `last_delivery_at` and so is never live against this hub, which is updated first) (§4.17); a malformed `after` `400 request_invalid` (read resource `device.github_events`).
     The hint `github_events` (§6.2) says that there is more
+- Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
+    the CI controller's report comes through its runner) - the answer adds `apps:[{slug, missing}]` (the routed webhook events an App does not send) and `owners:[{owner, silent_s, silent}]` (owners with an active hook and open pull requests: seconds since their hooks' last delivery, `silent` above 30 minutes;
+    owners without an active hook are not kept): a central executor's GitHub budgets - per identity (`account:<id>`, `installation:<id>`, `app:<id>`, else `key:` and a digest) and resource GitHub's last word to it (Unix seconds), what it counted, held and held longest per lane (`write`, `read`,
+    `background`) since its last report and the window's sessions (at most 200) → `{budgets:[{identity, resource, limit, remaining, reset, sessions, floors:{read, background}, following:{read, background}, low}], valid_for, next}`:
+    the merged view of each budget across the executors - the earliest reset, the lowest remaining, the sessions of all - with the floors of its lanes decided by the hub (a write never waits), the floors of the next window, the low alarm, how long the executor goes by it and when it reports next; a budget without a current window is left out.
+    Stored in `hub.github_budget_word`, `_count` and `_window` (no audit row of its own: the generic `request.write`)
 - Endpoint: `POST /v1/device/pr-outcomes` **(HOT-53)**
   - Right: device:session
   - Request → Response: `{items:[{session_id,epoch,tag,outcome,at}]}` (1–50; `outcome` `merged`, `closed` or `open` again, `at` GitHub's time) → `{items:[{epoch,tag,found,task?}]}` in the order asked: what became of pull requests the device's sessions opened, named by the tags of their links (repository and number stay on the device).

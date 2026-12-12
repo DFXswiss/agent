@@ -693,6 +693,23 @@ time of the transaction.
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event, refused by reason, for the hub's textfile; not exported
+- Table: `github_budget_word`
+  - Columns: (`identity`, `resource`, `device_id` → `device.id`) PK, `rate_limit`, `remaining`, `reset_at`, `seen_at`, `received_at`
+  - Notes: a central executor's newest word on a GitHub budget (ADR-1051, hub migration `20261212160512_github_budgets`; `POST /v1/device/github-budgets`): GitHub's limit, remaining and reset as of its last answer to the executor;
+    replaced by its next report as GitHub's word moves (a later window replaces it, within a window the lower remaining stays, an earlier window changes no figure: the CI controller and its runner's daemon report under one device; `store.WORD_UPSERT`) (class `cursor`); `reset` and `seen` at most 2100-01-01 (`routes.TIMESTAMP_MAX`);
+    `identity` is `account:<id>`, `installation:<id>`, `app:<id>` or `key:` and a digest; not exported (no org's data)
+- Table: `github_budget_count`
+  - Columns: (`identity`, `resource`, `minute`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*`, `longest_*` (per lane `write`, `read`, `background`); index (`minute`)
+  - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the lowest remaining win (class `additive`); the rates and holds of the hub's view and textfile; not exported
+- Table: `github_budget_window`
+  - Columns: (`identity`, `resource`, `reset_at`) PK, `sessions` uuid[]
+  - Notes: the sessions of every executor that spent a request of their own in a window of a budget, for the fair share (class `additive`); not exported
+- Table: `github_app_word`
+  - Columns: (`slug`, `device_id` → `device.id`) PK, `events` text[], `received_at`
+  - Notes: an executor's newest word on the webhook events of a GitHub App (`GET /app`, read at its start and hourly; ADR-1051 §5): the hub alarms an App that lacks an event it routes; replaced by the next report (class `cursor`); not exported
+- Table: `github_owner_word`
+  - Columns: (`owner`, `device_id` → `device.id`) PK, `open_changes` (the open pull requests; the hub schema names no column after pull requests, `tests/platform/hub/test_schema.py`), `received_at`
+  - Notes: an executor's newest count of the open pull requests of a GitHub owner with an active hook (the CI controller's; owners without a hook are not kept): the hub alarms a hook silent for 30 minutes while its owner has open pull requests; replaced by the next report (class `cursor`); not exported
 - Table: `repo_watch` **(new, ADR-1035)**
   - Columns: `id` PK (made by the client), `org_id`, `wg_id`, `epoch`, `sealed` (the name under `WK`, `04-crypto.md` §4.11c), `added_by`, `added_at`, `removed_by` NULL, `removed_at` NULL (both or neither), `read_at` NULL, `read_error` NULL, `read_by` NULL; index (`org_id`, `added_at`, `id`) WHERE active
   - Notes: a watched repository of an organization (hub migration `20261212121117_repo_overview`): at most 50 active per organization; a removal is a mark (E-66); `read_*` the metadata of the reader's newest report
@@ -1091,10 +1108,11 @@ turns a delete of the previous hub code into nothing.
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
 - Class: `cursor`
   - Meaning: a position
-  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`
+  - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration)
 - Class: `additive`
   - Meaning: an update only adds
-  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`)
+  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
+    the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`), `support_access`,

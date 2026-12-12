@@ -519,7 +519,8 @@ covers that.
   - Verdict: moves
   - Kind: admit, schedule, rank, measure-decide, threshold, local-state
   - Where: `src/agent_runner/github/quota.py` `Budget.hold`, `Budget.low`, `Budget.fair`, `Budget.behind`, `Budget.spend`, `lane_of` (160-168, 202-276)
-  - Decides: which request goes now and which waits: writes always, background work not below 30 %, reads not below 5 %, and below 50 % a session over its even share waits.
+  - Decides: which request goes now and which waits: writes always (sent once even at a closed rate gate), background work and reads not below the floors the hub decided on its view across the devices (ADR-1051, `agent_hub.github_budgets.view`), and only while the device holds no such view not below its own 40 % and 15 %;
+    below 50 % a session over its even share of the sessions of every device waits.
   - Package: WP-30
 - ID: GB-34
   - Risk: high
@@ -4710,6 +4711,8 @@ covers that.
   - Items: MQ-03
 - Module: `src/agent_runner/ci/bounds.py`
   - Items: MQ-05
+- Module: `src/agent_runner/ci/budgets.py`
+  - Items: none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides)
 - Module: `src/agent_runner/ci/build.py`
   - Items: none - the one fixed build command of ADR-865 section 3 (format)
 - Module: `src/agent_runner/ci/controller.py`
@@ -4972,6 +4975,8 @@ covers that.
   - Items: none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides)
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
+- Module: `src/agent_runner/github/budgets.py`
+  - Items: none - reports the GitHub budgets the device measured to the hub and keeps the view and floors the hub answers (ADR-1051; the hub decides)
 - Module: `src/agent_runner/github/bundle.py`
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`

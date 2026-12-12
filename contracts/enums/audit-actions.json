@@ -358,6 +358,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },

@@ -572,6 +572,18 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
+- Rule: `agent-hub-github-budget-low` (warning, ADR-1051)
+  - Expression (sketch): `min by (server, identity, resource) (agent_hub_github_budget_remaining / agent_hub_github_budget_limit and on (server, identity, resource) (agent_hub_github_budget_reset_timestamp_seconds - time()) > 900) < 0.3` - the hub's view across the central executors; background work already waits (`GET /v1/platform/github-budgets` names rates and floors)
+  - For: 0m
+- Rule: `agent-hub-github-app-events-missing` (critical, ADR-1051)
+  - Expression (sketch): `max by (server, app) (agent_hub_github_app_events_missing) > 0` - a GitHub App does not send every webhook event the hub routes (its own `GET /app`, read at each executor's start and hourly; log line `runner.alert github_app_events` names them)
+  - For: 0m
+- Rule: `agent-hub-github-hook-silent` (warning, ADR-1051)
+  - Expression (sketch): `max by (server, owner) (agent_hub_github_hook_silent_seconds) > 1800` - an owner's active hooks had no delivery for 30 minutes while it has open pull requests (log line `runner.alert github_webhook_silent`)
+  - For: 0m
+- Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
+  - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)
+  - For: 0m
 - Rule: `agent-runner-reads-slow` (critical, HOT-46)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_reads_slow_total[5m])) > 0` (log line `runner.alert read_slow` names the session, the kind and the stage)
   - For: 0m
