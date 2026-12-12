@@ -284,7 +284,7 @@ session still writes no context checkpoint. Instead:
   the epoch (`runner.orchestrator_state`, migration `0049`). The row stays on the device; it never goes to the hub
   (an open deviation from [E-78](../KONZEPT.md#e-78), no permission). A
   paused orchestrator session whose state is kept is vouched for (`orchestrator.state` retire hook), so the golden
-  switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
+  switch moves it; once the hub orders the restore (below) the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's
   messages (the session has no transcript checkpoint by design).
 - **The claim is measured, the hub orders the restore (change of 2026-12-12).** Observed in production 2026-12-12:
