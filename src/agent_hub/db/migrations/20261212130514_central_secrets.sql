@@ -1,5 +1,5 @@
--- 20261212130512_central_secrets: the operator's secrets sealed to the central executors (rule E-62, ADR-538 sections 1, 2 and 5, step P3)
--- requires: 20261212124012_relay_grants
+-- 20261212130514_central_secrets: the operator's secrets sealed to the central executors (rule E-62, ADR-538 sections 1, 2 and 5, step P3)
+-- requires: 20261212130513_relay_grants
 --
 -- `central_secret` holds one version of one secret of the operator for one recipient central executor
 -- (`agent_hub.central.secrets`, 04-crypto.md section 4.15d): the platform key of DFX access, the management key of
@@ -12,7 +12,7 @@ CREATE TABLE hub.central_secret (
   version    integer     NOT NULL CHECK (version >= 1),
   device_id  uuid        NOT NULL,
   kind       text        NOT NULL CHECK (kind IN ('platform_model_key', 'platform_management_key', 'operator_subscription')),
-  name       text        NOT NULL CHECK (name ~ '^[A-Za-z0-9._-]{1,64}$'),
+  name       text        NOT NULL CHECK (name ~ '^[A-Za-z0-9._-]+$' AND length(name) <= 64),
   created_at timestamptz NOT NULL,
   sealed     bytea       NOT NULL CHECK (octet_length(sealed) BETWEEN 48 AND 6144),
   sig        bytea       NOT NULL CHECK (octet_length(sig) = 64),

@@ -86,7 +86,10 @@ def test_a_start_carries_the_sealed_grant_and_no_credential(store_dsn: str, tmp_
         assert credential["access"] == "subscription"
         assert {"upstream_base_url", "auth_value", "auth_header"}.isdisjoint(credential)
         items = await found.kit.outbox()
-        assert ("relay_key", {"session_id": sid, "boot_key": KEY, "at": items[[k for k, _ in items].index("relay_key")][1]["at"]}) in items
+        assert (
+            "relay_key",
+            {"session_id": sid, "boot_key": KEY, "at": items[[k for k, _ in items].index("relay_key")][1]["at"]},
+        ) in items
         no_secret(found, items)
         # the relay reports what the provider answered: the runner keeps no order for observations of this session
         from agent_runner.model import orders  # noqa: PLC0415
@@ -136,7 +139,8 @@ def test_an_older_guest_keeps_the_direct_provisioning(store_dsn: str, tmp_path: 
         report = await found.start(1, access=None)
         assert report.started
         [(_sid, credential)] = found.credentials()
-        assert "relay" not in credential and credential["auth_value"] == f"Bearer {TOKEN}"
+        assert "relay" not in credential
+        assert credential["auth_value"] == f"Bearer {TOKEN}"
 
     case(store_dsn, tmp_path, body)
 
@@ -168,8 +172,15 @@ def test_the_grant_of_the_key_only() -> None:
 
 
 def test_the_relay_form_drops_nothing_of_the_policy() -> None:
-    placeholder = relay.placeholder("platform", {"models_allowed": [], "budget": {"usd_per_day": 1, "spent_usd": 0}, "x": 1})
-    assert placeholder == {"models_allowed": [], "budget": {"usd_per_day": 1, "spent_usd": 0}, "access": "platform", "relay": None}
+    placeholder = relay.placeholder(
+        "platform", {"models_allowed": [], "budget": {"usd_per_day": 1, "spent_usd": 0}, "x": 1}
+    )
+    assert placeholder == {
+        "models_allowed": [],
+        "budget": {"usd_per_day": 1, "spent_usd": 0},
+        "access": "platform",
+        "relay": None,
+    }
     assert relay.form(placeholder, grant()) == {
         "models_allowed": [],
         "budget": {"usd_per_day": 1, "spent_usd": 0},
@@ -196,7 +207,9 @@ def test_the_renewal_follows_the_hubs_newest_grant(store_dsn: str, tmp_path: Pat
         found.set_desired(relay_state(1, given, granted=grant(grant_id=newer)))
         await gateways.refresh(env, session)
         assert found.credentials()[-1][1]["relay"]["grant_id"] == newer
-        assert provisions(found.context).stamps[sid] == Stamp(access="subscription", owner_id=session.owner_id or "", grant=newer)
+        assert provisions(found.context).stamps[sid] == Stamp(
+            access="subscription", owner_id=session.owner_id or "", grant=newer
+        )
         # the same grant again: nothing is provisioned
         count = len(found.credentials())
         await gateways.refresh(env, session)

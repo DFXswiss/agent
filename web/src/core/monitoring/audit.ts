@@ -137,6 +137,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'platform.user_decertify',
   'platform.user_invite',
   'platform_central.put',
+  'relay_grant.put',
+  'central_secret.put',
   'platform_key.put',
   'platform_key.wraps',
   'pr.conflict',

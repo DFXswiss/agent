@@ -1,4 +1,4 @@
--- 20261212124013_relay_grant: the session grants a central executor issued for the central model relay, and the outbox item `relay_key` (ADR-538 section 3a)
+-- 20261212130515_relay_grant: the session grants a central executor issued for the central model relay, and the outbox item `relay_key` (ADR-538 section 3a)
 -- requires: 20261211125621_auto_merge_attempt
 --
 -- `relay_grant` exists only in use on a central executor (`agent_runner.relay.grants`): one row per issued grant with

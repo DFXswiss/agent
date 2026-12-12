@@ -1,7 +1,7 @@
-"""U-RUN-relay (05-runner.md section 10.2a): the daemon task `model_relay` - only with `RELAY_URL` and `RELAY_LISTEN`, it
-starts the relay's server once the session service and the sync runtime exist, runs a pass on every new desired state
-and every `PASS_S`, writes the reports in between, logs a failing pass and goes on, and stops the server with the
-daemon."""
+"""U-RUN-relay (05-runner.md section 10.2a): the daemon task `model_relay` - only with `RELAY_URL` and `RELAY_LISTEN`,
+it starts the relay's server once the session service and the sync runtime exist, reads the central secrets and runs
+a pass on every new desired state and every `PASS_S`, writes the reports in between, logs a failing step and goes on,
+and stops the server with the daemon."""
 
 from __future__ import annotations
 
@@ -131,6 +131,7 @@ def test_the_task_waits_for_the_service(monkeypatch: pytest.MonkeyPatch) -> None
     found = context()
     found.host = Host(found, 1)
     monkeypatch.setattr(gateways, "running_service", lambda _context: None)
+    monkeypatch.setattr(sync_runtime, "runtime", lambda _context: None)
     asyncio.run(tasks.run(found))
     assert found.log.getvalue() == ""
 
@@ -141,7 +142,8 @@ def test_the_pool_grant_of_the_executor(monkeypatch: pytest.MonkeyPatch) -> None
     assert not tasks._pool_allowed(found, "org")
     pool = SimpleNamespace(allows=lambda org: org == "org")
     monkeypatch.setattr(operator, "pool_for", lambda _context: pool)
-    assert tasks._pool_allowed(found, "org") and not tasks._pool_allowed(found, "other")
+    assert tasks._pool_allowed(found, "org")
+    assert not tasks._pool_allowed(found, "other")
 
 
 def test_the_central_secrets_of_an_installation() -> None:
@@ -151,7 +153,8 @@ def test_the_central_secrets_of_an_installation() -> None:
     assert tasks.central_secrets(unenrolled) is None
     found = context()
     held = tasks.central_secrets(found)
-    assert held is not None and held.device == "exec"
+    assert held is not None
+    assert held.device == "exec"
     assert tasks.central_secrets(found) is held
 
 

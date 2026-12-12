@@ -94,7 +94,10 @@ def test_the_relay_settings_of_a_central_executor(base: dict[str, str]) -> None:
     assert (cfg.relay_url, cfg.relay_listen) == ("https://relay.example/relay/v1", ("127.0.0.1", 7443))
     assert load(relay).relay_listen == ("127.0.0.1", 7443)  # before enrollment the kind is not known yet
     env = environment(cfg)
-    assert (env[PREFIX + "RELAY_URL"], env[PREFIX + "RELAY_LISTEN"]) == ("https://relay.example/relay/v1", "127.0.0.1:7443")
+    assert (env[PREFIX + "RELAY_URL"], env[PREFIX + "RELAY_LISTEN"]) == (
+        "https://relay.example/relay/v1",
+        "127.0.0.1:7443",
+    )
     assert PREFIX + "RELAY_URL" not in environment(load(base))
     refused(relay, "RELAY_URL", device_kind="org")
     refused({**base, PREFIX + "RELAY_LISTEN": "127.0.0.1:7443"}, "RELAY_URL")

@@ -275,10 +275,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "central_secret": (
             "entity",
-            "one per version and recipient of a secret the operator sealed to the central executors, all kept (ADR-538)",
+            "one per version and recipient of a secret the operator sealed to central executors, all kept (ADR-538)",
         ),
         "relay_key": ("record", "one per boot key a runner reported for a session, never deleted (ADR-538 section 3a)"),
-        "relay_grant": ("record", "one per session grant a central executor issued, never deleted (ADR-538 section 3a)"),
+        "relay_grant": (
+            "record",
+            "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),

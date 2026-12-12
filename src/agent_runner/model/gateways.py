@@ -202,6 +202,20 @@ async def target(
 Target = tuple[Stamp, dict[str, Any] | None] | str
 
 
+def _relay_decision(session: LocalSession, order: orders.Order | None) -> str | None:
+    """What an order means for a session's gateway before any grant is looked at (`relay_target`); None: provision
+    the ordered kind."""
+    if order is None:
+        return KEEP
+    if order.kind is None:
+        return KEEP if session.depth > 0 and order.until is not None else ORDERED
+    if order.kind == session.model_access:
+        return None
+    if session.depth == 0:
+        return KEEP
+    return None if {order.kind, session.model_access} <= IN_PLACE else MOVED
+
+
 async def relay_target(env: SessionEnv, session: LocalSession, order: orders.Order | None) -> Target:
     """`target` of a session whose gateway reaches the central model relay (ADR-538 section 3a, `model.relay`): no
     record is opened and no secret built on this device. The order's decisions stay as for every session - an order
@@ -210,15 +224,10 @@ async def relay_target(env: SessionEnv, session: LocalSession, order: orders.Ord
     upstream (`IN_PLACE`), else `MOVED` -, but what the gateway gets is the relay form: the policy of the ordered
     kind and the hub's newest grant for the guest's current boot key. Without such a grant the gateway keeps what it
     holds (`KEEP`) and the key is reported again (`relay.report_key`), so the central executor issues one."""
-    if order is None:
-        return KEEP
-    if order.kind is None:
-        return KEEP if session.depth > 0 and order.until is not None else ORDERED
-    if order.kind != session.model_access:
-        if session.depth == 0:
-            return KEEP
-        if not {order.kind, session.model_access} <= IN_PLACE:
-            return MOVED
+    decided = _relay_decision(session, order)
+    if decided is not None:
+        return decided
+    assert order is not None  # `_relay_decision` answered every order without an access
     kind = str(order.kind)
     policy: dict[str, Any] = {"models_allowed": provision.models_of(env.catalog, kind)}
     budget = None

@@ -30,7 +30,9 @@ from typing import Any, Protocol
 P = b"agent.dfx.swiss/v1/"
 INFO = P + b"relay-grant\0"
 VERSION = 1
-KEYS = frozenset({"device_id", "executor", "family", "grant_id", "issued_at", "relay", "session_id", "token", "v", "wire"})
+KEYS = frozenset(
+    {"device_id", "executor", "family", "grant_id", "issued_at", "relay", "session_id", "token", "v", "wire"}
+)
 WIRE_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 RELAY_RE = re.compile(r"(https://[!-~]+|http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]{1,5})?(/[!-~]*)?)")
@@ -81,7 +83,7 @@ def open_grant(boot_key: Opener, session_id: str, grant_id: str, sealed: str) ->
     raw = _bytes(sealed)
     try:
         plaintext = boot_key.open(info(session_id), raw)
-    except Exception:  # noqa: BLE001 - every failed open of the boot key (hpke_short, decrypt_failed) is a stale grant
+    except Exception:
         raise GrantStale from None
     try:
         document = json.loads(plaintext)

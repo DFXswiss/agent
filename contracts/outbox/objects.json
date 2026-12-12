@@ -4861,10 +4861,10 @@
             },
             "item_kind": {
               "type": "string",
-              "const": "relay_key"
+              "const": "job_memory"
             },
             "body": {
-              "$ref": "#/$defs/body_relay_key"
+              "$ref": "#/$defs/body_job_memory"
             }
           },
           "required": [
@@ -4882,10 +4882,10 @@
             },
             "item_kind": {
               "type": "string",
-              "const": "job_memory"
+              "const": "relay_key"
             },
             "body": {
-              "$ref": "#/$defs/body_job_memory"
+              "$ref": "#/$defs/body_relay_key"
             }
           },
           "required": [

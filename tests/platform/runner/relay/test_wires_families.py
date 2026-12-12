@@ -97,7 +97,8 @@ def test_the_error_shape_of_the_wire() -> None:
 def test_the_families_of_this_release() -> None:
     assert set(families.FAMILIES) == {"claude", "openrouter"}
     claude, openrouter = families.FAMILIES["claude"], families.FAMILIES["openrouter"]
-    assert claude.wire is WIRE and openrouter.wire is WIRE
+    assert claude.wire is WIRE
+    assert openrouter.wire is WIRE
     assert {kind: item.credential_kind for kind, item in claude.kinds.items()} == {
         "subscription": "claude_subscription",
         "api_key": "anthropic_api_key",

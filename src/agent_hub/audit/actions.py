@@ -28,6 +28,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.key",
         "read.device.platform_key",
         "platform_central.put",
+        "relay_grant.put",
+        "central_secret.put",
         "read.platform.central",
         "read.platform.central_secrets",
         "read.device.central_secrets",

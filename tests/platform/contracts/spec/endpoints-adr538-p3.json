@@ -1,0 +1,45 @@
+{
+  "description": "Endpoints added by ADR-538 step P3 (rule E-62): the session grants of the central model relay, posted by a central executor (03-api.md section 6.1), and the operator's secrets sealed to the central executors, written and read by the operator and read by a central executor (03-api.md section 4.16a).",
+  "rights": [
+    "root",
+    "device:session"
+  ],
+  "auth": [
+    "root",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/platform/central-secrets",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/central-secrets",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/central-secrets",
+      "rights": [
+        "device:session"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/relay-grants",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

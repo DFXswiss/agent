@@ -1290,7 +1290,7 @@
                       "access": {
                         "anyOf": [
                           {
-                            "type": "object"
+                            "$ref": "../common.json#/$defs/access_order"
                           },
                           {
                             "type": "null"

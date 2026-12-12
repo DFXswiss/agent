@@ -653,8 +653,8 @@ path is removed only after every running session moved over by itself.
    so. Part 2 (pull request #1030) builds the relay of section 3a: the grants (`agent_runner.relay.grants`, 04-crypto.md
    §4.15c), the relay with its families and wires (`agent_runner.relay`, settings `RELAY_URL` and `RELAY_LISTEN` of the
    central executor), the hub's list, grant store and reports (`agent_hub.central.relay`, hub migration
-   `20261212124012_relay_grants`), the runner's relay form (`agent_runner.model.relay`, runner migration
-   `20261212124013_relay_grant`), the guest's opening of the grant (`agent_guest.relay_grant`, guest change
+   `20261212130513_relay_grants`), the runner's relay form (`agent_runner.model.relay`, runner migration
+   `20261212130515_relay_grant`), the guest's opening of the grant (`agent_guest.relay_grant`, guest change
    `ADR-538-P3-relay`) and the raised minimum guest stand. The operator's secrets of this step are **central secrets**
    (04-crypto.md §4.15d): `agent-hub platform secret --kind platform-key|management-key|pool` seals each to the device
    key of every valid central executor (section 1) and signs it with the root; the hub stores ciphertext

@@ -62,12 +62,23 @@ def test_the_guest_opens_the_grant_the_executor_sealed() -> None:
     boot = Boot()
     grant = issued(boot)
     assert grant.token_digest == grants.digest(TOKEN)
-    assert grant.item() == {"session_id": SESSION, "grant_id": GRANT, "boot_key": boot.public_text, "sealed": grant.sealed}
+    assert grant.item() == {
+        "session_id": SESSION,
+        "grant_id": GRANT,
+        "boot_key": boot.public_text,
+        "sealed": grant.sealed,
+    }
     opened = relay_grant.open_grant(boot, SESSION, GRANT, grant.sealed)
-    assert (opened.grant_id, opened.session_id, opened.relay, opened.wire) == (GRANT, SESSION, RELAY, "anthropic-messages")
+    assert (opened.grant_id, opened.session_id, opened.relay, opened.wire) == (
+        GRANT,
+        SESSION,
+        RELAY,
+        "anthropic-messages",
+    )
     assert grants.bearer(f"Bearer {opened.token}") == TOKEN
     # the token is in the opened grant's memory only: never in its text
-    assert opened.token not in repr(opened) and opened.token not in repr(grant)
+    assert opened.token not in repr(opened)
+    assert opened.token not in repr(grant)
 
 
 def test_the_document() -> None:
@@ -225,4 +236,5 @@ def test_the_executor_keeps_the_digest_only(store_dsn: str) -> None:
     first, after, rows = asyncio.run(main())
     assert first == [(GRANT, SESSION, boot.public_text, grants.digest(TOKEN))]
     assert after == []
-    assert TOKEN not in repr(rows).encode() and base64.urlsafe_b64encode(TOKEN).rstrip(b"=").decode() not in repr(rows)
+    assert TOKEN not in repr(rows).encode()
+    assert base64.urlsafe_b64encode(TOKEN).rstrip(b"=").decode() not in repr(rows)

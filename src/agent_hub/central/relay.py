@@ -32,6 +32,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit import recorder
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import store
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
@@ -148,6 +150,7 @@ def store_grants(
     """Store the grants a central executor issued (module docstring); `{stored, refused}`."""
     entries = list(items)
     if not serves(connection, executor, root_key):
+        recorder.unchanged()
         return {"stored": [], "refused": [{"grant_id": item["grant_id"], "reason": NOT_CENTRAL} for item in entries]}
     known = {item["session_id"]: item for item in listed(connection, executor, root_key)}
     stored: list[str] = []
@@ -166,6 +169,14 @@ def store_grants(
             (item["grant_id"], item["session_id"], executor, b64u_decode(item["boot_key"], 32), sealed, now),
         )
         stored.append(item["grant_id"])
+    if stored:
+        detail = {"stored": len(stored), "refused": len(refused)}
+        row = AuditRow(
+            at=now, actor_kind="device", action="relay_grant.put", result="ok", device_id=executor, detail=detail
+        )
+        append_audit(connection, row)
+    else:
+        recorder.unchanged()
     return {"stored": stored, "refused": refused}
 
 

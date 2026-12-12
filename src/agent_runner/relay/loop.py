@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.model import orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants
@@ -171,20 +172,26 @@ class Relay:
         """Issue, keep and post the grants the hub's list asks for (module docstring, step 3); the IDs the hub
         stored."""
         held = {(session_id, boot_key) for session_id, boot_key, _digest in live.values()}
-        issued = [
-            grants.issue(
-                session_id=item.session_id,
-                device_id=item.device_id,
-                executor=self.executor,
-                boot_key=item.boot_key,
-                family=item.family,
-                wire=families.FAMILIES[item.family].wire.name,
-                relay=self.relay_url,
-                now=now,
-            )
-            for item in listed.values()
-            if item.grant_id is None and (item.session_id, item.boot_key) not in held
-        ]
+        issued = []
+        for item in listed.values():
+            if item.grant_id is not None or (item.session_id, item.boot_key) in held:
+                continue
+            try:
+                grant = grants.issue(
+                    session_id=item.session_id,
+                    device_id=item.device_id,
+                    executor=self.executor,
+                    boot_key=item.boot_key,
+                    family=item.family,
+                    wire=families.FAMILIES[item.family].wire.name,
+                    relay=self.relay_url,
+                    now=now,
+                )
+            except CryptoError:
+                # a key nothing can be sealed to (a small-order point): no grant, and the other sessions go on
+                self.log(f"relay.boot_key_unusable session_id={item.session_id}")
+                continue
+            issued.append(grant)
         if not issued:
             return set()
         async with self.store.transaction() as conn:

@@ -49,7 +49,8 @@ WINDOW_HEADERS = {
 class Wire(Protocol):
     """What the relay asks of a wire (module docstring)."""
 
-    name: str
+    @property
+    def name(self) -> str: ...
 
     def route(self, method: str, path: str) -> bool: ...
 

@@ -2708,6 +2708,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["seq", "replaced"],
     },
+    "relay_grant.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 500}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 500}],
+        },
+        "required": ["stored", "refused"],
+    },
+    "central_secret.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "kept": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 100}],
+        },
+        "required": ["stored", "kept", "refused"],
+    },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
         "required": ["change"],

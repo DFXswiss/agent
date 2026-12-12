@@ -52,7 +52,7 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
 - `POST /v1/platform/central-secrets` (root, `api/platform-central-secrets-post.{request,response}.json`): items
   `{id, version, kind, name, created_at, device, sealed, sig}` (04-crypto.md section 4.15d) -> `{results: [{id,
   device, version, result}]}` with `result` `stored`, `kept`, `not_central`, `stale` or `conflict`. Hub migration
-  `20261212130512_central_secrets` (`hub.central_secret`, appended, never changed).
+  `20261212130514_central_secrets` (`hub.central_secret`, appended, never changed).
 - `GET /v1/platform/central-secrets` (root, read `platform.central_secrets`): the newest version of every secret,
   metadata only (`{secrets: [{id, kind, name, version, devices}]}`).
 - `GET /v1/device/central-secrets` (read `device.central_secrets`): the items of the newest version of every secret

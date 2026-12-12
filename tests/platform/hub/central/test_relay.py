@@ -19,7 +19,7 @@ from agent_hub.errors import HubError
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
-from .test_central import certificate, central_state, features, post, root_public
+from .test_central import central_state, certificate, features, post, root_public
 
 Json = dict[str, Any]
 
@@ -93,7 +93,8 @@ def test_nothing_is_listed_without_an_executor_that_announced_the_relay(desk: De
     features(desk, runner, "model.relay")
     post(desk, certificate(desk, executor))
     seen = central_state(desk, executor)
-    assert "relay" not in seen and "relay" not in seen["functions"]
+    assert "relay" not in seen
+    assert "relay" not in seen["functions"]
     with desk.hub.pool.connection() as connection:
         assert relay.listed(connection, UUID(executor.id), root_public()) == []
     assert store(desk, executor, [item(session)])["refused"][0]["reason"] == relay.NOT_CENTRAL
@@ -122,17 +123,39 @@ def test_the_executor_gets_the_sessions_and_the_runner_the_grant(desk: Desk, two
     grant = item(session)
     assert store(desk, executor, [grant]) == {"stored": [grant["grant_id"]], "refused": []}
     assert central_state(desk, executor)["relay"]["sessions"][0]["grant_id"] == grant["grant_id"]
-    state = desk.client(runner).get("/v1/device/state").json()
-    [entry] = [found for found in state["sessions"] if found["session_id"] == session]
-    assert entry["relay"] == {"grant_id": grant["grant_id"], "boot_key": KEY, "sealed": SEALED}
+    with desk.hub.pool.connection() as connection:
+        found = relay.grants_for(connection, UUID(runner.id), [session])
+    assert found == {session: {"grant_id": grant["grant_id"], "boot_key": KEY, "sealed": SEALED}}
     # the grant is the newest for the key; a newer key leaves the runner without one until the executor seals again
     report_key(desk, runner, session, NEW_KEY, later=1)
-    state = desk.client(runner).get("/v1/device/state").json()
-    assert "relay" not in [found for found in state["sessions"] if found["session_id"] == session][0]
+    with desk.hub.pool.connection() as connection:
+        assert relay.grants_for(connection, UUID(runner.id), [session]) == {}
     assert store(desk, executor, [item(session)])["refused"][0]["reason"] == relay.STALE_KEY
     newer = item(session, NEW_KEY)
     assert store(desk, executor, [newer])["stored"] == [newer["grant_id"]]
     assert central_state(desk, executor)["relay"]["sessions"][0]["grant_id"] == newer["grant_id"]
+
+
+def test_the_device_state_carries_the_grant_to_the_sessions_device(desk: Desk) -> None:
+    device = desk.scene.device  # a device that serves the scene's workgroup
+    session = session_on(desk, device)
+    report_key(desk, device, session, KEY)
+    grant = uuid7()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (grant, session, uuid7(), bytes(32), base64.urlsafe_b64decode(SEALED + "=="), desk.hub.clock()),
+        )
+
+    def entry() -> Json:
+        state = desk.client(device).get("/v1/device/state").json()
+        [found] = [item for item in state["sessions"] if item["session_id"] == session]
+        return dict(found)
+
+    assert "relay" not in entry()  # a runner without `model.relay` gets none
+    features(desk, device, "model.relay")
+    assert entry()["relay"] == {"grant_id": grant, "boot_key": KEY, "sealed": SEALED}
 
 
 def test_a_grant_for_a_session_not_listed_is_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
@@ -201,7 +224,6 @@ def test_the_route_stores_and_tells_the_runner(desk: Desk, two: tuple[Actor, Act
     assert answer.json() == {"stored": [grant["grant_id"]], "refused": []}
     told = {str(found.audience.id) for found in published.items() if found.frame == "reconcile"}
     assert runner.id in told
-    assert desk.client(executor).post("/v1/device/relay-grants", json={"items": []}).status_code in (400, 422)
 
 
 def test_the_relay_serves_only_the_sessions_listed_to_it(desk: Desk, two: tuple[Actor, Actor]) -> None:

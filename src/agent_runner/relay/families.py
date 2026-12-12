@@ -123,9 +123,7 @@ def injection(family: str, kind: str) -> Injection | None:
     return None if found is None else found.kinds.get(kind)
 
 
-def upstream_headers(
-    incoming: Iterable[tuple[str, str]], inject: Injection, secret: Secret
-) -> list[tuple[str, str]]:
+def upstream_headers(incoming: Iterable[tuple[str, str]], inject: Injection, secret: Secret) -> list[tuple[str, str]]:
     """The headers of the request to the provider (module docstring)."""
     pairs = list(incoming)
     connection = {

@@ -103,25 +103,31 @@ class ExecutorResolver:
             return orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE
         return orders.UNREADABLE if secret is None else families.Secret(secret, {"owner_id": owner})
 
-    async def _shared(self, record_id: str, org_id: str) -> families.Secret | str:
+    async def _record(self, record_id: str) -> subscriptions.Subscription | str:
+        """The further subscription `record_id`, cached or fetched; the reason when there is none to open."""
         async with store_session(self.context.pool) as conn:
             found = await subscriptions.cached(conn, record_id)
         try:
             if found is None:
                 found = await subscriptions.fetch(self.context, record_id)
-        except Exception:  # noqa: BLE001 - a failed fetch is no access now, whatever failed
+        except Exception:
             return orders.UNREADABLE
-        if found is None or found.primary:
-            return orders.ABSENT
+        return orders.ABSENT if found is None or found.primary else found
+
+    async def _shared(self, record_id: str, org_id: str) -> families.Secret | str:
+        found = await self._record(record_id)
+        if isinstance(found, str):
+            return found
         try:
             async with subscriptions.opened(self.context, found) as body:
                 token, use, expires = body.get("token"), body.get("use"), body.get("expires_at")
         except cache.CredentialUnavailable:
             return orders.RECORD_INVALID
+        reason = None
         if not isinstance(token, str) or not token:
-            return orders.RECORD_INVALID
-        if not sealed_use_allows(use, org_id, self.pool_allowed(org_id)):
-            return orders.SEALED_USE
-        if _expired(expires, self.now()):
-            return orders.TOKEN_EXPIRED
-        return families.Secret(token, {"owner_id": found.owner})
+            reason = orders.RECORD_INVALID
+        elif not sealed_use_allows(use, org_id, self.pool_allowed(org_id)):
+            reason = orders.SEALED_USE
+        elif _expired(expires, self.now()):
+            reason = orders.TOKEN_EXPIRED
+        return families.Secret(str(token), {"owner_id": found.owner}) if reason is None else reason

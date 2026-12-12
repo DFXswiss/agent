@@ -142,13 +142,15 @@ class CentralSecrets:
     device: str
     kem: X25519PrivateKey
     log: Callable[[str], None] = lambda _text: None
-    held: dict[str, Opened] = field(default_factory=dict)
+    held: dict[tuple[str, str], Opened] = field(default_factory=dict)
+    """The opened secret of every `(kind, name)`: the operator's command keeps one secret ID per kind and name and
+    renews it with a higher version, so the higher version is the current value."""
     imported: dict[str, int] = field(default_factory=dict)
     """The version of every pool secret written into its record by this daemon."""
     refused: set[tuple[str, int]] = field(default_factory=set)
 
     def take(self, items: Iterable[object]) -> None:
-        """Take the hub's answer: a newer version replaces an older one; a refused item is logged once."""
+        """Take the hub's answer: a higher version replaces the one held; a refused item is logged once."""
         for item in items:
             key = (str(item.get("id")), item.get("version")) if isinstance(item, Mapping) else ("?", 0)
             try:
@@ -158,14 +160,13 @@ class CentralSecrets:
                     self.refused.add(key)  # type: ignore[arg-type]
                     self.log(f"central_secret_refused id={key[0]} reason={refusal.reason}")
                 continue
-            known = self.held.get(opened.id)
+            known = self.held.get((opened.kind, opened.name))
             if known is None or known.version < opened.version:
-                self.held[opened.id] = opened
+                self.held[(opened.kind, opened.name)] = opened
 
     def _one(self, kind: str) -> str | None:
-        found = [item for item in self.held.values() if item.kind == kind]
-        newest = max(found, key=lambda item: (item.version, item.id), default=None)
-        return None if newest is None else newest.value
+        found = self.held.get((kind, str(KINDS[kind])))
+        return None if found is None else found.value
 
     def platform_key(self) -> str | None:
         """The platform key of DFX access, None without one."""
@@ -175,16 +176,16 @@ class CentralSecrets:
         """The management key of the DFX key issuer, None without one."""
         return self._one(MANAGEMENT_KEY)
 
-    def pool(self) -> list[Opened]:
-        """The pool secrets, by label."""
-        return sorted((item for item in self.held.values() if item.kind == SUBSCRIPTION), key=lambda item: item.name)
+    def pool_tokens(self) -> list[Opened]:
+        """The pool secrets, in the order the hub listed them."""
+        return [item for (kind, _name), item in self.held.items() if kind == SUBSCRIPTION]
 
     async def import_pool(self, store: Store) -> int:
         """Write every pool secret whose version this daemon has not written yet into the further subscription of
         the operator's account named by its ID (`use: pool`; a removed one with an empty use, so no organization
         takes it any more); the number written. A failed write is logged and tried again by the next pass."""
         written = 0
-        for item in self.pool():
+        for item in self.pool_tokens():
             if self.imported.get(item.id) == item.version or item.owner is None:
                 continue
             fields: dict[str, object] = {"name": item.name, "use": {"pool": item.value is not None, "orgs": []}}
@@ -194,7 +195,7 @@ class CentralSecrets:
                     fields["expires_at"] = item.expires_at
             try:
                 await store(item.owner, item.id, fields)
-            except Exception as exc:  # noqa: BLE001 - the next pass tries again, whatever failed
+            except Exception as exc:
                 self.log(f"pool_import_failed id={item.id} error={type(exc).__name__}")
                 continue
             finally:

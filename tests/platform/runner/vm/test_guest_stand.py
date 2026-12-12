@@ -112,7 +112,8 @@ def test_a_vm_without_the_relay_change_is_passed_over_once_a_golden_has_it(harne
     first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     chosen = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[first.id]))
-    assert chosen.id != first.id and chosen.golden_version == "g2"
+    assert chosen.id != first.id
+    assert chosen.golden_version == "g2"
     rows: list[dict[str, Any]] = [
         {"version": "x", "state": "ready", "built_at": datetime(2026, 11, 30, tzinfo=UTC)},
         {"version": "y", "state": "building", "built_at": datetime(2026, 11, 30, 1, tzinfo=UTC)},

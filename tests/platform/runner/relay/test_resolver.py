@@ -39,7 +39,9 @@ def context(monkeypatch: pytest.MonkeyPatch) -> Any:
         yield None
 
     monkeypatch.setattr(resolver, "store_session", nothing)
-    return SimpleNamespace(pool=None, config=SimpleNamespace(model_upstream_anthropic="https://a", model_upstream_openrouter="https://o"))
+    return SimpleNamespace(
+        pool=None, config=SimpleNamespace(model_upstream_anthropic="https://a", model_upstream_openrouter="https://o")
+    )
 
 
 def make(context: Any, **over: Any) -> resolver.ExecutorResolver:
@@ -78,7 +80,10 @@ def test_the_upstreams(context: Any) -> None:
 def test_the_platform_key(context: Any) -> None:
     found = run(make(context), listed({"seq": 1, "kind": "platform"}), PLATFORM)
     assert found.value == "PLATFORMKEY"
-    assert run(make(context, platform_key=lambda: None), listed({"seq": 1, "kind": "platform"}), PLATFORM) == orders.UNREADABLE
+    assert (
+        run(make(context, platform_key=lambda: None), listed({"seq": 1, "kind": "platform"}), PLATFORM)
+        == orders.UNREADABLE
+    )
 
 
 def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,8 +104,17 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
 
 
-def shared_record(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception, *, cached: bool = True, primary: bool = False, fetch: Any = None) -> None:
-    found = subscriptions.Subscription(id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record={})
+def shared_record(
+    monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, Any] | Exception,
+    *,
+    cached: bool = True,
+    primary: bool = False,
+    fetch: Any = None,
+) -> None:
+    found = subscriptions.Subscription(
+        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record={}
+    )
 
     async def cached_of(_conn: Any, _record: str) -> Any:
         return found if cached else None
@@ -125,7 +139,10 @@ SHARED = {"seq": 2, "kind": "subscription", "source": "shared", "subscription_id
 
 
 def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    shared_record(monkeypatch, {"token": "SHAREDTOKEN", "use": {"pool": False, "orgs": [ORG]}, "expires_at": "2026-12-13T00:00:00.000Z"})
+    shared_record(
+        monkeypatch,
+        {"token": "SHAREDTOKEN", "use": {"pool": False, "orgs": [ORG]}, "expires_at": "2026-12-13T00:00:00.000Z"},
+    )
     found = run(make(context), listed(SHARED), SUBSCRIPTION)
     assert (found.value, found.fields) == ("SHAREDTOKEN", {"owner_id": "01a269d0-0000-7000-8000-00000000000b"})
 
@@ -137,7 +154,11 @@ def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: p
         ({"token": "T", "use": {"pool": True, "orgs": []}}, False, orders.SEALED_USE),
         ({"token": "T", "use": "x"}, True, orders.SEALED_USE),
         ({"token": "", "use": {"pool": True, "orgs": []}}, True, orders.RECORD_INVALID),
-        ({"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "2026-12-12T11:00:00.000Z"}, True, orders.TOKEN_EXPIRED),
+        (
+            {"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "2026-12-12T11:00:00.000Z"},
+            True,
+            orders.TOKEN_EXPIRED,
+        ),
         ({"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "soon"}, True, orders.TOKEN_EXPIRED),
     ],
 )

@@ -70,7 +70,7 @@ class Stand:
         return self.guests.get(golden_version)
 
     def _below(self, golden_version: str) -> bool:
-        return below(self.guest(golden_version)) or not MIN_CHANGES <= self.changes.get(golden_version, frozenset())
+        return below(self.guest(golden_version)) or not self.changes.get(golden_version, frozenset()) >= MIN_CHANGES
 
     @property
     def enforced(self) -> bool:

@@ -133,6 +133,7 @@ SPEC_OUTBOX_KINDS = (
     " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
+    " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -251,6 +252,9 @@ KOR56_AUDIT = "support.people support.write support.name"
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
 ADR538_AUDIT = "platform_central.put"
+ADR538_P3_AUDIT = (
+    "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
+)
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task

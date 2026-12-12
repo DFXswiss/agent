@@ -466,17 +466,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "central_secret": (
             "kept",
             "never deleted or changed: the writer may only insert, a new version of a secret adds rows"
-            " (20261212130512_central_secrets, central/secrets.py)",
+            " (20261212130514_central_secrets, central/secrets.py)",
         ),
         "relay_key": (
             "kept",
             "never deleted or changed: the writer may only insert, a new boot key adds a row"
-            " (20261212124012_relay_grants, central/relay.py)",
+            " (20261212130513_relay_grants, central/relay.py)",
         ),
         "relay_grant": (
             "kept",
             "never deleted or changed: the writer may only insert, a new grant adds a row"
-            " (20261212124012_relay_grants, central/relay.py)",
+            " (20261212130513_relay_grants, central/relay.py)",
         ),
         "job_memory": (
             "kept",

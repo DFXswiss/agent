@@ -18,7 +18,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.central import secretformat, secrets
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
+from agent_hub.log.platform import verify_platform_log
 from agent_hub.platform import cli
 from agent_runner.relay import secrets as executor_secrets
 from tests.platform.hub.conftest import root_private_key
@@ -38,7 +41,9 @@ def two(desk: Desk) -> tuple[Actor, Actor]:
     return first, second
 
 
-def sealed_for(device: Actor, *, version: int = 1, secret: str = "PLATFORMKEY", root: Ed25519PrivateKey | None = None) -> dict[str, Any]:
+def sealed_for(
+    device: Actor, *, version: int = 1, secret: str = "PLATFORMKEY", root: Ed25519PrivateKey | None = None
+) -> dict[str, Any]:
     fields = {
         "created_at": "2026-12-12T12:00:00.000Z",
         "device": device.id,
@@ -67,17 +72,24 @@ def test_the_hub_stores_only_items_for_valid_central_executors(desk: Desk, two: 
     assert store(desk, [sealed_for(executor)]) == [secrets.CONFLICT]  # another item of the same version
     assert store(desk, [sealed_for(executor, version=2)]) == [secrets.STORED]
     assert store(desk, [sealed_for(executor, version=1)]) == [secrets.STALE]
-    with pytest.raises(Exception) as raised:
+    with pytest.raises(HubError) as raised:
         store(desk, [sealed_for(executor, version=3, root=Ed25519PrivateKey.generate())])
-    assert getattr(raised.value, "code", None) == "params_invalid"
+    assert raised.value.code == "params_invalid"
     with desk.hub.pool.connection() as connection:
         assert secrets.listing(connection) == {
             "secrets": [
-                {"id": SECRET_ID, "kind": "platform_model_key", "name": "platform", "version": 2, "devices": [executor.id]}
+                {
+                    "id": SECRET_ID,
+                    "kind": "platform_model_key",
+                    "name": "platform",
+                    "version": 2,
+                    "devices": [executor.id],
+                }
             ]
         }
         rows = connection.execute("SELECT count(*) FROM hub.central_secret").fetchone()
-    assert rows is not None and rows[0] == 2  # every version kept (E-66)
+    assert rows is not None
+    assert rows[0] == 2
 
 
 def test_each_executor_gets_its_own_newest_entries(desk: Desk, two: tuple[Actor, Actor]) -> None:
@@ -149,7 +161,12 @@ def operator_of(desk: Desk) -> Any:
                 return {"secrets": known}
             assert (method, target) == ("POST", "/v1/platform/central-secrets")
             posted.append(body)
-            return {"results": [{"id": i["id"], "device": i["device"], "version": i["version"], "result": "stored"} for i in body["items"]]}
+            return {
+                "results": [
+                    {"id": i["id"], "device": i["device"], "version": i["version"], "result": "stored"}
+                    for i in body["items"]
+                ]
+            }
 
         return SimpleNamespace(
             key=root_private_key(), clock=lambda: NOW, snapshot=lambda: (log, []), request=request, posted=posted
@@ -168,9 +185,7 @@ def test_the_operator_seals_to_the_certified_central_executors(
     desk: Desk, two: tuple[Actor, Actor], operator_of: Any, tmp_path: Path
 ) -> None:
     executor, runner = two
-    log = desk.fleet.platform.verified() if hasattr(desk.fleet.platform, "verified") else None
-    if log is None:
-        pytest.skip("the fleet offers no verified platform log here")
+    log = verify_platform_log(desk.fleet.platform.entries, b64u_encode(root_public()))
     secret_file = tmp_path / "key"
     secret_file.write_text("PLATFORMKEY\n")
     good = certificate(desk, executor)
@@ -180,11 +195,39 @@ def test_the_operator_seals_to_the_certified_central_executors(
     cli.put_secret(operator, args(file=str(secret_file)), out)
     [body] = operator.posted
     assert [entry["device"] for entry in body["items"]] == [executor.id]
-    assert "PLATFORMKEY" not in out.getvalue() and "PLATFORMKEY" not in str(body)
+    assert "PLATFORMKEY" not in out.getvalue()
+    assert "PLATFORMKEY" not in str(body)
     # a renewal takes the next version of the same secret
-    renewed = operator_of([good], [{"id": body["items"][0]["id"], "kind": "platform_model_key", "name": "platform", "version": 1, "devices": []}], log)
+    renewed = operator_of(
+        [good],
+        [{"id": body["items"][0]["id"], "kind": "platform_model_key", "name": "platform", "version": 1, "devices": []}],
+        log,
+    )
     cli.put_secret(renewed, args(file=str(secret_file)), io.StringIO())
     assert renewed.posted[0]["items"][0]["version"] == 2
+
+
+def test_the_operator_imports_a_pool_token_and_removes_it(
+    desk: Desk, two: tuple[Actor, Actor], operator_of: Any, tmp_path: Path
+) -> None:
+    executor, _runner = two
+    log = verify_platform_log(desk.fleet.platform.entries, b64u_encode(root_public()))
+    token = tmp_path / "a.token"
+    token.write_text("POOLTOKEN")
+    owner = "01a269d0-0000-7000-8000-000000000006"
+    operator = operator_of([certificate(desk, executor)], [], log)
+    out = io.StringIO()
+    cli.central_command(
+        operator, args(platform_command="secret", kind="pool", name="a", owner=owner, file=str(token)), out
+    )
+    [item] = operator.posted[0]["items"]
+    assert (item["kind"], item["name"], item["device"]) == ("operator_subscription", "a", executor.id)
+    assert f"secret operator_subscription a version 1: {executor.id}:stored" in out.getvalue()
+    removing = operator_of([certificate(desk, executor)], [], log)
+    cli.put_secret(removing, args(kind="pool", name="a", owner=owner, remove=True), io.StringIO())
+    assert removing.posted[0]["items"][0]["kind"] == "operator_subscription"
+    with pytest.raises(cli.Refused):  # no central executor the verified log certifies
+        cli.put_secret(operator_of([], [], log), args(kind="management-key", file=str(token)), io.StringIO())
 
 
 def test_the_operator_command_refuses(operator_of: Any, tmp_path: Path) -> None:
@@ -214,6 +257,8 @@ def test_an_executor_opens_what_the_command_sealed() -> None:
         "version": 1,
     }
     owner = "01a269d0-0000-7000-8000-000000000006"
-    item = secretformat.seal(root_private_key(), fields, kem.public_key().public_bytes_raw(), {"secret": "T", "owner": owner})
+    item = secretformat.seal(
+        root_private_key(), fields, kem.public_key().public_bytes_raw(), {"secret": "T", "owner": owner}
+    )
     opened = executor_secrets.verify_open(root_public(), device, kem, item)
     assert (opened.value, opened.owner, opened.name) == ("T", owner, "pool-a")

@@ -134,8 +134,10 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
         raise CredentialInvalid("/upstream_base_url")
     access, auth_header, auth_value = str(body["access"]), str(body["auth_header"]), str(body["auth_value"])
     relay = body.get("relay") is True
-    if (not relay and (auth_header == "x-api-key") != (access == "api_key")) or (relay and auth_header != "authorization") or (
-        auth_header == "authorization" and not auth_value.startswith("Bearer ")
+    if (
+        (not relay and (auth_header == "x-api-key") != (access == "api_key"))
+        or (relay and auth_header != "authorization")
+        or (auth_header == "authorization" and not auth_value.startswith("Bearer "))
     ):
         raise CredentialInvalid("/auth_header")
     seen: set[str] = set()

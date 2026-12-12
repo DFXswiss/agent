@@ -59,11 +59,11 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 78 | 192 |
-| total | 433 | 54 | 95 | 582 |
+| medium | 199 | 22 | 14 | 235 |
+| low | 92 | 22 | 79 | 193 |
+| total | 433 | 54 | 97 | 584 |
 
-582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
+584 items in 829 modules; 354 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -545,6 +545,7 @@ covers that.
 | WV-13 | medium | stays | measure-decide | `src/agent_runner/workvm/manager.py` `WorkVms.pressure_pass` (1692) | that idle work VMs are stopped when the host's really free memory falls below the reserve. | - |
 | WV-19 | medium | stays | admit, measure-decide, threshold | `src/agent_runner/workvm/manager.py` `WorkVms._availability` (850), `WorkVms._ready_image` (864), `WorkVms._volume_back` (881) | refuses every start (`workvm_unavailable`) without slots, a ready image, the volume or the boundary, and waits up to 90 s for the volume. | - |
 | WV-21 | medium | stays | policy-check, threshold | `src/agent_runner/workvm/firewall.py` `BLOCKED_V4` (157), `BLOCKED_V6` (181), `resolvers` (197), `_render` (276), `watch_script` (343); `service.py` `BANDWIDTH_MBIT` (81) | what a work VM may reach: only the tunnel interface, never private or special ranges, never port 25, fixed public resolvers, fixed state limits; the watcher kills the slot accounts' processes without the hook. | - |
+| MQ-53 | medium | stays | admit, schedule | `src/agent_runner/model/relay.py` `ready`, `GRANT_WAIT_S`, `POLL_S`; `src/agent_runner/model/gateways.py` `relay_target`, `_relay_decision`; `src/agent_runner/model/access.py` `platform_budget_of`; `src/agent_runner/model/provision.py` `platform_policy`; `src/agent_runner/relay/keys.py` `management_key`, `spend_key` | the runner carries the hub's order out in the relay form of ADR-538 section 3a: it provisions the grant the hub lists for the guest's boot key and nothing else, waits for it at most `GRANT_WAIT_S` (a start then fails visibly), polls every `POLL_S`, keeps the gateway as it is while no grant for the key is listed, and stops issuing DFX keys and measuring the platform key's spend while the hub names the function `secrets`. It decides no access: the kind, the wait and the grant are the hub's and the central executor's. | - |
 | AD-04 | low | moves | policy-check | `src/agent_guest/skills.py` `check` (106), `imitates` (89) | that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes. | WP-33 |
 | AG-01 | low | moves | threshold, fallback | `src/agent_guest/mcp.py` `forward_query` (200); `src/agent_guest/mcp_tools/_forward/__init__.py` `read` (71), `waiting_read` (129), `workvm` (162); `src/agent_guest/mcp_tools/request_operation.py` `wait_for` (80), `ask` (87); `src/agent_guest/control_routes/pending.py` `wait` (72) | after how many seconds without the runner's answer a read tool ends with the tool error `timeout` (10 s, 20 s without a named wait, at most 33 s), a work VM or browser tool ends with `timeout` (the call's `wait_seconds`, 30 s when it names none, at most 33 s), and `request_operation` answers `pending` instead of the result (20 s, for `mail.find` up to 320 s). | WP-10 |
 | AG-02 | low | moves | retry-policy | `src/agent_guest/mcp.py` `McpServer.tools_listed` (339), `McpServer._report_again` (354) | that a report the control process could not take (`unavailable`) is repeated every second, at most 30 times, and then dropped; without the report the watcher of GU-16 counts the tools as missing and starts the agent again. | WP-10 |
@@ -608,6 +609,7 @@ covers that.
 | MQ-17 | low | moves | admit, threshold, policy-check | `src/agent_runner/ci/area.py` `Area._fixed_session` (570), `Area.browser` (589); `src/agent_runner/ci/setup.py` `AppSetup._person` (267), `person_needed` (144), `manifest` (120), `stored_state` (406) | the local controller may act in the platform browser only of a fixed task's open main session; the app's permissions and visibility; 30 minutes of waiting for a person. | WP-20 |
 | MQ-18 | low | moves | local-state, policy-check | `src/agent_runner/ci/controller.py` `target_of` (375), `Controller.audit_key` (448) | audit targets are HMACs under a random key that is new with every controller start, so the hub can neither name the pull request nor join rows across restarts or devices. | WP-20 |
 | MQ-52 | low | moves | schedule | `src/agent_runner/quota/further.py` `FurtherPoller.tick` (178-181) | before a measurement, re-seals a further subscription under the newest `CK` epoch the device holds, one try per 900 s. | WP-24 |
+| MQ-54 | low | stays | schedule, measure-decide | `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run` | the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`. No runner device runs it. | - |
 | RV-04 | low | moves | policy-check, choose | `src/agent_runner/mac/manager.py` `Macs.mac_of` (794) | that a subagent reaches only the Mac of its own session, and a main session its own, else the task's. | WP-05 |
 | RV-07 | low | moves | local-state, admit | `src/agent_guest/orchestrator.py` `Orchestrator.ended` (489), `Orchestrator.check` (506) | that the tool is stopped and its key deleted when the session is stopped or failed, or when a control process starts and the session does not run; that a claimed one of a paused session is kept. | WP-13 |
 | RV-08 | low | moves | measure-decide, fallback | `src/agent_guest/sessions.py` `SessionManager.reattach` (1233) | that a `sandbox_ready` session whose pending start was lost fails with `agent_start_failed`. | WP-10 |
@@ -907,6 +909,7 @@ covers that.
 | `src/agent_guest/profiles.py` | GU-03, GU-06 |
 | `src/agent_guest/prompts.py` | GU-18 |
 | `src/agent_guest/registry.py` | none - module discovery only |
+| `src/agent_guest/relay_grant.py` | none - opens the session grant with the boot key (a cryptographic format) |
 | `src/agent_guest/routing.py` | GU-14 |
 | `src/agent_guest/sandbox/__init__.py` | none - empty file |
 | `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement |
@@ -1241,11 +1244,11 @@ covers that.
 | `src/agent_runner/metrics/vmdisk.py` | CT-35 |
 | `src/agent_runner/metrics/workvm.py` | CT-34 |
 | `src/agent_runner/model/__init__.py` | none - empty file |
-| `src/agent_runner/model/access.py` | DV-01, DV-02, DV-03, EB-06, MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44 |
+| `src/agent_runner/model/access.py` | DV-01, DV-02, DV-03, EB-06, MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44, MQ-53 |
 | `src/agent_runner/model/catalog.py` | MQ-30, MQ-31 |
 | `src/agent_runner/model/dfxkey.py` | MQ-41 |
 | `src/agent_runner/model/fallback.py` | MQ-34, MQ-35, MQ-36 |
-| `src/agent_runner/model/gateways.py` | DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51 |
+| `src/agent_runner/model/gateways.py` | DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51, MQ-53 |
 | `src/agent_runner/model/hosted.py` | MQ-42 |
 | `src/agent_runner/model/journal.py` | none - handler registration only |
 | `src/agent_runner/model/limits.py` | MQ-23, MQ-28, MQ-29, MQ-32 |
@@ -1255,8 +1258,9 @@ covers that.
 | `src/agent_runner/model/orders.py` | none - parsing of the hub's access order |
 | `src/agent_runner/model/pauses.py` | MQ-33, MQ-34 |
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
-| `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
+| `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40, MQ-53 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
+| `src/agent_runner/model/relay.py` | MQ-53 |
 | `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |
 | `src/agent_runner/model/selection.py` | MQ-21, MQ-30 |
@@ -1396,6 +1400,17 @@ covers that.
 | `src/agent_runner/reconcile/wire.py` | none - parsing hub answers |
 | `src/agent_runner/reconcile/wraps.py` | SE-62 |
 | `src/agent_runner/registry.py` | none - extension discovery only (the reconcile step order is a code constant, the same on every device of one release) |
+| `src/agent_runner/relay/__init__.py` | none - package docstring |
+| `src/agent_runner/relay/book.py` | none - parsing of the hub's list and a lookup of the relay's state |
+| `src/agent_runner/relay/families.py` | none - the protocol of the provider families (a format) |
+| `src/agent_runner/relay/grants.py` | none - the session grant (a cryptographic format) |
+| `src/agent_runner/relay/keys.py` | MQ-53 |
+| `src/agent_runner/relay/loop.py` | MQ-54 |
+| `src/agent_runner/relay/resolver.py` | MQ-54 |
+| `src/agent_runner/relay/secrets.py` | MQ-54 |
+| `src/agent_runner/relay/server.py` | MQ-54 |
+| `src/agent_runner/relay/tasks.py` | MQ-54 |
+| `src/agent_runner/relay/wires.py` | none - the wires of the providers (a protocol format) |
 | `src/agent_runner/requests/__init__.py` | none - empty |
 | `src/agent_runner/requests/hints.py` | none - parsing hub hint |
 | `src/agent_runner/requests/reconcile.py` | none - step wiring only |
@@ -1534,11 +1549,11 @@ covers that.
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport) |
+| `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
+| `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76; `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |
 | `src/agent_runner/vaultuse/telegram.py` | none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off |
 | `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, `decision_missing` without the hub's schedule) |
-| `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
 | `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
-| `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76; `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |
 | `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |

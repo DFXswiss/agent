@@ -72,8 +72,13 @@ def test_the_executor_opens_what_the_operator_sealed_for_it(kem: X25519PrivateKe
         ]
     )
     assert (found.platform_key(), found.management_key()) == ("PLATFORMKEY", "MANAGEMENTKEY")
-    [pool] = found.pool()
-    assert (pool.name, pool.value, pool.owner, pool.expires_at) == ("pool-a", "POOLTOKEN", OWNER, "2027-01-01T00:00:00.000Z")
+    [pool] = found.pool_tokens()
+    assert (pool.name, pool.value, pool.owner, pool.expires_at) == (
+        "pool-a",
+        "POOLTOKEN",
+        OWNER,
+        "2027-01-01T00:00:00.000Z",
+    )
     assert "POOLTOKEN" not in repr(pool)
     # the hub's verifier takes the same item
     assert secretformat.verify(ROOT_PUBLIC, item(kem, "platform_model_key", "X"))["kind"] == "platform_model_key"
@@ -85,7 +90,8 @@ def test_the_newest_version_counts_and_a_removed_secret_is_none(kem: X25519Priva
     assert found.platform_key() == "NEW"
     found.take([item(kem, "platform_model_key", None, version=3)])
     assert found.platform_key() is None
-    assert held(kem).platform_key() is None and held(kem).management_key() is None
+    assert held(kem).platform_key() is None
+    assert held(kem).management_key() is None
 
 
 @pytest.mark.parametrize(
@@ -211,25 +217,32 @@ def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = 
         log=io.StringIO(),
     )
     desired = None if functions is None else {"central": {"functions": functions}}
-    setattr(context, "_desired", desired)
+    context._desired = desired
     return context, key_file
 
 
 def test_the_keys_of_the_issuer_and_the_spend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gateways, "running_service", lambda context: SimpleNamespace(env=SimpleNamespace(desired=context._desired)))
+    monkeypatch.setattr(
+        gateways, "running_service", lambda context: SimpleNamespace(env=SimpleNamespace(desired=context._desired))
+    )
     # a runner device without a central executor: the files as before
     device, path = keyed_context(tmp_path, relay=False)
     assert keys.management_key(device, path) == "FILEKEY" == keys.spend_key(device, path)
     # once the hub names the secrets central: none, so the device stops issuing and measuring
     device, path = keyed_context(tmp_path, relay=False, functions=["secrets"])
-    assert keys.management_key(device, path) is None and keys.spend_key(device, path) is None
+    assert keys.management_key(device, path) is None
+    assert keys.spend_key(device, path) is None
     # the central executor: from its secrets, never from the file
     executor, path = keyed_context(tmp_path, relay=True)
     held_secrets = tasks.central_secrets(executor)
     assert held_secrets is not None
-    assert keys.management_key(executor, path) is None and keys.spend_key(executor, path) is None
-    held_secrets.held["m"] = secrets.Opened("m", secrets.MANAGEMENT_KEY, "management", 1, "MANAGED")
-    held_secrets.held["p"] = secrets.Opened("p", secrets.MODEL_KEY, "platform", 1, "PLATFORM")
+    assert keys.management_key(executor, path) is None
+    assert keys.spend_key(executor, path) is None
+    managed = secrets.Opened("m", secrets.MANAGEMENT_KEY, "management", 1, "MANAGED")
+    held_secrets.held[(secrets.MANAGEMENT_KEY, "management")] = managed
+    held_secrets.held[(secrets.MODEL_KEY, "platform")] = secrets.Opened(
+        "p", secrets.MODEL_KEY, "platform", 1, "PLATFORM"
+    )
     assert (keys.management_key(executor, path), keys.spend_key(executor, path)) == ("MANAGED", "PLATFORM")
     for value in (None, {}, {"central": []}, {"central": {"functions": "secrets"}}):
         assert not keys.central(value)

@@ -6,6 +6,7 @@ the hub - against the real store."""
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, loop
@@ -24,8 +26,17 @@ DEVICE = "01a269d0-0000-7000-8000-000000000003"
 EXECUTOR = "01a269d0-0000-7000-8000-000000000004"
 ORG = "01a269d0-0000-7000-8000-000000000007"
 OWNER = "01a269d0-0000-7000-8000-000000000006"
-KEY = "A" * 43
-NEW_KEY = "B" * 43
+
+
+def public_text() -> str:
+    raw = X25519PrivateKey.generate().public_key().public_bytes_raw()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+KEY, NEW_KEY = public_text(), public_text()
+"""Boot keys of two starts of a guest's control process."""
+SMALL_ORDER = "A" * 43
+"""The all-zero point: nothing can be sealed to it."""
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 RELAY = "https://relay.example/relay/v1"
 
@@ -52,7 +63,9 @@ class Hub:
         return {
             "stored": [item["grant_id"] for item in items if item["session_id"] not in self.refuse],
             "refused": [
-                {"grant_id": item["grant_id"], "reason": "stale_key"} for item in items if item["session_id"] in self.refuse
+                {"grant_id": item["grant_id"], "reason": "stale_key"}
+                for item in items
+                if item["session_id"] in self.refuse
             ],
         }
 
@@ -159,7 +172,8 @@ def test_the_grant_ends_with_the_session_the_key_or_a_newer_grant(store_dsn: str
         # the guest's control process started again: a new key, the old grant ends and a new one is issued
         await rig.relay.run_pass(desired(entry(key=NEW_KEY)))
         [(second, _s, key, _d)] = await live(store_dsn)
-        assert second != first and key == NEW_KEY
+        assert second != first
+        assert key == NEW_KEY
         # the hub lists another grant for the key (another executor's): this one ends and serves nothing
         await rig.relay.run_pass(desired(entry(key=NEW_KEY, grant="01a269d0-0000-7000-8000-0000000000ff")))
         assert await live(store_dsn) == []
@@ -169,6 +183,19 @@ def test_the_grant_ends_with_the_session_the_key_or_a_newer_grant(store_dsn: str
         assert rig.relay.book.sessions() == []
 
     asyncio.run(main())
+
+
+def test_a_boot_key_nothing_can_be_sealed_to_gets_no_grant(store_dsn: str) -> None:
+    rig = make(store_dsn)
+    lines: list[str] = []
+    rig.relay.log = lines.append
+
+    async def main() -> None:
+        await rig.relay.run_pass(desired(entry(key=SMALL_ORDER), entry(SECOND)))
+        assert [item["session_id"] for item in rig.hub.posted[0]["items"]] == [SECOND]
+
+    asyncio.run(main())
+    assert f"relay.boot_key_unusable session_id={SESSION}" in lines
 
 
 def test_a_grant_the_hub_refuses_ends_at_once(store_dsn: str) -> None:
@@ -261,7 +288,9 @@ def test_the_owner_of_a_shared_record_names_the_reading(store_dsn: str) -> None:
     rig.resolver.answers[SESSION] = families.Secret("SECRETMARKER", {"owner_id": other})
 
     async def main() -> None:
-        listed = books.listed(desired(entry(access=order(5, source="shared", subscription_id="01a269d0-0000-7000-8000-00000000000a"))))
+        listed = books.listed(
+            desired(entry(access=order(5, source="shared", subscription_id="01a269d0-0000-7000-8000-00000000000a")))
+        )
         found = await loop.resolve(listed[SESSION], "g", rig.resolver)
         assert (found.owner_id, found.subscription_id, found.seq) == (other, "01a269d0-0000-7000-8000-00000000000a", 5)
 
@@ -274,7 +303,11 @@ def test_what_the_provider_answered_goes_to_the_hub(store_dsn: str) -> None:
 
     async def main() -> None:
         reports = rig.relay.reports
-        reports.add(books.Observation(SESSION, 4, {"status": 429, "retry_after": 30}, "t1", (window,), OWNER, None, "subscription"))
+        reports.add(
+            books.Observation(
+                SESSION, 4, {"status": 429, "retry_after": 30}, "t1", (window,), OWNER, None, "subscription"
+            )
+        )
         reports.add(books.Observation(SESSION, 4, {"status": 200}, "t2", (window,), OWNER, None, "subscription"))
         reports.add(books.Observation(SESSION, None, {"status": 401}, "t3"))
         reports.add(books.Observation(SESSION, 4, {"status": 200}, "t4", (window,), OWNER, "sub-1", "subscription"))

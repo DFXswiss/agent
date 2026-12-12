@@ -1,0 +1,15 @@
+{
+  "secrets": [
+    {
+      "created_at": "2026-12-12T12:00:00.000Z",
+      "device": "01a269d0-0000-7000-8000-000000000004",
+      "id": "01a269d0-0000-7000-8000-0000000000a3",
+      "kind": "operator_subscription",
+      "name": "pool-a",
+      "version": 1,
+      "sealed": "YFpyXSpK3-6xop4X7dYhwbdZPujNvESsbEq24vgF0jwWVcAxP9iDQnpUja8qh76JVQ33eCD3uhdNnNeeIEoAuiLZ1DIVge6lypujfuXlVd-PMIgBdHDIGh38eeATmZWtLc-coBi9ttcKJ8diQ8BxSlv8yr_72UpAVKK6jw7l-U1cNbEE",
+      "sig": "5bZT4fDdEKCL630QAEMwNnR9YZNKuYKA4XI5jFljjN-IGB3-FwC1uWhSqKPQqMDIiyfmNv2nh8_I1s5TEaY9Dw",
+      "extra": 1
+    }
+  ]
+}

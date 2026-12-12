@@ -24,6 +24,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit import recorder
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import secretformat, store
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
@@ -88,13 +90,23 @@ def _one(connection: Connection, root_key: bytes, item: Mapping[str, Any], execu
     return STORED
 
 
-def store_items(connection: Connection, root_key: bytes, items: Iterable[Mapping[str, Any]], now: datetime) -> dict[str, Any]:
+def store_items(
+    connection: Connection, root_key: bytes, items: Iterable[Mapping[str, Any]], now: datetime
+) -> dict[str, Any]:
     """Store the operator's items (module docstring): `{results: [{id, device, version, result}]}`."""
     executors = {str(device) for device in store.executors(connection, root_key)}
     results = []
     for item in items:
         result = _one(connection, root_key, item, executors, now)
         results.append({"id": item["id"], "device": item["device"], "version": item["version"], "result": result})
+    counts = {name: sum(1 for entry in results if entry["result"] == name) for name in (STORED, KEPT)}
+    if counts[STORED] == 0:
+        recorder.unchanged()
+    else:
+        detail = {"stored": counts[STORED], "kept": counts[KEPT], "refused": len(results) - sum(counts.values())}
+        append_audit(
+            connection, AuditRow(at=now, actor_kind="operator", action="central_secret.put", result="ok", detail=detail)
+        )
     return {"results": results}
 
 

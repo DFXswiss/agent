@@ -84,8 +84,8 @@ from agent_runner.crypto.keys import RAW_KEY_BYTES
 from agent_runner.dfxkeys.openrouter import MICRO, KeyMeta, Management, ManagementError, to_micro, to_usd
 from agent_runner.model.dfxkey import KEY_REF_RE, UUID_RE, EnvelopeRefused, seal_envelope
 from agent_runner.orgs.db import session
-from agent_runner.relay import keys
 from agent_runner.quota.subscription import ClientFactory, default_client
+from agent_runner.relay import keys
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import get_state, set_state
 from agent_runner.sync.runtime import runtime

@@ -87,20 +87,20 @@ from psycopg.types.json import Jsonb
 from agent_hub.central import relay
 from agent_hub.errors import HubError
 from agent_hub.models import access, dfx, limits, occasions, quotas
-from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import (
     AccessObservationBody,
     AccessRefusedBody,
-    RelayKeyBody,
     AuditBody,
     DfxKeyStateBody,
     OperatorQuotaBody,
     QuotaBody,
+    RelayKeyBody,
     SessionWaitBody,
     UsageBody,
 )
+from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import history
 

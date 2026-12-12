@@ -9,6 +9,7 @@ import base64
 import json
 import secrets
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -104,18 +105,31 @@ def credential_texts() -> str:
             held = gateway.store.lookup(session)
             assert held is not None
             credential = held[0]
-            found.append(f"{credential.auth_header}={credential.auth_value} {credential.host} {credential.extra_headers}")
+            found.append(
+                f"{credential.auth_header}={credential.auth_value} {credential.host} {credential.extra_headers}"
+            )
     return "\n".join(found)
 
 
+@dataclass
+class Guest:
+    """The guest of the test: its control process (with the working session) and its API port."""
+
+    context: ControlContext
+    control: ControlClient
+    api: Api
+
+
+@pytest.fixture
+def guest(context: ControlContext, control_client: ControlClient, session: Any, api: Api) -> Guest:
+    del session  # the working session the provisioning names
+    return Guest(context, control_client, api)
+
+
 def test_no_provider_credential_reaches_the_runner_or_the_vm(
-    context: ControlContext,
-    control_client: ControlClient,
-    session: Any,
-    api: Api,
-    start_double: Any,
-    relay: tuple[books.Book, str],
+    guest: Guest, start_double: Any, relay: tuple[books.Book, str]
 ) -> None:
+    context, control_client, api = guest.context, guest.control, guest.api
     book, relay_url = relay
     boot = Boot()
     vars(context)["boot_key"] = boot
@@ -143,13 +157,9 @@ def test_no_provider_credential_reaches_the_runner_or_the_vm(
 
 
 def test_a_streamed_answer_comes_through_the_relay(
-    context: ControlContext,
-    control_client: ControlClient,
-    session: Any,
-    api: Api,
-    start_double: Any,
-    relay: tuple[books.Book, str],
+    guest: Guest, start_double: Any, relay: tuple[books.Book, str]
 ) -> None:
+    context, control_client, api = guest.context, guest.control, guest.api
     book, relay_url = relay
     boot = Boot()
     vars(context)["boot_key"] = boot

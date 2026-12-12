@@ -264,6 +264,24 @@
     "agent_runner.workvm.tasks": {
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45"
+    },
+    "agent_runner.model.relay": {
+      "GRANT_WAIT_S": "MQ-53",
+      "POLL_S": "MQ-53"
+    },
+    "agent_runner.model.gateways": {
+      "_relay_decision": "MQ-53"
+    },
+    "agent_runner.model.access": {
+      "platform_budget_of": "MQ-53"
+    },
+    "agent_runner.model.provision": {
+      "platform_policy": "MQ-53"
+    },
+    "agent_runner.relay.loop": {
+      "PASS_S": "MQ-54",
+      "WINDOW_S": "MQ-54",
+      "quota_body": "MQ-54"
     }
   },
   "settings": {
@@ -275,6 +293,8 @@
     "TEXTFILE_DIR": "MI-13",
     "VM_PREFIX": "MI-13",
     "WORKVM_SLOTS_SELF": "MI-13",
-    "WORKVM_SSH_PORT_BASE": "MI-13"
+    "WORKVM_SSH_PORT_BASE": "MI-13",
+    "RELAY_URL": "MQ-54",
+    "RELAY_LISTEN": "MQ-54"
   }
 }

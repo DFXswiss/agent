@@ -37,7 +37,9 @@ class Provider:
     received: list[tuple[str, dict[str, str], bytes]] = field(default_factory=list)
 
 
-def json_answer(status: int, body: Any, headers: dict[str, str] | None = None) -> Callable[[BaseHTTPRequestHandler], None]:
+def json_answer(
+    status: int, body: Any, headers: dict[str, str] | None = None
+) -> Callable[[BaseHTTPRequestHandler], None]:
     def send(handler: BaseHTTPRequestHandler) -> None:
         payload = json.dumps(body).encode()
         handler.send_response(status)
@@ -74,13 +76,13 @@ def provider() -> Iterator[tuple[Provider, str]]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
             found.received.append((self.path, {name.lower(): value for name, value in self.headers.items()}, body))
             assert found.answer is not None
             found.answer(self)
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: Any) -> None:
             del format, args
 
     http_server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -110,6 +112,17 @@ class Rig:
         data = answer.read()
         connection.close()
         return answer.status, {name.lower(): value for name, value in answer.getheaders()}, data
+
+
+def reports_of(rig: Rig, *, settle: float = 0.5) -> list[books.Observation]:
+    """What the relay reported: it reports after the answer ended, so the client may read the answer first; waits
+    until a report is there or `settle` seconds passed."""
+    deadline = time.monotonic() + settle
+    found = rig.reports.take()
+    while not found and time.monotonic() < deadline:
+        time.sleep(0.01)
+        found = rig.reports.take()
+    return found
 
 
 def served(upstream: str | None, **over: Any) -> books.Served:
@@ -163,9 +176,10 @@ def test_a_json_answer_goes_back_unchanged_with_the_credential_injected(
     assert received["authorization"] == f"Bearer {SECRET}"
     assert received["anthropic-beta"] == "files,oauth-2025-04-20"
     assert received["accept-encoding"] == "identity"
-    assert "x-api-key" not in received and BEARER.split()[1] not in json.dumps(received)
+    assert "x-api-key" not in received
+    assert BEARER.split()[1] not in json.dumps(received)
     # a plain success says nothing about the access: no report
-    assert rig.reports.take() == []
+    assert reports_of(rig) == []
     # the secret is in no line of the relay's log
     assert all(SECRET not in line for line in rig.lines)
 
@@ -176,7 +190,8 @@ def test_server_sent_events_stream_through_as_they_arrive(rig: Rig, provider: tu
     events = [b"event: message_start\ndata: {}\n\n", b"event: message_stop\ndata: {}\n\n"]
     double.answer = stream_answer(events, pause=0.05)
     status, headers, body = rig.post(MESSAGES, BODY)
-    assert status == 200 and headers["content-type"] == "text/event-stream"
+    assert status == 200
+    assert headers["content-type"] == "text/event-stream"
     assert body == b"".join(events)
 
 
@@ -187,11 +202,15 @@ def test_a_used_up_subscription_is_reported_with_its_wait_and_windows(rig: Rig, 
     double.answer = json_answer(
         429,
         error,
-        {"Retry-After": "120", "anthropic-ratelimit-unified-5h-utilization": "1.0", "anthropic-ratelimit-unified-5h-reset": "1797076800"},
+        {
+            "Retry-After": "120",
+            "anthropic-ratelimit-unified-5h-utilization": "1.0",
+            "anthropic-ratelimit-unified-5h-reset": "1797076800",
+        },
     )
     status, headers, body = rig.post(MESSAGES, BODY)
     assert (status, json.loads(body), headers["retry-after"]) == (429, error, "120")
-    [report] = rig.reports.take()
+    [report] = reports_of(rig)
     assert report.record == {"status": 429, "retry_after": 120}
     assert (report.session_id, report.seq, report.kind, report.subscription_id) == (SESSION, 4, "subscription", "sub-1")
     assert report.windows == (
@@ -204,9 +223,11 @@ def test_a_used_up_subscription_is_reported_with_its_wait_and_windows(rig: Rig, 
 def test_a_refused_credential_is_reported(rig: Rig, provider: tuple[Provider, str], status: int) -> None:
     double, upstream = provider
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
-    double.answer = json_answer(status, {"type": "error", "error": {"type": "x", "message": "no"}}, {"Retry-After": "soon"})
+    double.answer = json_answer(
+        status, {"type": "error", "error": {"type": "x", "message": "no"}}, {"Retry-After": "soon"}
+    )
     assert rig.post(MESSAGES, BODY)[0] == status
-    [report] = rig.reports.take()
+    [report] = reports_of(rig)
     assert report.record == {"status": status}
 
 
@@ -216,7 +237,7 @@ def test_a_refused_model_is_reported_with_the_model(rig: Rig, provider: tuple[Pr
     message = {"type": "error", "error": {"type": "invalid_request_error", "message": "Usage credits are required"}}
     double.answer = json_answer(400, message)
     assert rig.post(MESSAGES, BODY)[0] == 400
-    [report] = rig.reports.take()
+    [report] = reports_of(rig)
     assert report.record == {"status": 400, "refusal": "model_not_in_plan", "model": "claude-opus-5-5"}
 
 
@@ -225,7 +246,7 @@ def test_windows_of_a_success_are_reported(rig: Rig, provider: tuple[Provider, s
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
     double.answer = json_answer(200, {"ok": True}, {"anthropic-ratelimit-unified-7d-utilization": "0.5"})
     assert rig.post(MESSAGES, BODY)[0] == 200
-    [report] = rig.reports.take()
+    [report] = reports_of(rig)
     assert report.record == {"status": 200}
     assert report.windows[0]["window"] == "seven_day"
 
@@ -246,7 +267,8 @@ def test_an_ended_grant_is_refused(rig: Rig, provider: tuple[Provider, str]) -> 
     # the hub lists another grant for the session now
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream, grant_id="other")})
     status, _headers, body = rig.post(MESSAGES, BODY)
-    assert status == 401 and "grant_ended" in json.loads(body)["error"]["message"]
+    assert status == 401
+    assert "grant_ended" in json.loads(body)["error"]["message"]
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {})
     assert rig.post(MESSAGES, BODY)[0] == 401
     assert double.received == []
@@ -271,7 +293,7 @@ def test_a_path_outside_the_wire_of_the_session_is_not_found(
 
 
 def test_a_get_is_not_found(rig: Rig, provider: tuple[Provider, str]) -> None:
-    double, upstream = provider
+    _double, upstream = provider
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
     connection = http.client.HTTPConnection("127.0.0.1", rig.port, timeout=5)
     connection.request("GET", MESSAGES, headers={"Authorization": BEARER})
@@ -283,7 +305,8 @@ def test_an_order_without_a_credential_serves_nothing(
     rig: Rig, provider: tuple[Provider, str], refusal: str | None
 ) -> None:
     double, upstream = provider
-    nothing = served(upstream, injection=None, secret=None, upstream=None, refusal=refusal)
+    del upstream  # no credential, no upstream
+    nothing = served(None, injection=None, secret=None, refusal=refusal)
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: nothing})
     status, _headers, body = rig.post(MESSAGES, BODY)
     assert status == 503
@@ -306,8 +329,9 @@ def test_a_body_without_or_over_its_length_is_refused(rig: Rig, provider: tuple[
 def test_a_provider_that_cannot_be_reached_is_a_bad_gateway(rig: Rig) -> None:
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served("http://127.0.0.1:9/x")})
     status, _headers, body = rig.post(MESSAGES, BODY)
-    assert status == 502 and "upstream_unreachable" in json.loads(body)["error"]["message"]
-    assert rig.reports.take() == []
+    assert status == 502
+    assert "upstream_unreachable" in json.loads(body)["error"]["message"]
+    assert reports_of(rig) == []
 
 
 def test_a_provider_that_breaks_off_ends_the_answer(rig: Rig, provider: tuple[Provider, str]) -> None:
@@ -327,17 +351,16 @@ def test_a_provider_that_breaks_off_ends_the_answer(rig: Rig, provider: tuple[Pr
 
 
 def test_an_https_upstream_uses_tls(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    made: list[tuple[str, int | None]] = []
+    made: list[tuple[str, int | None, bool]] = []
 
-    class Refusing(http.client.HTTPSConnection):
-        def connect(self) -> None:
-            made.append((self.host, self.port))
-            raise OSError("no network in tests")
+    def refusing(self: http.client.HTTPSConnection) -> None:
+        made.append((self.host, self.port, isinstance(self, http.client.HTTPSConnection)))
+        raise OSError("no network in tests")
 
-    monkeypatch.setattr(server.http.client, "HTTPSConnection", Refusing)
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", refusing)
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served("https://api.example:8443/base")})
     assert rig.post(MESSAGES, BODY)[0] == 502
-    assert made == [("api.example", 8443)]
+    assert made == [("api.example", 8443, True)]
 
 
 def test_the_book_of_the_relay() -> None:

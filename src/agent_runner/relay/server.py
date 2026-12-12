@@ -88,22 +88,24 @@ class Relay:
 
     def handle(self, handler: BaseHTTPRequestHandler) -> None:
         target = urlsplit(handler.path)
-        wire_name, _, rest = target.path[len(PREFIX) :].partition("/") if target.path.startswith(PREFIX) else ("", "", "")
+        wire_name, _, rest = (
+            target.path[len(PREFIX) :].partition("/") if target.path.startswith(PREFIX) else ("", "", "")
+        )
         wire = wires.WIRES.get(wire_name, wires.ANTHROPIC_MESSAGES)
         path = "/" + rest
         found = self.book.find(grants.bearer(handler.headers.get("Authorization")))
         if isinstance(found, str):
-            self._refuse(handler, wire, 401, "authentication_error", found, None)
+            self._refuse(handler, wire, 401, "authentication_error", found, served=None)
             return
         if wire_name != found.family.wire.name or not wire.route(handler.command, path):
-            self._refuse(handler, wire, 404, "not_found_error", "relay_route", found)
+            self._refuse(handler, wire, 404, "not_found_error", "relay_route", served=found)
             return
         if found.secret is None or found.injection is None or found.upstream is None:
-            self._refuse(handler, wire, 503, "api_error", found.refusal or books.NO_ACCESS, found)
+            self._refuse(handler, wire, 503, "api_error", found.refusal or books.NO_ACCESS, served=found)
             return
         size = handler.headers.get("Content-Length")
         if size is None or not size.isdigit() or int(size) > MAX_BODY:
-            self._refuse(handler, wire, 400, "invalid_request_error", "body_length", found)
+            self._refuse(handler, wire, 400, "invalid_request_error", "body_length", served=found)
             return
         body = handler.rfile.read(int(size))
         query = {name: value for name, value in parse_qsl(target.query) if name in FORWARDED_QUERY}
@@ -116,6 +118,7 @@ class Relay:
         status: int,
         kind: str,
         reason: str,
+        *,
         served: books.Served | None,
     ) -> None:
         session = "-" if served is None else served.session_id
@@ -146,7 +149,9 @@ class Relay:
     def _forward(
         self, handler: BaseHTTPRequestHandler, wire: wires.Wire, served: books.Served, path: str, body: bytes
     ) -> None:
-        assert served.injection is not None and served.secret is not None and served.upstream is not None
+        assert served.injection is not None
+        assert served.secret is not None
+        assert served.upstream is not None
         connection: http.client.HTTPConnection | None = None
         try:
             connection, base = self._connect(served.upstream)
@@ -160,13 +165,13 @@ class Relay:
         except (OSError, http.client.HTTPException, ValueError):
             if connection is not None:
                 connection.close()
-            self._refuse(handler, wire, 502, "api_error", "upstream_unreachable", served)
+            self._refuse(handler, wire, 502, "api_error", "upstream_unreachable", served=served)
             return
         try:
             kept = self._stream(handler, upstream)
         finally:
             connection.close()
-        self._observe(wire, served, upstream, path, body, kept)
+        self._observe(wire, served, upstream, path=path, body=body, kept=kept)
 
     def _stream(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse) -> bytes:
         """Send the answer on unchanged; the start of an error answer is returned for the refusal check."""
@@ -196,6 +201,7 @@ class Relay:
         wire: wires.Wire,
         served: books.Served,
         upstream: http.client.HTTPResponse,
+        *,
         path: str,
         body: bytes,
         kept: bytes,
@@ -235,13 +241,13 @@ def handler_class(relay: Relay) -> type[BaseHTTPRequestHandler]:
         server_version = "agent-relay"
         sys_version = ""
 
-        def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
+        def do_POST(self) -> None:
             relay.handle(self)
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             relay.handle(self)
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the signature of the base class
+        def log_message(self, format: str, *args: Any) -> None:
             del format, args  # never the request line: the path names nothing secret, but nothing is logged twice
 
     return Handler

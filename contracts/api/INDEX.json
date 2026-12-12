@@ -4482,6 +4482,74 @@
     },
     {
       "method": "GET",
+      "path": "/v1/platform/central-secrets",
+      "name": "platform-central-secrets-get",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-central-secrets-get.request.json",
+      "response": "api/platform-central-secrets-get.response.json",
+      "read_resource": "platform.central_secrets",
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/central-secrets",
+      "name": "platform-central-secrets-post",
+      "section": "4.16a",
+      "auth": "root",
+      "rights": [
+        "root"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-central-secrets-post.request.json",
+      "response": "api/platform-central-secrets-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/central-secrets",
+      "name": "device-central-secrets-get",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-central-secrets-get.request.json",
+      "response": "api/device-central-secrets-get.response.json",
+      "read_resource": "device.central_secrets",
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/relay-grants",
+      "name": "device-relay-grants-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-relay-grants-post.request.json",
+      "response": "api/device-relay-grants-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",
       "section": "4.10",

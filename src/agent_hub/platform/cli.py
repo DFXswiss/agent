@@ -84,9 +84,9 @@ from agent_core.signing import (
     response_text,
     sha256_hex,
 )
+from agent_hub.central import secretformat
 from agent_hub.clock import Clock, epoch_seconds, system_clock
 from agent_hub.config import LIMITS
-from agent_hub.central import secretformat
 from agent_hub.crypto import central, platformkey
 from agent_hub.crypto import identity as identity_codes
 from agent_hub.crypto import invite as invite_codes
@@ -555,12 +555,18 @@ def certify_central(operator: Operator, device: str, out: TextIO) -> None:
     print(f"central certificate of {device} at seq {log.state.seq} {made}", file=out)
 
 
-SECRET_KINDS = {"platform-key": "platform_model_key", "management-key": "platform_management_key", "pool": "operator_subscription"}
+SECRET_KINDS = {
+    "platform-key": "platform_model_key",
+    "management-key": "platform_management_key",
+    "pool": "operator_subscription",
+}
 """The `--kind` of `secret` and the kind of the central secret (ADR-538 section 5)."""
 MAX_SECRET_BYTES = 4096
 
 
-def central_recipients(log: VerifiedPlatformLog, certificates: Sequence[object], root_public: bytes) -> dict[str, bytes]:
+def central_recipients(
+    log: VerifiedPlatformLog, certificates: Sequence[object], root_public: bytes
+) -> dict[str, bytes]:
     """The central executors to seal to, with their device `kem` from the log verified here (ADR-538 section 1): every
     certificate of the hub's list whose root signature verifies and whose device that log certifies now, by a
     certification made at or before the certificate's `seq`; never a device from the hub's word alone."""
@@ -756,13 +762,19 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command == "central":
-        certify_central(operator, args.device, out)
-    elif command == "secret":
-        put_secret(operator, args, out)
+    elif command in ("central", "secret"):
+        central_command(operator, args, out)
     else:
         roles(operator, args, out)
     return EXIT_OK
+
+
+def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
+    """`central` and `secret` (ADR-538 sections 1 and 5)."""
+    if args.platform_command == "central":
+        certify_central(operator, args.device, out)
+    else:
+        put_secret(operator, args, out)
 
 
 def devices(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:

@@ -1,0 +1,13 @@
+{
+  "secrets": [
+    {
+      "id": "01a269d0-0000-7000-8000-0000000000a1",
+      "kind": "platform_model_key",
+      "name": "platform",
+      "version": 2,
+      "devices": [
+        "01a269d0-0000-7000-8000-000000000004"
+      ]
+    }
+  ]
+}

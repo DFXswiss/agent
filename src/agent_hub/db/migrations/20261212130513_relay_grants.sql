@@ -1,4 +1,4 @@
--- 20261212124012_relay_grants: the boot keys of the guests and the session grants of the central model relay (rule E-62, ADR-538 section 3a, step P3 part 2)
+-- 20261212130513_relay_grants: the boot keys of the guests and the session grants of the central model relay (rule E-62, ADR-538 section 3a, step P3 part 2)
 -- requires: 20261211210149_device_start_failures
 --
 -- `relay_key` holds the public boot key a runner reported for a session (outbox item `relay_key`): the key of the
