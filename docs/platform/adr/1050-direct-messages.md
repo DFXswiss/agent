@@ -6,7 +6,7 @@ notifications of [ADR-020](020-notifications-in-app-and-session-pings.md) (a new
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-58](../KONZEPT.md#e-58), [E-50](../KONZEPT.md#e-50), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
-- Summary: A member writes a text message to another member of an organization both belong to; the recipient gets a notification and can reply; only the two persons and their agents can read it. Each message is sealed under a fresh message key that the sender wraps to every reader's identity key (the two persons and their active agents in the organization's verified membership log), signed by the sender; the hub stores the sealed message with sender, recipient, organization, times and the reply reference, checks the sender from the signed request, the membership and the reader set, and never holds a key. Routes `/v1/direct-messages…`, CLI `agent-platform message send|reply|list|read`, MCP tool `send_direct_message`.
+- Summary: A member writes a text message to another member of an organization both belong to; the recipient gets a notification and can reply; only the two persons and their agents can read it. Each message is sealed under a fresh message key that the sender wraps to every reader's identity key (the two persons and their active agents in the organization's verified membership log), signed by the sender; the hub stores the sealed message with sender, recipient, organization, times and the reply reference, checks the sender from the signed request, the membership and the reader set, and never holds a key. Routes `/v1/direct-messages…`, CLI `agent-platform message send|reply|list|read`, MCP tool `send_direct_message`. Hub migration `20261212154500_direct_messages`.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -119,7 +119,7 @@ that element is reused as it is.
 ### C2. Cryptography (`04-crypto.md` §4.19)
 
 Python reference `agent_hub.crypto.directmessage` (copied to `agent_runner.crypto.directmessage` by the copy tool,
-`ORIGIN.json`), vectors `contracts/vectors/direct-message.json` (section `direct_message`).
+`ORIGIN.json`); a sealed example is the fixture `contracts/fixtures/api/direct-messages-post.request/valid/basic.json`.
 
 | Item | Definition |
 |---|---|
@@ -268,7 +268,7 @@ through `run`.
 ### C8. Web
 
 Owned by the web client's own pull request; it builds on C1-C6: the switch from `GET /v1/config`, the routes and
-frames as above, the crypto of C2 with the vectors of C2, the notification target `messages`. Until it exists the web
+frames as above, the crypto of C2, the notification target `messages`. Until it exists the web
 client offers no direct messages.
 
 ### C9. What the hub sees (`04-crypto.md` §7)
