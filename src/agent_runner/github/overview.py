@@ -18,10 +18,10 @@ page and the CLI show why it is not read.
 for the admin who added it (`identity.resolve` with the stand-ins of `github.pull_status`, a token scoped to the
 repository with the read permissions of `ops.READ_OVERVIEW`):
 
-- a **full read** of every open pull request (100 per page), the count of open issues and the CI state of the heads of
-  `develop`, `staging` and `main`, every `refresh_s` (`live_refresh_s` while the webhooks of the repository's owner are
-  live, `events`); it also reads the end (`merged`, `closed`) of every pull request the hub still holds open but GitHub
-  no longer lists;
+- a **full read** of every open pull request (100 per page, every page GitHub lists), the count of open issues and
+  the CI state of the heads of `develop`, `staging` and `main`, every `refresh_s` (`live_refresh_s` while the webhooks
+  of the repository's owner are live, `events`); it also reads the end (`merged`, `closed`) of every pull request the
+  hub still holds open but GitHub no longer lists;
 - a read of **single pull requests** named by webhook events (`wake`: a pull request's number, or a head commit the
   last read knows), each at most once per `min_interval_s`;
 - a read of the **facts** (issues and branch states) on a `push`, an `issues` event or a check of a branch head.
@@ -63,7 +63,6 @@ TARGET = "/v1/device/repo-overview"
 ATTRIBUTE = "github_repo_overview"
 FEATURE = "central.repo_overview"
 PAGE = 100
-PAGES_MAX = 20
 BATCH = 50
 REPORT_MAX = 500
 """Pull requests in one report at most (the hub's bound, `agent_hub.repos.routes.MAX_PULLS`)."""
@@ -419,21 +418,22 @@ async def _query(client: GitHubClient, query: str, variables: Mapping[str, objec
 
 
 async def read_full(client: GitHubClient, repo: str) -> tuple[Facts, list[Mapping[str, Any]]]:
-    """Every open pull request of `repo` and its facts (module docstring)."""
+    """Every open pull request of `repo` and its facts (module docstring): page after page while GitHub says there is
+    a next one, with no cut of its own - a repository of any size is read whole, as `report` reports it whole. A page
+    whose cursor does not move on (a GitHub answer out of form) ends the read, so it never asks the same page again."""
     after: str | None = None
     nodes: list[Mapping[str, Any]] = []
     facts: Facts | None = None
-    for _ in range(PAGES_MAX):
+    while True:
         repository = await _query(client, FULL, {**_owner_name(repo), "after": after})
         facts = facts or facts_of(repository)
         page = _obj(repository.get("pullRequests"))
         nodes.extend(item for item in page.get("nodes") or [] if isinstance(item, Mapping))
         info = _obj(page.get("pageInfo"))
         cursor = info.get("endCursor")
-        if info.get("hasNextPage") is not True or not isinstance(cursor, str):
-            break
+        if info.get("hasNextPage") is not True or not isinstance(cursor, str) or cursor == after:
+            return facts, nodes
         after = cursor
-    return cast(Facts, facts), nodes
 
 
 async def read_pulls(client: GitHubClient, repo: str, numbers: list[int]) -> tuple[Facts, list[Mapping[str, Any]]]:

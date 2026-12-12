@@ -521,7 +521,7 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(403, "forbidden")
     run(overview.round_once(world.context, b"s", 1.0))
     assert world.github.asked == []
-    # a repository of more pages than the bound is read up to the bound
+    # a repository of several pages is read whole (`test_a_full_read_takes_every_page_github_lists`)
     world.hub.answers[("GET", overview.TARGET)] = {
         "entries": [entry_item()],
         "refresh_s": 60,
@@ -529,12 +529,11 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
         "min_interval_s": 5,
     }
     world.github.pages = [[node(1)], [node(2)], [node(3)]]
-    monkeypatch.setattr(overview, "PAGES_MAX", 2)
     # an epoch whose key does not open here is passed over for the link tags
     monkeypatch.setattr(overview, "_epochs", lambda _context, _wg: asyncio.sleep(0, [1, 5]))
     run(overview.round_once(world.context, b"s", 2.0))
     (body,) = reports(world)
-    assert len(body["pulls"]) == 2
+    assert len(body["pulls"]) == 3
     assert [link["epoch"] for link in body["pulls"][0]["links"]] == [1]
 
 
@@ -546,6 +545,36 @@ def test_a_large_repository_is_reported_in_parts(world: World, monkeypatch: pyte
     assert [len(body["pulls"]) for body in bodies] == [2, 2, 1]
     assert "snapshot" in bodies[0]
     assert all("snapshot" not in body for body in bodies[1:])
+
+
+def test_a_full_read_takes_every_page_github_lists(world: World) -> None:
+    """A repository with more open pull requests than 20 pages of 100 (the former cut of the reader): every page is
+    read and every pull request reported, none left out silently."""
+    world.github.pages = [[node(page * 100 + item) for item in range(1, 101)] for page in range(25)]
+    run(overview.round_once(world.context, b"s", 100.0))
+    asked = [variables["after"] for name, variables in world.github.asked if name == "RepoOverview"]
+    assert asked == [None, *(str(index) for index in range(1, 25))]
+    assert sum(len(body["pulls"]) for body in reports(world)) == 2500
+
+
+def test_a_page_whose_cursor_does_not_move_ends_the_read() -> None:
+    """A GitHub answer out of form - a next page with the cursor just asked - ends the read instead of asking the same
+    page again."""
+
+    class Stuck:
+        def __init__(self) -> None:
+            self.asked: list[Any] = []
+
+        async def graphql(self, _query: str, variables: dict[str, Any]) -> dict[str, Any]:
+            self.asked.append(variables["after"])
+            page = {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": [node(len(self.asked))]}
+            return {"repository": {**FACTS, "pullRequests": page}}
+
+    stuck = Stuck()
+    facts, nodes = run(overview.read_full(stuck, "o/r"))  # type: ignore[arg-type]
+    assert stuck.asked == [None, "c"]
+    assert [item["number"] for item in nodes] == [1, 2]
+    assert facts == overview.facts_of(FACTS)
 
 
 def test_every_due_pull_request_is_read_in_batches(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

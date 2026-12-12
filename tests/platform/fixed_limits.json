@@ -1904,7 +1904,6 @@
    "_LOGIN_MAX": "size"
   },
   "src/agent_runner/github/overview.py": {
-   "PAGES_MAX": "external",
    "REPORT_MAX": "answer"
   }
  },
