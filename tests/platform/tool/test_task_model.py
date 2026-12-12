@@ -385,6 +385,24 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
     codex = shown["models"][1]
     assert (codex["context_window"], codex["max_output"], codex["price_per_mtok"]) == (400000, None, None)
     assert (codex["state"], codex["selectable"]) == ("no_access", False)
+    # the own accesses of a relayed family's model are that family's, never the Claude subscription or Anthropic key
+    assert [a["text"] for a in codex["access"]] == [
+        "your own subscription of the family openai: does not offer this model",
+        "the organization's DFX subscriptions: does not offer this model",
+        "your own API key of the family openai: you have no such access for tasks of this organization",
+        "DFX access over OpenRouter: does not offer this model",
+    ]
+    assert not any("Anthropic" in a["text"] or "Claude" in a["text"] for a in codex["access"])
+    # a model of the first program, with its family named or not, keeps the first program's words
+    for row in (shown["models"][0], shown["models"][3]):
+        assert [a["text"].split(":")[0] for a in row["access"]][:4] == [
+            "your own Claude subscription",
+            "the organization's DFX subscriptions",
+            "your own Anthropic API key",
+            "DFX access over OpenRouter",
+        ]
+    assert modelaccess.access_text("api_key", "openrouter") == "your own Anthropic API key"
+    assert modelaccess.access_text("api_key", "google") == "your own API key of the family google"
 
 
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:

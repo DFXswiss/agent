@@ -32,7 +32,9 @@ The task's model (ADR-641; twin of the web's model picker):
   client), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one
   source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
   by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
-  `google` - only a task pinned to such a family takes one; null from a hub that names none). Rows that do not have the
+  `google` - only a task pinned to such a family takes one; null from a hub that names none); the own subscription and
+  API key of a model of another family than the first program's are named as that family's (`access_text`), never
+  as the Claude subscription or the Anthropic API key. Rows that do not have the
   contract's form are left out; an answer without the default or the two lists is `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
   runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
@@ -235,6 +237,20 @@ ACCESS_TEXT = {
     "api_key": "your own Anthropic API key",
     "platform": "DFX access over OpenRouter",
 }
+"""The accesses of a model of the first program (provider family `claude` or `openrouter`, or none named)."""
+FIRST_FAMILIES = ("claude", "openrouter")
+"""The provider families of the first program, whose own accesses are the Claude subscription and the Anthropic API
+key (`ACCESS_TEXT`); a model of any other family the hub names (ADR-1027) has its own accesses of that family."""
+
+
+def access_text(kind: str, family: str | None) -> str:
+    """How `models` names the access `kind` of a model of `family`: the first program's words for its families (and
+    for a hub that names none), the family's own subscription and API key for another family."""
+    if family is None or family in FIRST_FAMILIES or kind not in ("subscription", "api_key"):
+        return ACCESS_TEXT[kind]
+    return f"your own {'subscription' if kind == 'subscription' else 'API key'} of the family {family}"
+
+
 MODEL_STATES = ("available", "quota_used_up", "dfx_setting", "not_preferred", "no_access", "not_offered")
 REASON_TEXT = {
     "not_offered": "does not offer this model",
@@ -296,8 +312,9 @@ def _org(account: Account, org: str | None) -> str:
     return candidates[0]
 
 
-def _access(value: object) -> dict[str, Any] | None:
-    """One access of a model with its state as a sentence (`text`), None when it is malformed."""
+def _access(value: object, family: str | None) -> dict[str, Any] | None:
+    """One access of a model of `family` with its state as a sentence (`text`, `access_text`), None when it is
+    malformed."""
     row = _record(value)
     if row is None or row.get("kind") not in ACCESS_TEXT or not isinstance(row.get("available"), bool):
         return None
@@ -306,12 +323,13 @@ def _access(value: object) -> dict[str, Any] | None:
     if (reason is not None and reason not in REASON_TEXT) or not ok:
         return None
     kind = str(row["kind"])
+    name = access_text(kind, family)
     if row["available"]:
-        text = f"{ACCESS_TEXT[kind]}: offered now"
+        text = f"{name}: offered now"
     elif reason is None:
-        text = f"{ACCESS_TEXT[kind]}: not offered now"
+        text = f"{name}: not offered now"
     else:
-        text = f"{ACCESS_TEXT[kind]}: {REASON_TEXT[str(reason)]}" + (f" until {until}" if until is not None else "")
+        text = f"{name}: {REASON_TEXT[str(reason)]}" + (f" until {until}" if until is not None else "")
     return {"kind": kind, "available": row["available"], "reason": reason, "until": until, "text": text}
 
 
@@ -329,12 +347,15 @@ def _model(value: object) -> dict[str, Any] | None:
         return None
     if retires is not None and not (isinstance(retires, str) and RETIRES.fullmatch(retires)):
         return None
+    named = row.get("provider_family")
+    family = named if isinstance(named, str) and FAMILY.fullmatch(named) else None
     listed = row.get("access")
-    access = [found for found in (_access(item) for item in (listed if isinstance(listed, list) else [])) if found]
-    prices, family = row.get("price_per_mtok"), row.get("provider_family")
+    found = (_access(item, family) for item in (listed if isinstance(listed, list) else []))
+    access = [item for item in found if item]
+    prices = row.get("price_per_mtok")
     return {
         "model_id": row["model_id"],
-        "provider_family": family if isinstance(family, str) and FAMILY.fullmatch(family) else None,
+        "provider_family": family,
         "label": label,
         "retires": retires,
         "available": available,
