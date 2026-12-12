@@ -33,6 +33,19 @@ from tests.platform.hub.workitems.support import (
 HIERARCHY = (409, "conflict", {"reason": "hierarchy"})
 
 
+def test_the_route_judges_the_levels_itself(desk: Desk, owner: psycopg.Connection[Any]) -> None:
+    """The route's own check of the levels, apart from the trigger `task_tree` that guards the same for every writer:
+    with the trigger off (this test's own copy of the database), the route still refuses a parent that is not one
+    level above and stores nothing."""
+    epic, story, sub = tree(desk)
+    owner.execute("ALTER TABLE hub.task DISABLE TRIGGER task_tree")
+    for child, parent in (("epic", epic), ("subtask", epic), ("story", sub)):
+        task = capture(desk)
+        assert refusal(typed(desk, task, child, parent)) == HIERARCHY, (child, parent)
+        assert stored(desk, task)[:3] == ("task", None, None)
+    assert refusal(fields(desk, story, {"issue_type": "epic"})) == HIERARCHY
+
+
 def test_every_existing_task_is_a_root_task(desk: Desk) -> None:
     task = capture(desk)
     assert stored(desk, task) == ("task", None, None, None, None)
