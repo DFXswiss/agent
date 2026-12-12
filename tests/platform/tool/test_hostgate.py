@@ -409,3 +409,60 @@ def test_a_confirmer_that_does_not_start_is_a_deny(home: Home, tmp_path: Path) -
     plain.write_text("#!/bin/sh\nexit 0\n")
     for named in (str(tmp_path / "missing"), str(plain), str(tmp_path)):
         assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: named}, "run ls?") == hostgate.DENY, named
+
+
+# --- Review 1 of #998 at b02d17f -------------------------------------------------------------------------------------
+
+
+def test_a_confirmer_that_reads_part_of_a_large_question_never_holds_the_gate(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2: a question larger than a pipe takes (64 KiB) and a confirmer that reads only its first 4 KiB: the
+    question is fed as the pipe takes it, never blocking, so the local `host off` and the question's own time still end
+    it at once and the confirmer is stopped (the probe: off at 1 s, the deny came at 15 s)."""
+    home.ensure_dir()
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    partial = program(tmp_path, "partial", f"echo $$ > '{tmp_path}/pid'\nhead -c 4096 > /dev/null\nexec sleep 8\n")
+    question = "x" * 300000
+    switch = threading.Timer(0.5, lambda: hostgate.off_marker(home).touch())
+    switch.start()
+    started = time.monotonic()
+    assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: partial}, question) == hostgate.OFF
+    switch.join()
+    assert time.monotonic() - started < 3
+    assert _ended(tmp_path / "pid")
+    hostgate.off_marker(home).unlink()
+    (tmp_path / "pid").unlink()
+    monkeypatch.setattr(hostgate, "CONFIRM_SECONDS", -4.5)  # 0.5 s
+    started = time.monotonic()
+    assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: partial}, question) == hostgate.DENY
+    assert time.monotonic() - started < 3
+    assert _ended(tmp_path / "pid")
+
+
+def test_a_confirmer_gets_the_whole_large_question(home: Home, tmp_path: Path) -> None:
+    """Defect 2: fed in parts, a question larger than a pipe still reaches a confirmer that reads it whole; one that
+    stops reading and answers is not waited for."""
+    home.ensure_dir()
+    log = tmp_path / "question.txt"
+    reader = program(tmp_path, "reader", f"cat > '{log}'\nexit 0\n")
+    question = "a" * 200000 + "Allow it?"
+    assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: reader}, question) == hostgate.ALLOW
+    assert log.read_text() == question
+    early = program(tmp_path, "early", "head -c 10 > /dev/null\nexit 1\n")
+    assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: early}, question) == hostgate.DENY
+    closed = program(tmp_path, "closed", "exec 0<&-\nsleep 1\nexit 0\n")  # closes its input while it still runs
+    assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: closed}, question) == hostgate.ALLOW
+
+
+def test_an_unexpected_error_of_the_hubs_check_counts_as_off(home: Home) -> None:
+    """Defect 1: a check of the hub that fails with an error that is no answer of the hub and no transport failure
+    (those come as the agent tool's errors, `hostbridge.hub_on`) counts as off - fail closed - instead of ending the
+    check's thread and leaving the bridge on."""
+
+    def broken() -> bool:
+        raise RuntimeError("This event loop is already running")
+
+    watch = hostgate.OffWatch(home, broken)
+    assert watch.off(now=True)
+    assert hostgate.is_off(home)

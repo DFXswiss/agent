@@ -53,6 +53,7 @@ from agent_platform import eventio, hostgate
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
+from agent_platform.hub import AgentClient
 from agent_platform.state import Home
 from agent_runner.crypto.ids import is_uuid7
 
@@ -338,7 +339,7 @@ class _Run:
             else:
                 del self.streams[fd]
         if writable:
-            self.pending = _fed(cast(int, self.feed), self.pending)
+            self.pending = hostgate.fed(cast(int, self.feed), self.pending)
 
     def end(self, *, stop: bool) -> None:
         if stop:
@@ -346,16 +347,6 @@ class _Run:
             hostgate.stop(self.process)
         for pipe in self.pipes:
             pipe.close()
-
-
-def _fed(fd: int, pending: memoryview) -> memoryview:
-    """Write what the non-blocking standard input takes; what is left (nothing once the command closed it)."""
-    try:
-        return pending[os.write(fd, pending[:65536]) :]
-    except BlockingIOError:
-        return pending
-    except OSError:
-        return pending[:0]
 
 
 def _require_dir(path: Path) -> None:
@@ -547,7 +538,7 @@ def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
 def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, Any], user_home: Path) -> str:
     """Carry out one request the bridge took and answer it; the outcome (`ok` or the reason)."""
     home = account.home
-    watch = hostgate.OffWatch(home, lambda: hub_on(account))
+    watch = hostgate.OffWatch(home, lambda: watched_hub_on(account))
     try:
         if request.get("type") not in TYPES:
             raise Refusal("invalid")
@@ -613,14 +604,27 @@ def unreachable(error: PlatformError) -> bool:
     return error.code == "hub_refused" and isinstance(status, int) and (status >= 500 or limited)
 
 
-def hub_on(account: Account) -> bool:
-    """Whether the hub still holds the bridge switched on. Only a hub out of reach (`unreachable`) counts as on - the
-    command's own timeout and the local `host off` still end it; a refusal (a revoked agent, a denied device, 401/403)
-    or an answer that does not verify counts as off, so the running command is stopped and the off marker written."""
+def hub_on(account: Account, client: AgentClient | None = None) -> bool:
+    """Whether the hub still holds the bridge switched on (asked with `client`, else the account's own). Only a hub out
+    of reach (`unreachable`) counts as on - the command's own timeout and the local `host off` still end it; a refusal
+    (a revoked agent, a denied device, 401/403) or an answer that does not verify counts as off, so the running command
+    is stopped and the off marker written."""
+    call = account.call if client is None else client.call
     try:
-        return _view(account.call("GET", "/v1/me/host"))["enabled"] is True
+        return _view(call("GET", "/v1/me/host"))["enabled"] is True
     except PlatformError as error:
         return unreachable(error)
+
+
+def watched_hub_on(account: Account) -> bool:
+    """`hub_on` for the off watch, which asks from a thread of its own while the bridge answers and polls on the
+    account's client: with a twin of that client (`AgentClient.twin`, an event loop of its own), closed afterwards -
+    the two never share a loop (Review 1 of #998 at b02d17f, defect 1)."""
+    client = account.client.twin()
+    try:
+        return hub_on(account, client)
+    finally:
+        client.close()
 
 
 def switch(account: Account, enabled: bool) -> dict[str, Any]:
@@ -645,8 +649,9 @@ def serve(
 ) -> dict[str, Any]:
     """`host on` (module docstring): until the bridge is switched off; with `once` one poll. A person's `host on`
     ends an earlier `host off`; with `respect_off` (the LaunchAgent, which starts it again by itself) the bridge stays
-    off while the owner switched it off and nothing is switched on. A poll the hub cannot answer (`unreachable`) is
-    asked again after a pause; a poll the hub refuses switches the bridge off on this computer and ends it."""
+    off while the owner switched it off and nothing is switched on. A poll the hub cannot answer (`unreachable`), or
+    one that fails on this computer with an error that is no answer of the hub, is asked again after a pause; a poll
+    the hub refuses switches the bridge off on this computer and ends it. No error of one request ends the bridge."""
     home = account.home
     home.ensure_dir()
     if respect_off and hostgate.is_off(home):
@@ -660,16 +665,8 @@ def serve(
         if hostgate.is_off(home):
             reason = "off"
             break
-        try:
-            found = account.call("POST", "/v1/me/host/poll", {})
-        except PlatformError as error:
-            if not unreachable(error):
-                # a refusal (a revoked agent, an unknown key, 401/403) or an answer that does not verify: off here as
-                # well and end, so a LaunchAgent's restart with `--respect-off` does not poll a refusing hub again
-                hostgate.off_marker(home).touch(mode=0o600)
-                raise
-            if once:
-                raise
+        found = _polled(account, once)
+        if found is None:
             sleep(5.0)  # out of reach (the client waited out a rate limit already): ask again
             continue
         if found.get("enabled") is not True:
@@ -695,6 +692,26 @@ def serve(
         if once:
             break
     return {"enabled": not hostgate.is_off(home) and reason == "once", "stopped": reason, "handled": handled}
+
+
+def _polled(account: Account, once: bool) -> dict[str, Any] | None:
+    """One poll of `serve`: the hub's answer, or None when it is to be asked again after the pause - a hub out of
+    reach (`unreachable`), or a failure of this computer that is no answer of the hub (Review 1 of #998 at b02d17f,
+    defect 1: `RuntimeError` of a shared event loop); with `once` both are the command's failure. A refusal (a revoked
+    agent, an unknown key, 401/403) or an answer that does not verify switches the bridge off here as well and ends
+    it, so a LaunchAgent's restart with `--respect-off` does not poll a refusing hub again."""
+    try:
+        return account.call("POST", "/v1/me/host/poll", {})
+    except PlatformError as error:
+        if not unreachable(error):
+            hostgate.off_marker(account.home).touch(mode=0o600)
+            raise
+        if once:
+            raise
+    except Exception:
+        if once:
+            raise
+    return None
 
 
 def _request_ok(request: Mapping[str, Any]) -> bool:

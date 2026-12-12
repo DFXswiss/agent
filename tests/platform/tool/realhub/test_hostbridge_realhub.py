@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import secrets
 import stat
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +23,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.event import new_header, open_event, seal_event
 from agent_hub.crypto.ids import uuid7
 from agent_hub.hostbridge import routes, service
+from agent_platform import hostgate
 from agent_runner.crypto.encoding import body_json, parse_json
 from tests.platform.hub.orgs.support import OrgDraft
 from tests.platform.tool.conftest import make_tool
@@ -248,6 +251,50 @@ def test_the_owner_switches_the_bridge_off_and_the_session_carries_on(bench: Ben
     status = run_ok(tool, "host", "status")
     assert (status["enabled"], status["laptop"]["off"]) == (False, True)
     assert [(item["wg_id"], item["enabled"]) for item in status["releases"]] == [(bench.wg, True)]
+
+
+def test_a_slow_check_of_the_hub_never_breaks_the_answer_or_the_next_poll(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #998 at b02d17f, defect 1, with the real hub client: the off watch's `GET /v1/me/host` takes 3 s,
+    longer than the wait right before the start (`HUB_CHECK_SECONDS`, 0.5 s here); the command ends while the watch
+    still asks. The answer and the next `host on` (switch and poll) run on the account's client meanwhile - before
+    the fix both shared one event loop and failed with `RuntimeError: This event loop is already running` (the
+    request was answered `error`, the session waited 900 s, and the next `host on` ended with a traceback)."""
+    tool = bench.owner.tool
+    run_ok(tool, "host", "release", "--wg", bench.wg)
+    run_ok(tool, "host", "confirm", "off")
+    bench.serve()
+    original = routes._view
+    asking = [0]
+    lock = threading.Lock()
+
+    def slow(context: Any, user: Any) -> Json:
+        with lock:
+            asking[0] += 1
+        try:
+            time.sleep(3)
+            return original(context, user)
+        finally:
+            with lock:
+                asking[0] -= 1
+
+    monkeypatch.setattr(routes, "_view", slow)
+    monkeypatch.setattr(hostgate, "HUB_CHECK_SECONDS", 0.5)
+    operation = bench.register("host.exec", {"command": "printf done"})
+    bench.ask(operation)
+    try:
+        assert bench.serve()["handled"] == {"ok": 1}
+        assert asking[0] == 1  # the answer went out while the watch's question was still open
+        assert bench.serve()["handled"] == {}  # the next `host on`: switch and poll
+        assert asking[0] == 1  # ... while the watch's question was still open
+        found = bench.ask(operation)
+        assert found["outcome"] == "ok"
+        assert bench.opened(found["answer"])["stdout"] == "done"
+    finally:
+        deadline = time.monotonic() + 10
+        while asking[0] and time.monotonic() < deadline:
+            time.sleep(0.05)
 
 
 def test_the_release_is_refused_outside_the_owners_private_workgroup(bench: Bench, real: RealHub) -> None:

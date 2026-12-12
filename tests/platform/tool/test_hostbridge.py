@@ -63,6 +63,7 @@ class FakeAccount:
         self.home = home
         self.answers = {("GET", "/v1/me/host"): view(), **(answers or {})}
         self.calls: list[tuple[str, str, Any]] = []
+        self.client = FakeClient(self)
 
     def call(self, method: str, path: str, body: object | None = None) -> Json:
         self.calls.append((method, path, body))
@@ -72,6 +73,29 @@ class FakeAccount:
         if isinstance(found, BaseException):
             raise found
         return dict(found)
+
+
+class FakeClient:
+    """The account's signed client as the off watch uses it: `twin` makes a client of its own (answered like the
+    account), each one records its calls and whether it was closed."""
+
+    def __init__(self, account: FakeAccount) -> None:
+        self.account = account
+        self.twins: list[FakeClient] = []
+        self.calls: list[tuple[str, str]] = []
+        self.closed = False
+
+    def twin(self) -> FakeClient:
+        made = FakeClient(self.account)
+        self.twins.append(made)
+        return made
+
+    def call(self, method: str, path: str, body: object | None = None) -> Json:
+        self.calls.append((method, path))
+        return self.account.call(method, path, body)
+
+    def close(self) -> None:
+        self.closed = True
 
 
 @pytest.fixture
@@ -1025,12 +1049,12 @@ def test_standard_input_is_fed_without_blocking(home: Home, user_home: Path) -> 
     read, write = os.pipe()
     os.set_blocking(write, False)
     data = memoryview(b"x" * 1_000_000)
-    rest = hostbridge._fed(write, data)
+    rest = hostgate.fed(write, data)
     while len(rest) < len(data):  # fill the pipe
-        data, rest = rest, hostbridge._fed(write, rest)
+        data, rest = rest, hostgate.fed(write, rest)
     assert len(rest) == len(data)  # full: nothing taken, nothing lost
     os.close(read)
-    assert len(hostbridge._fed(write, rest)) == 0  # nobody reads any more
+    assert len(hostgate.fed(write, rest)) == 0  # nobody reads any more
     os.close(write)
 
 
@@ -1220,3 +1244,80 @@ def test_a_process_number_used_again_is_never_stopped(monkeypatch: pytest.Monkey
         with contextlib.suppress(ProcessLookupError):
             stranger.kill()
         stranger.wait()
+
+
+# --- Review 1 of #998 at b02d17f -------------------------------------------------------------------------------------
+
+
+def test_the_watch_asks_the_hub_with_a_client_of_its_own(
+    home: Home, user_home: Path, requested: dict[str, Any]
+) -> None:
+    """Defect 1: the off watch asks the hub in a thread of its own, so it never uses the account's client - whose one
+    event loop the bridge's answer and poll run on - but a twin with a loop of its own, closed after each question.
+    The end to end case with the real client and a slow hub is in `realhub/test_hostbridge_realhub.py`."""
+    account: Any = FakeAccount(home)
+    settings = hostgate.load(home)
+    settings.confirm = False
+    hostgate.save(home, settings)
+    assert hostbridge.handle(account, {}, fresh(), user_home) == "ok"
+    twins = account.client.twins
+    assert twins, "the watch asked the hub through the account's own client"
+    assert all(twin.calls == [("GET", "/v1/me/host")] and twin.closed for twin in twins)
+    asked = [path for method, path, _body in account.calls if method == "GET"]
+    assert len(asked) == len(twins)  # every question of the watch went through a twin
+
+
+def test_an_unexpected_error_of_a_poll_never_ends_the_bridge(home: Home, user_home: Path) -> None:
+    """Defect 1: a poll that fails with an error that is no answer of the hub (the probe: `RuntimeError: This event
+    loop is already running`) is asked again after the pause, like a hub out of reach; with `--once` it is the
+    command's failure."""
+    polls: list[Any] = [
+        RuntimeError("This event loop is already running"),
+        {"enabled": True, "request": None},
+        {"enabled": False, "request": None},
+    ]
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls})
+    slept: list[float] = []
+    found = hostbridge.serve(account, {}, user_home=user_home, sleep=slept.append)
+    assert found == {"enabled": False, "stopped": "switched_off", "handled": {}}
+    assert slept == [5.0]
+    hostgate.off_marker(home).unlink()
+    account.answers[("POST", "/v1/me/host/poll")] = RuntimeError("This event loop is already running")
+    with pytest.raises(RuntimeError):
+        hostbridge.serve(account, {}, once=True, user_home=user_home)
+    assert not hostgate.is_off(home)
+
+
+def test_a_hub_that_reports_off_shortly_before_the_start_starts_nothing(home: Home, user_home: Path) -> None:
+    """Defect 4 (rule 3): right before the start the hub is asked and its answer waited for (at most
+    `HUB_CHECK_SECONDS`); an off that arrives 0.3 s later still keeps the command from starting. Without that wait
+    the command starts and is stopped only afterwards."""
+
+    def hub_on() -> bool:
+        time.sleep(0.3)
+        return False
+
+    with pytest.raises(Refusal) as refused:
+        hostbridge.run_command(home, {"command": "touch ran"}, user_home, hostgate.OffWatch(home, hub_on))
+    assert refused.value.reason == hostgate.OFF
+    time.sleep(0.5)
+    assert not (user_home / "ran").exists()
+    assert hostgate.is_off(home)
+
+
+def test_a_link_to_a_file_inside_a_store_is_refused(user_home: Path, home: Home) -> None:
+    """Defect 3 (rule 3): a link to a file inside a store - `~/notes.txt` -> `~/.ssh/id_ed25519` - is refused for a
+    read and a write: only the resolved path names the store (by name the link is an ordinary file of the home, and
+    by identity it is the key file itself, not the store directory)."""
+    (user_home / ".ssh").mkdir()
+    key = user_home / ".ssh" / "id_ed25519"
+    key.write_text("secret")
+    (user_home / "notes.txt").symlink_to(key)
+    for params in (
+        {"action": "read", "path": "~/notes.txt"},
+        {"action": "write", "path": "~/notes.txt", "content": "overwritten"},
+    ):
+        with pytest.raises(Refusal) as refused:
+            hostbridge.file_operation(params, user_home, home.path)
+        assert refused.value.reason == "refused_tool", params
+    assert key.read_text() == "secret"

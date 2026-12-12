@@ -142,6 +142,7 @@ class AgentClient:
         *,
         on_revoked: Callable[[], None] = lambda: None,
     ) -> None:
+        self._made = (origin, agent_id, agent, hub_key)
         self._loop = asyncio.new_event_loop()
         self._client = HubClient(
             hub_url=origin,
@@ -153,6 +154,14 @@ class AgentClient:
         self._on_revoked = on_revoked
         self.wait_rate = True
         """Whether `call` waits out the key's limit (module docstring); `Account.rate_refusals` turns it off."""
+
+    def twin(self) -> AgentClient:
+        """A client of the same agent with an event loop and connections of its own, for another thread: one client
+        runs every request on its one loop (`run_until_complete`), so two threads must never share it - the second
+        would fail with `RuntimeError: This event loop is already running` (the laptop bridge's off watch, Review 1 of
+        #998 at b02d17f, defect 1). A revoked key is only its error (`agent_revoked`): the revoked state is handled by
+        this client, on its own thread, at its next request. The caller closes it."""
+        return AgentClient(*self._made)
 
     def close(self) -> None:
         """Close the client and its event loop (once; a second call does nothing); asynchronous generators still open

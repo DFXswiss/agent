@@ -311,7 +311,13 @@ class OffWatch:
         self.asking: threading.Thread | None = None
 
     def _ask_hub(self) -> None:
-        if not self.hub_on():
+        try:
+            on = self.hub_on()
+        except Exception:
+            # no answer of the hub and no transport failure (both come as the agent tool's errors, which `hub_on`
+            # weighs): an error of this computer, so off - fail closed (Review 1 of #998 at b02d17f, defect 1)
+            on = False
+        if not on:
             self.hub_off = True
 
     def off(self, *, now: bool = False) -> bool:
@@ -367,7 +373,9 @@ def ask(
     home: Home, environ: Mapping[str, str], text: str, *, clock: Any = time.monotonic, watch: OffWatch | None = None
 ) -> str:
     """Ask the owner on the laptop (module docstring): `allow`, `deny`, or `off` when the bridge was switched off
-    meanwhile, here or at the hub (`watch`; the question is stopped)."""
+    meanwhile, here or at the hub (`watch`; the question is stopped). The question reaches the confirmer's standard
+    input as the pipe takes it, never blocking, between the looks at the off switch and the question's time - a
+    confirmer that reads only part of a large question cannot hold the gate (Review 1 of #998 at b02d17f, defect 2)."""
     watch = watch or OffWatch(home)
     program = confirmer(environ)
     if program is None:
@@ -380,29 +388,52 @@ def ask(
             stdin=None if osascript else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
             start_new_session=True,
         )
     except OSError:
         return DENY  # a confirmer that does not start asks nobody: denied (Review 2 of #998, defect 8)
-    if process.stdin is not None:
-        with contextlib.suppress(BrokenPipeError):
-            process.stdin.write(text)
-        with contextlib.suppress(BrokenPipeError):
-            process.stdin.close()
+    feed = process.stdin
+    pending = memoryview(text.encode())
+    if feed is not None:
+        os.set_blocking(feed.fileno(), False)
     until = clock() + CONFIRM_SECONDS + 5
-    while process.poll() is None:
-        if watch.off():
-            stop(process)
-            return OFF
-        if clock() > until:
-            stop(process)
-            return DENY
-        time.sleep(STEP)
-    said = (process.stdout.read() if process.stdout is not None else "").strip()
+    try:
+        while process.poll() is None:
+            if feed is not None:
+                pending = fed(feed.fileno(), pending)
+                if not pending:
+                    _close(feed)
+                    feed = None
+            if watch.off():
+                stop(process)
+                return OFF
+            if clock() > until:
+                stop(process)
+                return DENY
+            time.sleep(STEP)
+    finally:
+        if feed is not None:
+            _close(feed)
+    said = (process.stdout.read() if process.stdout is not None else b"").decode(errors="replace").strip()
     if osascript:
         return ALLOW if process.returncode == 0 and said == ALLOW else DENY
     return ALLOW if process.returncode == 0 else DENY
+
+
+def fed(fd: int, pending: memoryview) -> memoryview:
+    """Write what the non-blocking pipe `fd` takes of `pending`; what is left (nothing once the reader closed it)."""
+    try:
+        return pending[os.write(fd, pending[:65536]) :]
+    except BlockingIOError:
+        return pending
+    except OSError:
+        return pending[:0]
+
+
+def _close(pipe: Any) -> None:
+    """Close a pipe whose reader may be gone already."""
+    with contextlib.suppress(OSError):
+        pipe.close()
 
 
 def stop(process: subprocess.Popen[Any]) -> None:
