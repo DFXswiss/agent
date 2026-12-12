@@ -240,7 +240,10 @@ RELEASE_GATE_CONDITION = (
 """The exact job condition of the release gate: a person's dispatch on main, the release pull request staging -> main of
 this repository, a comment on a pull request whose body holds the release-record marker or held it before the edit, or
 a completed run of a light workflow or heavy suite on staging. Any other pull request into main gets a skipped job,
-which posts no status, so the status main requires stays missing (fail closed). A record comment on a pull request into
+which posts no status; a skipped job counts as passed for a required workflow, so this job holds nothing for such a
+pull request by itself: the required workflow `release source branch` (`platform-release-source.yml`, `REFUSAL`), which
+runs on every pull request into main and fails for any head other than staging of this repository, blocks it, and the
+status main requires stays missing. A record comment on a pull request into
 develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
 deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
 RELEASE_GATE_GROUP = (

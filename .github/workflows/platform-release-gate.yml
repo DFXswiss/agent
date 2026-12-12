@@ -14,6 +14,12 @@
 # workflows to pass" pinned to this file on main ties the merge to this workflow's own run. Without that rule the gate
 # does not hold against an account, an agent included, that pushes a workflow.
 #
+# A skipped job counts as passed for a required workflow. This job is skipped for every pull request into main that is
+# not staging of this repository (another head branch, a fork), so for those it holds nothing by itself: there the
+# required workflow `platform-release-source.yml` (`release source branch`), which runs a job on every pull request
+# into staging or main and fails in its first step for any head other than staging of this repository opened by the
+# release automation, blocks the merge. Both files belong under "Require workflows to pass" of main's ruleset.
+#
 # The required run is the `pull_request` run of the head, and it judges the state at its own time. Suites and records
 # come after a release pull request's head was pushed, so that run fails first: once the suites ended and the records
 # are posted, a person re-runs it (Re-run jobs on its run). Whatever happens after the required run passed - a later
@@ -55,7 +61,9 @@
 # Passed means, for the head SHA the run read: (1) the pull request is open, comes from staging of this repository
 # and targets main; (2) for each light workflow (platform-static, platform-pr-check) and each heavy suite (test,
 # platform-runner with platform-guest-linux, platform-web, platform-web-e2e) the newest run of the workflow file at
-# that head SHA completed with `success` and every job of its latest attempt ended `success` (no job may be skipped);
+# that head SHA among the runs of event `push` or `workflow_dispatch` of this repository (a `pull_request` run runs the
+# workflow file of another branch and never counts) completed with `success` and every job of its latest attempt ended
+# `success` (no job may be skipped);
 # (3) for each kind the newest counting record of that head says `pass`. A record is a comment on the pull request that
 # holds exactly one `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review"|"cloudflare-security-review",
 # "head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly these keys. Its poster's login must be listed in the
@@ -65,9 +73,11 @@
 # an App (`performed_via_github_app` set) - a record or not, since the API does not show the body before the edit -
 # taints both kinds ("edited record - post a new record comment"): a kind passes again only with a newer clean,
 # counting record of it, so an edit that turned a newer `fail` into anything else never lets an older `pass` count.
-# A record counts when the poster is a GitHub user of type User with write, maintain or admin permission; the newest
+# A listed recorder's comment that holds the marker but does not parse taints both kinds the same way ("malformed
+# record - post a new record comment"); a well-formed record of another head is ignored. A record counts when the poster is a GitHub user of type User with write, maintain or admin permission; the newest
 # counting record of a kind decides, so a later `fail` withdraws an earlier `pass`. Residual: a record comment deleted
 # (by its poster or a token with issues write) leaves no trace; the deletion judges again, and an older `pass` counts.
+# Residual: `updated_at` has a resolution of one second, so an edit within the second of the creation is not seen.
 # The platform checks of .agent/ci.json do not replace a heavy suite here: they test a selection of the change and skip
 # a change outside their paths, and there is no platform check of the end-to-end suite.
 name: platform-release-gate
@@ -148,6 +158,9 @@ jobs:
           DISPATCH_REF = "refs/heads/main"
           EDITED = "edited record - post a new record comment"
           VIA_APP = "record posted through an App - post a new record comment"
+          MALFORMED = "malformed record - post a new record comment"
+          EVENTS = ("push", "workflow_dispatch")
+          NOT_FOUND = re.compile(r"\(HTTP 404\)")
 
 
           def gh(*args):
@@ -249,7 +262,7 @@ jobs:
                   try:
                       answer = api(f"repos/{repo}/collaborators/{login}/permission")
                   except subprocess.CalledProcessError as error:
-                      if "404" not in f"{error.stdout or ''}{error.stderr or ''}":
+                      if not NOT_FOUND.search(error.stderr or ""):
                           raise
                       answer = {}
                   known[login] = answer.get("permission") in WRITERS
@@ -259,7 +272,13 @@ jobs:
           def suite_problem(repo, workflow, head):
               """Why the newest run of `workflow` at `head` does not count, else None."""
               runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={head}&per_page=100")
-              runs = [run for run in runs.get("workflow_runs") or [] if run.get("head_sha") == head]
+              # only a push or a dispatch of this repository runs the workflow file at the head itself; a pull_request
+              # run (into a crafted base, or from a fork) runs another file and must never count
+              runs = [
+                  run for run in runs.get("workflow_runs") or []
+                  if run.get("head_sha") == head and run.get("event") in EVENTS
+                  and (run.get("head_repository") or {}).get("full_name") == repo
+              ]
               if not runs:
                   return f"{workflow}: no run at {head[:12]}"
               run = max(runs, key=lambda item: item["id"])
@@ -299,6 +318,12 @@ jobs:
                   if tainted:
                       taints = (comment["id"], tainted)
                       print(f"release gate: comment {comment['id']}: {tainted}")
+                      continue
+                  # a recorder's comment with the marker that does not parse is a broken record: it taints as well
+                  # (a well-formed record of another head stays ignored below)
+                  if listed and found is None and MARKER in str(comment.get("body") or ""):
+                      taints = (comment["id"], MALFORMED)
+                      print(f"release gate: comment {comment['id']}: {MALFORMED}")
                       continue
                   if found is None or found[1] != head:
                       continue

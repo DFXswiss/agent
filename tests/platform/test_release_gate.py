@@ -27,6 +27,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 GATE = WORKFLOWS / "platform-release-gate.yml"
 CONTEXT = "a38/release-gate"
 REPO = "DFXswiss/agent"
+OURS = {"full_name": REPO}
 HEAD = "c" * 40
 OLDER = "d" * 40
 OTHER = "e" * 40
@@ -108,6 +109,10 @@ elif "/collaborators/" in path and path.endswith("/permission"):
     if answer is None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n")
         sys.exit(1)
+    if answer == "HTTP 500 with 404":
+        sys.stdout.write("404")
+        sys.stderr.write("gh: Server Error (HTTP 500): request 404-c0ffee failed (404 retries)\n")
+        sys.exit(1)
     print(json.dumps(answer))
 else:
     sys.exit(f"unexpected {args}")
@@ -175,7 +180,14 @@ def green_runs(*heads: str) -> tuple[dict[str, list[dict[str, Any]]], dict[str, 
         for number, name in enumerate((*LIGHT, *HEAVY), start=1):
             run_id = 1000 + 100 * offset + number
             event = "push" if name in LIGHT else "workflow_dispatch"
-            run = {"id": run_id, "head_sha": head, "status": "completed", "conclusion": "success", "event": event}
+            run = {
+                "id": run_id,
+                "head_sha": head,
+                "status": "completed",
+                "conclusion": "success",
+                "event": event,
+                "head_repository": OURS,
+            }
             runs[name].append(run)
             jobs[str(run_id)] = [{"name": job, "conclusion": "success"} for job in JOBS[name]]
     return runs, jobs
@@ -443,16 +455,58 @@ def test_the_newest_run_decides_not_an_older_green_one(tmp_path: Path) -> None:
     no pull request, the script finds the release pull request itself), and the newest run decides."""
     runs, jobs = green_runs()
     runs["platform-runner.yml"].append(
-        {"id": 2000, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch"}
+        {"id": 2000, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch", "head_repository": OURS}
     )
     jobs["2000"] = [{"name": "combine", "conclusion": "failure"}]
     assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs, event="workflow_run")) == "failure"
 
 
+def _run(ident: int, conclusion: str, event: str, repo: str = REPO) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "head_sha": HEAD,
+        "status": "completed",
+        "conclusion": conclusion,
+        "event": event,
+        "head_repository": {"full_name": repo},
+    }
+
+
+@pytest.mark.parametrize(
+    ("event", "repo"),
+    [
+        ("pull_request", REPO),  # a pull request into a crafted base runs that base's workflow file
+        ("pull_request_target", REPO),
+        ("issue_comment", REPO),
+        ("schedule", REPO),
+        ("workflow_dispatch", "someone/agent"),  # a fork's run
+        ("push", "someone/agent"),
+    ],
+)
+@pytest.mark.parametrize("workflow", ["platform-runner.yml", "platform-static.yml"])
+def test_only_push_and_dispatch_runs_of_this_repository_count(
+    tmp_path: Path, workflow: str, event: str, repo: str
+) -> None:
+    """Only a push or a dispatch of this repository runs the workflow file at the head itself: a newer green run of any
+    other event or repository does not count, neither instead of a failed run nor instead of no run."""
+    runs, jobs = green_runs()
+    real = runs[workflow][0]
+    real["conclusion"] = "failure"
+    runs[workflow].append(_run(3000, "success", event, repo))
+    jobs["3000"] = [{"name": "fake", "conclusion": "success"}]
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs, output=output)) == "failure"
+    assert f"{workflow}: run {real['id']} ended failure" in output[0]
+    runs[workflow] = [_run(3000, "success", event, repo)]
+    output = []
+    assert final(run_release_gate(tmp_path / "only", runs=runs, jobs=jobs, output=output)) == "failure"
+    assert f"{workflow}: no run at {HEAD[:12]}" in output[0]
+
+
 def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
     runs, jobs = green_runs()
     runs["test.yml"].insert(
-        0, {"id": 900, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch"}
+        0, {"id": 900, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch", "head_repository": OURS}
     )
     assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs)) == "success"
 
@@ -657,6 +711,64 @@ def test_a_newer_clean_record_clears_its_kind(tmp_path: Path, taint: str) -> Non
     reader = comment(record_body("cloudflare-security-review"), ident=303, login="reader")
     stays = [*passing_records(), tainted, renewed, stranger, reader]
     assert final(run_release_gate(tmp_path / "stays", comments=stays)) == "failure"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        record_body("release-review").replace(" -->", "-->"),
+        record_body("release-review", head=HEAD[:12]),
+        record_body("release-review", result="passed"),
+        record_body("release-review") + record_body("release-review"),
+        MARKER + "{} -->",
+        MARKER + "not json -->",
+    ],
+)
+def test_a_malformed_record_of_a_recorder_taints_both_kinds(tmp_path: Path, body: str) -> None:
+    """A listed recorder's comment that holds the marker but does not parse is a broken record (perhaps a `fail`): it
+    taints both kinds until a newer clean record of each."""
+    broken = comment(body, ident=200)
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=[*passing_records(), broken], output=output)) == "failure"
+    for kind in ("release-review", "cloudflare-security-review"):
+        assert f"the {kind}: malformed record - post a new record comment (comment 200)" in output[0]
+    renewed = [comment(record_body(kind), ident=300 + n) for n, kind in enumerate(("release-review", "cloudflare-security-review"))]
+    assert final(run_release_gate(tmp_path / "renewed", comments=[*passing_records(), broken, *renewed])) == "success"
+
+
+def test_a_well_formed_record_of_another_head_stays_ignored(tmp_path: Path) -> None:
+    other = comment(record_body("release-review", head=OLDER, result="fail"), ident=200)
+    unlisted = comment(record_body("release-review").replace(" -->", "-->"), ident=201, login="unlisted")
+    assert final(run_release_gate(tmp_path, comments=[*passing_records(), other, unlisted])) == "success"
+
+
+def test_only_an_exact_http_404_means_no_collaborator(tmp_path: Path) -> None:
+    """A server error whose text holds `404` (a request ID, a count) is a read error, not `no collaborator`: the run
+    breaks and leaves `pending` instead of judging the record as one without write access."""
+    permissions = {**PERMISSIONS, "flaky": "HTTP 500 with 404"}
+    comments = [comment(record_body("release-review"), ident=101, login="flaky"), *passing_records()[1:]]
+    statuses = run_release_gate(
+        tmp_path, comments=comments, permissions=permissions, recorders="flaky,releaser", ok=False
+    )
+    assert final(statuses) == "pending"
+
+
+def test_the_release_source_check_blocks_what_the_gate_skips() -> None:
+    """A skipped job counts as passed for a required workflow, and the gate's job is skipped for every pull request into
+    main that is not staging of this repository. `release source branch` runs a job on every pull request into main,
+    without a job condition, and its first step fails for any other head or author: it is the second required workflow
+    of main's ruleset (the admin settings of the pull request)."""
+    data = workflows()["platform-release-source.yml"]
+    trigger = triggers(data)["pull_request"]
+    assert "main" in trigger["branches"]
+    assert "paths" not in trigger
+    assert "paths-ignore" not in trigger
+    assert set(trigger["types"]) >= {"opened", "reopened", "synchronize"}
+    [job] = data["jobs"].values()
+    assert "if" not in job
+    first = job["steps"][0]["run"]
+    for part in ('main) want=staging ;;', '"$HEAD_REPO" != "$REPO"', '"$HEAD_REF" != "$want"', "exit 1"):
+        assert part in first, part
 
 
 def test_an_edited_record_of_an_unlisted_poster_blocks_nothing(tmp_path: Path) -> None:
@@ -902,6 +1014,14 @@ MUTATIONS = (
     ("event-pr-ignored", 'if event == "pull_request":', "if False:"),
     ("no-moved-head-check", 'if pull["head"]["sha"] != event_head:', "if False:"),
     ("no-recorder-check", "if not listed:", "if False:"),
+    ("any-event", 'and run.get("event") in EVENTS', ""),
+    ("any-repo", 'and (run.get("head_repository") or {}).get("full_name") == repo', ""),
+    (
+        "loose-404",
+        'if not NOT_FOUND.search(error.stderr or ""):',
+        "if \"404\" not in f\"{error.stdout or ''}{error.stderr or ''}\":",
+    ),
+    ("malformed-ignored", 'if listed and found is None and MARKER in str(comment.get("body") or ""):', "if False:"),
     (
         "default-recorder",
         'raw = os.environ.get("RECORDERS", "").strip()',
@@ -972,7 +1092,7 @@ def record_of_older_head(tmp_path: Path, script: str) -> bool:
 def newest_run_failed(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["platform-runner.yml"].append(
-        {"id": 2000, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch"}
+        {"id": 2000, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch", "head_repository": OURS}
     )
     jobs["2000"] = [{"name": "combine", "conclusion": "failure"}]
     return final(run_release_gate(tmp_path, runs=runs, jobs=jobs, event="workflow_run", script=script)) == "failure"
@@ -1076,6 +1196,41 @@ def fail_record_only(tmp_path: Path, script: str) -> bool:
     return _with_release_review(tmp_path, script, comment(record_body("release-review", result="fail"), ident=101))
 
 
+def _newer_green_run(tmp_path: Path, script: str, event: str, repo: str) -> bool:
+    runs, jobs = green_runs()
+    runs["platform-runner.yml"][0]["conclusion"] = "failure"
+    runs["platform-runner.yml"].append(_run(3000, "success", event, repo))
+    jobs["3000"] = [{"name": "fake", "conclusion": "success"}]
+    return final(run_release_gate(tmp_path, runs=runs, jobs=jobs, script=script)) == "failure"
+
+
+@scenario
+def green_pull_request_run(tmp_path: Path, script: str) -> bool:
+    """A newer green `pull_request` run at the head (another branch's workflow file) does not replace a failed run."""
+    return _newer_green_run(tmp_path, script, "pull_request", REPO)
+
+
+@scenario
+def green_fork_run(tmp_path: Path, script: str) -> bool:
+    return _newer_green_run(tmp_path, script, "workflow_dispatch", "someone/agent")
+
+
+@scenario
+def server_error_with_404(tmp_path: Path, script: str) -> bool:
+    permissions = {**PERMISSIONS, "flaky": "HTTP 500 with 404"}
+    comments = [comment(record_body("release-review"), ident=101, login="flaky"), *passing_records()[1:]]
+    statuses = run_release_gate(
+        tmp_path, comments=comments, permissions=permissions, recorders="flaky,releaser", ok=False, script=script
+    )
+    return final(statuses) == "pending"
+
+
+@scenario
+def malformed_recorder_comment(tmp_path: Path, script: str) -> bool:
+    broken = comment(record_body("release-review", result="fail").replace(" -->", "-->"), ident=200)
+    return final(run_release_gate(tmp_path, comments=[*passing_records(), broken], script=script)) == "failure"
+
+
 @scenario
 def base_develop_unfiltered(tmp_path: Path, script: str) -> bool:
     pulls = [release_pull(base={"ref": "develop"})]
@@ -1157,6 +1312,10 @@ MUTATION_SCENARIO = {
     "event-pr-ignored": "only_the_event_pull_request",
     "no-moved-head-check": "moved_head",
     "no-recorder-check": "unlisted_admin_record",
+    "any-event": "green_pull_request_run",
+    "any-repo": "green_fork_run",
+    "loose-404": "server_error_with_404",
+    "malformed-ignored": "malformed_recorder_comment",
     "default-recorder": "recorders_unset",
     "loose-logins": "bot_login_in_recorders",
     "dispatch-any-ref": "dispatch_from_a_feature_branch",
