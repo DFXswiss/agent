@@ -1,6 +1,6 @@
 """U-TOOL (ADR-906 section 6; work package WM-10): the agent tool's resolver, splitter and client evaluator of the
 query language against the shared vectors of `contracts/vectors/query/` - `split.json`, `evaluate.json` and
-`days.json`, the files the web client's twin reads - and its field lists against `contracts/query/fields.json`.
+`days.json`, the files of the web client's twin (WM-11) - and its field lists against `contracts/query/fields.json`.
 
 The hub is tested against the same `evaluate.json`, `days.json` and `fields.json`
 (`tests/platform/hub/tasks/test_query_vectors.py`): what the hub selects from its tables is what the client selects
@@ -63,7 +63,7 @@ def _reader(zone: str = "UTC") -> queryplan.Reader:
 
 
 def test_the_tables_are_the_field_lists_of_the_contract() -> None:
-    """The contract file every parser reads says of each field and function what the tool's tables say; the hub's
+    """The contract file of the field lists says of each field and function what the tool's tables say; the hub's
     registry is compared with the same file (`test_query_vectors.py`)."""
     hub = [
         {

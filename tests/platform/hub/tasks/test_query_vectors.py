@@ -695,7 +695,7 @@ def test_a_registered_function_of_a_person_answers_for_whoever_asks(scene: Desk,
 
 
 def test_the_registry_is_the_hub_part_of_the_field_lists() -> None:
-    """The contract file every parser reads says of the hub's fields and functions what the hub's registry says."""
+    """The contract file of the field lists says of the hub's fields and functions what the hub's registry says."""
     stated = json.loads((contracts.CONTRACTS / "query" / "fields.json").read_text(encoding="utf-8"))
     query.configure()
     assert query.described() == stated["hub"]

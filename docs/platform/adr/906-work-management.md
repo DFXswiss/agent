@@ -559,7 +559,9 @@ their routes, commands and options, tests.
   one its option names, and every answer names the zone that was used.
 - **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
   part. A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
-  the client's splitter with the code `not_evaluable`.
+  the client's splitter with the code `not_evaluable`. The text above says "refused by both parsers": a parser
+  reads the text alone and knows no field, so each client refuses such a query in the step after its parser,
+  where it splits - with the same code in every client, as that text asks.
 - **Order.** `ORDER BY` goes to the hub when the query has no client part and every field is one the hub orders by -
   `number`, `priority`, `created`, `updated`, `closed` on the base -, at most three fields; a task without a value
   comes after those with one in either direction, and the task ID, descending, ends every order. Otherwise the client
@@ -610,7 +612,7 @@ their routes, commands and options, tests.
 - **No default of the hub exists on the base.** The filter `assignee` of the list and the counters takes a user ID
   or `none`; the defaults of the addendum of ADR-107 (its point 3: `me` for an agent or a session that names no
   assignee) are not built in the hub. So a request with a query gets none today, and the same query selects the same
-  rows in the web client and in the agent tool today. Whether that default applies to a request that carries a query
+  rows in every client of the hub (the agent tool today, the web client with WM-11). Whether that default applies to a request that carries a query
   once it is built is the open decision D-906-12; this package decides nothing of it and builds nothing either way.
 - **Saved filters.** The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
   by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
@@ -674,7 +676,7 @@ their routes, commands and options, tests.
     for which the character is no letter refuses the whole text as `character`, whatever stands around it, while the
     other reads it as part of a name or of a bare string; inside a quoted string the class of a character plays no
     part. So it never changes which tasks a query selects once both runtimes read it. The reason: the web client
-    reads with the browser's `\p{L}` and the agent tool with Python's tables, whose Unicode versions differ and
+    of WM-11 reads with the browser's `\p{L}` and the agent tool with Python's tables, whose Unicode versions differ and
     move, and a table of letters of our own would be a third one to keep. A test of the agent tool generates the
     classification again with the running interpreter and fails when a newer Unicode moves a swept code point; the
     file is then generated again and the set left out grows.
@@ -1269,8 +1271,8 @@ Each has a recommendation; the packages build by it until the owner decides othe
   (section 6). Its words, of the filter `assignee`: "When it is absent, the hub applies the default of the caller's
   kind: **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a
   **session** (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others. **a
-  browser session** (the web app): the person's stored view (point 8), `all` while there is none." A query can state its own assignee clause, and the agent tool and the web client send the same
-  query. (a) A request that carries a query gets no default: the same query selects the same rows in every client,
+  browser session** (the web app): the person's stored view (point 8), `all` while there is none." A query can state its own assignee clause, and every client sends the same
+  query (the agent tool today, the web client with WM-11). (a) A request that carries a query gets no default: the same query selects the same rows in every client,
   and an agent's list default does not apply to its queries - an agent that wants only its person's tasks writes
   `assignee = currentUser()`. (b) The default applies to a query request as to every other: an agent keeps off the
   work of others also in its queries, and the same query then selects other rows in the agent tool than in the web

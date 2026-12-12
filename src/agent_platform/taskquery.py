@@ -22,12 +22,12 @@ The tree (`parse`):
 Reading a word (a run of letters, digits, `_`, `.` and `-`, with an optional sign before a digit) where a value
 stands, the first that fits: a handle `#12`; a date `2026-12-01` (a text of that form that is no calendar day of
 the years 1900 to 2999 is refused); a duration `-7d`, `+2w`, `3h`, `30m`; a number `12`, `-3`, `1.5`; a key
-`ABC-12` (upper-case letters and digits, a hyphen, digits); a function when `(` follows; else a bare string. A
-keyword (`AND`, `OR`, `NOT`, `IN`, `IS`, `EMPTY`, `ORDER`, `BY`, `ASC`, `DESC`, in any case) is no value: a text
-of that spelling is written in quotes. A quoted string is always a string; inside it `\\"` is a quote and `\\\\` a
-backslash, and no other escape exists. Where the grammar asks for a `string` and nothing else - the name of a custom
-field in `cf[...]` and the text after `~` and `!~` - a word is the bare string it spells, whatever else it looks
-like (`cf[2026-12-01]`, `title ~ 12`); a word with a sign, a handle and a function are no string.
+`ABC-12` (upper-case letters and digits, a hyphen, digits); a function when `(` follows; else a bare string (a
+word with a sign that is none of these is refused). A keyword (`KEYWORDS`: `AND`, `OR`, `NOT`, ..., in any case) is
+no value: a text of that spelling is written in quotes. A quoted string is always a string; inside it `\\"` is a
+quote and `\\\\` a backslash, and no other escape exists. Where the grammar asks for a `string` and nothing else -
+the name of a custom field in `cf[...]` and the text after `~` and `!~` - a word is the bare string it spells,
+whatever else it looks like (`cf[2026-12-01]`, `title ~ 12`); a signed word, a handle and a function are none.
 
 The characters (ADR-906 section 6, "The characters of a query"): the text is brought into the normal form NFC
 before anything of it is read, so a composed and a decomposed writing of a letter are one text; a letter is a
@@ -82,7 +82,7 @@ CODES = (
 """The parser's refusals: the text is too long; nested too deep; too many clauses, values, arguments or order fields;
 a character that starts nothing; a string without its closing quote; an escape that does not exist; the text ends
 where more must follow; a token that cannot stand there; a field name expected; an operator expected; a value
-expected; a keyword where a value stands; a date that is no calendar day."""
+expected; a keyword where a value or a bare string stands; a date that is no calendar day."""
 _DATE = querydays.DAY_RE
 _DURATION = re.compile(r"[+-]?[0-9]+[dwhm]")
 _NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?")
@@ -109,7 +109,7 @@ class QueryError(ValueError):
 
 def letter(char: str) -> bool:
     """A letter of the grammar: a character of the Unicode category L (Lu, Ll, Lt, Lm, Lo) - what `str.isalpha`
-    answers for one character and `\\p{L}` matches in the web client."""
+    answers for one character and `\\p{L}` matches in a browser (the web client's parser, WM-11)."""
     return char.isalpha()
 
 

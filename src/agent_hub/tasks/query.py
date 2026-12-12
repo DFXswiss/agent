@@ -283,8 +283,8 @@ def functions() -> dict[str, QueryFunction]:
 
 
 def operators(entry: QueryField) -> list[str]:
-    """The operators a field takes: every field equality, lists and the question for an empty value; a number, a time
-    and a ranked code also the four comparisons; a time no list (a day is a range, not a value)."""
+    """The operators a field takes: every field equality and the question for an empty value; a number, a time and a
+    ranked code also the four comparisons; every field but a time also lists (a day is a range, not a value)."""
     found = [EQ, NE]
     if entry.kind in (NUMBER, TIME) or entry.ranked:
         found += ORDERED
@@ -497,7 +497,7 @@ def _time(raw: object, pointer: str) -> Any:
         return Day(day)
     instant = days.parse_instant(raw) if isinstance(raw, str) else None
     if instant is None:
-        # no text of the time form, no instant of the calendar, or one whose millisecond has no end a time can hold
+        # no text of the time form, no instant of the calendar, or one outside the years of a query's days
         raise _invalid(pointer)
     return instant
 
@@ -606,8 +606,8 @@ def parse(text: str, pointer: str = "/query") -> Query:
 @contextmanager
 def bounded(connection: Connection, asked: bool) -> Iterator[None]:
     """The statements inside the block, each stopped by the database after `STATEMENT_TIMEOUT_MS` when the request
-    carries a query (`asked`): the bounds of a tree bound its text, not the work of its statement over the tasks of
-    a workgroup, and the rate limit counts requests. A statement that is stopped is `413 quota_exceeded` with
+    names `query`, `tz` or `group` (`asked`): the bounds of a tree bound its text, not the work of its statement
+    over the tasks of a workgroup, and the rate limit counts requests. A stopped one is `413 quota_exceeded` with
     `detail.quota` of the scope `query` (limit and used in milliseconds) - never a failure, and the connection goes
     back to the pool as after any refusal: the setting is local to the transaction, which the refusal rolls back."""
     if not asked:
@@ -684,7 +684,7 @@ def _task_sql(refs: Sequence[TaskRef]) -> tuple[str, list[Any]]:
 
 
 def _plain(operand: Any, reader: Reader) -> Any:
-    """The value of an operand of an ID, a person or a number."""
+    """The value of an operand that is no day and no duration: what a function answers the reader, else itself."""
     if isinstance(operand, Call):
         return cast(Callable[[Reader, tuple[Any, ...]], Any], operand.function.value)(reader, _given(operand, reader))
     return operand

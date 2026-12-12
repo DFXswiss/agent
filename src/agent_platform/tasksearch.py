@@ -9,8 +9,8 @@ filters `task filter save|list|rename|share|delete`.
    existing task list of each readable workgroup, with `tz`, the time zone of the machine the tool runs on
    (`agent_platform.querydays.machine_zone`, or `--tz`), for the days of the query;
 3. evaluates the client part - predicates over the title, the description, labels, the repository and custom fields,
-   and every predicate of a query that cannot be split - over the rows the hub answered, with the bounded scan of the
-   lists (ADR-086: at most `sessions.OVERVIEW_PAGES` pages per workgroup) and the same time zone.
+   and every predicate of a part that mixes both kinds under `OR` or `NOT` - over the rows the hub answered, in the
+   bounded scan of the lists (ADR-086: at most `sessions.OVERVIEW_PAGES` pages per workgroup), with the same zone.
 
 The answer says which side did what: `plan` holds the hub's tree and whether a client part exists, `tz` the zone.
 `count` is the hub's count of the result (`GET /v1/orgs/{org}/tasks/counts` with the same `query` and `tz`,

@@ -7,7 +7,7 @@
    replaced by its ID through the sealed profiles the client opened (`Names`). After this step a clause over a
    hub field holds IDs, codes, numbers and dates only, so the hub part goes to the hub without a name or the text.
 2. **Split** (`split`): the top-level `AND` parts whose clauses are all over hub fields form the hub part, the others
-   the client part. A query that cannot be split that way (an `OR` or `NOT` over both kinds) has no hub part.
+   the client part - also a part that mixes both kinds under `OR` or `NOT`, which the client evaluates whole.
    **The client can evaluate a predicate over a hub field only when the rows the hub answers carry its value**
    (`Field.row`): a client part that holds a predicate over a field the rows do not carry - today the list function
    `linkedTasks` - is refused with `not_evaluable`. The order goes to the hub when the query has no client part and
@@ -69,9 +69,9 @@ CODES = (
 )
 """The refusals of resolving and splitting: no such field; a custom field name that several topics have; an
 operator the field does not take; a value of another form than the field's; a name that resolves to nothing; a name
-that several things have; no such function; a list function where one value stands or a value function after `IN`,
-or a function of another kind than the field; arguments the function does not take; a field no side can order by;
-and `not_evaluable` (module docstring, point 2)."""
+that several things have; no such function; a function of another form or kind than its place takes (a list one
+for one value, a value one after `IN`, one where a name or a text stands); arguments the function does not take;
+a field no side orders by, or one named twice in an order; and `not_evaluable` (module docstring, point 2)."""
 
 
 class PlanError(ValueError):
@@ -445,8 +445,8 @@ def _order_field(written: Mapping[str, Any], names: Names) -> Any:
 
 def resolve(tree: Mapping[str, Any], names: Names) -> dict[str, Any]:
     """The resolved form of a parsed tree (module docstring, point 1): `{"where": <node> | None, "order": [...]}`
-    with a field as its name, or `{"cf": <field ID>, "type": <its type>}` for a custom field, and every value in
-    the form the hub's tree takes."""
+    with a field as its name, or `{"cf": <field ID>, "type": <its type>}` for a custom field, and every value of a
+    hub field in the form the hub's tree takes."""
     where = None if tree["where"] is None else _resolved(tree["where"], names)
     order = [{"field": _order_field(item["field"], names), "dir": item["dir"]} for item in tree["order"]]
     seen: list[Any] = []
@@ -613,7 +613,7 @@ def _held(row: Mapping[str, Any], path: str) -> Any:
 
 def row_problem(row: Mapping[str, Any]) -> str | None:
     """The first hub field whose value in a task row is not of the field's kind, None for a row the evaluator can
-    read: a number is an integer, a time a text of the API's time form, every other value a text; a field the row
+    read: a number is an integer, a time an instant in the API's form, every other value a text; a field the row
     does not hold (a hub from before the field) has no value and is no problem. The evaluator compares and orders
     only rows this accepted, so a row of another shape - a hub of another version - is refused where the rows are
     read (`agent_platform.tasksearch`: `response_invalid`), never compared."""

@@ -1,5 +1,5 @@
 """U-TOOL (ADR-906 section 6; work package WM-10): the agent tool's parser of the query language against the shared
-vectors `contracts/vectors/query/parse.json` - the file the web client's parser is tested against as well - and the
+vectors `contracts/vectors/query/parse.json` - the file the web client's parser of WM-11 reads as well - and the
 bounds of a query text."""
 
 from __future__ import annotations

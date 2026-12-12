@@ -143,7 +143,7 @@ def _scene(real: RealHub) -> tuple[Person, str, str, dict[str, str]]:
 def test_search_asks_the_hub_and_evaluates_the_rest(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     ada, org, wg, tasks = _scene(real)
     monkeypatch.setenv("TZ", "Europe/Zurich")
-    # a query the hub evaluates whole: its tree holds IDs and codes only, and the count is the hub's
+    # a query the hub evaluates whole: its tree holds an ID, a function and a code, and the count is the hub's
     found = _search(
         ada, org, "topic = security AND assignee = currentUser() AND status != completed ORDER BY priority DESC"
     )
