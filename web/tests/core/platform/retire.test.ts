@@ -16,8 +16,16 @@ import {
   retireDevice,
   retireReasonValid,
 } from '../../../src/core/platform/fleet';
+import REQUEST from '../../../../contracts/api/platform-device-retire.request.json';
+import retiredNull from '../../../../contracts/fixtures/api/platform-device-retire.response/invalid/retired-null.json';
+import withoutOwed from '../../../../contracts/fixtures/api/platform-device-retire.response/invalid/without-owed.json';
+import orgDevice from '../../../../contracts/fixtures/api/platform-device-retire.response/valid/org-device.json';
+import platformRepeat from '../../../../contracts/fixtures/api/platform-device-retire.response/valid/platform-device-repeat.json';
 import { orgWorld } from '../org/world';
 import { DEVICE, OPERATOR_ID, ORG, retiredJson } from './fleet-fixtures';
+
+const VALID: Readonly<Record<string, unknown>> = { orgDevice, platformRepeat };
+const INVALID: Readonly<Record<string, unknown>> = { retiredNull, withoutOwed };
 
 const client = (answer: () => unknown) => ({ request: vi.fn(async () => answer()) });
 
@@ -96,6 +104,22 @@ describe('the answer', () => {
     ]) {
       expect(readRetired(bad)).toBeNull();
     }
+  });
+});
+
+describe('the shared fixtures of the contract', () => {
+  it('reads every valid answer and refuses every invalid one (contracts/fixtures/api/platform-device-retire.response)', () => {
+    for (const [name, body] of Object.entries(VALID)) expect(readRetired(body), name).toEqual(body);
+    for (const [name, body] of Object.entries(INVALID)) expect(readRetired(body), name).toBeNull();
+  });
+
+  it('sends a request body the contract accepts', async () => {
+    const hub = client(() => retiredJson());
+    await retireDevice(hub, DEVICE, 'broken for good');
+    const [, , options] = hub.request.mock.calls[0] as unknown as [string, string, { body: Record<string, unknown> }];
+    expect(Object.keys(options.body).sort()).toEqual(
+      [...(REQUEST as { required: string[] }).required].sort(),
+    );
   });
 });
 

@@ -39,6 +39,8 @@ import { putEvents } from '../../../src/core/store/slices/events';
 import { orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
 import type { Store } from '../../../src/core/store/store';
 import figures from '../../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
+import retiredFixture from '../../../../contracts/fixtures/api/org-devices.response/valid/retired.json';
+import retiredWithoutReason from '../../../../contracts/fixtures/api/org-devices.response/invalid/retired-without-reason.json';
 import type { Actor } from '../log/world';
 import { idOf } from '../log/world';
 import { holds, orgWorld, type OrgWorld } from './world';
@@ -355,6 +357,12 @@ describe('the hub list', () => {
       w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [{ ...hubRow('d'), retired }] }));
       expect(await refusal(loadOrgDevices(w.context, w.org))).toBe('unavailable');
     }
+    // the shared fixtures of the contract (contracts/fixtures/api/org-devices.response)
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => retiredFixture);
+    const read = (await loadOrgDevices(w.context, w.org)).rows;
+    expect(read.map((row) => row.retired)).toEqual([retiredFixture.devices[0]!.retired, null]);
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => retiredWithoutReason);
+    expect(await refusal(loadOrgDevices(w.context, w.org))).toBe('unavailable');
   });
 
   it('reads pages of 200 below a cursor', async () => {
