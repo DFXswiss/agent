@@ -19,10 +19,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from agent_guest import relay_gateway
 from agent_guest.apisock import ApiSockError
 from agent_guest.fault import guard_suppressed
 from agent_guest.gateway import Gateway, anthropic_error, gateway_for
-from agent_guest import relay_gateway
 from agent_guest.relay_gateway import relay_error
 from agent_guest.routing import Request, Response, Route, json_response
 from agent_guest.server import ApiContext

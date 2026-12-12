@@ -20,6 +20,7 @@ The control process unreachable is ``503 unavailable`` (``api_routes/model.py``)
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from email.message import Message
 from typing import Any
 
@@ -57,11 +58,24 @@ def session_token(headers: Message, wire: Wire) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
-Forward = Callable[[str, Wire, WireRequest, Request, str, bytes], Response]
+@dataclass(frozen=True)
+class RelayCall:
+    """A checked request of a relay-only family on its way to the relay upstream (step 3)."""
+
+    session_id: str
+    wire: Wire
+    checked: WireRequest
+    request: Request
+    path: str
+    raw: bytes
 
 
-def not_connected(session_id: str, wire: Wire, checked: WireRequest, request: Request, path: str, raw: bytes) -> Response:
+Forward = Callable[[RelayCall], Response]
+
+
+def not_connected(call: RelayCall) -> Response:
     """``FORWARD`` until #1030 connects the relay upstream (module docstring, step 3)."""
+    del call
     message = "Model access of this program runs only through the central model relay, which is not connected."
     return relay_error(503, UNAVAILABLE, message, DETAIL_RELAY)
 
@@ -85,4 +99,4 @@ def forward(control: ApiClient, peer_table: str, request: Request, family: str, 
         checked = wire.request(path, raw)
     except WireRefused as refused:
         return relay_error(refused.status, refused.code, "The request does not fit the program's wire.")
-    return FORWARD[0](str(session["id"]), wire, checked, request, path, raw)
+    return FORWARD[0](RelayCall(str(session["id"]), wire, checked, request, path, raw))

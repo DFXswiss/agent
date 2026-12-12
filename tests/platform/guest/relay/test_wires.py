@@ -17,7 +17,8 @@ def raw(value: object) -> bytes:
 
 def test_the_families_have_their_wires() -> None:
     assert (wire_for("openai").name, wire_for("google").name) == ("openai-responses", "gemini")
-    assert wire_for("google").token_headers == ("x-goog-api-key",) and wire_for("openai").token_headers == ()
+    assert wire_for("google").token_headers == ("x-goog-api-key",)
+    assert wire_for("openai").token_headers == ()
     assert {wire.gateway_prefix for wire in WIRES.values()} == {"/openai", "/google"}
     with pytest.raises(WireRefused) as error:
         wire_for("claude")

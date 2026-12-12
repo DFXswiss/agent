@@ -1,4 +1,5 @@
-"""``PUT /v1/sessions/{id}/credential`` never takes a plaintext provider key for a relay-only program (ADR-1027, E-62)."""
+"""``PUT /v1/sessions/{id}/credential`` never takes a plaintext provider key for a relay-only program (ADR-1027,
+E-62)."""
 
 from __future__ import annotations
 
@@ -16,8 +17,8 @@ from tests.platform.guest.conftest import SESSION_ID, ControlClient
 
 BODY = {
     "upstream_base_url": "https://api.example.test",
-    "auth_header": "authorization",
-    "auth_value": "Bearer sk-not-real-0123456789",
+    "auth_header": "x-api-key",
+    "auth_value": "sk-not-real-0123456789",
     "extra_headers": [],
     "access": "api_key",
     "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 1000}],
@@ -54,7 +55,8 @@ def test_a_plaintext_key_for_a_relay_only_program_is_refused_and_never_kept(
     meta(tmp_path, {"program": program})
     reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", BODY)
     assert (reply.status, reply.json()) == (400, {"error": "request_invalid", "detail": {"pointers": ["/auth_value"]}})
-    assert handoff(context).waiting() == [] and recorded == []
+    assert handoff(context).waiting() == []
+    assert recorded == []
 
 
 def test_an_unknown_recorded_program_is_refused_too(
@@ -62,12 +64,19 @@ def test_an_unknown_recorded_program_is_refused_too(
 ) -> None:
     meta(tmp_path, {"program": "other"})
     reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", BODY)
-    assert reply.status == 400 and recorded == []
+    assert reply.status == 400
+    assert recorded == []
 
 
 @pytest.mark.parametrize("value", [{"program": "claude-code"}, {}, [1], None])
 def test_the_first_program_keeps_its_provisioning(
-    control_client: ControlClient, context: ControlContext, session: Session, recorded: list[str], tmp_path: Path, value: Any
+    *,
+    control_client: ControlClient,
+    context: ControlContext,
+    session: Session,
+    recorded: list[str],
+    tmp_path: Path,
+    value: Any,
 ) -> None:
     if value is not None:
         meta(tmp_path, value)

@@ -18,7 +18,14 @@ import json
 import sys
 
 SESSION = "acp-session-1"
-MODELS = {"availableModels": [{"modelId": "gemini-4-neon", "name": "Gemini 4 Neon"}], "currentModelId": "x"}
+# The shape `agy acp` 1.5.30 answers (probed against the pinned binary): model IDs carry the effort.
+MODELS = {
+    "availableModels": [
+        {"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"},
+        {"modelId": "gemini-4-neon-medium", "name": "Gemini 4 Neon (Medium)"},
+    ],
+    "currentModelId": "gemini-3.1-pro-low",
+}
 
 
 def send(message: dict) -> None:
@@ -50,7 +57,13 @@ def main(scenario: str) -> None:
             note({"initialize": params})
             version = 2 if scenario == "old" else 1
             capabilities = {"loadSession": scenario == "load"}
-            send({"jsonrpc": "2.0", "id": request_id, "result": {"protocolVersion": version, "agentCapabilities": capabilities}})
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "result": {"protocolVersion": version, "agentCapabilities": capabilities},
+                }
+            )
             if scenario == "exit":
                 return
         elif method in ("session/new", "session/load"):
@@ -73,7 +86,11 @@ def main(scenario: str) -> None:
                 {"optionId": "no", "name": "Reject", "kind": "reject_once"},
             ]
             ask(900, "session/request_permission", {"sessionId": sid, "toolCall": {"kind": "edit"}, "options": options})
-            ask(901, "session/request_permission", {"sessionId": sid, "toolCall": {"kind": "execute"}, "options": options})
+            ask(
+                901,
+                "session/request_permission",
+                {"sessionId": sid, "toolCall": {"kind": "execute"}, "options": options},
+            )
             ask(902, "fs/read_text_file", {"sessionId": sid, "path": "/etc/shadow"})
             for text in ("Hel", "lo."):
                 update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}

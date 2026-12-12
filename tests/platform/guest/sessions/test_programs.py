@@ -58,10 +58,15 @@ def test_with_the_relay_a_subscription_stays_relay_and_a_key_needs_the_runtime(
     login = control_client.request("POST", "/v1/sessions", started(program, "subscription"))
     assert (login.status, login.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "relay"}})
     key = control_client.request("POST", "/v1/sessions", started(program))
-    assert (key.status, key.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "device_runtime"}})
+    assert (key.status, key.json()) == (
+        409,
+        {"error": "combination_unavailable", "detail": {"cause": "device_runtime"}},
+    )
 
 
-def test_the_first_program_runs_named_or_absent(manager: sessions.SessionManager, control_client: ControlClient) -> None:
+def test_the_first_program_runs_named_or_absent(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
     named = control_client.request("POST", "/v1/sessions", {**request(), "agent_program": "claude-code"})
     assert (named.status, named.json()) == (200, {"state": "sandbox_ready"})
     assert sessions.program_check(request()).name == "claude-code"

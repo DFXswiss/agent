@@ -89,12 +89,28 @@ def test_parse_args_collects_every_option() -> None:
     opts = ll.parse_args(
         [
             *["--session-dir", "/srv/sessions/a", "--harness", "/run/h.md", "--exec", "/opt/c", "--exec", "/usr/bin/p"],
-            *["--connect", "7700", "--connect", "1", "--ro", "/src", "--rw", "/cov", "--", "/opt/c", "-x", "--", "y"],
+            *[
+                "--connect",
+                "7700",
+                "--connect",
+                "1",
+                "--session-read-only",
+                "--ro",
+                "/src",
+                "--rw",
+                "/cov",
+                "--",
+                "/opt/c",
+                "-x",
+                "--",
+                "y",
+            ],
         ]
     )
     assert opts == ll.Options(
         session_dir="/srv/sessions/a",
         harness="/run/h.md",
+        session_read_only=True,
         execs=("/opt/c", "/usr/bin/p"),
         connect=(7700, 1),
         extra_ro=("/src",),
@@ -106,6 +122,7 @@ def test_parse_args_collects_every_option() -> None:
 def test_parse_args_minimal_has_no_harness_and_no_ports() -> None:
     opts = ll.parse_args(["--session-dir", "/s/a", "--exec", "/c", "--", "/c"])
     assert opts.harness is None
+    assert opts.session_read_only is False
     assert opts.connect == ()
 
 
@@ -125,6 +142,10 @@ def test_parse_args_minimal_has_no_harness_and_no_ports() -> None:
         (["--session-dir", "s", "--exec", "/c", "--", "/c"], "must be absolute: 's'"),
         (["--session-dir", "/s", "--exec", "/c", "--harness", "h", "--", "/c"], "must be absolute: 'h'"),
         (["--session-dir", "/s", "--exec", "/c", "--rw", "r", "--", "/c"], "must be absolute: 'r'"),
+        (
+            ["--session-dir", "/s", "--session-read-only", "--session-read-only", "--exec", "/c", "--", "/c"],
+            "given twice",
+        ),
     ],
 )
 def test_parse_args_refuses(argv: list[str], message: str) -> None:
@@ -259,6 +280,25 @@ def test_plan_resolves_symlinks_and_adds_extras(root: Path) -> None:
     assert rules[f"{root}/cov"] == ll.READ | ll.WRITE
     assert rules[f"{root}/bin/static"] == ll.RUN
     assert f"{root}/bin/link" not in rules  # resolved to bin/claude
+
+
+def test_plan_can_confine_writes_to_explicit_session_children(root: Path) -> None:
+    for child in ("work", "home", "codex"):
+        (root / "sessions" / "s1" / child).mkdir()
+    opts = options(
+        root,
+        "--session-read-only",
+        "--rw",
+        f"{root}/sessions/s1/work",
+        "--rw",
+        f"{root}/sessions/s1/home",
+        "--rw",
+        f"{root}/sessions/s1/codex",
+    )
+    rules = {rule.path: rule.access for rule in plan_for(root, opts).paths}
+    assert rules[f"{root}/sessions/s1"] == ll.READ
+    for child in ("work", "home", "codex"):
+        assert rules[f"{root}/sessions/s1/{child}"] == ll.READ | ll.WRITE
 
 
 def test_plan_skips_rules_without_rights(root: Path) -> None:

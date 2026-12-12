@@ -131,6 +131,13 @@ def test_install_reads_every_pin_from_versions_json() -> None:
     assert '$(version "tool_wheel_${wheel}_url")' in text
     assert '$(version "tool_wheel_${wheel}_sha256")' in text
     used |= {f"tool_wheel_{name}_{part}" for name in tool_wheels(text) for part in ("url", "sha256")}
+    # the further agent programs (ADR-1027): `install_runtime KEY ...` reads `KEY` and its four archive pins
+    for part in ("tarball_url", "tarball_sha256", "tarball_member", "tarball_member_size"):
+        assert f'$(version "${{key}}_{part}")' in text
+    runtimes = re.findall(r"^install_runtime ([a-z]+) ", text, re.MULTILINE)
+    assert runtimes == ["codex", "agy"]
+    used |= {f"{key}{suffix}" for key in runtimes for suffix in ("", "_tarball_url", "_tarball_sha256")}
+    used |= {f"{key}_tarball_member{suffix}" for key in runtimes for suffix in ("", "_size")}
     # `buildkit_image` is the builder of an image build in a CI VM (ADR-865, `agent_runner.ci.build`), not provisioned
     assert used == set(versions) - {"ubuntu_image_url", "ubuntu_image_digest", "buildkit_image"}
     for value in versions.values():
@@ -139,8 +146,9 @@ def test_install_reads_every_pin_from_versions_json() -> None:
 
 def test_every_download_is_verified_before_use() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    # Claude Code (2), Node, every wheel of the agent tool, py-spy, the transcription engine's source and model
-    assert text.count("$(fetch ") == 7
+    # Claude Code (2), Node, every wheel of the agent tool, py-spy, Codex, the transcription engine's source and
+    # model
+    assert text.count("$(fetch ") == 8
     assert 'sha256sum -c --status || die "sha256 mismatch for $url"' in text
     assert len(re.findall(r"^\s*curl ", text, re.MULTILINE)) == 1  # only inside fetch()
 
@@ -152,6 +160,14 @@ def test_install_places_the_specified_artefacts() -> None:
         "npm install --global --prefix",
         "--offline",
         'install -m 0755 -o root -g root "$binary" /opt/claude/claude',
+        # the further agent programs of ADR-1027, each pinned, root-owned, probed and recorded by `install_runtime`
+        'install_runtime codex /opt/codex codex "codex-cli " app-server\n',
+        'install_runtime agy /opt/agy agy "" acp\n',
+        'rm -f "$dir/$binary" "$dir/install.json"',
+        'install -m 0755 -o root -g root "$rt_stage/$binary" "$dir/$binary"',
+        '[ "$(HOME=/nonexistent "$dir/$binary" --version)" = "${line}${rt_version}" ]',
+        'HOME=/nonexistent "$dir/$binary" $subcommand --help',
+        'chmod 0644 "$dir/install.json"',
         'cp -R "$BUNDLE/src/agent_guest" /opt/agent-guest/agent_guest',
         "find /opt/agent-guest/agent_guest -type d -exec chmod 0755 {} +",
         "find /opt/agent-guest/agent_guest -type f -exec chmod 0644 {} +",
@@ -356,6 +372,28 @@ def test_the_step_fails_when_the_purge_leaves_one_or_takes_one_of_the_image(
     done, _after, _purges = _purge_step(tmp_path, **env)
     assert done.returncode == 1
     assert done.stderr.strip().splitlines()[-1] == message
+
+
+def test_runtime_archive_extraction_accepts_only_the_exact_regular_member() -> None:
+    text = INSTALL.read_text(encoding="utf-8")
+    for fragment in (
+        'rt_member_size=$(version "${key}_tarball_member_size")',
+        'python3 -I - "$rt_archive" "$rt_member" "$rt_member_size" "$rt_stage/$binary"',
+        "expected_size = int(expected_size_text)",
+        "members = archive.getmembers()",
+        "len(members) != 1",
+        "members[0].name != expected_name",
+        "not members[0].isreg()",
+        "member.size != expected_size",
+        "source = archive.extractfile(member)",
+        'open(target, "xb")',
+        "output.tell() != expected_size",
+    ):
+        assert fragment in text, fragment
+    assert "256 * 1024 * 1024" not in text
+    runtime_block = text.split("install_runtime() {", 1)[1].split('log "users and groups"', 1)[0]
+    assert "tar -x" not in runtime_block
+    assert "extractall" not in runtime_block
 
 
 def test_install_never_starts_the_guest_services() -> None:

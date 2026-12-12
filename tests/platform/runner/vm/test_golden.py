@@ -29,7 +29,17 @@ from agent_runner.vm import golden
 from agent_runner.vm.golden import Builder, BuildOptions, Source
 from agent_runner.vm.lima import Lima, LimaError
 
-from .conftest import CLAUDE, GUEST, TOKEN, FakeLimactl, default_shell_answers
+from .conftest import (
+    AGY,
+    AGY_ARCHIVE_SHA,
+    CLAUDE,
+    CODEX,
+    CODEX_ARCHIVE_SHA,
+    GUEST,
+    TOKEN,
+    FakeLimactl,
+    default_shell_answers,
+)
 
 PREFIX = "wp-test-"
 NOW = datetime(2026, 11, 21, 18, 4, 40, tzinfo=UTC)
@@ -127,6 +137,10 @@ class TestSource:
     def test_checkout_is_the_default_source(self, source: Source) -> None:
         versions = json.loads((golden.default_root() / "images" / "versions.json").read_text(encoding="utf-8"))
         assert source.claude_version == versions["claude_code"] == CLAUDE
+        assert source.versions["codex"] == versions["codex"] == CODEX
+        assert source.versions["codex_tarball_sha256"] == versions["codex_tarball_sha256"] == CODEX_ARCHIVE_SHA
+        assert source.versions["agy"] == versions["agy"] == AGY
+        assert source.versions["agy_tarball_sha256"] == versions["agy_tarball_sha256"] == AGY_ARCHIVE_SHA
         assert source.guest_version == GUEST
         assert source.image_digest == versions["ubuntu_image_digest"]
         assert source.template == golden.default_root() / "images" / "golden.yaml"
@@ -142,7 +156,17 @@ class TestSource:
         (root / "images" / "golden.yaml").write_text("vmType: vz\n", encoding="utf-8")
         (root / "images" / "provision" / "install.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         (root / "images" / "versions.json").write_text(
-            json.dumps({"claude_code": "2.1.400", "ubuntu_image_digest": "sha256:ab"}), encoding="utf-8"
+            json.dumps(
+                {
+                    "claude_code": "2.1.400",
+                    "codex": "0.166.0",
+                    "codex_tarball_sha256": "a" * 64,
+                    "agy": "1.5.30",
+                    "agy_tarball_sha256": "b" * 64,
+                    "ubuntu_image_digest": "sha256:ab",
+                }
+            ),
+            encoding="utf-8",
         )
         (root / "src" / "agent_guest" / "__init__.py").write_text('"""G."""\n\n__version__ = "0.2.0"\n', "utf-8")
         return root
@@ -150,7 +174,12 @@ class TestSource:
     def test_configured_template_brings_its_tree(self, tmp_path: Path) -> None:
         root = self.tree(tmp_path)
         loaded = golden.load_source(root / "images" / "golden.yaml")
-        assert (loaded.root, loaded.claude_version, loaded.guest_version) == (root, "2.1.400", "0.2.0")
+        assert (loaded.root, loaded.claude_version, loaded.versions["codex"], loaded.guest_version) == (
+            root,
+            "2.1.400",
+            "0.166.0",
+            "0.2.0",
+        )
         assert loaded.guest_changes == ()  # a tree of the former rule: the version line, no named changes
 
     def test_the_guest_version_of_a_tree_with_change_files(self, tmp_path: Path) -> None:
@@ -166,6 +195,55 @@ class TestSource:
         (ledger / "lower.json").write_text("{}", encoding="utf-8")
         with pytest.raises(RunnerError) as caught:
             golden.load_source(root / "images" / "golden.yaml")
+        assert caught.value.code == "golden_source_missing"
+
+    @pytest.mark.parametrize(
+        "versions",
+        [
+            {},
+            {"claude_code": "2.1.400", "ubuntu_image_digest": "sha256:ab"},
+        ],
+    )
+    def test_guest_source_does_not_require_build_pins(self, tmp_path: Path, versions: dict[str, str]) -> None:
+        root = self.tree(tmp_path)
+        (root / "images" / "versions.json").write_text(json.dumps(versions), encoding="utf-8")
+        loaded = golden.load_guest_source(root=root)
+        assert (loaded.guest_version, loaded.guest_changes, loaded.versions) == ("0.2.0", (), versions)
+        if not versions:
+            with pytest.raises(RunnerError) as caught:
+                golden.load_source(root=root)
+            assert caught.value.code == "golden_source_missing"
+        else:
+            # the pins of the further programs are the build's (`Builder._probe_runtime`), not the source's: a base
+            # older than them stays readable for `scripts/guest_version.py`
+            assert golden.load_source(root=root).versions == versions
+
+    @pytest.mark.parametrize(
+        "damage",
+        [
+            lambda r: (r / "images" / "golden.yaml").unlink(),
+            lambda r: (r / "images" / "provision" / "install.sh").unlink(),
+            lambda r: shutil.rmtree(r / "contracts"),
+            lambda r: (r / "src" / "agent_guest" / "__init__.py").write_text(
+                '__version__ = "bad version"\n', encoding="utf-8"
+            ),
+            lambda r: (r / "images" / "versions.json").unlink(),
+            lambda r: (r / "images" / "versions.json").write_text("{", encoding="utf-8"),
+        ],
+    )
+    def test_incomplete_guest_sources_are_refused(self, tmp_path: Path, damage: Any) -> None:
+        root = self.tree(tmp_path)
+        damage(root)
+        with pytest.raises(RunnerError) as caught:
+            golden.load_guest_source(root=root)
+        assert caught.value.code == "golden_source_missing"
+
+    def test_guest_source_normalizes_a_non_object_versions_document(self, tmp_path: Path) -> None:
+        root = self.tree(tmp_path)
+        (root / "images" / "versions.json").write_text("[]", encoding="utf-8")
+        assert golden.load_guest_source(root=root).versions == {}
+        with pytest.raises(RunnerError) as caught:
+            golden.load_source(root=root)
         assert caught.value.code == "golden_source_missing"
 
     @pytest.mark.parametrize(
@@ -191,6 +269,53 @@ class TestSource:
         with pytest.raises(RunnerError) as caught:
             golden.load_source(root / "images" / "golden.yaml")
         assert caught.value.code == "golden_source_missing"
+
+
+@pytest.mark.parametrize(
+    "versions",
+    [
+        {},
+        {"codex": "a b", "codex_tarball_sha256": "a" * 64},
+        {"codex": "0.166.0", "codex_tarball_sha256": "short"},
+        {"codex": "0.166.0", "codex_tarball_sha256": "A" * 64},
+        {"codex": 1, "codex_tarball_sha256": "a" * 64},
+        {"codex": "0.166.0", "codex_tarball_sha256": 1},
+    ],
+)
+def test_malformed_or_missing_runtime_pins_attest_nothing(versions: dict[str, Any]) -> None:
+    assert golden.attestation(golden.RUNTIMES[0], versions) is None
+
+
+def test_the_attestation_names_the_program_and_its_archive() -> None:
+    versions = {"agy": "1.5.30", "agy_tarball_sha256": "b" * 64}
+    assert golden.attestation(golden.RUNTIMES[1], versions) == {
+        "capability": "antigravity-cli-1.5.30",
+        "sha256": "b" * 64,
+    }
+
+
+def test_the_runtime_probe_verifies_the_installed_artifact_before_attesting_it() -> None:
+    """One probe for every further agent program (carried over from #431 by joshuakrueger-dfx, ADR-1027)."""
+    script = golden.RUNTIME_PROBE_SCRIPT
+    for fragment in (
+        "found = os.lstat(binary)",
+        "record_found = os.lstat(record_path)",
+        "stat.S_ISREG(found.st_mode)",
+        "found.st_uid == 0",
+        "found.st_gid == 0",
+        "stat.S_IMODE(found.st_mode) == 0o755",
+        "stat.S_ISREG(record_found.st_mode)",
+        "record_found.st_uid == 0",
+        "record_found.st_gid == 0",
+        "stat.S_IMODE(record_found.st_mode) == 0o644",
+        'record.get("binary_sha256") == binary_sha256',
+        'archive.get("sha256") == expected_archive_sha256',
+        '[binary, "--version"]',
+        '[binary, subcommand, "--help"]',
+        "shown.stdout.strip() == version_line + expected_version",
+    ):
+        assert fragment in script, fragment
+    assert "shell=True" not in script
 
 
 class TestBundle:
@@ -329,6 +454,11 @@ class TestBuild:
         assert result.build_info == {
             "built_at": "2026-11-21T18:04:40Z",
             "claude_version": CLAUDE,
+            "codex_app_server": {
+                "capability": f"codex-app-server-{CODEX}",
+                "sha256": CODEX_ARCHIVE_SHA,
+            },
+            "antigravity_cli": {"capability": f"antigravity-cli-{AGY}", "sha256": AGY_ARCHIVE_SHA},
             "exec_paths_sha256": "66a6c4ac95894cf4fb078a9fc7f2964f6fec21cf18b8448a494967a6276b16a2",
             "guest_version": GUEST,
             "landlock_abi": 4,
@@ -350,14 +480,22 @@ class TestBuild:
         assert seal[-2:] == [golden.TOKEN_FILE, golden.GUEST_BUNDLE_DIR]
         assert "/var/lib/agent-guest/journal.db" in seal[-4]
         assert fake_limactl.shell_steps == [
-            "extract", "install", "contracts", "inspect", "build_file", "token", "api", "claude", "updates", "selftest",
-            "tui", "build_file", "seal",
+            "extract", "install", "contracts", "inspect", "codex", "agy", "build_file", "token", "api",
+            "claude", "updates", "selftest", "tui", "build_file", "seal",
         ]  # fmt: skip
         updates = next(argv for argv, _ in fake_limactl.calls if golden.NO_AUTO_UPDATES_CHECK in " ".join(argv))
         assert updates[-3:] == ["sudo", "bash", f"{golden.GUEST_BUNDLE_DIR}/images/no-auto-updates-check.sh"]
         build_files = [argv for argv, _ in fake_limactl.calls if argv[0] == "shell" and "printf" in " ".join(argv)]
         assert json.loads(build_files[-1][-1]) == result.build_info
-        assert "tui_start_ms" not in json.loads(build_files[0][-1])
+        first_build_file = json.loads(build_files[0][-1])
+        assert "tui_start_ms" not in first_build_file
+        assert first_build_file["codex_app_server"] == result.build_info["codex_app_server"]
+        assert first_build_file["antigravity_cli"] == result.build_info["antigravity_cli"]
+        probes = [argv for argv, _ in fake_limactl.calls if argv[0] == "shell" and golden.RUNTIME_PROBE_SCRIPT in argv]
+        assert [probe[-6:] for probe in probes] == [
+            [golden.CODEX_BINARY, golden.CODEX_INSTALL_FILE, CODEX, CODEX_ARCHIVE_SHA, "codex-cli ", "app-server"],
+            ["/opt/agy/agy", "/opt/agy/install.json", AGY, AGY_ARCHIVE_SHA, "", "acp"],
+        ]
         install = next(argv for argv, timeout in fake_limactl.calls if "install.sh" in " ".join(argv))
         assert "--test-model-port" not in install
         assert [call[2] for call in http.calls] == [{"Authorization": f"Bearer {TOKEN}"}] * 3
@@ -366,7 +504,8 @@ class TestBuild:
         assert record["build"] == result.build_info
         assert record["lima_name"] == final
         assert set(record["steps"]) == {
-            "create", "start", "bundle", "install", "inspect", "services", "claude", "updates", "selftest", "tui",
+            "create", "start", "bundle", "install", "inspect", "codex", "agy", "services", "claude", "updates",
+            "selftest", "tui",
             "stop", "rename", "seal",
         }  # fmt: skip
         assert oct(result.record.stat().st_mode & 0o777) == "0o600"
@@ -508,6 +647,17 @@ def _inspect(**body: Any) -> tuple[int, str, str]:
     return 0, json.dumps({key: value for key, value in base.items() if value is not None}), ""
 
 
+def _codex(**body: Any) -> tuple[int, str, str]:
+    base: dict[str, Any] = {
+        "archive_sha256": CODEX_ARCHIVE_SHA,
+        "binary_sha256": "b" * 64,
+        "ok": True,
+        "version": CODEX,
+    }
+    base.update(body)
+    return 0, json.dumps({key: value for key, value in base.items() if value is not None}), ""
+
+
 class TestBuildFailures:
     @pytest.mark.parametrize(
         ("setup", "code", "name"),
@@ -524,6 +674,18 @@ class TestBuildFailures:
             (_answer("inspect", _inspect(landlock_abi="4")), "golden_smoke_failed", "inspect"),
             (_answer("inspect", _inspect(exec_paths_sha256=None)), "golden_smoke_failed", "inspect"),
             (_answer("inspect", _inspect(landlock_abi=3)), "landlock_abi_unsupported", None),
+            (_answer("codex", (1, "", "probe failed")), "golden_smoke_failed", "codex"),
+            (_answer("codex", (0, "", "")), "golden_smoke_failed", "codex"),
+            (_answer("codex", (0, "not json", "")), "golden_smoke_failed", "codex"),
+            (_answer("codex", (0, "[]", "")), "golden_smoke_failed", "codex"),
+            (_answer("codex", _codex(ok=False)), "golden_smoke_failed", "codex"),
+            (_answer("codex", _codex(version="0.165.0")), "golden_smoke_failed", "codex"),
+            (_answer("codex", _codex(archive_sha256="a" * 64)), "golden_smoke_failed", "codex"),
+            (_answer("codex", _codex(binary_sha256=7)), "golden_smoke_failed", "codex"),
+            (_answer("codex", _codex(binary_sha256="short")), "golden_smoke_failed", "codex"),
+            (_answer("agy", (1, "", "probe failed")), "golden_smoke_failed", "agy"),
+            (_answer("agy", _codex(archive_sha256=AGY_ARCHIVE_SHA, version="1.5.29")), "golden_smoke_failed", "agy"),
+            (_answer("agy", _codex(version=AGY)), "golden_smoke_failed", "agy"),
             (_answer("token", (0, "short\n", "")), "golden_smoke_failed", "token"),
             (_answer("api", (7, "", "")), "golden_smoke_failed", "api"),
             (_answer("api", (0, '{"state": "down"}', "")), "golden_smoke_failed", "api"),
@@ -565,6 +727,16 @@ class TestBuildFailures:
         assert [(row["version"], row["state"]) for row in rows(store_dsn)] == [("previous", "ready")]
         assert not (builder.records / f"{VERSION}.json").exists()
         assert list(builder.scratch.iterdir()) == []
+
+    def test_a_tree_without_the_pins_of_a_program_fails_at_its_step(
+        self, make_builder: Any, fake_limactl: FakeLimactl, store_dsn: str, source: Source
+    ) -> None:
+        versions = {key: value for key, value in source.versions.items() if not key.startswith("agy")}
+        with pytest.raises(RunnerError) as caught:
+            make_builder().build(dataclasses.replace(source, versions=versions), OPTIONS)
+        assert (caught.value.code, caught.value.name) == ("golden_source_missing", "agy")
+        assert "agy" not in fake_limactl.shell_steps
+        assert rows(store_dsn) == []
 
     def test_selftest_failure_names_the_failed_checks(
         self, make_builder: Any, fake_limactl: FakeLimactl, source: Source, facts: list[tuple[str, dict[str, Any]]]
@@ -882,7 +1054,7 @@ class TestRetire:
 
 
 def test_default_shell_answers_cover_every_step() -> None:
-    assert set(default_shell_answers()) >= {"inspect", "tui", "selftest", "token", "seal"}
+    assert set(default_shell_answers()) >= {"inspect", "codex", "tui", "selftest", "token", "seal"}
 
 
 def golden_tool_files() -> set[str]:

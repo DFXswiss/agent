@@ -1,0 +1,791 @@
+"""Hermetic boundary tests for the isolated Codex app-server stdio adapter."""
+
+from __future__ import annotations
+
+import json
+import queue
+import threading
+from collections import deque
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import pytest
+
+import agent_guest.codex_stdio as codex
+from agent_guest.codex_stdio import (
+    APPROVAL_POLICY,
+    CLIENT_NAME,
+    CLIENT_VERSION,
+    MAX_LINE,
+    MAX_PROMPT,
+    MODEL_PROVIDER,
+    SANDBOX_MODE,
+    CodexStdioSession,
+    FailureCode,
+    ProtocolFailure,
+    ThreadConfig,
+)
+
+THREAD = "thread-1"
+TURN_1 = "turn-1"
+TURN_2 = "turn-2"
+CONFIG = ThreadConfig(model_id="gpt-safe", workspace="/srv/sessions/example/work")
+
+
+def encoded(value: object) -> bytes:
+    return json.dumps(value, separators=(",", ":")).encode() + b"\n"
+
+
+def response(request_id: int, result: object) -> bytes:
+    return encoded({"id": request_id, "result": result})
+
+
+def delta(thread_id: str, turn_id: str, text: object) -> bytes:
+    return encoded(
+        {
+            "method": "item/agentMessage/delta",
+            "params": {"threadId": thread_id, "turnId": turn_id, "delta": text},
+        }
+    )
+
+
+def completed(thread_id: str, turn_id: str, status: str = "completed") -> bytes:
+    return encoded(
+        {
+            "method": "turn/completed",
+            "params": {"threadId": thread_id, "turn": {"id": turn_id, "status": status}},
+        }
+    )
+
+
+class FakeTransport:
+    """In-repository byte transport: chunks, failures and blocking reads, without a child process."""
+
+    def __init__(
+        self,
+        items: Iterable[object] = (),
+        *,
+        fail_write_at: set[int] | None = None,
+        close_error: bool = False,
+        blocking: bool = False,
+        before_read: Callable[[bytes], None] | None = None,
+    ) -> None:
+        self.items = deque(items)
+        self.feed_queue: queue.Queue[object] = queue.Queue()
+        self.writes: list[bytes] = []
+        self.fail_write_at = fail_write_at or set()
+        self.close_error = close_error
+        self.blocking = blocking
+        self.before_read = before_read
+        self.waiting = threading.Event()
+        self.closed = 0
+
+    def write(self, data: bytes) -> None:
+        number = len(self.writes) + 1
+        if number in self.fail_write_at:
+            raise BrokenPipeError
+        self.writes.append(data)
+
+    def read(self, size: int, timeout: float) -> bytes:
+        if self.items:
+            item = self.items.popleft()
+        elif self.blocking:
+            self.waiting.set()
+            try:
+                item = self.feed_queue.get(timeout=min(timeout, 2.0))
+            except queue.Empty as exc:
+                raise TimeoutError from exc
+        else:
+            raise TimeoutError
+        if isinstance(item, BaseException):
+            raise item
+        if not isinstance(item, bytes):
+            return item  # type: ignore[return-value]
+        if self.before_read is not None:
+            self.before_read(item)
+        if len(item) > size:
+            self.items.appendleft(item[size:])
+            return item[:size]
+        return item
+
+    def feed(self, *items: object) -> None:
+        for item in items:
+            self.feed_queue.put(item)
+
+    def close(self) -> None:
+        self.closed += 1
+        if self.close_error:
+            raise OSError
+
+    def messages(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.writes]
+
+
+def opening(*between: bytes, thread_id: str = THREAD) -> list[bytes]:
+    return [response(1, {"capabilities": {}}), *between, response(2, {"thread": {"id": thread_id}})]
+
+
+def opened(transport: FakeTransport, **changes: Any) -> CodexStdioSession:
+    session = CodexStdioSession(transport, changes.pop("config", CONFIG), **changes)
+    assert session.start().thread_id == THREAD
+    return session
+
+
+def code(value: ProtocolFailure | None) -> FailureCode | None:
+    return None if value is None else value.code
+
+
+def test_two_sequential_prompts_share_one_thread_and_stream_ordered_normalized_output() -> None:
+    server_request = {
+        "id": "approval-1",
+        "method": "item/commandExecution/requestApproval",
+        "params": {"command": "do not reflect me", "secret": "hidden"},
+    }
+    transport = FakeTransport(
+        [
+            *opening(encoded(server_request)),
+            response(3, {"turn": {"id": TURN_1}}),
+            delta("stray-thread", TURN_1, "ignored"),
+            delta(THREAD, "stray-turn", "ignored"),
+            delta(THREAD, TURN_1, "first "),
+            delta(THREAD, TURN_1, "answer"),
+            completed(THREAD, TURN_1),
+            completed(THREAD, TURN_1),  # duplicate/out-of-order notification before the next response
+            response(999, {"turn": {"id": "stray"}}),
+            response(4, {"turn": {"id": TURN_2}}),
+            delta(THREAD, TURN_2, "follow-up"),
+            completed(THREAD, TURN_2),
+        ]
+    )
+    session = CodexStdioSession(transport, CONFIG)
+
+    first_open = session.start()
+    second_open = session.start()
+    chunks: list[str] = []
+    first = session.turn("prompt-1", "first prompt", chunks.append)
+    second = session.turn("prompt-2", "second prompt", chunks.append)
+
+    assert first_open.thread_id == second_open.thread_id == THREAD
+    assert not first_open.replayed
+    assert second_open.replayed
+    assert (first.turn_id, second.turn_id) == (TURN_1, TURN_2)
+    assert first.record is not None
+    assert second.record is not None
+    assert first.record.body == {
+        "message_id": TURN_1,
+        "role": "assistant",
+        "text": "first answer",
+        "turn": 1,
+        "stop_reason": "completed",
+    }
+    assert second.record.body["text"] == "follow-up"
+    assert second.record.body["turn"] == 2
+    assert chunks == ["first ", "answer", "follow-up"]
+
+    messages = transport.messages()
+    assert messages[:2] == [
+        {
+            "id": 1,
+            "method": "initialize",
+            "params": {"clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION}},
+        },
+        {"method": "initialized"},
+    ]
+    assert {
+        "id": "approval-1",
+        "error": {"code": codex.UNSUPPORTED_CODE, "message": codex.UNSUPPORTED_MESSAGE},
+    } in messages
+    thread_start = next(message for message in messages if message.get("method") == "thread/start")
+    assert thread_start["params"] == {
+        "model": CONFIG.model_id,
+        "modelProvider": MODEL_PROVIDER,
+        "cwd": CONFIG.workspace,
+        "approvalPolicy": APPROVAL_POLICY,
+        "sandbox": SANDBOX_MODE,
+    }
+    assert "hidden" not in json.dumps(messages)
+    starts = [message for message in messages if message.get("method") == "turn/start"]
+    assert [message["params"]["threadId"] for message in starts] == [THREAD, THREAD]
+    assert starts[0]["params"]["input"] == [{"type": "text", "text": "first prompt", "text_elements": []}]
+
+
+def test_prompt_replay_and_conflict_never_dispatch_a_second_turn() -> None:
+    transport = FakeTransport(
+        [*opening(), response(3, {"turn": {"id": TURN_1}}), delta(THREAD, TURN_1, "ok"), completed(THREAD, TURN_1)]
+    )
+    session = opened(transport)
+    calls: list[str] = []
+    first = session.turn("same-id", "same text", calls.append)
+    count = len(transport.writes)
+
+    replay = session.turn("same-id", "same text", calls.append)
+    conflict = session.turn("same-id", "different text", calls.append)
+
+    assert first.record == replay.record
+    assert replay.replayed
+    assert code(conflict.failure) == FailureCode.PROMPT_CONFLICT
+    assert conflict.replayed
+    assert len(transport.writes) == count
+    assert calls == ["ok"]
+
+
+def test_a_long_session_forgets_the_oldest_replay_and_never_refuses_a_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """More prompts than `REMEMBERED_PROMPTS` all run: the oldest outcome is forgotten for a new one, never the
+    running turn's, and the newest still replays."""
+    monkeypatch.setattr(codex, "REMEMBERED_PROMPTS", 2)
+    turns = ("turn-a", "turn-b", "turn-c")
+    transport = FakeTransport(
+        [
+            *opening(),
+            *[
+                item
+                for index, turn in enumerate(turns)
+                for item in (
+                    response(3 + index, {"turn": {"id": turn}}),
+                    delta(THREAD, turn, turn),
+                    completed(THREAD, turn),
+                )
+            ],
+        ]
+    )
+    session = opened(transport)
+    results = [session.turn(f"p-{index}", f"text {index}") for index in range(3)]
+    assert [code(result.failure) for result in results] == [None, None, None]
+    assert list(session._prompts) == ["p-1", "p-2"]
+    assert session.turn("p-2", "text 2").replayed
+    # with no room at all the running turn's own placeholder is the only outcome kept
+    monkeypatch.setattr(codex, "REMEMBERED_PROMPTS", 0)
+    session._prompts.clear()
+    session._remember("p-9", ("digest", results[0]))
+    assert list(session._prompts) == ["p-9"]
+
+
+def test_interrupt_is_sent_once_and_an_interrupted_turn_does_not_close_the_thread() -> None:
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}})], blocking=True)
+    session = opened(transport)
+    result: list[Any] = []
+    worker = threading.Thread(target=lambda: result.append(session.turn("prompt", "wait", None)))
+    worker.start()
+    assert transport.waiting.wait(2)
+
+    first = session.interrupt()
+    again = session.interrupt()
+    transport.feed(response(first.request_id or 0, {}), completed(THREAD, TURN_1, "interrupted"))
+    worker.join(2)
+
+    assert not worker.is_alive()
+    assert first.sent
+    assert not first.replayed
+    assert again.sent
+    assert again.replayed
+    assert again.request_id == first.request_id
+    assert code(result[0].failure) == FailureCode.INTERRUPTED
+    assert session._thread_id == THREAD
+    assert transport.closed == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "timeout"),
+    [
+        (ThreadConfig(" bad", CONFIG.workspace), 1.0),
+        (ThreadConfig(3, CONFIG.workspace), 1.0),  # type: ignore[arg-type]
+        (ThreadConfig("gpt-safe", "relative"), 1.0),
+        (ThreadConfig("gpt-safe", 3), 1.0),  # type: ignore[arg-type]
+        (ThreadConfig("gpt-safe", "/srv/nul\x00path"), 1.0),
+        (ThreadConfig("gpt-safe", "/srv/../escape"), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, ""), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, "nul\x00text"), 1.0),
+        (ThreadConfig("gpt-safe", CONFIG.workspace, 3), 1.0),  # type: ignore[arg-type]
+        (CONFIG, 0),
+        (CONFIG, True),
+        (CONFIG, float("nan")),
+        (CONFIG, float("inf")),
+    ],
+)
+def test_invalid_configuration_is_typed_and_replayed(config: ThreadConfig, timeout: float) -> None:
+    transport = FakeTransport()
+    session = CodexStdioSession(transport, config, timeout=timeout)
+    first = session.start()
+    second = session.start()
+    assert code(first.failure) == FailureCode.INVALID_CONFIGURATION
+    assert second.replayed
+    assert second.failure == first.failure
+    assert transport.writes == []
+    assert transport.closed == 0
+
+
+@pytest.mark.parametrize("turn_timeout", [0, True, float("nan"), float("inf")])
+def test_invalid_turn_timeout_is_typed_and_replayed(turn_timeout: float) -> None:
+    transport = FakeTransport()
+    session = CodexStdioSession(transport, CONFIG, turn_timeout=turn_timeout)
+
+    first = session.start()
+    second = session.start()
+
+    assert code(first.failure) == FailureCode.INVALID_CONFIGURATION
+    assert second.failure == first.failure
+    assert second.replayed
+    assert transport.writes == []
+
+
+@pytest.mark.parametrize(
+    ("items", "expected"),
+    [
+        ((b"",), FailureCode.PROCESS_EXITED),
+        ((b"{", b""), FailureCode.PARTIAL_READ),
+        ((TimeoutError(),), FailureCode.TIMEOUT),
+        ((OSError(),), FailureCode.READ_FAILED),
+        ((ValueError(),), FailureCode.READ_FAILED),
+        ((RuntimeError("private transport detail"),), FailureCode.READ_FAILED),
+        (("not-bytes",), FailureCode.READ_FAILED),
+        ((b"\xff\n",), FailureCode.INVALID_ENCODING),
+        ((b"{\n",), FailureCode.INVALID_MESSAGE),
+        ((b"[]\n",), FailureCode.INVALID_MESSAGE),
+        ((b"x" * (MAX_LINE + 1),), FailureCode.LINE_TOO_LARGE),
+    ],
+)
+def test_start_read_boundaries_fail_closed_without_raw_diagnostics(
+    items: tuple[object, ...], expected: FailureCode
+) -> None:
+    transport = FakeTransport(items)
+    result = CodexStdioSession(transport, CONFIG).start()
+    assert code(result.failure) == expected
+    assert repr(result.failure) == f"ProtocolFailure(code=<FailureCode.{expected.name}: '{expected.value}'>)"
+    assert transport.closed == 1
+
+
+@pytest.mark.parametrize("fail_at", [1, 2, 3])
+def test_each_start_write_failure_is_typed(fail_at: int) -> None:
+    transport = FakeTransport(opening(), fail_write_at={fail_at})
+    result = CodexStdioSession(transport, CONFIG).start()
+    assert code(result.failure) == FailureCode.WRITE_FAILED
+    assert transport.closed == 1
+
+
+def test_server_request_denial_write_failure_fails_start_closed() -> None:
+    request = encoded({"id": "approval", "method": "approval", "params": {"secret": "hidden"}})
+    transport = FakeTransport(opening(request), fail_write_at={4})
+    result = CodexStdioSession(transport, CONFIG).start()
+    assert code(result.failure) == FailureCode.WRITE_FAILED
+    assert "hidden" not in repr(result)
+    assert transport.closed == 1
+
+
+@pytest.mark.parametrize(
+    ("messages", "expected"),
+    [
+        ([encoded({"method": "response.failed", "params": {"secret": "never returned"}})], FailureCode.RESPONSE_FAILED),
+        ([encoded({"id": 1, "error": {"message": "secret"}})], FailureCode.RESPONSE_FAILED),
+        ([response(1, [])], FailureCode.PROTOCOL_ERROR),
+        ([response(1, {}), response(2, {"thread": {"id": "bad id"}})], FailureCode.PROTOCOL_ERROR),
+    ],
+)
+def test_start_response_failures_are_generic(messages: list[bytes], expected: FailureCode) -> None:
+    transport = FakeTransport(messages)
+    result = CodexStdioSession(transport, CONFIG).start()
+    assert code(result.failure) == expected
+    assert "secret" not in repr(result)
+
+
+def test_blank_lines_stray_ids_bool_ids_and_unrepresentable_server_requests_are_ignored() -> None:
+    transport = FakeTransport(
+        [
+            b"\n",
+            encoded({"method": "response.failed", "params": {"threadId": "other", "turnId": "old"}}),
+            response(True, {"wrong": True}),
+            response(99, {"wrong": True}),
+            response(1, {}),
+            encoded({"id": True, "method": "approval", "params": {"x": 1}}),
+            encoded({"id": codex.MAX_REQUEST_ID + 1, "method": "approval", "params": {"x": 1}}),
+            encoded({"id": [], "method": "approval", "params": {"x": 1}}),
+            response(2, {"thread": {"id": THREAD}}),
+        ]
+    )
+    result = CodexStdioSession(transport, CONFIG).start()
+    assert result.thread_id == THREAD
+    assert len(transport.writes) == 3
+
+
+def test_trusted_developer_instructions_are_sent_only_on_thread_start() -> None:
+    config = ThreadConfig(CONFIG.model_id, CONFIG.workspace, "fixed harness")
+    transport = FakeTransport(opening())
+    assert CodexStdioSession(transport, config).start().thread_id == THREAD
+    messages = transport.messages()
+    thread_start = next(message for message in messages if message.get("method") == "thread/start")
+    assert thread_start["params"]["developerInstructions"] == "fixed harness"
+    assert "developerInstructions" not in messages[0]["params"]
+
+
+def test_message_count_and_deadline_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex, "MAX_MESSAGES", 1)
+    transport = FakeTransport([response(99, {})])
+    assert code(CodexStdioSession(transport, CONFIG).start().failure) == FailureCode.MESSAGE_LIMIT
+
+    ticks = iter([0.0, 2.0])
+    timed = CodexStdioSession(FakeTransport(), CONFIG, clock=lambda: next(ticks), timeout=1.0)
+    assert code(timed.start().failure) == FailureCode.TIMEOUT
+
+
+def test_turn_can_finish_after_the_command_timeout_with_a_separate_runtime_budget() -> None:
+    now = [0.0]
+    opening_messages = opening()
+    schedule = deque(
+        [
+            (opening_messages[0], 0.0),
+            (opening_messages[1], 0.0),
+            (response(3, {"turn": {"id": TURN_1}}), 0.5),
+            (completed(THREAD, TURN_1), 2.0),
+        ]
+    )
+
+    class ScheduledTransport(FakeTransport):
+        def read(self, size: int, timeout: float) -> bytes:
+            item, available_at = schedule[0]
+            if available_at - now[0] > timeout:
+                now[0] += timeout
+                raise TimeoutError
+            schedule.popleft()
+            now[0] = available_at
+            assert len(item) <= size
+            return item
+
+    transport = ScheduledTransport()
+    session = opened(transport, clock=lambda: now[0], timeout=1.0, turn_timeout=5.0)
+
+    result = session.turn("prompt", "text")
+
+    assert result.failure is None
+    assert result.record is not None
+    assert now[0] == 2.0
+    assert sum(message.get("method") == "turn/start" for message in transport.messages()) == 1
+
+
+@pytest.mark.parametrize(
+    ("ending", "expected"),
+    [(TimeoutError(), FailureCode.TIMEOUT), (b"", FailureCode.PROCESS_EXITED)],
+)
+def test_turn_timeout_and_process_exit_consume_the_prompt_without_redispatch(
+    ending: object, expected: FailureCode
+) -> None:
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), ending])
+    session = opened(transport, timeout=1.0)
+
+    first = session.turn("prompt", "text")
+    writes = len(transport.writes)
+    replay = session.turn("prompt", "text")
+
+    assert code(first.failure) == expected
+    assert replay.failure == first.failure
+    assert replay.replayed
+    assert len(transport.writes) == writes
+    assert sum(message.get("method") == "turn/start" for message in transport.messages()) == 1
+    assert transport.closed == 1
+
+
+@pytest.mark.parametrize(
+    ("prompt_id", "text"),
+    [
+        ("", "text"),
+        ("bad id", "text"),
+        ("prompt", ""),
+        ("prompt", "nul\x00text"),
+        ("prompt", "\ud800"),
+        ("prompt", "x" * (MAX_PROMPT + 1)),
+        ("prompt", 3),
+        ([], "text"),
+    ],
+)
+def test_invalid_prompts_are_refused_before_dispatch(prompt_id: Any, text: Any) -> None:
+    transport = FakeTransport(opening())
+    session = opened(transport)
+    before = len(transport.writes)
+    result = session.turn(prompt_id, text)
+    assert code(result.failure) == FailureCode.INVALID_PROMPT
+    assert len(transport.writes) == before
+
+
+def test_not_started_closed_busy_and_starting_states_are_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    not_started = CodexStdioSession(FakeTransport(), CONFIG)
+    assert code(not_started.turn("p-1", "text").failure) == FailureCode.NOT_STARTED
+    never_started = CodexStdioSession(FakeTransport(), CONFIG)
+    assert not never_started.teardown().already_closed
+    assert code(never_started.start().failure) == FailureCode.CLOSED
+
+    transport = FakeTransport(opening())
+    session = opened(transport)
+    session._active = codex._ActiveTurn(THREAD, "other", 1)
+    assert code(session.turn("p-3", "text").failure) == FailureCode.ALREADY_RUNNING
+    session._active = None
+    session._call_lock.acquire()
+    try:
+        assert code(session.turn("p-4", "text").failure) == FailureCode.ALREADY_RUNNING
+    finally:
+        session._call_lock.release()
+
+    session._active = codex._ActiveTurn(THREAD, "other", 1)
+    assert code(session.interrupt().failure) == FailureCode.TURN_NOT_STARTED
+    session._active = None
+    assert code(session.interrupt().failure) == FailureCode.NO_ACTIVE_TURN
+    assert not session.teardown().already_closed
+    assert code(session.turn("p-5", "text").failure) == FailureCode.CLOSED
+    assert code(session.interrupt().failure) == FailureCode.CLOSED
+    assert code(session.start().failure) == FailureCode.CLOSED
+
+
+@pytest.mark.parametrize(
+    ("after_turn_start", "expected", "terminal"),
+    [
+        (
+            encoded({"method": "response.failed", "params": {"threadId": THREAD, "turnId": TURN_1, "secret": "x"}}),
+            FailureCode.RESPONSE_FAILED,
+            True,
+        ),
+        (
+            encoded({"method": "response.failed", "params": {"secret": "x"}}),
+            FailureCode.RESPONSE_FAILED,
+            True,
+        ),
+        (delta(THREAD, TURN_1, 7), FailureCode.PROTOCOL_ERROR, True),
+        (completed(THREAD, TURN_1, "failed"), FailureCode.TURN_FAILED, False),
+        (completed(THREAD, TURN_1, "interrupted"), FailureCode.INTERRUPTED, False),
+    ],
+)
+def test_turn_notifications_return_typed_failures(
+    after_turn_start: bytes, expected: FailureCode, terminal: bool
+) -> None:
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), after_turn_start])
+    session = opened(transport)
+    result = session.turn("prompt", "text")
+    assert code(result.failure) == expected
+    assert "secret" not in repr(result)
+    assert transport.closed == (1 if terminal else 0)
+
+
+@pytest.mark.parametrize(
+    ("turn_response", "expected"),
+    [
+        (encoded({"id": 3, "error": {"message": "private"}}), FailureCode.RESPONSE_FAILED),
+        (response(3, []), FailureCode.PROTOCOL_ERROR),
+        (response(3, {"turn": {"id": "bad id"}}), FailureCode.PROTOCOL_ERROR),
+    ],
+)
+def test_turn_start_response_failures_consume_the_prompt_once(turn_response: bytes, expected: FailureCode) -> None:
+    transport = FakeTransport([*opening(), turn_response])
+    session = opened(transport)
+    first = session.turn("prompt", "text")
+    writes = len(transport.writes)
+    replay = session.turn("prompt", "text")
+    assert code(first.failure) == expected
+    assert replay.replayed
+    assert replay.failure == first.failure
+    assert len(transport.writes) == writes
+
+
+def test_turn_ids_must_be_unique_within_the_thread() -> None:
+    transport = FakeTransport(
+        [
+            *opening(),
+            response(3, {"turn": {"id": TURN_1}}),
+            completed(THREAD, TURN_1),
+            response(4, {"turn": {"id": TURN_1}}),
+        ]
+    )
+    session = opened(transport)
+    assert session.turn("first", "text").failure is None
+    duplicate = session.turn("second", "text")
+    assert code(duplicate.failure) == FailureCode.PROTOCOL_ERROR
+    assert transport.closed == 1
+
+
+def test_teardown_while_turn_start_response_arrives_does_not_run_the_turn() -> None:
+    holder: dict[str, CodexStdioSession] = {}
+
+    def close_on_turn_response(item: bytes) -> None:
+        if b'"id":3' in item:
+            holder["session"].teardown()
+
+    transport = FakeTransport(
+        [*opening(), response(3, {"turn": {"id": TURN_1}})],
+        before_read=close_on_turn_response,
+    )
+    session = opened(transport)
+    holder["session"] = session
+    result = session.turn("prompt", "text")
+    assert code(result.failure) == FailureCode.CLOSED
+    assert result.turn_id is None
+    assert transport.closed == 1
+
+
+def test_stray_failed_and_completed_events_do_not_affect_the_matching_turn() -> None:
+    transport = FakeTransport(
+        [
+            *opening(),
+            response(3, {"turn": {"id": TURN_1}}),
+            encoded({"method": "response.failed", "params": {"threadId": "other", "turnId": TURN_1}}),
+            completed("other", TURN_1, "failed"),
+            completed(THREAD, "other", "failed"),
+            delta(THREAD, TURN_1, "ok"),
+            completed(THREAD, TURN_1),
+        ]
+    )
+    result = opened(transport).turn("prompt", "text")
+    assert result.failure is None
+    assert result.record is not None
+    assert result.record.body["text"] == "ok"
+
+
+def test_server_request_during_a_turn_is_denied_without_execution_or_reflection() -> None:
+    request = {
+        "id": 77,
+        "method": "item/network/requestApproval",
+        "params": {"url": "https://secret.invalid", "authorization": "hidden"},
+    }
+    transport = FakeTransport(
+        [*opening(), response(3, {"turn": {"id": TURN_1}}), encoded(request), completed(THREAD, TURN_1)]
+    )
+    result = opened(transport).turn("prompt", "text")
+    assert result.failure is None
+    denial = transport.messages()[-1]
+    assert denial == {"id": 77, "error": {"code": -32601, "message": "Unsupported"}}
+    assert "secret.invalid" not in json.dumps(transport.messages())
+    assert "authorization" not in json.dumps(transport.messages())
+
+
+def test_server_request_denial_write_failure_terminates_turn() -> None:
+    request = encoded({"id": 77, "method": "approval", "params": {"secret": "hidden"}})
+    transport = FakeTransport(
+        [*opening(), response(3, {"turn": {"id": TURN_1}}), request],
+        fail_write_at={5},
+    )
+    session = opened(transport)
+    result = session.turn("prompt", "text")
+    assert code(result.failure) == FailureCode.WRITE_FAILED
+    assert "hidden" not in repr(result)
+    assert transport.closed == 1
+
+
+def test_output_is_utf8_normalized_bounded_and_callback_failure_is_generic(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex, "MAX_TEXT", 5)
+    transport = FakeTransport(
+        [
+            *opening(),
+            response(3, {"turn": {"id": TURN_1}}),
+            delta(THREAD, TURN_1, "abcd"),
+            delta(THREAD, TURN_1, "éé"),
+            delta(THREAD, TURN_1, "z"),
+            completed(THREAD, TURN_1),
+        ]
+    )
+    seen: list[str] = []
+    result = opened(transport).turn("prompt", "text", seen.append)
+    assert result.record is not None
+    assert result.record.body["text"] == "abcdz"
+    assert result.truncated
+    assert result.record.body["truncated"] is True
+    assert seen == ["abcd", "z"]
+
+    callback_transport = FakeTransport(
+        [*opening(), response(3, {"turn": {"id": TURN_1}}), delta(THREAD, TURN_1, "private model text")]
+    )
+    callback_session = opened(callback_transport)
+
+    def broken(_: str) -> None:
+        raise RuntimeError("sensitive callback detail")
+
+    failed = callback_session.turn("prompt", "text", broken)
+    assert code(failed.failure) == FailureCode.CALLBACK_FAILED
+    assert "sensitive" not in repr(failed)
+    assert callback_transport.closed == 1
+
+
+def test_turn_read_and_write_failures_are_terminal() -> None:
+    write_transport = FakeTransport(opening(), fail_write_at={4})
+    write_session = opened(write_transport)
+    assert code(write_session.turn("prompt", "text").failure) == FailureCode.WRITE_FAILED
+    assert write_transport.closed == 1
+
+    read_transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), OSError()])
+    read_session = opened(read_transport)
+    assert code(read_session.turn("prompt", "text").failure) == FailureCode.READ_FAILED
+    assert read_transport.closed == 1
+
+
+def test_interrupt_write_failure_is_terminal_and_preserves_the_failure() -> None:
+    transport = FakeTransport(opening(), fail_write_at={4})
+    session = opened(transport)
+    session._active = codex._ActiveTurn(THREAD, "prompt", 1, TURN_1)
+    interrupted = session.interrupt()
+    assert code(interrupted.failure) == FailureCode.WRITE_FAILED
+    assert transport.closed == 1
+    assert code(session.turn("next", "text").failure) == FailureCode.WRITE_FAILED
+
+
+def test_teardown_is_idempotent_and_reports_close_failure() -> None:
+    transport = FakeTransport(opening())
+    session = opened(transport)
+    first = session.teardown()
+    second = session.teardown()
+    assert not first.already_closed
+    assert first.failure is None
+    assert second.already_closed
+    assert second.failure is None
+    assert transport.closed == 1
+
+    failed_transport = FakeTransport(opening(), close_error=True)
+    failed_session = opened(failed_transport)
+    failed = failed_session.teardown()
+    assert code(failed.failure) == FailureCode.TEARDOWN_FAILED
+    assert failed_transport.closed == 1
+
+
+def test_pure_id_and_prompt_boundaries() -> None:
+    assert CodexStdioSession._protocol_id("a")
+    assert not CodexStdioSession._protocol_id(1)
+    assert not CodexStdioSession._protocol_id("bad id")
+    assert CodexStdioSession._representable_request_id(0)
+    assert CodexStdioSession._representable_request_id(-codex.MAX_REQUEST_ID)
+    assert CodexStdioSession._representable_request_id("server-1")
+    assert not CodexStdioSession._representable_request_id(False)
+    assert not CodexStdioSession._representable_request_id(codex.MAX_REQUEST_ID + 1)
+    assert not CodexStdioSession._representable_request_id("bad id")
+    assert CodexStdioSession._prompt_digest("text") is not None
+    assert CodexStdioSession._prompt_digest(3) is None
+    assert CodexStdioSession._prompt_digest("") is None
+    assert CodexStdioSession._prompt_digest("x\x00") is None
+    assert CodexStdioSession._prompt_digest("\ud800") is None
+
+
+def test_internal_fail_closed_boundaries(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = CodexStdioSession(FakeTransport(), CONFIG)
+    deadline = session.clock() + 10
+
+    assert code(session._send({"invalid": object()}, deadline)) == FailureCode.PROTOCOL_ERROR
+    monkeypatch.setattr(codex, "MAX_LINE", 8)
+    assert code(session._send({"long": "value"}, deadline)) == FailureCode.LINE_TOO_LARGE
+
+    session._buffer.extend(b"123456789\n")
+    failed = session._read_message(deadline)
+    assert isinstance(failed, ProtocolFailure)
+    assert code(failed) == FailureCode.LINE_TOO_LARGE
+    assert not session._matches(None, codex._ActiveTurn(THREAD, "prompt", 1, TURN_1))
+
+    active = codex._ActiveTurn(THREAD, "missing", 1, TURN_1)
+    result = session._finish_turn(active, ProtocolFailure(FailureCode.TURN_FAILED))
+    assert result.failure == ProtocolFailure(FailureCode.TURN_FAILED)
+    assert session._prompts["missing"][0] == ""
+
+    closing = FakeTransport(close_error=True)
+    terminal = CodexStdioSession(closing, CONFIG)
+    terminal._terminate(ProtocolFailure(FailureCode.PROCESS_EXITED))
+    terminal._terminate(ProtocolFailure(FailureCode.PROTOCOL_ERROR))
+    assert terminal._terminal == ProtocolFailure(FailureCode.PROCESS_EXITED)
+    assert closing.closed == 1
+
+
+def test_turn_message_limit_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex, "MAX_MESSAGES", 1)
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), encoded({"method": "other"})])
+    session = opened(transport)
+    result = session.turn("prompt", "text")
+    assert code(result.failure) == FailureCode.MESSAGE_LIMIT
+    assert transport.closed == 1

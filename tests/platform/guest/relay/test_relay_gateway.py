@@ -46,19 +46,31 @@ def error(raw: bytes) -> dict[str, Any]:
 def recorded(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[Any, ...]]]:
     calls: list[tuple[Any, ...]] = []
 
-    def record(session_id: str, wire: Any, checked: Any, request: Request, path: str, raw: bytes) -> Response:
-        calls.append((session_id, wire.name, checked.model, sorted(checked.forwarded_query), path, raw))
+    def record(call: relay_gateway.RelayCall) -> Response:
+        calls.append(
+            (
+                call.session_id,
+                call.wire.name,
+                call.checked.model,
+                sorted(call.checked.forwarded_query),
+                call.path,
+                call.raw,
+            )
+        )
         return json_response({"relayed": True})
 
-    monkeypatch.setitem(relay_gateway.FORWARD, 0, record)
-    yield calls
+    monkeypatch.setattr(relay_gateway, "FORWARD", [record])
+    return calls
 
 
-def test_without_the_relay_upstream_both_routes_are_combination_unavailable_relay(api_port: int, session: Session) -> None:
+def test_without_the_relay_upstream_both_routes_are_combination_unavailable_relay(
+    api_port: int, session: Session
+) -> None:
     for target, body in ((OPENAI, RESPONSES), (GOOGLE, {"contents": []})):
         status, raw = post(api_port, target, body)
         assert status == 503
-        assert error(raw)["code"] == "combination_unavailable" and error(raw)["detail"] == "relay"
+        assert error(raw)["code"] == "combination_unavailable"
+        assert error(raw)["detail"] == "relay"
 
 
 def test_a_checked_request_is_handed_to_the_relay_upstream_only(
@@ -69,7 +81,14 @@ def test_a_checked_request_is_handed_to_the_relay_upstream_only(
     assert status == 200
     assert recorded == [
         (SESSION_ID, "openai-responses", "gpt-6-codex", [], "/v1/responses", json.dumps(RESPONSES).encode()),
-        (SESSION_ID, "gemini", "gemini-4-neon", ["alt"], "/v1beta/models/gemini-4-neon:streamGenerateContent", b'{"contents": []}'),
+        (
+            SESSION_ID,
+            "gemini",
+            "gemini-4-neon",
+            ["alt"],
+            "/v1beta/models/gemini-4-neon:streamGenerateContent",
+            b'{"contents": []}',
+        ),
     ]
 
 
@@ -82,7 +101,14 @@ def test_a_checked_request_is_handed_to_the_relay_upstream_only(
     ],
 )
 def test_requests_outside_the_wire_never_reach_the_relay(
-    *, api_port: int, session: Session, recorded: list[tuple[Any, ...]], target: str, body: object, status: int, code: str
+    *,
+    api_port: int,
+    session: Session,
+    recorded: list[tuple[Any, ...]],
+    target: str,
+    body: object,
+    status: int,
+    code: str,
 ) -> None:
     answer, raw = post(api_port, target, body)
     assert (answer, error(raw)["code"]) == (status, code)
@@ -118,7 +144,10 @@ def test_the_session_token_takes_exactly_one_distinct_value() -> None:
     assert relay_gateway.session_token(headers(("x-goog-api-key", "b")), google) == "b"
     assert relay_gateway.session_token(headers(("x-goog-api-key", "b")), openai) is None
     assert relay_gateway.session_token(headers(("x-api-key", "a"), ("x-api-key", "a")), openai) is None
-    assert relay_gateway.session_token(headers(("Authorization", "Bearer a"), ("Authorization", "Bearer a")), openai) is None
+    assert (
+        relay_gateway.session_token(headers(("Authorization", "Bearer a"), ("Authorization", "Bearer a")), openai)
+        is None
+    )
     assert relay_gateway.session_token(headers(("Authorization", "Bearer  ")), openai) is None
     assert relay_gateway.session_token(headers(("x-api-key", " ")), openai) is None
 
