@@ -98,6 +98,7 @@ async function world(people: (t: CredWorld) => unknown[]): Promise<CredWorld> {
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on('GET /v1/me/subscriptions/usage', () => ({
     period: 'five_hour',
+    ...NOBODY,
     subscriptions: [
       {
         subscription_id: SUB,
@@ -231,6 +232,7 @@ describe('the tasks whose titles a list of sessions reads', () => {
     ];
     const sessions = parseUsage({
       period: 'week',
+      ...NOBODY,
       subscriptions: [
         {
           subscription_id: SUB,
@@ -250,9 +252,26 @@ describe('the tasks whose titles a list of sessions reads', () => {
   });
 });
 
+/** The people across subscriptions of an answer whose people this suite does not look at. */
+const NOBODY = {
+  people: [],
+  people_total: {
+    people: 0,
+    requests: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    tokens: 0,
+    sessions: 0,
+    quota_percent: null,
+  },
+};
+
 describe('reading the sessions', () => {
   const answer = (rows: unknown) => ({
     period: 'week',
+    ...NOBODY,
     subscriptions: [
       {
         subscription_id: SUB,

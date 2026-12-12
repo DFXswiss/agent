@@ -524,8 +524,10 @@ def test_a_pause_set_during_a_batch_stops_it_before_the_next_update(
         assert await poll(rig, checked=checked) == 0.0
         original = inbound.handle
 
-        async def handled_then_paused(context: Any, current: Any, found: Any, client: Any, update: Any) -> str:
-            outcome = await original(context, current, found, client, update)
+        async def handled_then_paused(
+            context: Any, current: Any, found: Any, client: Any, update: Any, *, members: Any
+        ) -> str:
+            outcome = await original(context, current, found, client, update, members=members)
             bot.pause_of(context, ALICE, BOT_ID).hold(7)  # the mirror got a `429` meanwhile
             return outcome
 

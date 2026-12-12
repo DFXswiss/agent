@@ -101,6 +101,10 @@ head up to which the job has looked; per scope the events commit in `scope_seq` 
 twice, and a hub that stops only delays the rows. The job takes the global audit lock only for its appends at the
 end of a pass. Whiteboard events keep their own row (the projection orders them by it). The source limit of file
 events (ADR-057) stays.
+- Addendum of 2026-12-12 (task 01a2699c): `platform.read` joins the summarised kinds. The event records a session's
+  read of the platform, which the runner audits already as `read.session.<tool>` (03-api.md section 10); its own
+  `event.append` row was a second audit row of the same read (about 16 % of the `event.append` rows of the production
+  hub's busiest workgroup on 2026-12-11). Every other kind keeps its own row.
 
 ### 5. Blocked attempts of sessions
 Hook denials are audited (`hook.denied`, unchanged). Blocks of the second layer (sandbox) are not observable as such

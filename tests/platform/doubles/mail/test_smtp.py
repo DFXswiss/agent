@@ -73,7 +73,8 @@ def test_protocol_errors_are_failures(mail: Mail, wire: Callable[..., Wire]) -> 
 def test_raw_data_with_bare_newlines_and_eof(mail: Mail, wire: Callable[..., Wire]) -> None:
     client = wire(mail.double.smtp.host, mail.double.smtp.port)
     client.line()
-    assert client.command("EHLO client.test").startswith("250-mail.double.test\r\n250-8BITMIME\r\n250 SIZE")
+    ehlo = client.command("EHLO client.test")
+    assert ehlo == "250-mail.double.test\r\n250-8BITMIME\r\n250-SIZE 10485760\r\n250 AUTH PLAIN\r\n"
     client.command("MAIL FROM:<a@x.test>")
     client.command(f"RCPT TO:<{USER}>")
     assert client.command("DATA").startswith("354")
