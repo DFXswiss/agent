@@ -12,7 +12,31 @@ import pytest
 
 from agent_runner.requests import shape
 
-FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "requests" / "claude.login.response"
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
+FIXTURES = CONTRACTS / "fixtures" / "requests" / "claude.login.response"
+
+
+def _contract(rel: str) -> Any:
+    return json.loads((CONTRACTS / rel).read_text(encoding="utf-8"))
+
+
+def test_the_lists_and_limits_are_the_contracts() -> None:
+    """The code copies the contract's enums and limits (the daemon reads no contract file); this test - which reads
+    them - keeps both equal, like `tests/platform/tool/test_devicereq.py` does for the agent tool."""
+    steps = {
+        variant["properties"]["step"]["const"]: variant
+        for variant in _contract("requests/claude.login.response.json")["oneOf"]
+    }
+    authorize, progress, verify, done = steps["authorize"], steps["progress"], steps["verify"], steps["done"]
+    assert frozenset(_contract("requests/objects.json")["$defs"]["failure_code"]["enum"]) == shape.CODES
+    assert steps["failed"]["properties"]["code"] == {"$ref": "objects.json#/$defs/failure_code"}
+    assert frozenset(authorize["properties"]["reason"]["enum"]) == shape.REASONS
+    assert frozenset(progress["properties"]["stage"]["enum"]) == shape.STAGES
+    assert (verify["properties"]["frame"]["minimum"], verify["properties"]["frame"]["maximum"]) == (1, shape.FRAMES)
+    url, email = authorize["properties"]["url"], done["properties"]["email"]
+    assert (url["pattern"], url["maxLength"]) == (f"^({shape.URL_RE.pattern})$", shape.URL_CHARS)
+    assert (email["pattern"], email["maxLength"]) == (f"^{shape.EMAIL_RE.pattern}$", shape.EMAIL_CHARS)
+    assert authorize["properties"]["automation"]["const"] == "failed"
 
 
 def _fixtures(kind: str) -> list[Path]:
