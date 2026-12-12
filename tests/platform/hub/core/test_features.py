@@ -56,15 +56,13 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
 # ------------------------------------------------------------------------------------------------- the feature file
 
 
-@pytest.mark.parametrize(
-    "feature", [features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.WORKSPACE_USAGE]
-)
+@pytest.mark.parametrize("feature", [features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.WORKSPACE_USAGE])
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
     """The decisions of ADR-906 section 11, ADR-1006 and ADR-896 section 8: DEV on, STG off, production off; a hub
     outside the three is on."""
     found = features.load()
     assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
-    assert found.switches == {name: DEV_AND_LOCAL for name in ALL}
+    assert found.switches == dict.fromkeys(ALL, DEV_AND_LOCAL)
     assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == DEV_AND_LOCAL
 
 
