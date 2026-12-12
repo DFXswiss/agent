@@ -551,6 +551,18 @@
       "action": "Starte den Task noch einmal."
     }
   },
+  "host_offline": {
+    "en": {
+      "title": "Laptop bridge not connected",
+      "body": "The owner's laptop bridge is switched off or has not reached the platform recently, so the command or file operation did not run.",
+      "action": "Run agent-platform host on on the laptop, then try again."
+    },
+    "de": {
+      "title": "Laptop-Brücke nicht verbunden",
+      "body": "Die Laptop-Brücke der Besitzerin oder des Besitzers ist ausgeschaltet oder hat die Plattform länger nicht erreicht; der Befehl oder die Dateioperation lief nicht.",
+      "action": "Starte auf dem Laptop agent-platform host on und versuche es noch einmal."
+    }
+  },
   "hpke_short": {
     "en": {
       "title": "Damaged data",

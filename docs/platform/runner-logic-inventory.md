@@ -1166,6 +1166,9 @@ covers that.
 | `src/agent_runner/handover/runs.py` | EA-01, EA-02, SE-45 |
 | `src/agent_runner/hardware.py` | none - reports name proposal |
 | `src/agent_runner/host.py` | none - host injection seams |
+| `src/agent_runner/hostbridge/__init__.py` | none - package docstring only |
+| `src/agent_runner/hostbridge/answer.py` | none - verifies and opens the laptop bridge's sealed answer (crypto, format: the header names this operation, the author is the task owner or the owner's agent in the verified log, the signature and the workgroup key) and checks the result against the type's contract (format); the hub decided the use (ADR-904 stage S4a, rule E-76) |
+| `src/agent_runner/hostbridge/executors.py` | none - carries out `host.exec` and `host.file`: relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound) |
 | `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound) |
 | `src/agent_runner/identity.py` | CR-54 |
 | `src/agent_runner/inbox/__init__.py` | none - empty file |

@@ -137,6 +137,7 @@ OPERATION_ERROR_CODES = (
     "mode_not_instructed",
     "mode_needs",
     "device_short",
+    "host_offline",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -218,6 +219,7 @@ OperationErrorCode = Literal[
     "mode_not_instructed",
     "mode_needs",
     "device_short",
+    "host_offline",
 ]
 
 

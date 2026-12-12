@@ -244,6 +244,11 @@
     "body": "Die Prüfung, die jeden Schritt der Session vor der Ausführung freigibt, war nicht erreichbar. Die Session wurde deshalb beendet, damit nichts ungeprüft läuft.",
     "action": "Starte den Task noch einmal."
   },
+  "host_offline": {
+    "title": "Laptop-Brücke nicht verbunden",
+    "body": "Die Laptop-Brücke der Besitzerin oder des Besitzers ist ausgeschaltet oder hat die Plattform länger nicht erreicht; der Befehl oder die Dateioperation lief nicht.",
+    "action": "Starte auf dem Laptop agent-platform host on und versuche es noch einmal."
+  },
   "hpke_short": {
     "title": "Beschädigte Daten",
     "body": "Geschützte Daten sind beschädigt.",
