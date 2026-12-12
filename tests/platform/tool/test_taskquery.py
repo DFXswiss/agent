@@ -7,6 +7,7 @@ from __future__ import annotations
 import inspect
 import json
 import sys
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from random import Random
@@ -248,21 +249,40 @@ def test_the_parser_takes_every_text_of_the_grammar_inside_its_bounds() -> None:
     assert outside > 500, outside
 
 
+MOVED = (
+    "The Unicode data of this interpreter classes a swept code point otherwise than contracts/vectors/query/"
+    "letters.json: a newer Unicode moved it into or out of the category L (or changed its normal form). Generate "
+    "the file again with this interpreter - the swept set is what Unicode 3.2 and the generating runtime agree on, "
+    "so the set left out grows by the moved code points - and correct `generated_with`, `dropped` and the "
+    "numbers in ADR-906 section 6 and contracts/changes/WM-10.md."
+)
+
+
 def _points(ranges: list[list[int]]) -> set[int]:
     return {point for first, last in ranges for point in range(first, last + 1)}
 
 
 def test_a_letter_is_a_character_of_the_category_l() -> None:
-    """The sweep of `letters.json`: over every code point of the Basic Multilingual Plane that the versions of
-    Unicode agree on, `letter` answers what the file says, and a character alone is a field name exactly where the
-    file says so (a letter whose normal form ends in a mark is none)."""
+    """The sweep of `letters.json`, generated again with the running interpreter: over the code points of the Basic
+    Multilingual Plane that Unicode 3.2 assigned and whose letter status is the same there and in the Unicode data
+    of the runtime that wrote the file, `letter` answers what the file says, and a character alone is a field name
+    exactly where the file says so (a letter whose normal form ends in a mark is none). The code points whose
+    status changed between the two tables are left out of the file - found by comparing the tables, as here."""
     swept, letters, identifiers = (_points(LETTERS[key]) for key in ("swept", "letters", "identifiers"))
+    old = unicodedata.ucd_3_2_0
+    assigned = {point for point in range(0x10000) if old.category(chr(point)) not in ("Cn", "Cs", "Co")}
+    stable = {point for point in assigned if old.category(chr(point)).startswith("L") == taskquery.letter(chr(point))}
     assert len(swept) > 50000
-    assert letters <= swept
+    assert letters <= swept <= assigned
     assert identifiers <= letters
-    assert {point for point in swept if taskquery.letter(chr(point))} == letters
+    assert LETTERS["dropped"] == len(assigned - swept) > 0
+    assert {point for point in swept if old.category(chr(point)).startswith("L")} == letters
+    assert unicodedata.unidata_version != LETTERS["generated_with"] or stable == swept, (
+        "letters.json is not what its own Unicode version gives: generate it again (scripts of the package)"
+    )
+    assert {point for point in swept if taskquery.letter(chr(point))} == letters, MOVED
     alone = {point for point in swept if _answer(f"{chr(point)} = 1")[1] is None}
-    assert alone == identifiers
+    assert alone == identifiers, MOVED
     # digits of other scripts, letter numbers, marks, joiners and symbols are no letters; the digits are 0-9 only
     for char in "\u0663\uff12\u2177\u00b2\u0301\u0308\u200d\u20ac_":
         assert not taskquery.letter(char), ascii(char)
@@ -307,3 +327,41 @@ def test_the_depth_of_a_tree() -> None:
         chain = f"NOT ({chain})"
     assert taskquery.depth(taskquery.parse(chain)["where"]) == taskquery.MAX_DEPTH
     assert _refusal(f"NOT ({chain})") == ("too_deep", 0)
+
+
+def test_a_character_that_is_no_letter_is_refused_wherever_it_stands_outside_a_string(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two runtimes whose Unicode data class a character differently (ADR-906 section 6, the known limit): the one
+    for which it is no letter refuses the text, wherever the character stands outside a quoted string - never a
+    second reading of the text. Here a letter is made none, as an older or newer table would, and written at every
+    place of every query of the vectors: the refusal is `character` at it (or at the sign or `#` before it, which
+    it leaves alone), and inside a quoted string the text reads as before with the character in the string."""
+    real = taskquery.letter
+    odd = "\u0436"
+    monkeypatch.setattr(taskquery, "letter", lambda char: char != odd and real(char))
+    outside = inside = 0
+    for case in CASES:
+        text = taskquery.normal(case["text"])
+        if "tree" not in case or odd in text:
+            continue
+        strings = [
+            (position, taskquery._string(text, position)[1])
+            for kind, _value, position in taskquery.tokens(text)
+            if kind == taskquery.STRING
+        ]
+        for index in range(len(text) + 1):
+            tree, refusal = _answer(text[:index] + odd + text[index:])
+            if any(start < index < end for start, end in strings):
+                if text[index - 1] == "\\" and refusal is not None:
+                    # between a backslash and what it escapes: no escape for any runtime, letter or not
+                    assert refusal[0] == "string_escape", (text, index)
+                    continue
+                assert refusal is None, (text, index)
+                assert odd in json.dumps(tree, ensure_ascii=False)
+                inside += 1
+            else:
+                assert refusal in (("character", index), ("character", index - 1)), (text, index, refusal)
+                outside += 1
+    assert outside > 2000
+    assert inside > 50

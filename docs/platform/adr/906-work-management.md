@@ -657,10 +657,21 @@ their routes, commands and options, tests.
     case folding: `straße` and `STRASSE` are two names. Every name of the language is ASCII; the rule decides
     how a name that is none is reported. The names inside values are compared by the rules they had before
     (ADR-455 section 2).
-  - *The version of Unicode* is the runtime's. `contracts/vectors/query/letters.json` sweeps every code point
-    of the Basic Multilingual Plane that Unicode 3.2 assigned, on which the later versions agree: which are
-    letters, and which alone are a field name. A letter a newer version added is a letter for a client whose
-    runtime knows it; a text with it is refused as `character` by an older client and reaches no hub.
+  - *The version of Unicode is the runtime's - a known limit.* A letter is what the Unicode data of the reading
+    runtime classes as general category L. The shared vectors (`contracts/vectors/query/letters.json`) fix it for
+    the code points of the Basic Multilingual Plane that Unicode 3.2 assigned and whose letter status has not
+    changed up to Unicode 15.0.0, the version that generated them (18 code points whose status changed are left out,
+    found by comparing the two tables). For any other code point two runtimes with different Unicode versions can
+    differ. That difference is a refusal against a reading, never two readings: outside a quoted string the runtime
+    for which the character is no letter refuses the whole text as `character`, whatever stands around it, while the
+    other reads it as part of a name or of a bare string; inside a quoted string the class of a character plays no
+    part. So it never changes which tasks a query selects once both runtimes read it. The reason: the web client
+    reads with the browser's `\p{L}` and the agent tool with Python's tables, whose Unicode versions differ and
+    move, and a table of letters of our own would be a third one to keep. A test of the agent tool generates the
+    classification again with the running interpreter and fails when a newer Unicode moves a swept code point; the
+    file is then generated again and the set left out grows. The normal form has the same kind of limit for a code
+    point one runtime does not know: Unicode keeps the normal form of assigned characters stable, so two runtimes
+    can differ only in the order of marks beside a character that one of them does not know.
   `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
   other scripts, marks that compose and marks that do not, an identifier of marks only.
 - **The grammar as built**, production by production (the parser, and the resolver where the meaning sits
