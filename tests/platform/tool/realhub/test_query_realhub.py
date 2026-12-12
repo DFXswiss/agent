@@ -177,7 +177,7 @@ def test_search_asks_the_hub_and_evaluates_the_rest(real: RealHub, monkeypatch: 
         "client": True,
         "client_order": True,
     }
-    assert mixed["count"] == {"source": "scan", "matched": 1, "scanned": 4, "complete": True}
+    assert mixed["count"] == {"source": "scan", "matched": 1, "scanned": 4, "locked": 0, "complete": True}
     # a query that cannot be split has no hub part: every predicate over the scan
     whole = _search(ada, org, "label = ops OR priority = urgent ORDER BY title DESC")
     assert _titles(whole) == ["Rotate the keys", "Old keys", "Fix the login"]
@@ -460,6 +460,21 @@ def test_what_cannot_be_opened_is_locked_never_empty(real: RealHub, monkeypatch:
     # `NOT` is the plain negation; the labels and the custom fields of that task are not the ticket's
     negated = _search(ada, org, "NOT title IS EMPTY")
     assert (len(negated["tasks"]), negated["count"]["matched"]) == (5, 5)
+    # the count says how many scanned rows a lock kept out: the one task whose answer hangs on the locked title -
+    # not a row the readable fields rule out, not a listed one, and none where the query reads no locked field
+    scan = {"source": "scan", "scanned": 5, "complete": True}
+    for query, matched, locked in (
+        ("title ~ rotate", 0, 1),
+        ("title IS EMPTY", 0, 1),
+        ("title IS NOT EMPTY", 4, 1),
+        # its label and score are readable: ruled out by them whatever the title holds
+        ('title ~ rotate AND NOT (label = security AND cf["Score"] = 7)', 0, 0),
+        ('title ~ rotate OR NOT (label = security AND cf["Score"] = 7)', 4, 1),
+        ('title ~ rotate OR (label = security AND cf["Score"] = 7)', 1, 0),  # listed for its label and score
+        ("NOT title IS EMPTY", 5, 0),
+    ):
+        assert _search(ada, org, query)["count"] == {**scan, "matched": matched, "locked": locked}, query
+    assert "locked" not in _search(ada, org, "number = 1")["count"]  # the hub's count: nothing was scanned for it
     held = _search(ada, org, 'label = security AND cf["Score"] = 7')["tasks"]
     assert [(row["task_id"], row["title"], row["meta_locked"], row["fields_locked"]) for row in held] == [
         (tasks["keys"], None, True, False)
@@ -537,7 +552,13 @@ def test_a_cut_scan_says_that_it_is_cut(real: RealHub, monkeypatch: pytest.Monke
     monkeypatch.setattr(sessions, "OVERVIEW_PAGES", 2)
     cut = _search(ada, org, "title ~ e")
     assert (cut["complete"], cut["read"]) == (False, 4)
-    assert cut["count"] == {"source": "scan", "matched": len(cut["tasks"]), "scanned": 4, "complete": False}
+    assert cut["count"] == {
+        "source": "scan",
+        "matched": len(cut["tasks"]),
+        "scanned": 4,
+        "locked": 0,
+        "complete": False,
+    }
 
 
 def test_an_answer_of_the_counters_out_of_form_is_not_taken() -> None:
@@ -775,6 +796,36 @@ def test_a_name_names_ones_own_filter_before_a_shared_one(real: RealHub) -> None
     _post(cid, org, {"name": "twin", "shared": False, "query": ""}, "0193a000-0000-7000-8000-000000000312")
     twins = _refused(cid, "task", "search", "--org", org, "--filter", "TWIN")
     assert (twins["reason"], len(twins["filters"])) == ("filter_ambiguous", 2)
+    # a text of the form of an ID is looked up as an ID only: a filter named after an ID is not run by that text
+    ghost = "0193a000-0000-7000-8000-000000000399"
+    named = run_ok(
+        bob.tool, "task", "filter", "save", "--org", org, "--name", ghost, "--query", "priority = low", "--shared"
+    )
+    for text in (ghost, ghost.upper(), f" {ghost} "):
+        assert _refused(ada, "task", "search", "--org", org, "--filter", text)["reason"] == "filter_unknown"
+    assert run_ok(ada.tool, "task", "search", "--org", org, "--filter", named["filter_id"])["query"] == "priority = low"
+    assert run_ok(ada.tool, "task", "search", "--org", org, "--filter", ref.upper())["query"] == "priority = urgent"
+
+
+def test_a_text_of_the_form_of_an_id_names_a_filter_by_its_id_only() -> None:
+    """`find_filter`: an ID is looked up among the IDs and nowhere else - also when a listed filter, the user's own
+    or a shared one, carries that ID as its name; every other text is a name."""
+    first, second, ghost = (f"0193a000-0000-7000-8000-00000000039{digit}" for digit in "123")
+    found = {
+        first: {"name": second, "mine": False},  # named after the ID of the second filter
+        second: {"name": "Mine", "mine": True},
+        "0193a000-0000-7000-8000-000000000394": {"name": ghost, "mine": True},  # named after an ID of no filter
+    }
+    assert tasksearch.find_filter(found, first) == first
+    assert tasksearch.find_filter(found, second) == second  # the ID, not the filter that carries it as its name
+    assert tasksearch.find_filter(found, second.upper()) == second
+    assert tasksearch.find_filter(found, "mine") == second
+    for text in (ghost, ghost.upper(), f"\t{ghost} "):
+        with pytest.raises(PlatformError) as refused:
+            tasksearch.find_filter(found, text)
+        assert refused.value.fields["reason"] == "filter_unknown"
+    # a text that is no ID stays a name, also one that only looks like the start of one
+    assert tasksearch.find_filter({first: {"name": ghost[:-1], "mine": True}}, ghost[:-1]) == first
 
 
 def test_a_text_nested_deeper_than_the_language_is_refused_wherever_it_comes_from(real: RealHub) -> None:

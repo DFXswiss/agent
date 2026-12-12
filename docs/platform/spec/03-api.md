@@ -349,7 +349,9 @@ list). An argument of a function is a duration, a task, a code of the function's
 a function that answers a person and is given no arguments (`currentUser`), written like every function of a
 tree - `{fn, args: []}`, `args` may be left out when empty - and resolved for the reader; nothing nests deeper. The
 sub-select of a list function names no task of the row and is run once per request; `overview` and `situation` are
-read from the attention record of a task once, whatever the number of clauses. A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
+read from the attention record of a task (`hub.task_attention`) once, whatever the number of clauses; every other
+field is a column of `hub.task`, and `linkedTasks` reads `hub.task_link` and `hub.task` - no field or function reads
+another table. A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
 asks for the missing value. A time compared with a calendar day is compared with that day of the reader: `=` on it,
 `<` before its first instant, `<=` up to its last, `>` after its last, `>=` from its first.
 `tz` names the reader's time zone - `UTC`, or the name of a zone of a region of the zone database

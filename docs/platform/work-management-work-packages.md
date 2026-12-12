@@ -141,7 +141,7 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-17 | it adds the sentences of its kinds and their entries to the preferences page WM-17 builds |
 | | WM-18 | the navigation |
 | WM-16a | WM-01 | which field changes notify is part of the field registry; "watching" is a per-reader part |
-| | WM-10 | the list function of the watchers (a relation with many values per task is a list function, not a field: ADR-906 §6) |
+| | WM-10 | the list function of the watchers of a task (a relation with many values per task is a list function, not a field: ADR-906 §6); a predicate on the reader's own watching may still be a field, whose value the per-reader part of the row carries |
 | WM-16b | WM-01 | the per-reader object, to which it adds the time sums of the children |
 | | WM-03 | the sums over the children of a task |
 | | WM-10 | the query fields of time |

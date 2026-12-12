@@ -529,14 +529,16 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   missing) or fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
-#   those scanned (source scan, with scanned and complete - never a figure of the hub)
+#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); locked counts the
+#   scanned rows passed over because a field the query reads is locked for you: each may belong to the result
 # query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
 #   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
 agent-platform task filter save --org <org_id> --name "My open tasks" --query "assignee = currentUser() AND status != completed"
 # --shared lists it for every member; --filter <own filter> saves a new version of that filter under the --name
 # given (--name is always needed; without --query its query is kept, and a shared filter stays shared)
 agent-platform task search --org <org_id> --filter "My open tasks"   # a filter's ID, or its name in any case
-#   and in either Unicode writing (trimmed, lower case, normal form NFC - like the names inside a query)
+#   and in either Unicode writing (trimmed, lower case, normal form NFC - like the names inside a query); a text
+#   of the form of an ID is looked up as an ID only, never as a name
 agent-platform task filter list --org <org_id>
 agent-platform task filter rename --org <org_id> --filter "My open tasks" --name "Mine"
 agent-platform task filter share --org <org_id> --filter Mine    # --private makes it private again

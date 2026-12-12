@@ -140,6 +140,79 @@ def test_a_query_resolves_and_splits_as_the_shared_vectors_say(case: dict[str, A
     assert plan.scans is (case["client"] is not None or bool(case["client_order"]))
 
 
+VALUE_KINDS: Mapping[str, str] = {
+    "handle": "handle", "date": "date", "duration": "duration", "integer": "number", "decimal": "number",
+    "key": "key", "word": "string", "quoted": "string", "instant": "string", "id": "string",
+    "function_user": "fn", "function_time": "fn", "function_list": "fn", "function_unknown": "fn",
+    "function_args": "fn",
+}  # fmt: skip
+"""The kinds of value of `values` in `split.json`, each with the key the parser gives a value of it in the tree: every
+production of `value` of the grammar - with the texts and the functions told apart by what a place could take."""
+
+
+def _place(text: str) -> str:
+    """The kind of place of the first clause of a text: the kind of its field, a custom field by its type."""
+    written = taskquery.parse(text)["where"]["field"]
+    if "cf" in written:
+        return f"cf:{NAMES.custom(written['cf'])['type']}"
+    return queryplan.FIELDS[written["name"]].kind
+
+
+def test_the_split_vectors_hold_every_kind_of_value_in_every_kind_of_place() -> None:
+    """`values` of `split.json`: what the resolver answers is fixed for every kind of place - the kind of a field
+    of the tables, a custom field by its type - with every kind of value the grammar can put there, so that no
+    pair is decided by whichever check comes first in one implementation. A kind of field or a type of custom
+    field that a package adds fails this test until its rows exist. The functions stand also inside a bracketed
+    list, after `IN` without brackets and among the arguments of a function."""
+    places = {
+        *(entry.kind for entry in queryplan.FIELDS.values()),
+        *(f"cf:{kind}" for kind in queryplan.CUSTOM_OPERATORS),
+    }
+    assert len(places) == 14
+    produced = {"string", "number", "date", "duration", "key", "handle", "fn"}  # the keys of a value of the tree
+    assert set(VALUE_KINDS.values()) == produced
+    plain = [row for row in SPLIT["values"] if ":" not in row["value"] and row["value"] != "list"]
+    assert sorted((row["place"], row["value"]) for row in plain) == sorted(
+        (place, value) for place in places for value in VALUE_KINDS
+    )
+    for row in plain:
+        tree = taskquery.parse(row["text"])["where"]
+        assert _place(row["text"]) == row["place"], row
+        assert (tree["op"], set(tree["value"]) - {"args"}) == ("=", {VALUE_KINDS[row["value"]]}), row
+    # a bracketed list in every kind of place: of values the place takes, and with one of another form - where the
+    # tables give the place no `IN`, both are refused as an operator
+    for kind in ("list", "list:decimal"):
+        lists = {row["place"]: row for row in SPLIT["values"] if row["value"] == kind}
+        assert set(lists) == places, kind
+        for place, row in lists.items():
+            tree = taskquery.parse(row["text"])["where"]
+            assert (_place(row["text"]), tree["op"], len(tree["values"])) == (place, "in", 2), row
+            if place.startswith("cf:"):
+                allowed = queryplan.CUSTOM_OPERATORS[place[3:]]
+            else:
+                allowed = queryplan.operators(queryplan.FIELDS[tree["field"]["name"]])
+            assert (row.get("error", {}).get("code") == "operator") is (queryplan.IN not in allowed), row
+    more = [row for row in SPLIT["values"] if ":" in row["value"]]
+    assert {row["value"].split(":")[0] for row in more} == {"list", "in", "argument"}
+    assert all(row["value"].split(":")[1] in VALUE_KINDS and _place(row["text"]) == row["place"] for row in more)
+    # every place that takes `IN` has a function inside a list or after `IN`
+    listed = {row["place"] for row in more if row["value"].split(":")[0] in ("list", "in")}
+    assert listed >= {place for place in places if place not in ("time", "cf:date", "cf:bool", "cf:text")}
+    assert all(("taken" in row) != ("error" in row) for row in SPLIT["values"])
+
+
+@pytest.mark.parametrize("row", SPLIT["values"], ids=[row["text"][:50] for row in SPLIT["values"]])
+def test_a_value_is_taken_or_refused_as_the_shared_vectors_say(row: dict[str, Any]) -> None:
+    """A row of `values`: the value is taken, or refused with the code and the name the file states - a function by
+    the one rule of functions (`queryplan._function`): unknown, then form and kind with the field of the clause,
+    then arguments with the function."""
+    if "error" in row:
+        assert _refusal(row["text"]) == (row["error"]["code"], row["error"]["name"])
+    else:
+        assert row["taken"] is True
+        _plan(row["text"])
+
+
 FUZZ_FIELDS = (
     *("status", "priority", "assignee", "reporter", "topic", "project", "workgroup", "task", "number", "created"),
     *("updated", "closed", "state", "overview", "situation", "title", "description", "text", "label", "repository"),
@@ -315,7 +388,7 @@ def test_values_of_another_form_than_the_field() -> None:
         ("task = #0", ("value", "task")),
         ('created = "2026-02-30"', ("value", "created")),
         ("priority IN (low, nope)", ("value_unknown", "priority")),
-        ("assignee = startOfDay()", ("function_form", "startOfDay")),
+        ("assignee = startOfDay()", ("function_form", "assignee")),
         ("task IN linkedTasks(-1d)", ("function_args", "linkedTasks")),
         ("task IN linkedTasks(#1, now())", ("function_args", "linkedTasks")),
         ("label IN linkedTasks(#1)", ("function_form", "label")),
@@ -485,7 +558,7 @@ def test_a_clause_answers_every_single_value_as_the_shared_vectors_say(clause: d
     op = where["op"]
     reader = _reader()
     for item in clause["items"]:
-        assert set(item) <= {"held", "row", "sealed", "match", "problem"}, item
+        assert set(item) <= {"held", "row", "sealed", "match", "problem", "passed_over"}, item
         row = {"row": item.get("row", {}), "sealed": item.get("sealed", {})}
         assert queryplan.row_problem(row["row"]) == item.get("problem"), item
         if "problem" in item:
@@ -501,6 +574,70 @@ def test_a_clause_answers_every_single_value_as_the_shared_vectors_say(clause: d
         assert queryplan.matches(where, row, reader) is ruled, item
         # `NOT` is the plain negation, also over no value
         assert queryplan.matches({"not": where}, row, reader) is not ruled, item
+        # what the readable fields fix of the answer, and whether the row is one a lock kept out (`count.locked`)
+        known = _fixed(item["held"], op)
+        assert queryplan._known_answer(where, row, reader) is known, item
+        assert known in (None, ruled), item
+        assert item.get("passed_over", False) is (known is None), item
+        assert queryplan.passed_over(where, row, reader) is (known is None), item
+        assert queryplan._known_answer({"not": where}, row, reader) is (None if known is None else not known), item
+        assert queryplan.passed_over({"not": where}, row, reader) is False, item  # no answer is unknown and true
+
+
+def _fixed(held: str, op: str) -> bool | None:
+    """The answer of a clause as far as the readable fields fix it, written a second time (ADR-906 section 6): a
+    locked field fixes nothing; of `text` with one part locked the field is not empty, a readable text that is found
+    fixes every comparison, and one that is not found fixes none; everything else is the answer itself."""
+    if held == "locked":
+        return None
+    if held == "part_locked_miss" and op not in EMPTINESS:
+        return None
+    return _ruled(held, op)
+
+
+def test_a_row_is_passed_over_only_when_a_locked_field_decides() -> None:
+    """`passed_over`, the count `locked` of a scan: a row the condition does not select and whose answer hangs on a
+    locked field. `AND` is false with one false part and `OR` true with one true part whatever the unknown ones
+    hold; a row that is selected - also through `NOT` over a locked clause - is not passed over; no condition
+    passes nothing over."""
+    reader = _reader()
+    row = {"row": {"number": 1}, "sealed": {"title": None, "meta_locked": ["title"], "labels": ["x"], "values": {}}}
+    locked = {"field": "title", "op": "~", "value": "a"}
+    true = {"field": "label", "op": "=", "value": "x"}
+    false = {"field": "label", "op": "=", "value": "y"}
+    hub_true = {"field": "number", "op": "=", "value": 1}
+    hub_false = {"field": "number", "op": "=", "value": 2}
+    cases: list[tuple[dict[str, Any] | None, bool | None, bool]] = [
+        (None, True, False),
+        (locked, None, True),
+        ({"not": locked}, None, False),  # selected: the plain negation
+        (true, True, False),
+        (false, False, False),
+        (hub_true, True, False),
+        (hub_false, False, False),
+        ({"and": [locked, true]}, None, True),
+        ({"and": [true, locked]}, None, True),
+        ({"and": [locked, false]}, False, False),
+        ({"and": [false, locked]}, False, False),
+        ({"and": [locked, hub_false]}, False, False),
+        ({"and": [true, hub_true]}, True, False),
+        ({"or": [locked, true]}, True, False),
+        ({"or": [true, locked]}, True, False),
+        ({"or": [locked, false]}, None, True),
+        ({"or": [false, locked]}, None, True),
+        ({"or": [false, hub_false]}, False, False),
+        ({"not": {"and": [locked, false]}}, True, False),
+        ({"not": {"or": [locked, true]}}, False, False),
+        ({"not": {"or": [locked, false]}}, None, False),
+        ({"and": [{"or": [locked, false]}, {"not": false}]}, None, True),
+        ({"and": [{"not": locked}, hub_true]}, None, False),
+    ]
+    for node, known, over in cases:
+        if node is not None:
+            assert queryplan._known_answer(node, row, reader) is known, node
+            if known is not None:
+                assert queryplan.matches(node, row, reader) is known, node
+        assert queryplan.passed_over(node, row, reader) is over, node
 
 
 JSON_VALUES: tuple[Any, ...] = (

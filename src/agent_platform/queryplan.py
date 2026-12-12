@@ -71,11 +71,15 @@ CODES = (
     "order",
     "not_evaluable",
 )
-"""The refusals of resolving and splitting: no such field; a custom field name that several topics have; an
-operator the field does not take; a value of another form than the field's; a name that resolves to nothing; a name
-that several things have; no such function; a function of another form or kind than its place takes (a list one
-for one value, a value one after `IN`, one where a name or a text stands); arguments the function does not take;
-a field no side orders by, or one named twice in an order; and `not_evaluable` (module docstring, point 2)."""
+"""The refusals of resolving and splitting, each with the field of its clause unless said: no such field (the name
+as written); a custom field name that several topics have; an operator the field does not take; a value of another
+form than the field's; a name that resolves to nothing; a name that several things have; `function_unknown` - a
+name that is no function of the language, with that name as written; `function_form` - a function that stands
+where its form or kind is not taken (a list one for one value, a value one after `IN`, one of another kind than
+the place takes, any function where a name, a code, a text, a number or a task stands), with the field of the
+clause, never the function; `function_args` - arguments the function does not take, also a function among them,
+with the function; a field no side orders by, or one named twice in an order; and `not_evaluable` (module
+docstring, point 2). For a function the three are asked in that order (`_function`)."""
 
 
 class PlanError(ValueError):
@@ -241,6 +245,22 @@ class Names:
 # --- resolve ---
 
 
+def _known(value: Mapping[str, Any]) -> str:
+    """The name of a function of the tree in the tables (`function_unknown` with the name as it was written)."""
+    written = str(value["fn"])
+    name = _FUNCTION_NAMES.get(written)
+    if name is None:
+        raise PlanError("function_unknown", written)
+    return name
+
+
+def _no_function(value: Mapping[str, Any], place: str) -> PlanError:
+    """The refusal of a function where the place takes none, by the one rule of functions (`_function`): an
+    unknown one is `function_unknown`, a known one `function_form` with the field of the clause."""
+    _known(value)
+    return PlanError("function_form", place)
+
+
 def _text_of(value: Mapping[str, Any], name: str) -> str:
     """A value as the text it was written as (a function is no text)."""
     if "handle" in value:
@@ -248,7 +268,7 @@ def _text_of(value: Mapping[str, Any], name: str) -> str:
     for key in ("string", "number", "date", "duration", "key"):
         if key in value:
             return str(value[key])
-    raise PlanError("function_form", name)
+    raise _no_function(value, name)
 
 
 def _code(text: str, codes: Sequence[str], name: str) -> str:
@@ -259,6 +279,8 @@ def _code(text: str, codes: Sequence[str], name: str) -> str:
 
 
 def _integer(value: Mapping[str, Any], name: str) -> int:
+    if "fn" in value:
+        raise _no_function(value, name)
     text = value.get("number")
     if not isinstance(text, str) or "." in text or abs(int(text)) > NUMBER_MAX:
         raise PlanError("value", name)
@@ -278,18 +300,23 @@ def _task(value: Mapping[str, Any], name: str) -> Any:
     text = value.get("string")
     if isinstance(text, str) and UUID_RE.fullmatch(text):
         return text
+    if "fn" in value:
+        raise _no_function(value, name)
     raise PlanError("value", name)
 
 
-def _function(value: Mapping[str, Any], *, as_list: bool, kind: str, names: Names) -> dict[str, Any]:
-    """A function of the tree in its resolved form: known, of the wanted form and kind, its arguments in form."""
-    written = str(value["fn"])
-    name = _FUNCTION_NAMES.get(written)
-    if name is None:
-        raise PlanError("function_unknown", written)
+def _function(value: Mapping[str, Any], *, as_list: bool, kind: str, names: Names, place: str) -> dict[str, Any]:
+    """A function of the tree in its resolved form, by the one rule of functions, in this order: a name that is no
+    function of the language is `function_unknown` with the name as written; a function that stands where its form
+    or kind is not taken - a list one for one value, a value one after `IN`, one of another kind than the place
+    takes (`kind`: no function answers a text, a set or a custom value, so such a place takes none) - is
+    `function_form` with `place`, the field of the clause; arguments the function does not take are
+    `function_args` with the function. A place that reads no function at all refuses one by the same rule
+    (`_no_function`)."""
+    name = _known(value)
     entry = FUNCTIONS[name]
     if entry.is_list != as_list or entry.result != kind:
-        raise PlanError("function_form", name)
+        raise PlanError("function_form", place)
     given = value["args"]
     if not len(entry.args) - entry.optional <= len(given) <= len(entry.args):
         raise PlanError("function_args", name)
@@ -316,7 +343,7 @@ def _person(value: Mapping[str, Any], name: str, names: Names) -> Any:
         if value["args"]:
             # the hub takes a function without arguments here: nothing nests deeper than this one step
             raise PlanError("function_args", name)
-        return _function(value, as_list=False, kind=USER, names=names)
+        return _function(value, as_list=False, kind=USER, names=names, place=name)
     return names.id_of("people", _text_of(value, name), name)
 
 
@@ -325,7 +352,7 @@ def _moment(value: Mapping[str, Any], name: str, names: Names) -> Any:
     day and an instant are accepted only when they are a day and an instant of the calendar inside the bounds the
     hub accepts (`querydays.parse_day`, `parse_instant`): whatever is computed from an accepted value exists."""
     if "fn" in value:
-        return _function(value, as_list=False, kind=TIME, names=names)
+        return _function(value, as_list=False, kind=TIME, names=names, place=name)
     if "duration" in value:
         return _duration(value, name)
     text = value.get("date", value.get("string"))
@@ -343,7 +370,7 @@ def _hub_value(value: Mapping[str, Any], entry: Field, name: str, names: Names) 
         # the number of a task is also written as its handle (`number = #12`)
         return _task(value, name)["number"] if "handle" in value and name == "number" else _integer(value, name)
     if entry.kind == USER and "fn" in value:
-        return _function(value, as_list=False, kind=USER, names=names)
+        return _function(value, as_list=False, kind=USER, names=names, place=name)
     text = _text_of(value, name)
     if entry.kind == CODE:
         return _code(text, entry.codes, name)
@@ -410,13 +437,9 @@ def _leaf(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
         return _hub_value(value, entry, name, names)
 
     if "list" in node:
-        if entry.evaluator != HUB:
-            raise PlanError("function_form", name)
-        return {
-            "field": resolved_field,
-            "op": op,
-            "list": _function(node["list"], as_list=True, kind=entry.kind, names=names),
-        }
+        # only a hub field takes a list function: no function answers the kind of a sealed field
+        called = _function(node["list"], as_list=True, kind=entry.kind, names=names, place=name)
+        return {"field": resolved_field, "op": op, "list": called}
     if "values" in node:
         return {"field": resolved_field, "op": op, "values": [one(value) for value in node["values"]]}
     if "value" in node:
@@ -861,6 +884,44 @@ def matches(node: Mapping[str, Any] | None, item: Mapping[str, Any], reader: Rea
     if _is_hub(node):
         return _hub_matches(node, item["row"], reader)
     return _client_matches(node, item["sealed"], reader)
+
+
+def _known_answer(node: Mapping[str, Any], item: Mapping[str, Any], reader: Reader) -> bool | None:
+    """The answer of a condition for a row as far as the readable fields fix it: true or false, or None when it
+    hangs on a locked field. A clause over a locked field is unknown; of `text` with one part locked (`Partly`) a
+    match of the readable part is known - `~`, `=`, `IN` and `IS NOT EMPTY` then hold, `!~`, `!=`, `NOT IN` and
+    `IS EMPTY` then do not - and everything else is unknown. `AND` is false with one false part and `OR` true with
+    one true part, whatever the unknown ones hold."""
+    if "not" in node:
+        inner = _known_answer(node["not"], item, reader)
+        return None if inner is None else not inner
+    if "and" in node or "or" in node:
+        word = "and" if "and" in node else "or"
+        answers = [_known_answer(child, item, reader) for child in node[word]]
+        if (word == "or") in answers:
+            return word == "or"
+        return None if None in answers else word == "and"
+    return _hub_matches(node, item["row"], reader) if _is_hub(node) else _known_clause(node, item["sealed"], reader)
+
+
+def _known_clause(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool | None:
+    """`_known_answer` of one clause over a sealed field."""
+    held, op = _sealed_value(leaf["field"], sealed), str(leaf["op"])
+    if held is LOCKED:
+        return None
+    if not isinstance(held, Partly):
+        return _client_matches(leaf, sealed, reader)
+    if op in (EMPTY, NOT_EMPTY):
+        return op == NOT_EMPTY
+    passed = _sealed_matches(TEXT, list(held.texts), leaf, reader)
+    return (True if passed else None) if op in (LIKE, EQ, IN) else (None if passed else False)
+
+
+def passed_over(node: Mapping[str, Any] | None, item: Mapping[str, Any], reader: Reader) -> bool:
+    """Whether a row that a condition does not select (`matches`) was passed over because of a lock: what the
+    reader can open does not fix the answer, so the row might be one of the result. `task search` counts these rows
+    (`count.locked`); a row the readable fields rule out is not one of them, whatever else of it is locked."""
+    return node is not None and not matches(node, item, reader) and _known_answer(node, item, reader) is None
 
 
 def _sort_value(written: Any, item: Mapping[str, Any]) -> Any:

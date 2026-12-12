@@ -460,7 +460,10 @@ their routes, commands and options, tests.
 - **No route, no table.** The hub part of a query is the parameter `query` of the three existing routes
   `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`: the JSON text of
   a tree `{where?, order?}` of field names, operators, IDs, codes, numbers, days and function names. Rights and read
-  actions are those of the routes; nothing is written, so there is no audit action and no database change.
+  actions are those of the routes; nothing is written, so there is no audit action and no database change. The
+  fields and functions of the package read three existing tables and no other: `hub.task` (every field but two),
+  `hub.task_attention` (`overview` and `situation`) and `hub.task_link` (`linkedTasks`, which reads `hub.task` once
+  more for the task it names).
 - **Fields on the base** (the hub's registry, `agent_hub/<area>/query_fields.py:FIELDS`; with the clients' fields in
   `contracts/query/fields.json`): `task`, `number`, `workgroup`, `topic` (alias `project`, D-906-1), `status`,
   `priority` (alias `urgency`), `assignee`, `reporter` (alias `owner`), `created`, `updated` (alias `activity`),
@@ -495,8 +498,7 @@ their routes, commands and options, tests.
   client's parser and resolver take the same values (`contracts/vectors/query/values.json`, which both are tested
   against). Per kind of value, what is computed from it later and what the check therefore asks:
   - an instant: the end of its millisecond, and its day in every zone - it is an instant of the calendar (no
-    `2026-02-31T…`) in the years 1900 to 2999, like a day; the last instant a time can hold has no end of its
-    millisecond and is no value;
+    `2026-02-31T…`) in the years 1900 to 2999, like a day, so the end of its millisecond is always a time;
   - a day: its first instant and that of the day after, in every zone from UTC-12 to UTC+14 - the years 1900 to
     2999;
   - a duration: now moved by it, forward and back, and the start and end of the day or week of that moment - at
@@ -534,6 +536,9 @@ their routes, commands and options, tests.
   with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
   data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of
   `task`, as `linkedTasks` does. Such a function answers nothing of a task the caller cannot read (invariant 2).
+  Both forms can stand for one datum: "the watchers of a task" is such a list function, while a predicate on the
+  reader's own watching has one value per task and reader and may still be a field of WM-16a, whose value the
+  per-reader object of the row carries ("Who evaluates what" above).
 - **Two-valued.** A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
   `IS EMPTY` asks for the missing value. The hub over its tables and a client over the rows therefore agree without a
   third truth value, and the shared vectors hold the cases.
@@ -591,7 +596,13 @@ their routes, commands and options, tests.
   in either direction, among themselves by the task ID descending. `task search` shows `meta_locked: true` on a
   row when any field of its ticket is locked - a null `title` is then unknown or missing, and a search over the
   fields of the ticket may have passed the task over - and `fields_locked: true` when its labels and custom field
-  values are, with `labels: []`; every row carries both flags. The web client of WM-11 shows it as locked, as its
+  values are, with `labels: []`; every row carries both flags. **The count of a scan says how many rows a lock
+  kept out:** `count.locked` is the number of scanned rows the search did not list and whose answer hangs on a
+  locked field (`agent_platform.queryplan.passed_over`) - what the reader can open does not fix it: a clause over a
+  locked field is unknown, `AND` is false with one false part and `OR` true with one true part whatever the unknown
+  ones hold, so a row the readable fields rule out is not counted. A result with `locked` above 0 is certain for
+  the rows it lists - except a row listed through `NOT` over a locked clause, the plain negation above - and
+  unknown for those rows: each of them may belong to the result. The web client of WM-11 shows it as locked, as its
   lists do (ADR-455). `clauses` of `evaluate.json` hold, for every pair of a sealed field and an operator, a
   locked row; for a field of the ticket also a row that is readable beside locked ones, and for `text` its rows
   with one part locked. The edit of a ticket (`tickets.editable_meta`) is not changed by this package.
@@ -686,7 +697,21 @@ their routes, commands and options, tests.
   `string_escape`, `end`, `token`, `field`, `operator`, `value`, `keyword`, `date`, each with the position of the
   character. The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
   `value_ambiguous`, `function_unknown`, `function_form`, `function_args`, `order`, `not_evaluable`, each with the
-  field or function.
+  field of its clause, except `field_unknown` and `field_ambiguous` (the name as written), `function_unknown` (the
+  name as written) and `function_args` (the function). **What a place takes is one rule**, and `values` of
+  `split.json` hold every kind of place with every kind of value the grammar can put there. Where a name, a code
+  or a text stands - a workgroup, a topic, a person, a label, a code, a sealed text, a custom field of type text,
+  single, multi or bool - every value that is no function is the text it was written as (`#12`, `2026-12-11`,
+  `-7d`, `5`); a text that names nothing is `value_unknown` (for a boolean, a text that is no yes or no is
+  `value`), and a table of names takes an ID as it is. Where a number, a task or a time stands, a value of
+  another form is `value`: a number takes an integer within the bound (`number` also a handle), a task a handle or
+  an ID, a time a day, an instant or a duration (a custom field of type date no instant). **A function is asked
+  in this order, in every kind of place:** a name that is no function of the language is `function_unknown`; a
+  function that stands where its form or kind is not taken - a list function for one value, a value function after
+  `IN`, a function of another kind than the place takes, any function where the place takes none - is
+  `function_form` with the field of the clause, never the function; arguments the function does not take, also a
+  function among them, are `function_args` with the function. A time takes a function of a time, a person a
+  function of a person, `task` after `IN` a list function of tasks; no other place takes a function.
 - **No default of the hub exists on the base.** The filter `assignee` of the list and the counters takes a user ID
   or `none`; the defaults of the addendum of ADR-107 (its point 3: `me` for an agent or a session that names no
   assignee) are not built in the hub. So a request with a query gets none today, and the same query selects the same
@@ -703,7 +728,9 @@ their routes, commands and options, tests.
   allows is computed by a test and stays far below it.
 - **The agent tool.** `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
   `--group-by`) and `task filter save|list|rename|share|delete`. Its count of a query with a client part is the number
-  of rows matched among those scanned and says so (D-906-11, case 1); the list of saved filters is ordered by the
+  of rows matched among those scanned and says so (D-906-11, case 1), with `locked`, the number of scanned rows
+  passed over because a field the query reads is locked; a text of the form of an ID names a saved filter by its ID
+  only, never by a name (an ID that is no listed filter is `filter_unknown`); the list of saved filters is ordered by the
   client (case 5). `--group-by` takes a field under every name the query text reads it by (`project`,
   `urgency`): one table of names. The tool takes now once per search for what it evaluates itself, while every
   request of the search - a page of a list, the counters - is answered at the hub's own instant of that

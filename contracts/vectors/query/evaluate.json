@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. `clauses` hold one clause each - every pair of a field and an operator the field lists allow (`contracts/query/fields.json`; a custom field by its type) - with its resolved condition and `items`: single rows (`row`, the hub's task row, and `sealed`, each reduced to what the clause reads; a part left out is empty) for the reader in UTC, each with `held`, what the item holds of the field, and `match`, whether it passes the clause. `held` names the rule of the answer: `matching` and `other` hold a value of the field's type for which the comparison holds or does not; `value` holds one, for `empty` and `not_empty`; `missing` holds none; `wrong_type` holds a sealed value that is not of the type of its field, which is no value - every comparison false, also `!=`, `not_in` and `!~`, `empty` true, `not_empty` false; of a set (labels, a multiple choice) the elements that are no text are left out and the rest counts, so such an item is `matching`, `other` or `value`; `locked` is a task that holds the field in what the reader could not open - `sealed.locked` true for the labels and the custom field values together, `sealed.meta_locked` naming the key for a field of the ticket (title, description, repository, github_org; each on its own: a locked older event with a readable newer one locks only the fields the newer one does not carry) -, which passes no clause over that field, not even `empty`; `beside_locked` holds a matching value of the field while other fields of the task are locked, and is read as it is; of `text`, the title and the description, `locked` is both parts locked or one locked and the other no text, and with one part locked and the other a text only what is certain passes: `part_locked_hit` (the readable text is found: `~`, `=`, `in` true, `!~`, `!=`, `not_in` false) and `part_locked_miss` (it is not found: every comparison false, the locked part could hold it), `empty` false and `not_empty` true for both; `unknown_code` holds a code the client does not know (a newer hub), which passes no comparison, also not `!=` and `not_in`, and counts as a value. A `wrong_type` item of a hub field has no `match` but `problem`, the field a client names when it refuses the row unread (the agent tool: `response_invalid`). Only the clients evaluate the clauses: the hub stores no such rows. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client.",
+  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. `clauses` hold one clause each - every pair of a field and an operator the field lists allow (`contracts/query/fields.json`; a custom field by its type) - with its resolved condition and `items`: single rows (`row`, the hub's task row, and `sealed`, each reduced to what the clause reads; a part left out is empty) for the reader in UTC, each with `held`, what the item holds of the field, and `match`, whether it passes the clause. `held` names the rule of the answer: `matching` and `other` hold a value of the field's type for which the comparison holds or does not; `value` holds one, for `empty` and `not_empty`; `missing` holds none; `wrong_type` holds a sealed value that is not of the type of its field, which is no value - every comparison false, also `!=`, `not_in` and `!~`, `empty` true, `not_empty` false; of a set (labels, a multiple choice) the elements that are no text are left out and the rest counts, so such an item is `matching`, `other` or `value`; `locked` is a task that holds the field in what the reader could not open - `sealed.locked` true for the labels and the custom field values together, `sealed.meta_locked` naming the key for a field of the ticket (title, description, repository, github_org; each on its own: a locked older event with a readable newer one locks only the fields the newer one does not carry) -, which passes no clause over that field, not even `empty`; `beside_locked` holds a matching value of the field while other fields of the task are locked, and is read as it is; of `text`, the title and the description, `locked` is both parts locked or one locked and the other no text, and with one part locked and the other a text only what is certain passes: `part_locked_hit` (the readable text is found: `~`, `=`, `in` true, `!~`, `!=`, `not_in` false) and `part_locked_miss` (it is not found: every comparison false, the locked part could hold it), `empty` false and `not_empty` true for both; `unknown_code` holds a code the client does not know (a newer hub), which passes no comparison, also not `!=` and `not_in`, and counts as a value. A `wrong_type` item of a hub field has no `match` but `problem`, the field a client names when it refuses the row unread (the agent tool: `response_invalid`). Only the clients evaluate the clauses: the hub stores no such rows. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client. An item of `clauses` with `passed_over: true` is a row the clause does not select and whose answer the readable fields do not fix - a locked field, or `text` with one part locked and no match in the readable part: a client counts such rows of a scan as kept out by a lock (`count.locked` of the agent tool's search); every other item has an answer the readable fields fix.",
   "reader": {
     "user": "0193a000-0000-7000-8000-0000000000b1",
     "now": "2026-11-21T12:00:00.123Z"
@@ -12758,7 +12758,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -12873,7 +12874,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -12995,7 +12997,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13110,7 +13113,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13235,7 +13239,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13353,7 +13358,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13460,7 +13466,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13567,7 +13574,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13689,7 +13697,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13804,7 +13813,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -13926,7 +13936,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14041,7 +14052,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14166,7 +14178,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14284,7 +14297,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14391,7 +14405,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14498,7 +14513,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14620,7 +14636,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14735,7 +14752,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14857,7 +14875,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -14972,7 +14991,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15097,7 +15117,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15215,7 +15236,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15322,7 +15344,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15429,7 +15452,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15551,7 +15575,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15666,7 +15691,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15788,7 +15814,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -15903,7 +15930,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16028,7 +16056,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16146,7 +16175,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16253,7 +16283,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16360,7 +16391,8 @@
               "github_org"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16507,7 +16539,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16640,7 +16673,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16782,7 +16816,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -16915,7 +16950,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -17060,7 +17096,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -17196,7 +17233,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -17319,7 +17357,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -17442,7 +17481,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "beside_locked",
@@ -17631,7 +17671,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -17642,7 +17683,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -17653,7 +17695,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -17664,7 +17707,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_hit",
@@ -17709,7 +17753,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -17720,7 +17765,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -17732,7 +17778,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -17888,7 +17935,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -17899,7 +17947,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -17910,7 +17959,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -17921,7 +17971,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_hit",
@@ -17966,7 +18017,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -17977,7 +18029,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -17989,7 +18042,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -18163,7 +18217,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18174,7 +18229,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18185,7 +18241,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18196,7 +18253,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_hit",
@@ -18241,7 +18299,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -18252,7 +18311,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -18264,7 +18324,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -18420,7 +18481,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18431,7 +18493,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18442,7 +18505,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18453,7 +18517,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_hit",
@@ -18498,7 +18563,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -18509,7 +18575,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -18521,7 +18588,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -18698,7 +18766,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18709,7 +18778,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18720,7 +18790,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18731,7 +18802,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_hit",
@@ -18776,7 +18848,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -18787,7 +18860,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -18799,7 +18873,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -18958,7 +19033,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18969,7 +19045,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18980,7 +19057,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -18991,7 +19069,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_hit",
@@ -19036,7 +19115,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -19047,7 +19127,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -19059,7 +19140,8 @@
               "repository"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -19164,7 +19246,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -19175,7 +19258,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -19186,7 +19270,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -19197,7 +19282,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -19336,7 +19422,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -19347,7 +19434,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -19358,7 +19446,8 @@
               "title"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "locked",
@@ -19369,7 +19458,8 @@
               "description"
             ]
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         },
         {
           "held": "part_locked_miss",
@@ -19563,7 +19653,8 @@
             ],
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -19714,7 +19805,8 @@
             ],
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -19856,7 +19948,8 @@
             ],
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -20010,7 +20103,8 @@
             ],
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -20139,7 +20233,8 @@
             ],
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -20268,7 +20363,8 @@
             ],
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -20465,7 +20561,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -20651,7 +20748,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -20826,7 +20924,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21015,7 +21114,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21175,7 +21275,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21335,7 +21436,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21477,7 +21579,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21619,7 +21722,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21770,7 +21874,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -21912,7 +22017,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22054,7 +22160,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22196,7 +22303,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22341,7 +22449,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22486,7 +22595,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22618,7 +22728,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22750,7 +22861,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -22919,7 +23031,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -23088,7 +23201,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -23275,7 +23389,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -23444,7 +23559,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -23622,7 +23738,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -23791,7 +23908,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -23950,7 +24068,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24109,7 +24228,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24227,7 +24347,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24354,7 +24475,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24484,7 +24606,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24605,7 +24728,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24713,7 +24837,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24821,7 +24946,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -24945,7 +25071,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -25069,7 +25196,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -25192,7 +25320,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     },
@@ -25315,7 +25444,8 @@
             },
             "locked": true
           },
-          "match": false
+          "match": false,
+          "passed_over": true
         }
       ]
     }

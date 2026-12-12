@@ -501,7 +501,9 @@ ends the search as `hub_refused` with the reason `tz_invalid`, whose next step i
 name of the zone) –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
 the same zone. The answer names the zone (`tz`), what went to the hub (`plan.hub`) and whether a part was evaluated
 here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
-and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `complete`). A text that is no query,
+and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `locked`, `complete`); `locked` is
+the number of scanned rows the search passed over because a field the query reads is locked for the reader - rows
+whose answer the readable fields do not fix, so each may belong to the result. A text that is no query,
 or one that cannot be resolved or split, ends as `invalid_argument` with `reason` `query_invalid`, `problem` (a code
 of the parser, or of the resolver or the splitter - `not_evaluable` is the splitter's) and `position` or `field` - also for a text cut
 off, for a character that is none of a query (white space other than space, tab, carriage return and line feed;
@@ -533,7 +535,9 @@ missing) and `fields_locked`. Saved filters are
 `task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
 organization, owned by their author, private or shared, removed from the lists by a mark in a newer version; a
 name names the user's own filter before a shared one of another member, and a name of several shared ones only
-is `filter_ambiguous` with their IDs (`filters`); the name of a filter is compared like the names inside a query -
+is `filter_ambiguous` with their IDs (`filters`); a text of the form of an ID (a UUID, in either case) is looked up
+as an ID only, never as a name - an ID that is no listed filter is `filter_unknown`, also when a filter carries
+that text as its name; the name of a filter is compared like the names inside a query -
 trimmed, lower case, in the normal form NFC (`agent_platform.queryplan.folded`) -, where it is looked up and where
 a name of the user's own filters must be free (`filter_name_taken`). `--group-by` takes a hub field under its name or an alias. The
 session tool that lists tasks takes no query: nothing is parsed on a device.

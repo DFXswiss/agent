@@ -15,10 +15,13 @@ filters `task filter save|list|rename|share|delete`.
 The answer says which side did what: `plan` holds the hub's tree and whether a client part exists, `tz` the zone.
 `count` is the hub's count of the result (`GET /v1/orgs/{org}/tasks/counts` with the same `query` and `tz`,
 `source: "hub"`) for a query without a client part - with `--group-by <hub field>` also the hub's `groups` - and
-otherwise the number of rows the client matched among those it scanned (`source: "scan"`, with `scanned` and
-`complete`): that number says how far the client searched and never stands for a figure of the hub (ADR-906 section
-14, D-906-11, case 1). The hub has no default filter today, so the same query selects the same rows in every
-client of it (whether a later default of the hub applies to a query is the open decision D-906-12 of ADR-906).
+otherwise the number of rows the client matched among those it scanned (`source: "scan"`, with `scanned`, `locked`
+and `complete`): that number says how far the client searched and never stands for a figure of the hub (ADR-906
+section 14, D-906-11, case 1). `locked` is the number of scanned rows the search passed over because a field the
+query reads is locked for the reader (`queryplan.passed_over`): what can be opened does not say whether such a row
+belongs to the result, so with `locked` above 0 the result may lack rows. The hub has no default filter today, so
+the same query selects the same rows in every client of it (whether a later default of the hub applies to a query
+is the open decision D-906-12 of ADR-906).
 
 A saved filter is a sealed org-scope `filter.profile` event (`body_filter_profile` of `contracts/events/objects.json`)
 with the filter ID as `ref` and the body `{name, shared, query, deleted?}`: owned by its author - the first event of a
@@ -313,7 +316,14 @@ def task_search(account: Account, place: tuple[str | None, str | None], text: st
         if plan.client is None:
             count = _hub_count(account, org, wg, plan, zone=zone, state=state, group=group)
         else:
-            count = {"source": "scan", "matched": len(matched), "scanned": reading.read, "complete": reading.complete}
+            locked = sum(queryplan.passed_over(plan.client, item, reader) for item in items)
+            count = {
+                "source": "scan",
+                "matched": len(matched),
+                "scanned": reading.read,
+                "locked": locked,
+                "complete": reading.complete,
+            }
     except PlatformError as error:
         raise _unlisted(_costly(error)) from None
     order = plan.client_order or plan.hub.get("order") or [{"field": "updated", "dir": "desc"}]
@@ -397,9 +407,16 @@ def find_filter(found: Mapping[str, dict[str, Any]], ref: str) -> str:
     stored decomposed; the names of a user's own filters are kept apart by the same rule (`_name_free`). The user's
     own filter of that name wins over a shared one of another member (a member cannot keep another from naming a
     filter); several shared ones of the name and none of the user's own are `filter_ambiguous`, which names their
-    IDs."""
+    IDs. A text of the form of an ID (a UUID, in either case) is looked up as an ID only and never as a name: an ID
+    that is no listed filter is `filter_unknown`, also when a filter carries that text as its name - so no member
+    can make an ID run another filter by naming one after it."""
     if ref in found:
         return ref
+    as_id = folded(ref)
+    if queryplan.UUID_RE.fullmatch(as_id):
+        if as_id in found:
+            return as_id
+        raise invalid("filter_unknown")
     named = sorted(filter_id for filter_id, entry in found.items() if folded(entry["name"]) == folded(ref))
     own = [filter_id for filter_id in named if found[filter_id].get("mine")]
     if len(own) == 1:

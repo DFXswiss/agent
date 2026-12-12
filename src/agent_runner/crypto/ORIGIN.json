@@ -267,7 +267,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/vault.py",
-      "sha256": "bc1e6bdf202776578c90f8648caf868f5f6e370655e0cd28a7e8a7cd4f08fb11",
+      "sha256": "21ccf40ec8426c9e146863b3c36b6a759f931921b163934637b55e6b21c59411",
       "source": "src/agent_hub/crypto/vault.py"
     },
     {
@@ -337,8 +337,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_events.py",
-      "copy_sha256": "add64e425810e6b299f877ba50d8f1feb4991854b17f980f102fe1847bce8325",
-      "sha256": "11310cbe8915f9a806ec5e187c0a14e2cadc150271402e8fdc96169b21d414bc",
+      "copy_sha256": "85bb65edeacbc5a77294b3ccf93d8f44843ff355e1697d954ac9a36024b55fcb",
+      "sha256": "c8bd2a5b48a42d66ecb20ffad666a68330d7caf720f92e0e641714cf33ce9e9b",
       "source": "tests/platform/hub/log/test_events.py"
     },
     {
