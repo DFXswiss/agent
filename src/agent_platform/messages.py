@@ -258,22 +258,28 @@ def conversations(account: Account, org: str, before: str | None = None) -> dict
 
 
 def conversation(account: Account, org: str, other: str, before: str | None) -> dict[str, Any]:
+    """One page of the conversation with `other`, each message verified (`opened`); an answer out of contract (org and
+    other person as asked, `total` and `unread` counts, `next_before` an ID or null, at most `MAX_PAGE` rows) is
+    `hub_refused`, `response_invalid`."""
     query = {"org": org, "with": other, **({} if before is None else {"before": before})}
     answer = account.call("GET", f"{ROUTE}?{urlencode(query)}")
-    rows = answer.get("messages")
-    if (
-        answer.get("org") != org
-        or answer.get("with") != other
-        or not isinstance(rows, list)
-        or not is_count(answer.get("total"))
+    rows, after = answer.get("messages"), answer.get("next_before")
+    if not (
+        answer.get("org") == org
+        and answer.get("with") == other
+        and isinstance(rows, list)
+        and len(rows) <= MAX_PAGE
+        and is_count(answer.get("total"))
+        and is_count(answer.get("unread"))
+        and (after is None or is_uuid7(after))
     ):
         raise unverified("response_invalid")
     return {
         "org": org,
         "with": other,
         "total": answer["total"],
-        "unread": answer.get("unread"),
-        "next_before": answer.get("next_before"),
+        "unread": answer["unread"],
+        "next_before": after,
         "messages": [opened(account, _row(row), (account.user_id, other)) for row in rows],
     }
 
@@ -294,8 +300,14 @@ def reply(account: Account, message_id: str, text: str) -> dict[str, Any]:
 
 
 def mark_read(account: Account, org: str, other: str, until: str) -> dict[str, Any]:
+    """Mark the messages from `other` as read up to `until`; `unread` and `marked` of the answer are counts."""
     answer = account.call("PUT", f"{ROUTE}/read", {"org": org, "with": other, "until": until})
-    if answer.get("org") != org or answer.get("with") != other or not isinstance(answer.get("marked"), int):
+    if not (
+        answer.get("org") == org
+        and answer.get("with") == other
+        and is_count(answer.get("marked"))
+        and is_count(answer.get("unread"))
+    ):
         raise unverified("response_invalid")
     return answer
 

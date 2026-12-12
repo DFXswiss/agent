@@ -375,6 +375,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/community/requests/wraps` | community-key |
 | `POST /v1/community/request/reject` | community-key |
 | `POST /v1/community/wraps` | community-key |
+| `POST /v1/direct-messages` | direct-messages-send |
+| `GET /v1/direct-messages/conversations` | direct-messages-read |
+| `GET /v1/direct-messages` | direct-messages-read |
+| `GET /v1/direct-messages/{}` | direct-messages-send |
+| `PUT /v1/direct-messages/read` | direct-messages-read |
 | `GET /v1/notifications` | notifications-list |
 | `POST /v1/notifications/read` | notifications-read |
 | `GET /v1/push/key` | push-subscribe |

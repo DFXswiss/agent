@@ -425,6 +425,15 @@ ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any
     (("list",), "GET", lambda answer: {**answer, "total": -1}),
     (("list",), "GET", lambda answer: {**answer, "total": None}),
     *((("list",), "GET", change) for change in CONVERSATIONS_CHANGES),
+    # one conversation: unread a count, next_before an ID or null, at most 100 rows
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "unread": -1}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "unread": None}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "next_before": "x"}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "messages": answer["messages"] * 101}),
+    # the read mark: marked and unread counts
+    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": -1}),
+    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "unread": -1}),
+    (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "unread": True}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": None}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "org": uuid7()}),
 )
