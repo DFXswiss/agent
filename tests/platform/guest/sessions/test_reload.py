@@ -12,11 +12,14 @@ from typing import Any
 
 import pytest
 
-from agent_guest import harness, registry, sessions
+from agent_guest import harness, orchestrator, registry, sessions
 from agent_guest.control import ControlContext
+from agent_guest.journal import canonical
 from tests.platform.guest.sessions.conftest import RESUME, SESSION, FakeSystem, TmuxRunner, request
 
 CONFIG = "/opt/agent-guest/mcp-orchestrator.json"
+OTHER = "01a1ee56-5e00-7003-8f1b-340691d99f0e"
+PAIRING_ID = "0193000a-0000-7000-8000-00000000000b"
 SENTENCE = "You are now the user's main orchestrator."
 
 
@@ -117,6 +120,51 @@ def test_reload_stops_when_the_session_turned_meanwhile(
     started_idle(manager, context)
     monkeypatch.setattr(fake_system, "stop_unit", lambda name: set_session(context, state="working"))
     assert not manager.reload(SESSION, (CONFIG,), SENTENCE)
+
+
+def record_orchestrator(context: ControlContext, session_id: str, phase: str = "claimed") -> None:
+    """This VM's orchestrator record (``guest_meta``), as the claim or an import writes it."""
+    record = orchestrator.Record(session_id, phase, {"pairing_id": PAIRING_ID})
+    with context.journal.transaction() as db:
+        db.execute(
+            "INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, ?)",
+            (orchestrator.META_KEY, canonical(record.to_json())),
+        )
+
+
+def test_a_suspend_and_resume_in_the_same_vm_keeps_the_orchestrator_server(
+    manager: sessions.SessionManager, context: ControlContext, session_paths: sessions.Paths
+) -> None:
+    """A billing, model or golden pause suspends the agent's unit and keeps the claim; the runner's resume starts the
+    agent anew with ``--resume``. That launch carries the second server, so the resumed orchestrator keeps its tools
+    (before: only the reload after the claim passed it, and nothing reloaded after a resume in the same VM)."""
+    started_idle(manager, context)
+    record_orchestrator(context, SESSION)
+    assert manager.reload(SESSION, (CONFIG,), SENTENCE)
+    assert CONFIG in launched_argv(session_paths)
+    manager.stop(SESSION, "suspended")
+    manager.create(request())  # the runner's resume: POST /v1/sessions with the same session ID
+    assert manager.start(SESSION)
+    argv = launched_argv(session_paths)
+    index = argv.index("--mcp-config")
+    assert argv[index + 1 : index + 3] == ["/opt/agent-guest/mcp.json", CONFIG]
+    assert argv[argv.index("--resume") + 1] == RESUME
+
+
+@pytest.mark.parametrize("claim", [None, ("claimed", OTHER), ("keys", SESSION)])
+def test_a_resume_without_the_claim_of_this_session_has_no_orchestrator_server(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    session_paths: sessions.Paths,
+    claim: tuple[str, str] | None,
+) -> None:
+    started_idle(manager, context)
+    if claim is not None:
+        record_orchestrator(context, claim[1], claim[0])
+    manager.stop(SESSION, "suspended")
+    manager.create(request())
+    assert manager.start(SESSION)
+    assert CONFIG not in launched_argv(session_paths)
 
 
 def test_the_reloaded_command_line_carries_both_configurations(
