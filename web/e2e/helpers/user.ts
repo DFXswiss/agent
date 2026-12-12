@@ -207,6 +207,29 @@ export class PageUser {
 
   /** Creates tasks through the API (the workgroup must have a device); returns their IDs, oldest first. */
   async createTasks(org: string, wg: string, prompts: readonly string[]): Promise<string[]> {
+    return this.postTasks(org, wg, prompts, true, {});
+  }
+
+  /**
+   * Captures tasks through the API: only their `task.meta`, so no agent starts (E-41, ADR-107), with the ticket fields
+   * of `fields` (for example `assignee_id`); returns their IDs, oldest first.
+   */
+  async captureTasks(
+    org: string,
+    wg: string,
+    titles: readonly string[],
+    fields: Record<string, unknown> = {},
+  ): Promise<string[]> {
+    return this.postTasks(org, wg, titles, false, fields);
+  }
+
+  private async postTasks(
+    org: string,
+    wg: string,
+    prompts: readonly string[],
+    withPrompt: boolean,
+    fields: Record<string, unknown>,
+  ): Promise<string[]> {
     const log = await this.log(org);
     const keys = await this.keys(org, log);
     const epoch = log.state.epoch(WG, wg);
@@ -235,9 +258,9 @@ export class PageUser {
         );
       const events = [
         await seal('task.meta', { title: deriveTitle(text) }),
-        await seal('prompt', { text, attachments: [] }),
+        ...(withPrompt ? [await seal('prompt', { text, attachments: [] })] : []),
       ];
-      await this.request('POST', '/v1/tasks', { task_id: task, wg_id: wg, events });
+      await this.request('POST', '/v1/tasks', { task_id: task, wg_id: wg, events, ...fields });
       ids.push(task);
     }
     return ids;

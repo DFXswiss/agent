@@ -2,17 +2,11 @@
 // they come – a new read, or a preview whose start moves with the page's clock – without being built again (a tooltip,
 // the series hidden in the legend and the canvas stay); it is built again when its labels, its top or its preview's
 // presence or texts change. uPlot itself is replaced here (drawn in the browser specs).
-import { render } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import {
-  type ChartPreview,
-  type ChartProps,
-  colorOf,
-  NOW_STROKE,
-  PREVIEW_FILL,
-  PREVIEW_TEXT,
-} from '../../src/ui/charts/types';
+import { LIGHT, seriesColor } from '../../src/ui/charts/colors';
+import { type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from '../../src/ui/charts/types';
 import UPlotChart, {
   HEIGHT,
   TICK_SPACE,
@@ -127,6 +121,44 @@ describe('the uPlot chart', () => {
     expect(plots[2]!.gone).toBe(true);
   });
 
+  it('is built again in the colours of the theme when the look of the page changes', async () => {
+    type Drawn = {
+      series: { stroke?: string }[];
+      axes: { stroke: string; grid: { stroke: string }; ticks: { stroke: string } }[];
+    };
+    plots.length = 0;
+    const view = render(<UPlotChart {...props(data([0, 60, 120]))} />);
+    expect(plots).toHaveLength(1);
+    const light = plots[0]!.options as unknown as Drawn;
+    expect(light.series[1]!.stroke).toBe(LIGHT.series[0]);
+    // in the light theme the axes are drawn in uPlot's own colours
+    expect(light.axes.map((axis) => [axis.stroke, axis.grid.stroke, axis.ticks.stroke])).toEqual([
+      ['#000', 'rgba(0,0,0,0.07)', 'rgba(0,0,0,0.07)'],
+      ['#000', 'rgba(0,0,0,0.07)', 'rgba(0,0,0,0.07)'],
+    ]);
+    const dark: Readonly<Record<string, string>> = {
+      '--theme-chart-series-1': '#7aa7ff',
+      '--theme-chart-axis': '#c9d3e1',
+      '--theme-chart-grid': 'rgba(255,255,255,0.12)',
+    };
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      getPropertyValue: (name: string) => dark[name] ?? '',
+    } as CSSStyleDeclaration);
+    act(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    await waitFor(() => expect(plots).toHaveLength(2));
+    expect(plots[0]!.gone).toBe(true);
+    const drawn = plots[1]!.options as unknown as Drawn;
+    expect(drawn.series[1]!.stroke).toBe('#7aa7ff');
+    expect(drawn.axes.map((axis) => [axis.stroke, axis.grid.stroke, axis.ticks.stroke])).toEqual([
+      ['#c9d3e1', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.12)'],
+      ['#c9d3e1', 'rgba(255,255,255,0.12)', 'rgba(255,255,255,0.12)'],
+    ]);
+    view.unmount();
+    delete document.documentElement.dataset.theme;
+  });
+
   it('spans the axis of the preview with "now" in the middle and moves it with the clock without a new build', () => {
     plots.length = 0;
     const centred = (from: number, half: number): ChartPreview => ({
@@ -191,7 +223,7 @@ describe('the uPlot chart', () => {
     expect(axis.values({ scales: { x: { min: 0, max: 3600 } } }, [0, 1800])).toEqual(['0', '1800']);
   });
 
-  it('makes the value axis as wide as its widest label, so its title never covers a label', () => {
+  it('makes the value axis as wide as its widest label, so no label is cut', () => {
     // 7 canvas pixels per character at a pixel ratio of 1
     const measure = (text: string) => text.length * 7;
     // short labels keep the former width
@@ -203,9 +235,8 @@ describe('the uPlot chart', () => {
     // 2 canvas pixels per CSS pixel: the same CSS width
     expect(yAxisSize(['4.000.000.000'], (text) => text.length * 14, 2)).toBe(13 * 7 + Y_AXIS_ROOM);
     plots.length = 0;
-    render(<UPlotChart {...props(data([0, 60]))} axes={{ x: 'Stunde', y: 'Tokens pro Stunde' }} />);
+    render(<UPlotChart {...props(data([0, 60]))} />);
     const axis = (plots[0]!.options as unknown as Options).axes[1]!;
-    expect(axis.label).toBe('Tokens pro Stunde');
     expect(axis.font).toBe(Y_AXIS_FONT);
     const fonts: string[] = [];
     const plot = {
@@ -218,8 +249,7 @@ describe('the uPlot chart', () => {
     };
     const labels = ['0', '2.000.000.000', '4.000.000.000'];
     const size = typeof axis.size === 'function' ? axis.size(plot, labels, 1, 0) : axis.size;
-    // uPlot draws a label right-aligned at tick (10) and gap (5) from the plot: the whole label lies inside the axis,
-    // left of it is the title
+    // uPlot draws a label right-aligned at tick (10) and gap (5) from the plot: the whole label lies inside the axis
     expect(size - 10 - 5).toBeGreaterThanOrEqual(13 * 7);
     expect(fonts).toEqual(['save', 'restore']);
     expect(axis.values(null, [0, 50])).toEqual(['0%', '50%']);
@@ -288,7 +318,7 @@ describe('what the chart draws and names', () => {
       ['text', '600 12px system-ui, sans-serif', NOW_STROKE, 'left', 'now', 66, 14],
       ['text', '400 12px system-ui, sans-serif', PREVIEW_TEXT, 'left', 'Preview · without further use', 66, 30],
       // the series reaches the top of the axis (100) at 120
-      ['dot', colorOf(0), 120, 0, 4.5],
+      ['dot', seriesColor(LIGHT, 0), 120, 0, 4.5],
       ['restore'],
     ]);
     // a narrow area: "now" fits, neither the caption nor its short form – no caption at all
@@ -352,15 +382,108 @@ describe('what the chart draws and names', () => {
     }
   });
 
-  it("names a legend's value in the chart's format, and spans the value axis from zero", () => {
+  it('lists every series once in the legend, without values, and hides its foreseen part with it', () => {
+    plots.length = 0;
+    const view = render(<UPlotChart {...props(data([0, 60, 120]), ahead(60))} />);
+    const { legend } = plots[0]!.options as unknown as Options;
+    // without a cursor the values were empty and the time read 1970: the tooltip names them
+    expect(legend.live).toBe(false);
+    // a filled mark in the colour of the series, measured (1, 3) and foreseen (2, 4) alike
+    expect([1, 2, 3, 4].map((index) => legend.markers.fill(null, index))).toEqual([
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 1),
+      seriesColor(LIGHT, 1),
+    ]);
+    const root = document.createElement('div');
+    root.innerHTML = `<table class="u-legend">${['a', 'a · preview', 'b', 'b · preview'].map((name) => `<tr class="u-series"><td>${name}</td></tr>`).join('')}</table>`;
+    const set: unknown[] = [];
+    // the shown state of each series (uPlot sets it before it calls the hook)
+    const series = [{}, { show: true }, { show: true }, { show: true }, { show: true }];
+    const plot = {
+      root,
+      series,
+      batch: (run: () => void) => run(),
+      setSeries: (index: number, options: { show?: boolean }) => {
+        set.push([index, options]);
+        Object.assign(series[index]!, options);
+      },
+    };
+    hooks(2).ready!(plot as never);
+    expect([...root.querySelectorAll('.u-series')].map((entry) => entry.textContent)).toEqual(['a', 'b']);
+    const changed = hooks(2).setSeries as unknown as (plot: unknown, index: number | null, options: object) => void;
+    changed(plot, 1, { show: false });
+    // the foreseen part itself, a focus and no series change nothing further
+    changed(plot, 2, { show: false });
+    changed(plot, 3, { focus: true });
+    changed(plot, null, { show: true });
+    expect(set).toEqual([[2, { show: false }]]);
+    // Ctrl or Cmd and a click: the line alone (its foreseen part follows through the hook above), then every line
+    // again; a plain click and a click beside the entries are left to uPlot
+    Object.assign(series[1]!, { show: true });
+    Object.assign(series[2]!, { show: true });
+    set.length = 0;
+    const entries = root.querySelectorAll('.u-series');
+    const click = (target: Element, keys: MouseEventInit = {}) =>
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
+    expect(click(entries[1]!)).toBe(true);
+    expect(click(root.querySelector('.u-legend')!, { ctrlKey: true })).toBe(true);
+    expect(set).toEqual([]);
+    expect(click(entries[1]!, { ctrlKey: true })).toBe(false);
+    expect(set).toEqual([
+      [1, { show: false }],
+      [3, { show: true }],
+    ]);
+    set.length = 0;
+    click(entries[1]!, { metaKey: true });
+    expect(set).toEqual([
+      [1, { show: true }],
+      [3, { show: true }],
+    ]);
+    // without a preview every entry is a series of its own
+    view.rerender(<UPlotChart {...props(data([0, 60]))} />);
+    const plain = plots.at(-1)!.options as unknown as Options;
+    expect([1, 2].map((index) => plain.legend.markers.fill(null, index))).toEqual([
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 1),
+    ]);
+  });
+
+  it('draws the preview of the chart above on the time axis it shares, and nothing without one', () => {
+    plots.length = 0;
+    const found = props(data([0, 60]));
+    const axis = { span: [0, 120] as const, ahead: { from: 60, now: 'now' } };
+    const view = render(<UPlotChart {...found} axis={axis} formatAxis={(value) => `~${value}`} />);
+    const options = plots[0]!.options as unknown as Options;
+    expect(options.scales.x.range(null, 0, 60)).toEqual([0, 120]);
+    expect(options.axes[1]!.values(null, [50])).toEqual(['~50']);
+    const { ctx, drawn } = canvas();
+    hooks(1).drawClear!(plotOf(ctx, 400));
+    hooks(1).draw!(plotOf(ctx, 400));
+    expect(drawn).toEqual([
+      ['rect', PREVIEW_FILL, 60, 0, 340, 200],
+      ['save'],
+      ['move', 60, 0],
+      ['line', 60, 200],
+      ['stroke', NOW_STROKE, 1.5],
+      ['text', '600 12px system-ui, sans-serif', NOW_STROKE, 'left', 'now', 66, 14],
+      ['restore'],
+    ]);
+    // the preview switched off: the same chart on the new axis, drawn again without it
+    const sets = plots[0]!.set.length;
+    view.rerender(<UPlotChart {...found} axis={{ span: [0, 60] }} />);
+    expect(plots).toHaveLength(1);
+    expect(plots[0]!.set).toHaveLength(sets + 1);
+    const off = canvas();
+    hooks(1).drawClear!(plotOf(off.ctx, 400));
+    hooks(1).draw!(plotOf(off.ctx, 400));
+    expect(off.drawn).toEqual([]);
+  });
+
+  it('spans the value axis from zero', () => {
     plots.length = 0;
     const view = render(<UPlotChart {...props(data([0, 60]))} />);
     const options = plots[0]!.options as unknown as Options;
-    const legend = options.series[1]!.value!;
-    expect(legend(null, 42)).toBe('42%');
-    expect(legend(null, null)).toBe('–');
-    // the legend's time in the chart's own format
-    expect(options.series[0]!.value!(null, 60)).toBe('60');
     // a fixed top (100 %)
     expect(options.scales.y.range(null, 0, 40)).toEqual([0, 100]);
     // without one: headroom above the largest value, at least one unit high
@@ -373,14 +496,13 @@ describe('what the chart draws and names', () => {
 });
 
 interface Options {
-  series: { value?: (plot: unknown, value: number | null) => string }[];
+  legend: { live: boolean; markers: { fill: (plot: unknown, index: number) => string } };
   plugins: { hooks: Record<string, unknown> }[];
   scales: {
     x: { range: (plot: unknown, min: number, max: number) => [number, number] };
     y: { range: (plot: unknown, min: number, max: number) => [number, number] };
   };
   axes: {
-    label?: string;
     font?: string;
     size: number | ((plot: unknown, labels: string[], axis: number, cycle: number) => number);
     space: (plot: unknown, axis: number, min: number, max: number) => number;

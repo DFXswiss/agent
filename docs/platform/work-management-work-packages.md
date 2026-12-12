@@ -141,7 +141,7 @@ A package depends on another when it cannot be built or tested without what the 
 | | WM-17 | it adds the sentences of its kinds and their entries to the preferences page WM-17 builds |
 | | WM-18 | the navigation |
 | WM-16a | WM-01 | which field changes notify is part of the field registry; "watching" is a per-reader part |
-| | WM-10 | the query field of the watcher |
+| | WM-10 | the list function of the watchers of a task (a relation with many values per task is a list function, not a field: ADR-906 §6); a predicate on the reader's own watching may still be a field, whose value the per-reader part of the row carries |
 | WM-16b | WM-01 | the per-reader object, to which it adds the time sums of the children |
 | | WM-03 | the sums over the children of a task |
 | | WM-10 | the query fields of time |
@@ -211,7 +211,7 @@ Only functions that two packages could both claim; everything else belongs to th
 |---|---|
 | The per-reader object | WM-01 owns the mechanism; each part is added by the hub package of its data |
 | A transition condition that needs another package's data (children done, points given, due date given) | the package of the data adds it to WM-02's catalog |
-| The query field of a task column | the hub package that adds the column, for the hub and the agent tool; the web parser reads the same field lists (WM-11) |
+| The query field of a task column | the hub package that adds the column, for the hub and the agent tool; the web parser reads the same field lists (WM-11). It enters the field at three places (ADR-906 §6): the hub's registry (`agent_hub/<area>/query_fields.py`, discovered), `contracts/query/fields.json`, and the agent tool's tables `HUB_FIELDS` and `FUNCTIONS` of `agent_platform.queryplan`, which have no discovery and are edited by hand (a function that answers a time also in `MOMENTS`); a relation with many values per task is a list function, not a field |
 | The hub's count per value of a hub field and its order of the task list by a hub field | WM-10 owns the mechanism; the package that adds a hub field registers it for grouping and ordering with the field's description; WM-24 (gadgets) and WM-25 (the table) use it |
 | Drag and drop with its pending state (ADR-906 §10) | WM-06 owns it; WM-20 (columns and rank), WM-21 (backlog ranking, sprint planning) and WM-22 (timeline bars) use it and build no second behaviour |
 | What names a status when that status goes (ADR-906 §1) | WM-02 owns the path of a status that goes; WM-05 extends it for boards and WM-14 for rules, each for its own object |

@@ -7,8 +7,10 @@ Installed by the tests of this area (`install`), not by `HubFake.start`:
 - `GET /v1/mailboxes/{id}`: an own record, else `404`;
 - `PUT /v1/mailboxes/{id}`: an own or a new record signed by the caller under the current `CK` epoch (`409
   epoch_stale`), at the stored version (`409 version_conflict`); `use` replaces the mirror, without it the mirror
-  stays;
-- `DELETE /v1/mailboxes/{id}`: an own record, else `404`.
+  stays; `login: false` never makes a record primary and is refused for the primary one (`400 request_invalid`);
+- `DELETE /v1/mailboxes/{id}`: an own record, else `404`;
+- ADR-904 stage S2a: `PUT /v1/mailboxes/{id}/write` over `writes`; the list names `write` once it is set. A held
+  `mail.send` is a held send of the vault fake (`fakes.vault`, subject `mailbox`), as the hub keeps one hold for both.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ class Mailboxes:
     refuse_delete: bool = False
     refuse_put: bool = False
     """Every PUT is answered `403 forbidden`."""
+    writes: dict[str, Json] = field(default_factory=dict)
+    """ADR-904 stage S2a: the writing settings by mailbox (`PUT /v1/mailboxes/{id}/write`)."""
 
 
 def state_of(hub: HubFake) -> Mailboxes:
@@ -46,10 +50,11 @@ def state_of(hub: HubFake) -> Mailboxes:
     return cast(Mailboxes, found)
 
 
-def add(hub: HubFake, owner: str, record: Json, use: list[str] | None = None) -> str:
-    """Seed a record (as stored) with its mirror."""
+def add(hub: HubFake, owner: str, record: Json, use: list[str] | None = None, *, login: bool = True) -> str:
+    """Seed a record (as stored) with its mirror; the user's first record with `login` becomes primary (a mailbox with
+    the provider's own sign-in, `login` False, never does: ADR-904 stage S2c)."""
     found = state_of(hub)
-    primary = not any(row["owner_id"] == owner for row in found.records.values())
+    primary = login and not any(row["owner_id"] == owner and row["primary"] for row in found.records.values())
     record_id = str(record["header"]["id"])
     mirror = None if use is None else {"wgs": use}
     found.records[record_id] = {"owner_id": owner, "primary": primary, "record": record, "use": mirror}
@@ -76,6 +81,7 @@ def install(hub: HubFake) -> None:
                 "created_at": now_ms_text(),
                 "updated_at": now_ms_text(),
                 "use": row["use"],
+                **({"write": found.writes[record_id]} if record_id in found.writes else {}),
             }
             for record_id, row in found.records.items()
             if row["owner_id"] == request.user
@@ -115,8 +121,11 @@ def install(hub: HubFake) -> None:
         version = 0 if row is None else int(row["record"]["header"]["version"])
         if body["expected_version"] != version or checked["version"] != version + 1:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
+        login = body.get("login") is not False
+        if row is not None and row["primary"] and not login:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/login"]}}
         if row is None:
-            add(hub, user.id, record)
+            add(hub, user.id, record, login=login)
         found.records[record_id]["record"] = record
         if "use" in body:
             found.records[record_id]["use"] = body["use"]
@@ -130,7 +139,14 @@ def install(hub: HubFake) -> None:
         del found.records[record_id]
         return 200, {}
 
+    def write(request: Request, body: Json, record_id: str) -> tuple[int, Any]:
+        if own(cast(str, request.user), record_id) is None:
+            return 404, {"error": "not_found"}
+        found.writes[record_id] = dict(body)
+        return 200, {"write": dict(body)}
+
     path = r"/v1/mailboxes/(?P<record_id>[0-9a-f-]+)"
+    hub.add_route("PUT", path + r"/write", write)
     hub.add_route("GET", r"/v1/me/mailboxes", listing)
     hub.add_route("GET", path, get)
     hub.add_route("PUT", path, put)

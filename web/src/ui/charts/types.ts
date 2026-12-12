@@ -19,15 +19,26 @@ export interface ChartProps {
   /** Bars instead of lines (`bars.ts`, SUB-HOURS): every point is a bar from its time for this many seconds, chosen
    *  with the keyboard as well as the mouse. Absent, lines. */
   readonly bars?: number | undefined;
-  /** The names of the axes (absent: none). */
-  readonly axes?: { readonly x: string; readonly y: string } | undefined;
+  /** Formats a label of the value axis; absent, `format` (a chart of large numbers names them short on its axis). */
+  readonly formatAxis?: ((value: number) => string) | undefined;
+  /** The time axis of another chart this one stands below (`ChartAxis`); absent, the axis of its own points. */
+  readonly axis?: ChartAxis | undefined;
+}
+
+/** The time axis a chart shares with the one above it (the token use per hour with the course of "net free", "My
+ *  subscriptions"): the same start and end, so one time stands at one place in both. */
+export interface ChartAxis {
+  /** Unix seconds, start and end. */
+  readonly span: readonly [number, number];
+  /** Where the preview of the chart above starts, on the same background and with its line "now"; absent without one. */
+  readonly ahead?: { readonly from: number; readonly now: string } | undefined;
 }
 
 /**
  * A preview on the same time axis (ADR-091 section 3d, "My subscriptions"): the points from `from` on are not measured
  * but foreseen. The chart draws them dashed as steps (a value holds until the next point) on a light background with
- * the caption, a line "now" at `from` and a dot where a series first reaches the top of the axis; the tooltip, the
- * legend and the data table mark them with `mark`, so the dashes are never the only sign of a preview.
+ * the caption, a line "now" at `from` and a dot where a series first reaches the top of the axis; the tooltip and
+ * the data table mark them with `mark` (the legend names a line once, measured and foreseen together), so the dashes are never the only sign of a preview.
  */
 export interface ChartPreview {
   /** Unix seconds of now: the first point of the preview. */
@@ -46,13 +57,12 @@ export interface ChartPreview {
   readonly span?: readonly [number, number] | undefined;
 }
 
-/** Stroke colors of the series (canvas colors, not CSS: contrast ≥ 4.5 on white). */
+/** Stroke colors of the series in the light theme (canvas colors, not CSS: contrast ≥ 4.5 on white). What a chart
+ *  draws with are the colours of the page's theme (`colors.ts`), whose light values these are. */
 export const SERIES_COLORS = ['#1d4ed8', '#b45309', '#047857', '#7c3aed'] as const;
 
-export const colorOf = (index: number): string => SERIES_COLORS[index % SERIES_COLORS.length]!;
-
-/** The colours of a preview (canvas and SVG colours): its background, its caption (contrast ≥ 4.5 on that background)
- *  and the line "now". */
+/** The colours of a preview in the light theme (canvas and SVG colours): its background, its caption (contrast ≥ 4.5
+ *  on that background) and the line "now". */
 export const PREVIEW_FILL = '#eff6ff';
 export const PREVIEW_TEXT = '#1e40af';
 export const NOW_STROKE = '#111827';

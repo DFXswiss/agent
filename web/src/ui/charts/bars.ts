@@ -30,6 +30,25 @@ export function barIndex(x: ArrayLike<number>, seconds: number, closest: number)
   return found;
 }
 
+/** The bar the cursor at `seconds` stands in, null where no bar is: before the first, after the end of the last. */
+export function barAt(x: ArrayLike<number>, seconds: number, bars: number): number | null {
+  const index = barIndex(x, seconds, -1);
+  return index >= 0 && seconds < x[index]! + bars ? index : null;
+}
+
+/** The first and the last bar that stand on the time axis from `min` to `max` (a bar cut by its end counts), null when
+ *  none does: on an axis shared with the chart above, bars can lie before its start or after its end. */
+export function shownBars(x: ArrayLike<number>, min: number, max: number, bars: number): [number, number] | null {
+  let first: number | null = null;
+  let last = 0;
+  for (let index = 0; index < x.length; index += 1) {
+    if (x[index]! + bars <= min || x[index]! >= max) continue;
+    first ??= index;
+    last = index;
+  }
+  return first === null ? null : [first, last];
+}
+
 /** The bars Page Up and Page Down move by: a day of hours. */
 export const BAR_PAGE = 24;
 

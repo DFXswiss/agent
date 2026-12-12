@@ -229,6 +229,7 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "topic.fields",
             "label.profile",
             "view.profile",
+            "filter.profile",
             "task.fields",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row

@@ -75,7 +75,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-web.yml": "3ea44c1ca67cf78f6c5b1a5f287bcf9fab165be2925c3c383522ff6bd75c2ee1",
     f"{WF}ci-cancel-platform-web-e2e.yml": "686e1ebc0e176c2e19684c5eccb9322b53c542bbc804b6981572561ed2563de7",
     f"{WF}ci-cancel-test.yml": "d6d32b64777022e69e05e7eb7346ad4829e1adb16cf4f5d36e390f6a3f6d9c4d",
-    f"{WF}a38-guard.yml": "bd94e0d69282b88cad5171061d3394dca56b0cfc3c671f044abbe84375a5c2d6",
+    f"{WF}a38-guard.yml": "3bd77e5cf7a53b9654b22576f2e16a7bcd86395f3b23f6af279f05db9be5e6e7",
     f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",

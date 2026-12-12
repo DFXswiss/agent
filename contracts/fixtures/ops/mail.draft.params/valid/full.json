@@ -1,0 +1,14 @@
+{
+  "mailbox": "office",
+  "to": [
+    "alice@example.com"
+  ],
+  "cc": [
+    "bob@example.org"
+  ],
+  "subject": "Meeting notes",
+  "body": "Hello,\nthe notes are attached below.\n",
+  "bcc": [
+    "carol@example.net"
+  ]
+}

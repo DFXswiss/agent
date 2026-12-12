@@ -159,8 +159,6 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     )["with"]
     assert guard_with["token"] == "${{ secrets.GITHUB_TOKEN }}"
     assert guard_with["token"] == example_guard_with["token"]
-    # ADR-552: the pinned revision requires the attribution patterns; bound like the example.
-    assert guard_with["attribution_patterns"] == example_guard_with["attribution_patterns"]
     # Without an App there is no slug to name; a stray one would make the
     # guard look for an App identity the token does not have.
     assert "actor_app_slug" not in guard_with

@@ -454,6 +454,395 @@ Settled by the package WM-10 in its own pull request (the web client's parser an
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by the package WM-10** (pull request #973; the contracts are `contracts/changes/WM-10.md`, the routes
+03-api.md §4.6, the commands 11-agent-access.md). What it settled:
+
+- **No route, no table.** The hub part of a query is the parameter `query` of the three existing routes
+  `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`: the JSON text of
+  a tree `{where?, order?}` of field names, operators, IDs, codes, numbers, days and function names. Rights and read
+  actions are those of the routes; nothing is written, so there is no audit action and no database change. The
+  fields and functions of the package read three existing tables and no other: `hub.task` (every field but two),
+  `hub.task_attention` (`overview` and `situation`) and `hub.task_link` (`linkedTasks`, which reads `hub.task` once
+  more for the task it names).
+- **Fields on the base** (the hub's registry, `agent_hub/<area>/query_fields.py:FIELDS`; with the clients' fields in
+  `contracts/query/fields.json`): `task`, `number`, `workgroup`, `topic` (alias `project`, D-906-1), `status`,
+  `priority` (alias `urgency`), `assignee`, `reporter` (alias `owner`), `created`, `updated` (alias `activity`),
+  `closed`, `state`, `overview`, `situation`. The rows carry every one of them. Sealed, evaluated by the client:
+  `title` (alias `summary`), `description`, `text` (both), `label` (alias `labels`), `repository` (alias `repo`),
+  `github_org` and `cf["<name>"]`.
+- **Functions** (`FUNCTIONS` of the same files): one value - `currentUser()`, `now()`, `startOfDay()`, `endOfDay()`,
+  `startOfWeek()`, `endOfWeek()` (a week is Monday to Sunday; each of the four of a day or week takes an optional duration that moves now first;
+  an end is the first instant after the day or week) -; a list - `linkedTasks(task[, kind])`, whose rows the task rows
+  do not carry: the first predicate only the hub evaluates. The functions of sprints, of the children of a task and of
+  what the reader watches come with the packages of their data.
+- **Where a later package enters a query field or function** - three places, in one pull request. (1) The hub's
+  registry: a file `agent_hub/<area>/query_fields.py` with `FIELDS` and `FUNCTIONS`, which the hub discovers; no
+  module of the query core is edited. (2) The shared list `contracts/query/fields.json`, which the web parser of
+  WM-11 reads. (3) The agent tool's tables `HUB_FIELDS` and `FUNCTIONS` of `agent_platform.queryplan`, which that
+  package edits by hand: the tool cannot import the hub and has no discovery of its own. A function that answers a
+  time has its own row in `MOMENTS` of the same module as well, which computes it where the client evaluates; no
+  function is computed by the form of its name, and a function without a row fails where it would be computed (a
+  test keeps the rows equal to the functions of a time in `FUNCTIONS`). Two tests keep the hub's registry and the
+  tool's tables equal to the shared list, so a field entered in one place only fails them.
+- **Input that is no input of the language** is refused by the part that reads it, with that part's own refusal and
+  never with a failure: the parser and the resolver of a client, the hub's check of a tree, the hub's check of a
+  cursor (its shape is checked before anything of it is used, and its text is at most 256 characters), the zone name,
+  a stored filter a client reads back (one that does not fit the contract is no filter; one whose text is no query
+  ends a search with the parser's refusal), and the rows a client evaluates (a hub value of another kind than its
+  field ends a search with `response_invalid`; a sealed value that is not of the type of its field is no value,
+  "A sealed value is read by the type of its field" below). Each has a test with a fixed seed that feeds it input
+  of any shape.
+- **A value is checked completely where it enters**: its form, that it names something that exists, and that
+  everything later computed from it exists. After that check no step can fail on the value - the statement of the
+  hub, the comparison of a client, the writing of a cursor or of a sealed filter. The hub's check of a tree and the
+  client's parser and resolver take the same values (`contracts/vectors/query/values.json`, which both are tested
+  against). Per kind of value, what is computed from it later and what the check therefore asks:
+  - an instant: the end of its millisecond, and its day in every zone - it is an instant of the calendar (no
+    `2026-02-31T…`) in the years 1900 to 2999, like a day, so the end of its millisecond is always a time;
+  - a day: its first instant and that of the day after, in every zone from UTC-12 to UTC+14 - the years 1900 to
+    2999;
+  - a duration: now moved by it, forward and back, and the start and end of the day or week of that moment - at
+    most five digits, so the moment stays within the years 1 to 9999 of a time, with its week;
+  - a number: every part holds it - an integer of at most 2^53 - 1 in either direction, compared in the statement
+    as a 64-bit integer whatever the width of the column; the number of a handle is at least 1;
+  - an ID: a UUID in its canonical writing; a code: one of the field's closed list;
+  - a text (a client's value only; the hub's tree holds none): characters only - half of a surrogate pair is
+    refused, in a query and in the name of a filter, because nothing could seal or send it; a text is compared
+    in the client and never becomes a pattern of the database;
+  - a list: one to 100 values, each checked as a value; the same value twice is the value once;
+  - an argument of a function: a duration, a task, a code of the function's list, or a person (below);
+  - `tz`: `UTC` or a region's zone the zone database lists (below);
+  - a cursor: its shape, and that the hub's own writing of its values is the text it was given.
+  A test with a fixed seed builds queries from the grammar with values from these edges and runs each one the
+  client accepts through the hub's statement on PostgreSQL and through the client's evaluation, and compares the
+  rows both select.
+- **The arguments of a function** are of four kinds (`ARGUMENT_KINDS` of `agent_hub.tasks.query`): a duration,
+  a task (its ID or the number of its handle), a code of the function's closed list, and a person - a user ID, or
+  a function that answers a person and is given no arguments (`currentUser()`), which the hub resolves for the
+  reader before it asks the registered function. In a tree it is written like every function, `{fn, args: []}`
+  (`args` may be left out when it is empty): one writing of a function, as a value and as an argument, which the
+  clients send, the hub takes and the contract states (`query_call`, `query_person_call`). No function nests
+  deeper than that one step - in a query text as in a tree: a function stands among the arguments of a
+  function, and none among the arguments of that inner one. The grammar's `function` would nest without end;
+  no function of the language takes more, so the parser counts the functions around a value before it reads
+  the next one and refuses the third at its name (`too_deep`), and the resolver takes the inner one only
+  without arguments. The list functions of the
+  grammar's list need no other kind: those of sprints take none or a code, those of a task's children and links a
+  task, and what a person watches a person - so a later package only registers its function.
+- **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A value
+  the task row does not hold but other rows of the task do - its overview and situation, from its attention
+  record - is a field with a derived source (`QueryField.derived`): a sub-select of at most one row per task,
+  joined once per task for the whole tree. A relation
+  with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
+  data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of
+  `task`, as `linkedTasks` does. Such a function answers nothing of a task the caller cannot read (invariant 2).
+  Both forms can stand for one datum: "the watchers of a task" is such a list function, while a predicate on the
+  reader's own watching has one value per task and reader and may still be a field of WM-16a, whose value the
+  per-reader object of the row carries ("Who evaluates what" above).
+- **Two-valued.** A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
+  `IS EMPTY` asks for the missing value. The hub over its tables and a client over the rows therefore agree without a
+  third truth value, and the shared vectors hold the cases.
+- **A sealed value is read by the type of its field.** A sealed value is what a member wrote, and the hub cannot
+  check a sealed body. So a client reads every sealed value through one step before any operator or any order sees
+  it (`agent_platform.queryplan.usable`), which answers the value or no value by the type of the field:
+  - a text - the title, the description, the repository, the GitHub organization, a custom field of the type
+    text, and the option of a single choice - is a text of at least one character;
+  - a set - the labels, a multiple choice - is a list, of which the texts of at least one character count and
+    every other element is left out; a list of which nothing is left is no value;
+  - an integer is an integer of at most 2^53 - 1 in either direction, never a boolean. A known limit of the base
+    for the parity of WM-11: the JSON number `5.0` is `5` for a browser, while the agent tool's check of a
+    `task.fields` body (`customfields.stored_value`, ADR-455, not changed here) takes only what its JSON reader
+    gives as an integer - a body that holds `5.0` does not fit for the tool and locks the labels and values of the
+    task. The vectors hold no such number;
+  - a date is a calendar day `YYYY-MM-DD` of the years 0001 to 9999 - a stored day is not bound to the years a
+    query names;
+  - a boolean is true or false.
+
+  **A sealed value that is not of the type of its field is no value, exactly like a missing one:** every
+  comparison with it is false - also `!=`, `NOT IN` and `!~` -, `IS EMPTY` is true, `IS NOT EMPTY` is false, and an
+  order puts the task after those with a value. Whether a label or an option of an ID exists is not asked: an ID
+  that names none (an option removed from its field) is a value and equals no name of a query. Of a set, `=` and
+  `IN` hold when one of the named values is held, `!=` and `NOT IN` when none of them is. The field `text` holds
+  the title and the description: `~`, `=` and `IN` hold when one of the two matches, `!~`, `!=` and `NOT IN` when
+  neither does, and it has no value when neither is a text. `evaluate.json` holds every pair of a field and an
+  operator with a value that matches, one that does not, a missing one and values of other types (`clauses`), and
+  a test fails when a pair of the field lists has none.
+- **What the reader cannot open is locked, never empty.** The sealed fields of a task lie in two sealed objects,
+  and each is built in its own way. The fields of the task (`task.fields`: the labels and the custom field values)
+  are one full set: the newest verified event replaces the earlier ones whole (ADR-455), so they are locked
+  together - when that newest event is sealed under a key the reader does not hold, or when its body does not fit
+  the contract (`customfields.Values`). The ticket (`task.meta`: title, description, repository, GitHub
+  organization) is built field by field, each from the newest event that carries a text for it (an event may carry
+  the title alone), so it is locked **per field**: a field of the ticket is locked when an event of the task that
+  the reader cannot open is newer than the newest readable event that carries a text for it - the locked event
+  could hold the field's current value -, also when no readable event carries it; otherwise it is the readable
+  text, or no value when no event of the task, readable or locked, could carry it
+  (`agent_platform.tasksearch.ticket_fields`). So for a member granted after a key rotation, who holds only the key
+  of the current epoch (04-crypto.md §5.10): an older event with title and description that is locked and a newer
+  readable one with the title only give the title as a value and the description, the repository and the GitHub
+  organization as locked. An event that does not verify is no event of the task and is passed over, in both
+  objects. What a task holds of a sealed field therefore has three answers, given in the one place every operator
+  and every order reads a sealed field (`agent_platform.queryplan._sealed_value`): a value, no value, or
+  **locked**. A locked field passes no clause - no comparison, and neither `IS EMPTY` nor `IS NOT EMPTY`, because
+  what it holds is unknown (ADR-455: shown as locked, never as empty); `NOT` stays the plain negation, so
+  `NOT title IS EMPTY` selects a task whose title is locked. A field that is simply not set is no value, and
+  `IS EMPTY` finds it. A lock hides nothing else: a task with locked fields of its ticket is still found by the
+  readable ones, by its labels and by its custom fields, and the other way round. **The field `text` is the one
+  field over two parts, and with one part a text and the other locked only what is certain passes:** `~`, `=` and
+  `IN` hold when the readable part matches - a match is certain - and are not passed when it does not, because the
+  locked part could match; `!~`, `!=` and `NOT IN` need both parts not to match and are not passed; `IS NOT EMPTY`
+  holds, and `IS EMPTY` is not passed. With one part locked and the other no text, or with both locked, `text` is
+  locked. An order by a sealed field puts a locked task and a task without a value together after those with one,
+  in either direction, among themselves by the task ID descending. `task search` shows `meta_locked: true` on a
+  row when any field of its ticket is locked - a null `title` is then unknown or missing, and a search over the
+  fields of the ticket may have passed the task over - and `fields_locked: true` when its labels and custom field
+  values are, with `labels: []`; every row carries both flags. **The count of a scan says how many rows a lock
+  kept out:** `count.locked` is the number of scanned rows the search did not list and whose answer hangs on a
+  locked field (`agent_platform.queryplan.passed_over`) - what the reader can open does not fix it: a clause over a
+  locked field is unknown, `AND` is false with one false part and `OR` true with one true part whatever the unknown
+  ones hold, so a row the readable fields rule out is not counted. A result with `locked` above 0 is certain for
+  the rows it lists - except a row listed through `NOT` over a locked clause, the plain negation above - and
+  unknown for those rows: each of them may belong to the result. The web client of WM-11 shows it as locked, as its
+  lists do (ADR-455). `clauses` of `evaluate.json` hold, for every pair of a sealed field and an operator, a
+  locked row; for a field of the ticket also a row that is readable beside locked ones, and for `text` its rows
+  with one part locked. The edit of a ticket (`tickets.editable_meta`) is not changed by this package.
+- **A code a client does not know** - a hub newer than the client added it to a closed list - is a text of the
+  row and no problem of it. In the part a client evaluates it passes no comparison of its field - also `!=` and
+  `NOT IN`, which the newer hub passes for the same task where the clause stands in a hub part -, it is a value
+  for `IS EMPTY` and `IS NOT EMPTY`, and an order by the field puts the task last. A known limit of two
+  versions: the same clause can select such a task in a hub part and not in a client part, until the client
+  knows the code.
+- **A time against a day** is compared with that day of the reader: `=` on it, `<` before its first instant, `<=` up to
+  its last, `>` after its last, `>=` from its first. A duration as a value (`created >= -7d`) is now moved by it: days
+  and weeks move the wall clock of the zone, hours and minutes the instant.
+- **A time has the resolution of the API: milliseconds** (03-api.md §1). The hub's tables hold microseconds, the
+  rows it answers milliseconds. An instant in a query - one the request names, now, now moved by a duration, a
+  function of the day - is therefore its millisecond: the hub compares a stored time with the range `[i, i + 1 ms)`,
+  as it compares it with the range of a day (`=` inside it, `<` before it, `<=` up to its end, `>` after it, `>=`
+  from its start), and a client compares the millisecond time of the row with `i` cut to milliseconds, which is the
+  same. An order by a time orders by the stored time cut to milliseconds; within one millisecond the task ID
+  decides, at the hub and in a client alike.
+- **The time zone of a request** is the parameter `tz` of the three routes: `UTC`, or the name of a zone of a
+  region of the zone database (`Europe/Zurich`, `America/Argentina/Buenos_Aires`, `Etc/GMT+2`); UTC without it.
+  No other name the zone database holds is taken - not `localtime` or `posixrules`, which are the zone of the
+  machine the hub runs on, not `Factory`, `posix/…`, `right/…`, an old name without a region (`US/Pacific`,
+  `CET`) or a path. The name must be one the zone database lists (`zoneinfo.available_timezones`): it is asked
+  against that list, never against the file system alone, which on a machine that ignores case would load
+  `Europe/zurich`. The agent tool takes the same names (`--tz`, and the name of its machine's zone); the request
+  schemas of the three routes state the form as their pattern, and a test keeps the pattern, the hub's rule and
+  the tool's rule equal. The agent
+  tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
+  one its option names, and every answer names the zone that was used. **Known limit:** the old names of
+  the zone database (`Asia/Calcutta`, `Europe/Kiev`, `Asia/Saigon`, `America/Buenos_Aires`) are not in the zone
+  list of the hub's image (`python:3.12-slim`, whose zone database comes without them), so a client whose
+  machine lists such a name and reports its zone under it is refused at `/tz` with every query (a machine that
+  does not list the name itself sends UTC). No table of old names is
+  kept: the agent tool ends such a search with `tz_invalid` and says to name the zone under its current name
+  (`--tz Asia/Kolkata`), and the web client of WM-11 handles the zone a browser reports the same way.
+- **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
+  part. A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
+  the client's splitter with the code `not_evaluable`. The text above says "refused by both parsers": a parser
+  reads the text alone and knows no field, so each client refuses such a query in the step after its parser,
+  where it splits - with the same code in every client, as that text asks.
+- **Order.** `ORDER BY` goes to the hub when the query has no client part and every field is one the hub orders by -
+  `number`, `priority`, `created`, `updated`, `closed` on the base -, at most three fields; a task without a value
+  comes after those with one in either direction, and the task ID, descending, ends every order. Otherwise the client
+  orders the rows it scanned (also by `title` and by a custom field of type integer, date or text). The hub orders by
+  no person, topic or workgroup: their names are sealed, and an order by ID is none a person can read. An
+  `ORDER BY` a field that neither side orders by - `task`, `workgroup`, `topic`, `status`, `assignee`, `reporter`,
+  `state`, `overview`, `situation`, `description`, `text`, `label`, `repository`, `github_org`, a custom field of
+  type single, multi or bool - is refused by the resolver with `order`, as is a field named twice in an order.
+- **Grouped counts.** The counters take `group`, a field registered for grouping - `workgroup`, `topic`, `status`,
+  `priority`, `assignee`, `reporter`, `state` on the base -, and answer `groups`, the tasks `total` counts per value,
+  from the same statement as the counters: at most 200 values, and whether those are all.
+- **Bounds.** The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
+  fields, 4 arguments; a query text 4000 characters, as written and in its normal form, with 8 nested brackets
+  and 2 functions inside one another; a day and an instant in the years 1900 to 2999; a duration five digits;
+  one statement of a request with a query 10 seconds - each statement on its own, so a request of several
+  statements can take a multiple of it, and the time a statement waits for a lock counts.
+- **No input drives a part deeper than its bounds.** Every descent that input drives is counted before it is
+  taken: the brackets and the functions of a text in the parser, the nodes of a tree in the hub's check (the
+  JSON reader's own limit of nesting is taken as no JSON). The tokenizer does not descend; the resolver, the
+  splitter, the evaluator and the writer of the statement walk a tree that passed those bounds. A test per
+  part feeds every production that leads back to itself as often as the bound of the text allows - 4000
+  characters of `(`, of `NOT`, of `f(`, of lists, of `cf[`; the deepest JSON of 8192 characters per key - with
+  a stack so small that a descent per repetition would overflow it, and expects the part's own refusal.
+- **The cost of a statement.** The bounds of a tree bound its text, not the work of the database; so the
+  statement of a tree costs its clauses plus its sub-selects, never their product with the tasks. (1) The
+  sub-select of a list function names no task of the row, so the database runs it once per request; the
+  writer of the statement refuses one that does. For `linkedTasks(#n)` the handle is the task of that number in
+  a workgroup the caller reads; a link joins two tasks of one organization, so that is the task of the row's
+  organization. (2) A derived source is joined once per task, however many clauses read it. (3) The tasks a
+  clause names are compared as two arrays, their IDs and their numbers. Measured on PostgreSQL 16 over one
+  workgroup of 40,000 tasks, one of them with 999 links: fifty clauses of `linkedTasks(#n)` 0.2 s (before
+  104 s), fifty of `situation` 0.04 s (before 12 s), the slowest of 313 worst trees of the bounds - every field
+  with every operator, the largest lists, `NOT`, groups, an order by three fields - 0.7 s. A test seeds that
+  workgroup, runs those trees and holds each below a budget of 5 s; another asserts from the plan of the
+  statement, without a clock, that no sub-select of it is run once per task.
+- **A statement that still takes too long is stopped.** The hub had no bound of the time of a statement: the
+  rate limit counts requests. The statements of a request that carries `query`, `tz` or `group` run with a
+  statement timeout of the database, local to the transaction of the request (10 seconds: more than ten times
+  the slowest measured tree, for a workgroup ten times as large). A statement that is stopped is
+  `413 quota_exceeded` with `detail.quota {scope: "query", limit, used}` in milliseconds - the code the hub has
+  for a bound that was reached, with a new scope beside `object`, `org` and `task`; never a failure, and the
+  refusal rolls the transaction back, so the connection goes back to the pool without the setting. The bound is
+  the database's bound of one statement: a request runs several (for the list: the rows, their attention, what
+  the reader holds of them), each with its own 10 seconds, and it also ends a statement that waits for a lock - while
+  a migration holds one, a query that costs nothing is refused the same way; no lock timeout is set beside it.
+  The agent tool ends a search with `hub_refused`, `query_too_expensive`. Nothing is configured: the value is a constant
+  of the hub (`STATEMENT_TIMEOUT_MS`) like its other bounds.
+- **Refusals.** The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
+  `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
+  cursor of another order); `413 quota_exceeded` of the scope `query` for a statement that was stopped. The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
+  `string_escape`, `end`, `token`, `field`, `operator`, `value`, `keyword`, `date`, each with the position of the
+  character. The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
+  `value_ambiguous`, `function_unknown`, `function_form`, `function_args`, `order`, `not_evaluable`, each with the
+  field of its clause, except `field_unknown` and `field_ambiguous` (the name as written), `function_unknown` (the
+  name as written) and `function_args` (the function). **What a place takes is one rule**, and `values` of
+  `split.json` hold every kind of place with every kind of value the grammar can put there. Where a name, a code
+  or a text stands - a workgroup, a topic, a person, a label, a code, a sealed text, a custom field of type text,
+  single, multi or bool - every value that is no function is the text it was written as (`#12`, `2026-12-11`,
+  `-7d`, `5`); a text that names nothing is `value_unknown` (for a boolean, a text that is no yes or no is
+  `value`), and a table of names takes an ID as it is. Where a number, a task or a time stands, a value of
+  another form is `value`: a number takes an integer within the bound (`number` also a handle), a task a handle or
+  an ID, a time a day, an instant or a duration (a custom field of type date no instant). **A function is asked
+  in this order, in every kind of place:** a name that is no function of the language is `function_unknown`; a
+  function that stands where its form or kind is not taken - a list function for one value, a value function after
+  `IN`, a function of another kind than the place takes, any function where the place takes none - is
+  `function_form` with the field of the clause, never the function; arguments the function does not take, also a
+  function among them, are `function_args` with the function. A time takes a function of a time, a person a
+  function of a person, `task` after `IN` a list function of tasks; no other place takes a function.
+- **No default of the hub exists on the base.** The filter `assignee` of the list and the counters takes a user ID
+  or `none`; the defaults of the addendum of ADR-107 (its point 3: `me` for an agent or a session that names no
+  assignee) are not built in the hub. So a request with a query gets none today, and the same query selects the same
+  rows in every client of the hub (the agent tool today, the web client with WM-11). Whether that default applies to a request that carries a query
+  once it is built is the open decision D-906-12; this package decides nothing of it and builds nothing either way.
+- **Saved filters.** The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
+  by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
+  the filter is run. A filter is named by its ID or its name; a member's own filter of a name wins over a shared
+  one of another member (nobody keeps another from a name), and a name that only several shared filters of
+  others have names none: the refusal names their IDs. A name of a filter is compared like the names inside a
+  query - trimmed, lower case, in the normal form NFC - where a filter is looked up and where a name of the
+  user's own filters must be free. The ciphertext limit of the kind is the one limit of
+  every event kind (rule E8, 262,144 bytes; the hub has no limit per kind): the largest body the contract
+  allows is computed by a test and stays far below it.
+- **The agent tool.** `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
+  `--group-by`) and `task filter save|list|rename|share|delete`. Its count of a query with a client part is the number
+  of rows matched among those scanned and says so (D-906-11, case 1), with `locked`, the number of scanned rows
+  passed over because a field the query reads is locked; a text of the form of an ID names a saved filter by its ID
+  only, never by a name (an ID that is no listed filter is `filter_unknown`); the list of saved filters is ordered by the
+  client (case 5). `--group-by` takes a field under every name the query text reads it by (`project`,
+  `urgency`): one table of names. The tool takes now once per search for what it evaluates itself, while every
+  request of the search - a page of a list, the counters - is answered at the hub's own instant of that
+  request: the API has no parameter for the instant, and none is added.
+- **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
+  `values.json`, `extension.json`, `letters.json` and `texts.json` (a stored text, a query over it and whether it matches: both sides in the normal form). The rows of `evaluate.json` are created in the hub's tests, and every case
+  over hub fields must select the same rows from the hub's tables as a client selects from the rows. Its `clauses`
+  hold one clause per pair of a field and an operator of the field lists against single values - one that
+  matches, one that does not, a missing one, values of other types, a locked task, a code of a newer hub - which
+  only a client evaluates; `parse.json` and `split.json` hold every refusal of the parser and of the resolver and
+  splitter with its position or name. Tests derive the pairs and the refusals from the tables and fail when the
+  files lack one, so that a second implementation can be built from the files alone.
+  `values.json` holds the values at their edges with whether they are taken. `extension.json` holds what a later
+  package registers - a field of every kind of value and a function with an argument of every kind - with the
+  texts, the trees a client sends for them, and whether the hub and the contract's schema take each tree: the
+  hub, the agent tool and the schema are tested against it, so a registered field or function is the same on
+  all three.
+- **What separates the tokens of a query**: space, tab, carriage return and line feed - nothing else. The
+  grammar above names no white space; this settles it. Every other character a language calls white space (a
+  no-break space, a line or paragraph separator, a form feed, a vertical tab, the separators of the C0 controls,
+  a byte order mark) is no character of a query outside a string and is refused as `character` with its
+  position, so that the parser of every client reads the same tokens (`parse.json` has a case for each). Inside
+  a string every character stands, except half of a surrogate pair.
+- **The characters of a query.** The grammar names `letter`, `digit`, `upper` and `char` and says of none what
+  it is; settled so that the web parser of WM-11 and the agent tool read the same with what their languages
+  bring:
+  - *Normal form.* The text is brought into the Unicode normal form NFC before anything of it is read
+    (`text.normalize("NFC")` in the browser, `unicodedata.normalize` in Python): a composed and a decomposed
+    writing of a letter are one text, in a name and in a string. The position of a refusal counts the code
+    points of the normal form; the bound of 4000 characters holds for the text as written and for its normal
+    form. A saved filter keeps the text as it was written.
+  - *`letter`* is a character of the Unicode general category L (Lu, Ll, Lt, Lm, Lo): `\p{L}` in the browser,
+    `str.isalpha` in Python. A mark is none - one that does not compose with its letter is no character of a
+    word -, nor a letter number, nor a digit of another script. *`digit`* is `0`-`9`, *`upper`* `A`-`Z`.
+  - *`char`*, inside a string, is every character but `"` and `\`, which are written `\"` and `\\`; there is
+    no other escape.
+  - *Without case.* Keywords, field names and function names are compared in lower case by the default
+    mapping of Unicode without a language (`toLowerCase()`, `str.lower()`), after the normal form - not by a
+    case folding: `straße` and `STRASSE` are two names. Every name of the language is ASCII; the rule decides
+    how a name that is none is reported.
+  - *The names inside values* - of people, topics, workgroups and labels, of custom fields and of their options -
+    are compared by the rule of ADR-455 section 2 (trimmed, lower case; `agent_platform.customfields.folded`)
+    and, like the whole query text, in the normal form NFC (`agent_platform.queryplan.folded`). **A deviation
+    from ADR-455 section 2, recorded here with its reason:** a query is read in NFC, so a name written in a
+    query could never equal a name stored in the other writing. ADR-455's own uniqueness of a name stays as it
+    is, without the normal form; so two names of an organization that differ only in their Unicode writing are
+    two names there and one name in a query, which is refused as `value_ambiguous` (`field_ambiguous` for the
+    name of a custom field) with the field or name it stands for.
+  - *The version of Unicode is the runtime's - a known limit.* A letter is what the Unicode data of the reading
+    runtime classes as general category L. The shared vectors (`contracts/vectors/query/letters.json`) fix it for
+    the code points of the Basic Multilingual Plane that Unicode 3.2 assigned and whose letter status has not
+    changed up to Unicode 15.0.0, the version that generated them (18 code points whose status changed are left out,
+    found by comparing the two tables). For any other code point two runtimes with different Unicode versions can
+    differ. That difference is a refusal against a reading, never two readings: outside a quoted string the runtime
+    for which the character is no letter refuses the whole text as `character`, whatever stands around it, while the
+    other reads it as part of a name or of a bare string; inside a quoted string the class of a character plays no
+    part. So it never changes which tasks a query selects once both runtimes read it. The reason: the web client
+    of WM-11 reads with the browser's `\p{L}` and the agent tool with Python's tables, whose Unicode versions differ and
+    move, and a table of letters of our own would be a third one to keep. A test of the agent tool generates the
+    classification again with the running interpreter and fails when a newer Unicode moves a swept code point; the
+    file is then generated again and the set left out grows.
+  - *The normal form across Unicode versions - a known limit of its own.* Two runtimes with different Unicode
+    versions can also differ in the normal form of a text: beside a code point one of them does not know, in the
+    order of marks and in which of them are composed with the character before them. The two texts are canonically
+    equivalent, but different ones. So a comparison of such a text - a search with `~`, an `=` on a sealed text, a
+    name looked up - can give different results in the two runtimes. Where it can bite: only between two different
+    client runtimes (the agent tool and, later, the web client) that read the same data, and only for texts that
+    hold code points newer than the Unicode data of the older runtime. Where it cannot: within one runtime a client
+    compares texts in its own process and brings both sides - the text of the query and the stored text or name -
+    into the normal form before it compares them (NFC, trimmed, lower case for `=`, `IN` and a name; NFKC and lower
+    case for `~`), so a composed and a decomposed writing match (`contracts/vectors/query/texts.json`); and the hub
+    compares no text: it holds no sealed text, and its tree carries IDs, codes of closed lists, numbers and times.
+    No vector can fix this limit.
+  `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
+  other scripts, marks that compose and marks that do not, an identifier of marks only.
+- **The grammar as built**, production by production (the parser, and the resolver where the meaning sits
+  there). A deviation is recorded here with its reason; everything else is implemented as written, and a
+  seeded test writes texts by walking the productions and asserts that the parser takes every one inside the
+  bounds:
+
+  | Production | Built |
+  |---|---|
+  | `query` | as written; the empty text is a query (every task) |
+  | `or_expr`, `and_expr`, `not_expr`, `primary` | as written (`NOT NOT a = 1` is no text of the grammar); bounds: 8 nested brackets, a tree 8 nodes deep, 50 clauses |
+  | `clause`: `field compare value` | as written |
+  | `clause`: `field [NOT] IN (…) \| list_function` | as written; bound: 100 values |
+  | `clause`: `field IS [NOT] EMPTY` | as written |
+  | `clause`: `field (~ \| !~) string` | as written since the amendment of 2026-12-12: only a `string` stands there (`title ~ 12` is the text `12`; a word with a sign, a handle and a function are refused). Before, any value was read |
+  | `compare`, `order_by` | as written; bound: 3 order fields |
+  | `field` | as written since the same amendment: `cf[Phase]` with a bare name as well as `cf["Phase"]` (before only quoted); `cf` in any case; `cf` without a bracket is an identifier |
+  | `value` | as written; where a word fits several productions the first of handle, date, duration, number, key, function, bare string (the vectors) |
+  | `function` | **deviates**: at most one function inside a function, and 4 arguments (above: the grammar's nesting without end has no use and no bound) |
+  | `list_function` | as written, with the same bounds; only after `IN` and `NOT IN` (the resolver: `function_form` elsewhere) |
+  | `identifier`, `key` | as written, with `letter`, `digit` and `upper` as settled above; `#` and digits is the handle of a task |
+  | `string` | as written; **deviates** in `bare`: a bare word that spells a keyword is refused (`keyword`) and is written in quotes - a text must not change its reading with its place |
+  | `bare` | as written (a sign does not start one) |
+  | `number` | as written; the resolver takes an integer where a field holds one |
+  | `date` | as written; **added**: a text of that form that is no calendar day of the years 1900 to 2999 is refused (`date`), not read as a bare string |
+  | `duration` | as written; the resolver takes at most five digits |
+  | "Keywords and field names are case-insensitive" | as written, and function names as well |
+  | white space | not named by the grammar: settled above |
+
+- **Switched off**, the three parameters are no parameters of the routes: the routes declare them for the feature
+  (section 11), and the request pipeline refuses them before the route runs, byte for byte like a name the route
+  never had - the same status and body, no audit row, whatever else the request holds. The kind `filter.profile` is
+  refused like a kind the hub does not have - a new event of it, by the rule of the kind matrix itself (E3), so in
+  the same place of the checks and with the same answer for every caller, a writer of the scope or not; and a
+  read that names it in `kinds` -, so the web
+  client leaves it out of the kinds it names in a read while the hub publishes the feature as off (section 11), and
+  every read a client sent before this package is answered as before. The commands end with the refusal of section
+  11.
+
 ### 7. Reports and dashboards
 
 **Decision.**
@@ -641,7 +1030,8 @@ are not used.
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request. A priority icon is one per urgency of the
   existing closed list (ADR-107); it needs no list of its own.
-- **Tokens, light and dark.** The pages of the app have one look today and no choice of a theme. The colours
+- **Tokens, light and dark.** Before this design the pages of the app had one look and no choice of a theme (they
+  still have, while the switch is off). The colours
   become semantic tokens with a light and a dark set for every page of the app (open decision D-906-4); a person's
   choice is stored centrally, and the client follows the system until the person chooses. What has a look of its own
   on the base keeps it and takes no part in the theme – among it the public landing page at `/`, in the look of
@@ -698,6 +1088,55 @@ Settled by the packages WM-04 (theme), WM-06 (shared parts), WM-08 (task page), 
 requests: routes and their fields, rights per route, audit and read actions, contracts, database tables and indexes,
 bounds, pages and their routes, commands and options, tests.
 
+**Built by WM-04: the theme** (pull request #972; the specification is 06-web.md §12.3a, "Theme: light and dark").
+
+- *The setting.* One column, `hub.user_settings.theme` (`system`, `light`, `dark`; default `system`; hub migration
+  `20261211172650_user_theme`), a plaintext preference like the language (02-data-model.md §2.1; 04-crypto.md §7).
+  `system` is the value of a person who chose nothing: the client follows the device. No new route: the existing
+  `PUT /v1/me/settings` takes the optional field `theme` (without it the stored theme stays, so the language and
+  model pages and an older client never reset it) and `GET /v1/me` answers it with the settings (03-api.md §4.1;
+  `contracts/changes/WM-04.md`). Right: the person's own settings, as before. Audit: the existing action
+  `settings.put`, whose detail gains `theme`; an overwritten theme stays in `hub.row_history` (invariant 5). Agent
+  tool: `settings set --theme system|light|dark` (11-agent-access.md §8.4; agent-parity.md, row
+  `settings-appearance`).
+- *The switch* (section 11; invariants 10 and 11). While `work_management` is off, `theme` in a request is
+  `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, the web client applies no
+  theme and shows no section, and `settings set --theme` ends with `work_management_off` before it writes; the
+  column, its check and a value stored earlier stay as they are.
+- *The tokens.* `web/theme/tokens.ts` is the one list. The existing pages keep their classes: a token names the
+  palette steps it stands for and takes its light value from them, so the light theme is the base look colour for
+  colour and only the dark values are new. Solid fills under white text, marks in a status colour and light text on
+  a surface that stays dark are the same in both themes and stand on a list with their reasons; a test fails for a
+  colour class in the web client's sources – any colour utility of Tailwind with a step of any Tailwind scale or
+  `white` or `black`, behind any variant and with any opacity – that is neither a token's nor on that list, and for a
+  colour utility with a value in brackets that is not clearly no colour (a length, a number, an address, a non-colour
+  type hint, a listed keyword; a variable without a type hint counts as a colour). The exact rule, with what the
+  test reads and what it does not, is 06-web.md §12.3a. New parts (WM-06 and later) draw with the namespace
+  `theme` (`bg-theme-surface`).
+- *What keeps its look.* The landing page, the page "Claude Code" with its text protocol, and whatever names the
+  class `theme-base` carry the light set themselves. While the landing page, or the page "Claude Code" in full screen,
+  is shown, no look is applied to the document at all – no `data-theme` on the root, so the canvas, the root's scroll
+  bar and the browser's `theme-color` are those of before the theme, also on a navigation inside the app to and from
+  the page. Changed 2026-12-12 by pull request #1014: the page "Claude Code" stands in the app's frame by default, the
+  frame keeps the person's theme and only the protocol is dark; it applies its own look to the document only in full
+  screen (06-web.md §12.3a).
+  Toasts, tooltips and command blocks stay dark in both themes.
+- *The page.* The section "Appearance" of the existing page "Preferences" (`/settings/preferences`), built from the
+  existing switch of a few values (`ToggleGroup`); no new page, no new route of the web client, no navigation entry.
+- *Settled here because the design left it open.* (1) Before the sign-in and until the profile is read, the client
+  follows the device: nobody has chosen yet as far as the client knows, and it keeps no copy of the choice in the
+  browser (E-50). A person whose choice differs from their device therefore sees the device's look on the sign-in
+  page and for the moment until `GET /v1/me` answers. (2) Before the hub's configuration is read – the start loader
+  and the two blocking pages – the client cannot know the switch and applies no theme. (3) Charts read their colours
+  from the tokens when they are drawn, because a canvas takes no class.
+- *Calm pages* (invariant 13). No new page. The existing page "Preferences" gains one section of three buttons, a
+  sentence and the answer of a save: no list, no figure, no time, no code and no ID; measured with the section, the
+  page is 1292 px high at 1470 × 923 and 1492 px at 390 × 844 (C2: at most 1385 and 2532), and each button is at least
+  44 px high. No entry of the calm guard's allow-list was added.
+- *Design acceptance.* The pictures – light and dark, desktop and phone – are
+  [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.** Work management ships behind one feature switch, `work_management`, as package WM-01 builds it in
@@ -727,8 +1166,41 @@ pull request #914. The names below are that pull request's; they are on `develop
   (`web/src/core/work/features.ts`). A command of the agent tool asks the hub before its first request to the
   feature and ends with one refusal, saying that work management is switched off on this hub (`agent_platform.work`).
   A hub from before the switch counts as off for both.
-- **Every later package** declares its routes, fields, per-reader parts, web routes and navigation entries through
-  these extension points and adds no second switch. What the switch never switches off is in section 12.
+- **A sealed event kind** is listed with its feature (`KIND_FEATURES` of `agent_hub.features`; added by the package
+  WM-10 with the first such kind). While the feature is off the hub takes no new event of the kind - it is refused
+  like a kind the hub does not have, on every way into the event store - and no read can name the kind; events of the
+  kind that were stored while the feature was on stay stored and valid (invariant 10). A read that names the kind in
+  `kinds` is answered byte for byte like a read that names a kind the hub never had, and that is a refusal: the hub
+  refuses an unknown kind in `kinds` with `400 request_invalid` on the base (`parse_kinds` of
+  `agent_hub.events.routes`), it does not ignore it. So a client must not name such a kind to a hub that has the
+  feature off, or the whole read fails:
+  - The web client gives a kind its feature in one table (`KIND_FEATURES` of `web/src/core/work/kinds.ts`). It and
+    the hub's table are tested against `contracts/vectors/features/kinds.json`; the package that adds a sealed kind
+    of a feature adds its row in both and in the vectors. The list of kinds of a read that can hold such a kind is
+    built from the features the hub publishes (`servedKinds`): a kind of a feature that is off, of a hub that
+    publishes no features, or before the configuration is read, is left out. Today that is the pull after a
+    `resync` frame, which names every kind that does not arrive in masses; every other read of the web client names
+    fixed kinds, none of a feature, and a test keeps every other module from naming one.
+  - The agent tool names a kind of a feature only in a command of that feature, which asks the switch first
+    (`agent_platform.work`); the runner names only the kinds of its own consumers, none of a feature.
+  - Every place of the hub that takes the name of an event kind from a request asks one function, `served` of
+    `agent_hub.events.store`: the read of a scope's events (`kinds` of `GET /v1/scopes/{scope}/events`, also for
+    a support person and an agent) and the device pull (`kinds` of `GET /v1/device/pull`). An event that is
+    written names its kind in its header and is refused by rule E3 of the kind matrix, to which the event
+    store names the switched-off kinds (`switched_off`), whichever route carries it. The hub has no other such place: the live stream takes no kind (it carries the events that are stored,
+    and none of a switched-off kind is stored anew), the audit routes filter by action, the backup takes whole
+    tables, and no route of subscriptions, exports or administration takes the name of an event kind.
+  - The gate is one per hub process (`configure` of `agent_hub.events.store`), set when the app is built, like the
+    registry of the task fields (`agent_hub.tasks.fields`): a second app built in the same process replaces it. A
+    hub process runs one app; the tests set the gate per test.
+- **A query parameter of an existing route** that belongs to a feature is declared with the route
+  (`query_features` of `HubRouter`, parameter name -> feature; added by the package WM-10). While the feature is off
+  the parameter is none of the route's (`off_parameters` of `agent_hub.http.routing`): the request pipeline, which
+  refuses every name a route does not have (`check_query` of `agent_hub.http.pipeline`), refuses it before the
+  route runs, so the request is answered exactly like one with any unknown parameter. A declaration that names no
+  parameter of its route, or no known feature, stops the start.
+- **Every later package** declares its routes, fields, query parameters, sealed kinds, per-reader parts, web routes
+  and navigation entries through these extension points and adds no second switch. What the switch never switches off is in section 12.
 
 **Where each datum lives.** The switch is a file of the repository; the hub publishes its own state. No data of
 people is involved.
@@ -808,7 +1280,7 @@ one records the exception and its reason in its amendment of this ADR.
     function, and a statement of an existing ADR or specification that its function changes is changed by that
     package, in the same pull request (`REVIEW.md`, "A changed rule, an old text").
 15. **One rule for days.** A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
-    report – is computed by the hub for the time zone the reader's request names, an IANA name, and for UTC when
+    report – is computed by the hub for the time zone the reader's request names - `UTC` or a region's zone of the IANA zone database (section 6) -, and for UTC when
     the request names none. Everything the hub does without a reader – the trigger and the notification of a due
     day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state, with
     one exception: inside the part of a query the client evaluates, the client makes every day-dependent comparison,
@@ -955,6 +1427,20 @@ Each has a recommendation; the packages build by it until the owner decides othe
   number and offer no client sort; (c) store the values in plaintext. *Recommendation:* (a): each number says how far
   the client searched or how many sealed objects it opened and never stands for a figure of the hub; the base has the
   first, second and fourth today, and (c) weakens the encryption design, which the rule itself excludes.
+- **D-906-12 – When the `assignee=me` default of the addendum of ADR-107 (its point 3) is built, does it apply to a
+  request that carries a query?** The addendum (decisions of the owner of 2026-12-02) gives a list or count request
+  of an agent or a session that names no `assignee` the hub's default `me`; that default is not built on the base
+  (section 6). Its words, of the filter `assignee`: "When it is absent, the hub applies the default of the caller's
+  kind: **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a
+  **session** (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others. **a
+  browser session** (the web app): the person's stored view (point 8), `all` while there is none." A query can state its own assignee clause, and every client sends the same
+  query (the agent tool today, the web client with WM-11). (a) A request that carries a query gets no default: the same query selects the same rows in every client,
+  and an agent's list default does not apply to its queries - an agent that wants only its person's tasks writes
+  `assignee = currentUser()`. (b) The default applies to a query request as to every other: an agent keeps off the
+  work of others also in its queries, and the same query then selects other rows in the agent tool than in the web
+  client, whose default is the person's stored view. *Recommendation:* (a), because a query states its own assignee
+  clause and the same query must select the same rows in every client. Until the owner decides, nothing is built
+  either way.
 
 ## Consequences
 

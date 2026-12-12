@@ -59,10 +59,13 @@ tests), and the result names it.
 
 from __future__ import annotations
 
+import functools
 import hmac
 import html
 import os
 import secrets
+import select
+import socket
 import subprocess
 import sys
 import time
@@ -487,22 +490,68 @@ def make_handler(pairing: Pairing, port: int, done: Callable[[], None]) -> type[
     return Handler
 
 
-def listen(pairing: Pairing, on_ready: Callable[[int], None], timeout: float | None = None) -> None:
-    """Serve the loopback listener until one claim ends the pairing or the timeout passes (`pairing_timeout`)."""
+HandlerFor = Callable[[int, Callable[[], None]], type[BaseHTTPRequestHandler]]
+"""`handler_for(port, done)`: the request handler of a loopback listener; it calls `done()` when the wait is over."""
+
+
+class _Loopback6(HTTPServer):
+    address_family = socket.AF_INET6
+
+
+def _ipv6_twin(port: int) -> HTTPServer | None:
+    """A listener on `::1` with the same port, None where the computer has no IPv6 loopback or the port is taken."""
+    try:
+        return _Loopback6(("::1", port), BaseHTTPRequestHandler)
+    except OSError:
+        return None
+
+
+def serve_loopback(
+    handler_for: HandlerFor,
+    on_ready: Callable[[int], None],
+    timeout: float,
+    expired: PlatformError,
+    *,
+    ipv6: bool = False,
+) -> None:
+    """Serve a listener on `127.0.0.1` (a free port) - with `ipv6` also on `::1` with the same port, for a redirect to
+    `localhost`, which a browser may resolve to either - until the handler calls `done` or `timeout` seconds passed
+    (`expired` is raised). Only loopback addresses are bound. Every accepted connection gets at most the time that is
+    left (the handler's socket timeout, `StreamRequestHandler.timeout`), so a connection that sends nothing never holds
+    the loop past the deadline, and every listener waits for a connection at most `POLL_S` (`server.timeout`), also
+    when `select` reported one that is gone before it is accepted. Used by the pairing (`listen`) and the mailbox
+    sign-in (`mailsignin`)."""
     finished: list[bool] = []
-    server = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
-    port = server.server_address[1]
-    server.RequestHandlerClass = make_handler(pairing, port, lambda: finished.append(True))
-    server.timeout = POLL_S
-    deadline = time.monotonic() + (PAIRING_TIMEOUT_S if timeout is None else timeout)
+    servers = [HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)]
+    port = servers[0].server_address[1]
+    twin = _ipv6_twin(port) if ipv6 else None
+    servers += [twin] if twin is not None else []
+    handler = handler_for(port, lambda: finished.append(True))
+    for server in servers:
+        server.RequestHandlerClass = handler
+    deadline = time.monotonic() + timeout
     try:
         on_ready(port)
         while not finished:
-            if time.monotonic() >= deadline:
-                raise PlatformError("pairing_timeout")
-            server.handle_request()
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise expired
+            handler.timeout = left
+            ready, _, _ = select.select(servers, [], [], min(POLL_S, left))
+            for server in ready:
+                # bounded as well: a connection `select` reported may be gone before `accept` (BSD and macOS
+                # drop an aborted connection from the accept queue); `handle_request` would wait for the next
+                server.timeout = min(POLL_S, left)
+                server.handle_request()
     finally:
-        server.server_close()
+        for server in servers:
+            server.server_close()
+
+
+def listen(pairing: Pairing, on_ready: Callable[[int], None], timeout: float | None = None) -> None:
+    """Serve the loopback listener until one claim ends the pairing or the timeout passes (`pairing_timeout`)."""
+    wait = PAIRING_TIMEOUT_S if timeout is None else timeout
+    serve_loopback(functools.partial(make_handler, pairing), on_ready, wait, PlatformError("pairing_timeout"))
 
 
 def pair(

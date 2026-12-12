@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mail.settings.json",
+  "title": "audit detail mail.settings",
+  "description": "detail of audit rows with action mail.settings: the owner changed the settings of the writing operations on an own mailbox (ADR-904 stage S2a; the mailbox is target_id, target_kind credential): business or personal, and the optional confirmation per message of mail.send. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "business": {
+      "type": "boolean"
+    },
+    "confirm": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "business",
+    "confirm"
+  ],
+  "additionalProperties": false
+}

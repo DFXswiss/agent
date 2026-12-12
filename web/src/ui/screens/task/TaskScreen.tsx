@@ -2,9 +2,11 @@
 // menu with "Close task" for writers, "Renamed by session" after a `task.set_title` (WEB-09), and the tab frame. Tabs are discovered at `ui/task-tabs/<area>/index.tsx`
 // (ADR-027 section 4): Details (the task itself, the default since the owner's decision of 2026-12-02, ADR-105
 // addendum), Claude Code (KONZEPT E-43), Chat and Sessions here; Operations, Whiteboard and Audit join from their
-// packages. While "Claude Code" is open the page is the text protocol in Claude Code's look over
-// the whole window with one slim bar (back to the tasks, title, tabs) – no header, notices or task menu; those are on
-// every other tab.
+// packages. While "Claude Code" is open the page is the text protocol in Claude Code's look with one slim bar (back to
+// the tasks, title, tabs, "Full screen") – no header, notices or task menu; those are on every other tab. It sits in the
+// page frame like every other tab (the app's header and navigation stay) and fills the height left below them; "Full
+// screen" lays it over the whole window, and the same button or Esc leaves it (`ProtocolPage`, pull request #1014 of
+// 2026-12-12).
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
 // interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), its move off a device
 // that was short of room (TaskMoveNote, ADR-631 section 9), and the newest switch of the model access (ModelSwitchLine,
@@ -18,7 +20,7 @@
 // Below the header the ticket fields with "Edit", the status as a choice and, for a task without an agent, "Start
 // agent" (`TaskFields.tsx`, E-41, ADR-107 section 7) – on every tab but "Details", which shows them itself (06-web.md
 // section 5.2b).
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { closeTask, loadChat } from '../../../core/chat/actions';
 import { formatDuration } from '../../../core/monitoring/units';
@@ -34,7 +36,9 @@ import { useI18n } from '../../i18n';
 import { taskTabs } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
+import { FullScreen, useFillHeight } from '../../task-tabs/terminal/follow';
 import { THEME } from '../../task-tabs/terminal/theme';
+import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { AgentStateLine } from '../home/AgentStateLine';
@@ -137,6 +141,80 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
   );
 }
 
+/**
+ * The page of the tab "Claude Code" (KONZEPT E-43, E-46; 06-web.md section 5.2a): the dark protocol with its slim bar.
+ * In the page frame by default, filling the height left below the app's header and navigation (`useFillHeight`); the
+ * frame keeps the theme, only this box is dark (`theme-base` and `.claude-protocol` carry their own tokens). "Full
+ * screen" lays it over the whole window; while it is there no theme is applied to the document (`OwnLook`), and the
+ * same button or Esc brings it back into the frame. Esc leaves full screen before it interrupts a working session: a
+ * second Esc in the frame interrupts.
+ */
+function ProtocolPage({
+  row,
+  heading,
+  tabs,
+  children,
+}: {
+  readonly row: TaskRow;
+  readonly heading: ReactNode;
+  readonly tabs: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [full, setFull] = useState(false);
+  const page = useFillHeight(!full);
+  useEffect(() => {
+    if (!full) return undefined;
+    // in the capture phase of the window: before the input's Esc, which would interrupt the session
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFull(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [full]);
+  return (
+    <main
+      ref={page}
+      // `theme-base`: the protocol keeps its own dark look in both themes (KONZEPT E-43; 06-web.md section 12.3a)
+      className={`theme-base flex flex-col ${full ? 'fixed inset-0 z-50' : 'w-full min-w-0'}`}
+      style={{ background: THEME.background, color: THEME.foreground }}
+      data-testid="task.screen"
+      data-layout="terminal"
+      data-frame={full ? 'full' : 'framed'}
+    >
+      {/* over the whole window no theme is applied to the document; in the frame the frame keeps its theme */}
+      {full && <OwnLook />}
+      <header className="flex min-w-0 items-center gap-3 border-b border-white/10 px-2 text-xs">
+        <Link
+          to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
+          className="flex min-h-11 shrink-0 items-center px-1 text-gray-300 hover:text-white"
+          data-testid="task.back"
+        >
+          {t('task.terminal.back')}
+        </Link>
+        <h1 className="min-w-0 truncate font-normal text-gray-300" data-testid="task.title">
+          {heading}
+        </h1>
+        <div className="ml-auto min-w-0">{tabs}</div>
+        <button
+          type="button"
+          className="flex min-h-11 min-w-11 shrink-0 items-center justify-center whitespace-nowrap px-2 text-gray-300 hover:text-white"
+          onClick={() => setFull((shown) => !shown)}
+          data-testid="task.fullscreen"
+          data-full={full}
+        >
+          {t(full ? 'task.terminal.fullscreen.leave' : 'task.terminal.fullscreen')}
+        </button>
+      </header>
+      {/* the status line of the protocol names what the first Esc does in full screen */}
+      <FullScreen.Provider value={full}>{children}</FullScreen.Provider>
+    </main>
+  );
+}
+
 function TaskView({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const location = useLocation();
@@ -174,34 +252,18 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     </>
   );
   if (active.id === 'terminal') {
-    // "Claude Code" (KONZEPT E-43, E-46): the text protocol over the whole window, above it one slim bar – back to the
-    // tasks, the title and the tabs; the details of the task are on the other tabs
+    // "Claude Code" (KONZEPT E-43, E-46): the text protocol below one slim bar – back to the tasks, the title, the tabs
+    // and "Full screen"; the details of the task are on the other tabs
     return (
-      <main
-        className="fixed inset-0 z-50 flex flex-col"
-        style={{ background: THEME.background, color: THEME.foreground }}
-        data-testid="task.screen"
-        data-layout="terminal"
+      <ProtocolPage
+        row={row}
+        heading={heading}
+        tabs={<Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" />}
       >
-        <header className="flex min-w-0 items-center gap-3 border-b border-white/10 px-2 text-xs">
-          <Link
-            to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
-            className="flex min-h-11 shrink-0 items-center px-1 text-gray-300 hover:text-white"
-            data-testid="task.back"
-          >
-            {t('task.terminal.back')}
-          </Link>
-          <h1 className="min-w-0 truncate font-normal text-gray-300" data-testid="task.title">
-            {heading}
-          </h1>
-          <div className="ml-auto min-w-0">
-            <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" />
-          </div>
-        </header>
         <Unlocking org={row.org_id} wg={row.wg_id}>
           <active.Component orgId={row.org_id} taskId={row.task_id} />
         </Unlocking>
-      </main>
+      </ProtocolPage>
     );
   }
   return (

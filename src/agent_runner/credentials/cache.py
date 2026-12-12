@@ -401,6 +401,30 @@ async def newest_epoch(context: Any, owner: str) -> int | None:
         return (await newest_held(conn, CRED)).get(owner)
 
 
+async def seal(
+    context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Mapping[str, object]
+) -> dict[str, Any]:
+    """`body` sealed as version `version + 1` of the record `record_id` of `kind` under the newest `CK` epoch this
+    device holds (author this device); `CredentialUnavailable("key_missing")` without one. Used by the writers that
+    address a record by its ID (`subscriptions.seal`, `mail.oauth`)."""
+    sync, identity = _sync(context), context.identity
+    epoch = await newest_epoch(context, owner)
+    if epoch is None:
+        raise CredentialUnavailable("key_missing")
+    key = await _key(context, owner, epoch)
+    header = credential_format.new_header(
+        id=record_id,
+        owner=owner,
+        kind=kind,
+        version=version + 1,
+        epoch=epoch,
+        author=identity.device.device_id,
+        ts=time_text(sync.wall()),
+    )
+    record = credential_format.seal_credential(key, header, body_json(dict(body)), identity.keys.signing_key())
+    return cast(dict[str, Any], record)
+
+
 async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str]:
     """`(version, record ID)` of the hub's current record, `(0, new ID)` without one. Only the header form is checked:
     the values only feed `expected_version` (checked by the hub) and the ID of the replacing record, so a record whose

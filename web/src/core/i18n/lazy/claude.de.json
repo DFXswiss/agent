@@ -49,6 +49,7 @@
   "above-input": "Zustand der Sitzung und wartende Nachrichten",
   "mode.dont-ask": "⏵⏵ don't ask on",
   "status.interrupt": "esc to interrupt",
+  "status.full": "esc beendet Vollbild",
   "status.detailed": "Showing detailed transcript · ctrl+o to toggle",
   "status.expand": "ctrl+o to expand"
 }

@@ -1,0 +1,5 @@
+{
+  "query": "{\"where\":{\"field\":\"assignee\",\"op\":\"=\",\"value\":{\"fn\":\"currentUser\"}}}",
+  "tz": "America/New_York",
+  "group": "status"
+}
