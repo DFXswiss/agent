@@ -23,6 +23,6 @@ Additive changes (ADR-027 section 3). ADR-1006, 03-api.md section 4.11, 02-data-
 - Fixtures: `fixtures/api/platform-device-retire.{request,response}/{valid,invalid}/…`, `fixtures/audit/device.retire`,
   `fixtures/api/org-devices.response/{valid/retired.json,invalid/retired-without-reason.json}`.
 
-Rollout: the hub migration `<stem>_device_retirement`, then the hub (feature on in `dev`, `local`), then the CLI
+Rollout: the hub migration `20261212091414_device_retirement`, then the hub (feature on in `dev`, `local`), then the CLI
 (`agent-platform device retire`) and the web. An older hub answers the route `404`; an older client shows a retired org
 device as a log member with state `removed` and no presence. The runner and the guest are not changed.

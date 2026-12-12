@@ -1,0 +1,139 @@
+"""Retiring a device that will not return (`POST /v1/platform/devices/{device}/retire`, ADR-1006, 03-api.md section
+4.11; CLI `agent-platform device retire`; feature `device_retirement`).
+
+**Right** `platform:operator`, as the pause (`agent_hub.platform.pause`): a user who holds the platform role
+`operator`; anyone else is `403 forbidden`. Every device of the platform overview can be retired: platform devices and
+the devices of every organization, also of one the operator is no member of.
+
+`retire` checks in this order (the first that fails answers): the role (`403 forbidden`), `confirm` equal to the
+path's device ID (`400 request_invalid`, pointer `/confirm`), then - under the global audit lock and the device row
+`FOR UPDATE`, the lock order of `agent_hub.failover.sweep.handle` - the row (`404 not_found` for an unknown device and
+for a removed one without a retirement, as the pause), a retirement already stored (`200` with `changed: false` and
+the stored values; nothing is written, no audit row) and the presence (`409 conflict` with the reason
+`device_online` for a device with a live connection and a fresh heartbeat, the overview's `online`).
+
+The effects, in one transaction: the mark (`state = 'removed'`, `retired_at`, `retired_by`, `retire_reason`; the row
+stays, E-66; the trigger of migration `20261212091414_device_retirement` keeps it retired), every live VM row of the
+device `deleted`, every open device request `failed`, the revocation of the DFX keys (`agent_hub.models.dfx.revoke`,
+the first step of `models.dfx.plan`; it revokes every key whose device no longer serves) and the audit row
+`device.retire {kind, state_before, vms, requests, dfx_keys}` (`org_id` the owning org of an org device). The route
+sends after the commit the hint `decertified` to the device and the signal `device.retired`
+(`agent_hub.scheduler.signals`: the device-failure sweep at once, then the scheduler for its workgroups).
+
+The answer `{device_id, changed, retired, kind, owner_org, owed}` names, computed at every answer, what only a key
+holder can still do (`owed`): `platform_decertify` for a platform device the verified platform log still certifies,
+`org_removal` the owning org of an org device that is still an active member there.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.errors import HubError
+from agent_hub.log.platform import CERTIFIED
+from agent_hub.models import dfx
+from agent_hub.platform import log as platform_log
+from agent_hub.platform.fleet import is_admin
+from agent_hub.platform.pause import OPERATOR_ROLES
+from agent_hub.scheduler.load import online_after
+from agent_hub.workgroups.read import retirement_json
+
+Connection = psycopg.Connection[Any]
+RETIRE = "device.retire"
+ONLINE = "device_online"
+
+
+def owed(connection: Connection, root: bytes, device: UUID, kind: str, owner_org: UUID | None) -> dict[str, Any]:
+    """What only a key holder can still do for the retired device (module docstring)."""
+    if kind == "platform":
+        state = platform_log.state(connection, root)
+        certified = state is not None and state.status(str(device)) == CERTIFIED
+        return {"platform_decertify": certified, "org_removal": []}
+    member = connection.execute(
+        "SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND kind = 'device'"
+        " AND removed_seq IS NULL",
+        (owner_org, device),
+    ).fetchone()
+    return {"platform_decertify": False, "org_removal": [] if member is None else [str(owner_org)]}
+
+
+def _answer(connection: Connection, root: bytes, device: UUID, changed: bool, row: tuple[Any, ...]) -> dict[str, Any]:
+    kind, owner_org, retired = row[0], row[1], row[2:5]
+    return {
+        "device_id": str(device),
+        "changed": changed,
+        "retired": retirement_json(*retired),
+        "kind": kind,
+        "owner_org": None if owner_org is None else str(owner_org),
+        "owed": owed(connection, root, device, kind, owner_org),
+    }
+
+
+def retire(
+    connection: Connection,
+    user: UUID,
+    device: UUID,
+    *,
+    reason: str,
+    confirm: str,
+    root: bytes,
+    now: datetime,
+    online_seconds: int,
+) -> dict[str, Any]:
+    """Retire the device for good (module docstring)."""
+    if not is_admin(connection, user, OPERATOR_ROLES):
+        raise HubError("forbidden")
+    if confirm != str(device):
+        raise HubError("request_invalid", detail={"pointers": ["/confirm"]})
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    row = connection.execute(
+        "SELECT kind, owner_org, retired_at, retired_by, retire_reason, state FROM hub.device WHERE id = %s FOR UPDATE",
+        (device,),
+    ).fetchone()
+    if row is None or (row[5] == "removed" and row[2] is None):
+        raise HubError("not_found")
+    if row[2] is not None:
+        unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
+        return _answer(connection, root, device, False, tuple(row))
+    online = connection.execute(
+        "SELECT 1 FROM hub.device_presence WHERE device_id = %s AND disconnected_at IS NULL AND last_heartbeat_at > %s",
+        (device, online_after(now, online_seconds)),
+    ).fetchone()
+    if online is not None:
+        raise HubError("conflict", detail={"reason": ONLINE})
+    kind, owner_org, state_before = row[0], row[1], row[5]
+    connection.execute(
+        "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = %s,"
+        " updated_at = GREATEST(updated_at, %s) WHERE id = %s",
+        (now, user, reason, now, device),
+    )
+    vms = connection.execute(
+        "UPDATE hub.vm SET state = 'deleted', state_at = %s WHERE device_id = %s AND state <> 'deleted'", (now, device)
+    ).rowcount
+    requests = connection.execute(
+        "UPDATE hub.device_request SET state = 'failed' WHERE device_id = %s AND state IN ('pending', 'delivered')",
+        (device,),
+    ).rowcount
+    dfx_keys = dfx.revoke(connection, now).count(device)
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action=RETIRE,
+            result="ok",
+            org_id=cast(UUID, owner_org) if kind == "org" else None,
+            device_id=device,
+            target_kind="device",
+            target_id=str(device),
+            detail={"kind": kind, "state_before": state_before, "vms": vms, "requests": requests, "dfx_keys": dfx_keys},
+        ),
+    )
+    return _answer(connection, root, device, True, (kind, owner_org, now, user, reason))

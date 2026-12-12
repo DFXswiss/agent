@@ -213,6 +213,7 @@ def test_registrations_are_discovered() -> None:
         "device.capacity",
         "wraps.stored",
         "device.pause",
+        "device.retired",
         "log.appended",
         "credit.changed",
     }
