@@ -94,6 +94,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -343,6 +344,7 @@ class Checkpointer:
                     sha256=found.content_sha256,
                     workspace=state,
                     at=env.now(),
+                    references=[_reference(tip).json() for tip in tips],
                 )
         finally:
             await bulkio.run(bulkio.remove_scratch, scratch)
@@ -361,6 +363,8 @@ class Checkpointer:
         possible)."""
         async with self.env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid)
+            if not tips:
+                tips = await self._readopt(conn, sid)
             await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
         if not counts:
@@ -380,6 +384,25 @@ class Checkpointer:
             ],
             True,
         )
+
+    async def _readopt(self, conn: Any, sid: str) -> list[gittree.Tip]:
+        """A session without `runner.git_tree` rows whose newest checkpoint named repositories (they should never be
+        gone - `gittree.prune` keeps the rows of a session that has not ended -, but a lost reference would list the
+        repository's files as lost without naming its branch): the references of that checkpoint
+        (`context_session.checkpoint_refs`, its `git.json` v2) are adopted again, as a restore adopts them."""
+        found = await store.checkpoint_references(conn, sid)
+        if not found:
+            return []
+        try:
+            references = gitpart.parse_references(json.dumps({"v": gitpart.GIT_VERSION, "repos": found}).encode())
+        except ValueError:
+            self.env.line(f"checkpoint_references_invalid session_id={sid}")
+            return []
+        await gittree.adopt_references(
+            conn, sid, [(item.dir, item.repo, item.branch, item.commit, item.head) for item in references]
+        )
+        self.env.line(f"checkpoint_references_adopted session_id={sid} repos={len(references)}")
+        return await gittree.tips(conn, sid)
 
     async def _watch_turn(self, session: records.LocalSession, vm: Any, found: archive.Context) -> None:
         """A `working` session whose conversation ends with a final answer and did not change since its export before

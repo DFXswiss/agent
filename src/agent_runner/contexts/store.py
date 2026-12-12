@@ -204,17 +204,33 @@ async def pending(conn: AsyncConnection[Any], session_id: str) -> bool:
 
 
 async def taken(
-    conn: AsyncConnection[Any], session_id: str, *, due_at: datetime, sha256: str, workspace: str | None, at: datetime
+    conn: AsyncConnection[Any],
+    session_id: str,
+    *,
+    due_at: datetime,
+    sha256: str,
+    workspace: str | None,
+    at: datetime,
+    references: list[dict[str, Any]] | None = None,
 ) -> None:
     """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace` (None: an
-    identical one whose state stays); a request that arrived meanwhile stays due."""
+    identical one whose state stays) and the `references` of its `git.json` (None: they stay); a request that arrived
+    meanwhile stays due."""
     await conn.execute(
         "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = COALESCE(%s, checkpoint_state),"
-        " last_at = %s, attempts = 0,"
+        " checkpoint_refs = COALESCE(%s, checkpoint_refs), last_at = %s, attempts = 0,"
         " next_at = NULL, impossible_reason = NULL, impossible_turns = NULL, impossible_vm_id = NULL,"
         " due_at = CASE WHEN due_at <= %s THEN NULL ELSE due_at END WHERE session_id = %s",
-        (sha256, workspace, at, due_at, session_id),
+        (sha256, workspace, None if references is None else Jsonb(references), at, due_at, session_id),
     )
+
+
+async def checkpoint_references(conn: AsyncConnection[Any], session_id: str) -> list[dict[str, Any]]:
+    """The references (`git.json` v2 `repos`) of the session's newest checkpoint of this release, [] when none."""
+    cur = await conn.execute("SELECT checkpoint_refs FROM runner.context_session WHERE session_id = %s", (session_id,))
+    row = await cur.fetchone()
+    found = None if row is None else row[0]
+    return list(found) if isinstance(found, list) else []
 
 
 DROP_OUTCOMES = frozenset({"dropped", "nothing", "impossible"})

@@ -320,6 +320,76 @@ def test_a_checkpoint_keeps_the_rows_it_names_from_the_prune(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_the_prune_keeps_the_rows_of_a_session_that_has_not_ended(rig: Rig) -> None:
+    """Review 1 of #1042 at 9d58051b: an idle or suspended session gets no periodic checkpoint and a resume in place
+    no restore, so nothing refreshes its rows; `gittree.prune` never drops the rows of a session that has not ended,
+    however old - only those of an ended session and of a session the runner no longer has."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        idle = await ck.pk.add_session(1, state="idle")
+        suspended = await ck.pk.add_session(2, state="suspended")
+        stopped = await ck.pk.add_session(3, state="stopped")
+        async with ck.pk.env.pool.connection() as conn:
+            for sid in (idle, suspended, stopped, session_id(9)):
+                await gittree.record_checkout(conn, sid, base())
+            await conn.execute(
+                "UPDATE runner.git_tree SET updated_at = now() - make_interval(days => %s)",
+                (gittree.KEEP_DAYS + 10,),
+            )
+            assert await gittree.prune(conn) == 2  # the stopped session's and the unknown one's
+            assert [tip.base.commit for tip in await gittree.tips(conn, idle)] == [FIRST]
+            assert [tip.base.commit for tip in await gittree.tips(conn, suspended)] == [FIRST]
+            assert await gittree.tips(conn, stopped) == []
+
+    run(rig, body)
+
+
+def test_a_session_whose_rows_are_gone_adopts_the_references_of_its_newest_checkpoint(rig: Rig) -> None:
+    """Review 1 of #1042 at 9d58051b, second safety: should a session's rows still be gone, its next checkpoint adopts
+    the references its newest checkpoint carried (`context_session.checkpoint_refs`, its `git.json`), so the reference
+    and the branch to check out are never lost; references that do not parse are left out (logged)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
+        ck.guest.archives[sid] = archive(work=work)
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+            assert await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=FIRST,
+                commit=SECOND, entries=[],
+            )  # fmt: skip
+        await checkpoint_object(ck, sid)
+        expected = {"dir": REPO_DIR, "repo": "example-org/example-repo", "branch": "feature", "commit": FIRST}
+        async with ck.pk.env.pool.connection() as conn:
+            assert await store.checkpoint_references(conn, sid) == [{**expected, "head": SECOND}]
+            await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
+        ck.guest.archives[sid] = archive(work={**work, "notes.txt": b"later\n"})
+        object_id = await checkpoint_object(ck, sid)
+        [repo] = json.loads(entries(uploaded(ck, object_id))["git.json"] or b"")["repos"]
+        assert repo == {**expected, "head": SECOND}
+        assert any(f"checkpoint_references_adopted session_id={sid} repos=1" in line for line in ck.lines)
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, sid)
+            assert (tip.base.commit, tip.head is not None and tip.head.commit) == (FIRST, SECOND)
+            await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s", (sid,))
+            await conn.execute(
+                "UPDATE runner.context_session SET checkpoint_refs = %s::jsonb WHERE session_id = %s",
+                (json.dumps([{"dir": "../up"}]), sid),
+            )
+        ck.guest.archives[sid] = archive(work={**work, "notes.txt": b"again\n"})
+        object_id = await checkpoint_object(ck, sid)
+        assert "git.json" not in entries(uploaded(ck, object_id))
+        assert any(f"checkpoint_references_invalid session_id={sid}" in line for line in ck.lines)
+        other = await ck.pk.add_session(2, state="idle")
+        async with ck.pk.env.pool.connection() as conn:
+            assert await store.checkpoint_references(conn, other) == []  # no checkpoint yet
+
+    run(rig, body)
+
+
 def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history(rig: Rig) -> None:
     """ADR-072 addenda 2026-12-08 and 2026-12-12: the archive of an older guest with Claude Code's file history and no
     known repository - the hub gets the conversation only, no `git.json`."""

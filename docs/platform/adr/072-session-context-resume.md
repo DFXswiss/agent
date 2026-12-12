@@ -311,9 +311,13 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    repository of `git.json`, the operation to make - `github.checkout` of the repository with `ref` its branch (the
    commit it held at the checkpoint named for comparison), else at its commit -, and an unpushed `head` to
    `github.push` to the branch first. The restored session adopts the references (`gittree.adopt_references`), so its
-   next checkpoint names them again until it checks the repositories out. Every checkpoint refreshes the
-   `runner.git_tree` rows it names (`gittree.touch`), so the retention (`gittree.prune`, rows untouched for 30 days)
-   drops only rows of sessions that ended or moved on, never the reference of a living session without git operations.
+   next checkpoint names them again until it checks the repositories out. The retention (`gittree.prune`, rows
+   untouched for 30 days) drops only `runner.git_tree` rows of sessions that ended or that the runner no longer has,
+   never those of a session that has not ended - an idle or suspended one gets no periodic checkpoint and a resume in
+   place no restore, so nothing else would keep them; every checkpoint also refreshes the rows it names
+   (`gittree.touch`). As a second safety the runner keeps the references of each session's newest checkpoint
+   (`context_session.checkpoint_refs`, runner migration `20261212201800_checkpoint_references`; references only, no
+   content): a session whose rows are still gone adopts them again at its next checkpoint.
    **Decision and reason.** Considered: (a) the hub or the central executor performs the checkout into the new
    session's workspace before the agent starts; (b) the note tells the session exactly which repository, branch and
    commit to check out, and the session requests `github.checkout`. Chosen: **(b)**. A runner holds no credential

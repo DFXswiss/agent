@@ -15,7 +15,10 @@ commit the files came from and which blob each path had there:
   tree its unsaved files are counted against (`gitpart.UnsavedCount`). `adopt_references` writes the references of a
   restored session, `adopt` the bases of one restored from a checkpoint before 2026-12-12
   (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names, and `prune` drops rows untouched
-  for `KEEP_DAYS` - so only rows of sessions that ended or moved on go, never the reference of a living session.
+  for `KEEP_DAYS` only of sessions that ended or that the runner no longer has - never the rows of a session that has
+  not ended, however long it is idle or suspended. Should the rows of a session still be gone, its next checkpoint
+  adopts the references its newest checkpoint carried (`context_session.checkpoint_refs`,
+  `agent_runner.contexts.checkpoint`).
 
 Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON.
 """
@@ -29,6 +32,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from psycopg import AsyncConnection
+
+from agent_runner.sessions import records
 
 KEEP_DAYS = 30
 PRUNE_BATCH = 500
@@ -194,11 +199,13 @@ async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip
 
 
 async def prune(conn: AsyncConnection[Any]) -> int:
-    """One batch of rows untouched for `KEEP_DAYS` days (in the transaction of the daemon's retention): rows of
-    sessions that ended or moved on - every checkpoint of a living session refreshes the rows it names (`touch`)."""
+    """One batch of rows untouched for `KEEP_DAYS` days of sessions that ended (`records.FINAL`) or that this runner
+    no longer has (in the transaction of the daemon's retention). A session that has not ended keeps its rows however
+    long it is idle or suspended: its reference is never pruned."""
     cur = await conn.execute(
-        "DELETE FROM runner.git_tree WHERE ctid IN (SELECT ctid FROM runner.git_tree"
-        " WHERE updated_at < now() - make_interval(days => %s) LIMIT %s)",
-        (KEEP_DAYS, PRUNE_BATCH),
+        "DELETE FROM runner.git_tree WHERE ctid IN (SELECT tree.ctid FROM runner.git_tree tree"
+        " WHERE tree.updated_at < now() - make_interval(days => %s) AND NOT EXISTS (SELECT 1 FROM runner.session s"
+        " WHERE s.id = tree.session_id AND s.state <> ALL(%s)) LIMIT %s)",
+        (KEEP_DAYS, sorted(records.FINAL), PRUNE_BATCH),
     )
     return cur.rowcount

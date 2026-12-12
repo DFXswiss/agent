@@ -572,9 +572,11 @@ names) apply in addition.
 
 Git holds your code, the platform does not: it stores no copy of your workspace. When your VM is lost, your
 conversation continues on a new one with an empty workspace, and you check your branches out again with
-`github.checkout` - the session is told which. Whatever git does not hold is lost then: edits you have not committed,
-commits you made with `github.commit` but did not push, and files outside the repositories (notes, build output,
-`.env`). So commit and push your work at least before every turn ends, and keep what must survive in a repository.
+`github.checkout` - the session is told which. Whatever git does not hold is lost then: edits you have not committed
+and files outside the repositories (notes, build output, `.env`). A commit you made with `github.commit` but did not
+push is not lost at once, but only a pushed branch names it and GitHub keeps an unreferenced commit only for a while:
+push it - after a lost VM the session is told which push to do before the checkout. So commit and push your work at
+least before every turn ends, and keep what must survive in a repository.
 
 ## A moved target branch is never a reason to wait
 
