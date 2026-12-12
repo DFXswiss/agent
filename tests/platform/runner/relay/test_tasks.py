@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner.model import gateways, operator
 from agent_runner.relay import loop, server, tasks
@@ -33,10 +34,14 @@ def context(relay: bool = True) -> Any:
             relay_url="http://127.0.0.1:1/relay/v1" if relay else None,
             relay_listen=("127.0.0.1", 0) if relay else None,
             openrouter_key_file=None,
+            platform_root_key="A" * 43,
         ),
         stopping=asyncio.Event(),
         log=io.StringIO(),
-        identity=SimpleNamespace(device=SimpleNamespace(device_id="exec", kind="platform")),
+        identity=SimpleNamespace(
+            device=SimpleNamespace(device_id="exec", kind="platform"),
+            keys=SimpleNamespace(kem_key=X25519PrivateKey.generate),
+        ),
     )
     return found
 
@@ -130,16 +135,57 @@ def test_the_task_waits_for_the_service(monkeypatch: pytest.MonkeyPatch) -> None
     assert found.log.getvalue() == ""
 
 
-def test_the_pool_of_the_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pool_grant_of_the_executor(monkeypatch: pytest.MonkeyPatch) -> None:
     found = context()
     monkeypatch.setattr(operator, "pool_for", lambda _context: None)
     assert not tasks._pool_allowed(found, "org")
-    assert tasks._file_token(found, "a") is None
-    pool = SimpleNamespace(allows=lambda org: org == "org", files={"a": SimpleNamespace(token="T")})
+    pool = SimpleNamespace(allows=lambda org: org == "org")
     monkeypatch.setattr(operator, "pool_for", lambda _context: pool)
     assert tasks._pool_allowed(found, "org") and not tasks._pool_allowed(found, "other")
-    assert tasks._file_token(found, "a") == "T"
-    assert tasks._file_token(found, "b") is None
+
+
+def test_the_central_secrets_of_an_installation() -> None:
+    assert tasks.central_secrets(context(relay=False)) is None
+    unenrolled = context()
+    unenrolled.identity = None
+    assert tasks.central_secrets(unenrolled) is None
+    found = context()
+    held = tasks.central_secrets(found)
+    assert held is not None and held.device == "exec"
+    assert tasks.central_secrets(found) is held
+
+
+def test_a_failing_secrets_step_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = context()
+
+    class Hub:
+        async def request(self, method: str, target: str, body: Any = None) -> Any:
+            raise OSError("hub")
+
+    asyncio.run(tasks._secrets(found, Hub()))
+    assert "runner.relay central_secrets_failed error=OSError" in found.log.getvalue()
+
+
+def test_the_secrets_step_writes_the_pool_through_the_subscription_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = context()
+    stored: list[tuple[Any, ...]] = []
+
+    async def store_login(context: Any, owner: str, record: str, fields: Any, request: Any) -> int:
+        stored.append((owner, record, request))
+        return 1
+
+    async def import_pool(self: Any, store: Any) -> int:
+        await store("owner", "record", {})
+        return 1
+
+    class Hub:
+        async def request(self, method: str, target: str, body: Any = None) -> Any:
+            return {"secrets": []}
+
+    monkeypatch.setattr(tasks.subscriptions, "store_login", store_login)
+    monkeypatch.setattr(tasks.secrets.CentralSecrets, "import_pool", import_pool)
+    asyncio.run(tasks._secrets(found, Hub()))
+    assert stored == [("owner", "record", None)]
 
 
 def test_the_task_is_registered() -> None:

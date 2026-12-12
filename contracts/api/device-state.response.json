@@ -1246,14 +1246,15 @@
             },
             "functions": {
               "type": "array",
-              "maxItems": 4,
+              "maxItems": 5,
               "items": {
                 "type": "string",
                 "enum": [
                   "operations",
                   "pull_outcomes",
                   "relay",
-                  "requests"
+                  "requests",
+                  "secrets"
                 ]
               }
             },

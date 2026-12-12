@@ -655,9 +655,22 @@ path is removed only after every running session moved over by itself.
    central executor), the hub's list, grant store and reports (`agent_hub.central.relay`, hub migration
    `20261212124012_relay_grants`), the runner's relay form (`agent_runner.model.relay`, runner migration
    `20261212124013_relay_grant`), the guest's opening of the grant (`agent_guest.relay_grant`, guest change
-   `ADR-538-P3-relay`) and the raised minimum guest stand. Until the import of the operator's secrets as records, the
-   relay serves the operator's token files and the platform key from the central executor's own `OPERATOR_SUBSCRIPTION_DIR`
-   and `OPENROUTER_KEY_FILE` - settings of the central executor's host, never of a runner device.
+   `ADR-538-P3-relay`) and the raised minimum guest stand. The operator's secrets of this step are **central secrets**
+   (04-crypto.md §4.15d): `agent-hub platform secret --kind platform-key|management-key|pool` seals each to the device
+   key of every valid central executor (section 1) and signs it with the root; the hub stores ciphertext
+   (`agent_hub.central.secrets`, `hub.central_secret`) and hands each executor its own entries
+   (`GET /v1/device/central-secrets`, function `secrets`, feature `central.secrets`). The central executor opens them
+   in memory (`agent_runner.relay.secrets`): the relay serves DFX access with the platform key from its secret; the
+   DFX key issuer and the measurement of the platform key's spend run there with the secrets (`agent_runner.relay.keys`);
+   every token of the pool is written into a further subscription of the operator with `use: pool` (section 2), which
+   the hub orders as `shared` and the relay serves from that record. The relay reads no token file and no key file. A
+   runner device of the platform stops issuing DFX keys and measuring the spend while the hub names `secrets`. Left to
+   later steps, as this decision assigns them: the operator's GitHub token, which becomes a GitHub identity record of
+   the operator (section 2) used only by the GitHub operations that move with P4 (section 4, step 5), the
+   re-sealing of these secrets for the central platform key (P5, section 5 "Use"), and the deletion of the token and
+   key files on the runner devices with the refusal of their settings (P6, sections 5 and 6) - until then a runner
+   device keeps the platform key file for the direct provisioning of its sessions whose guest has no boot key
+   (section 4).
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
    the CI controller itself with its GitHub calls (E-78) and the key conversion and installation reads of `agent-ci setup`, the
    registry calls (reads and pushes) of the CI controller's image builds with their token (section 6), the

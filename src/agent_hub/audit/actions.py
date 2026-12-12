@@ -29,6 +29,8 @@ AUDIT_ACTIONS = frozenset(
         "read.device.platform_key",
         "platform_central.put",
         "read.platform.central",
+        "read.platform.central_secrets",
+        "read.device.central_secrets",
         "read.support.releases",
         "read.org.support",
         "read.device.github_identity",

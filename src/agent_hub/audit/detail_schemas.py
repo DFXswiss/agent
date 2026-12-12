@@ -2152,6 +2152,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.key": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
+    "read.platform.central_secrets": {"properties": {}, "required": []},
+    "read.device.central_secrets": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},

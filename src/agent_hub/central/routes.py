@@ -6,7 +6,9 @@
 - `POST /v1/platform/central` (`root`, audit `platform_central.put`): a root-signed central certificate of a platform
   device;
 - `POST /v1/device/relay-grants` (`device:session`): the session grants a central executor issued for the central
-  model relay (ADR-538 section 3a, `agent_hub.central.relay`).
+  model relay (ADR-538 section 3a, `agent_hub.central.relay`);
+- `POST|GET /v1/platform/central-secrets` (`root`) and `GET /v1/device/central-secrets` (a central executor): the
+  operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`).
 
 After a stored certificate every active platform device gets the hint `reconcile`, so it reads the flag of its desired
 state (`central`) without waiting for the next reconcile.
@@ -21,7 +23,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from agent_hub.central import relay, store
+from agent_hub.central import relay, secrets, store
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
@@ -120,3 +122,45 @@ async def post_relay_grants(context: Context, principal: ActiveDevice, body: Gra
     for device in devices:
         hint(device, "reconcile")
     return answer
+
+
+SECRET_SIG_PATTERN = r"^[A-Za-z0-9_-]{85}[AQgw]$"
+TIME_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
+
+
+class SecretItem(Closed):
+    id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    version: Annotated[StrictInt, Field(ge=1, le=2**31 - 1)]
+    kind: Annotated[StrictStr, Field(pattern=r"^(platform_model_key|platform_management_key|operator_subscription)$")]
+    name: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9._-]{1,64}$")]
+    created_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)]
+    device: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    sealed: Annotated[StrictStr, Field(pattern=r"^[A-Za-z0-9_-]{64,8192}$")]
+    sig: Annotated[StrictStr, Field(pattern=SECRET_SIG_PATTERN)]
+
+
+class SecretsRequest(Closed):
+    items: Annotated[list[SecretItem], Field(min_length=1, max_length=100)]
+
+
+@router.post("/v1/platform/central-secrets", auth="root", right="root")
+async def post_secrets(context: Context, body: SecretsRequest) -> dict[str, Any]:
+    """The operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`); each
+    central executor that got one is told to read them (`reconcile`)."""
+    now, root = context.clock(), context.config.platform_root_key
+    items = [item.model_dump() for item in body.items]
+    answer = await _run(context, lambda connection: secrets.store_items(connection, root, items, now))
+    for device in sorted({entry["device"] for entry in answer["results"] if entry["result"] == secrets.STORED}):
+        hint(UUID(device), "reconcile")
+    return answer
+
+
+@router.get("/v1/platform/central-secrets", auth="root", right="root", read_resource="platform.central_secrets")
+async def get_secrets(context: Context) -> dict[str, Any]:
+    return await _run(context, secrets.listing)
+
+
+@router.get("/v1/device/central-secrets", auth="device", right="device:session", read_resource="device.central_secrets")
+async def get_device_secrets(context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    root, device = context.config.platform_root_key, device_id(principal)
+    return await _run(context, lambda connection: secrets.for_device(connection, device, root))

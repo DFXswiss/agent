@@ -53,6 +53,23 @@ def test_the_guest_opens_the_document(vectors: dict[str, Any]) -> None:
     assert grants.digest(raw(json.loads(opened)["token"])) == raw(vectors["token_digest"])
 
 
+def test_the_central_secret_vectors() -> None:
+    from agent_runner.relay import secrets  # noqa: PLC0415
+
+    found = json.loads((CONTRACTS / "vectors" / "central-secret.json").read_text("utf-8"))
+    build = runpy.run_path(str(CONTRACTS / "tools" / "make_relay_grant_vectors.py"))["build_secret"]
+    assert found == json.loads(json.dumps(build()))
+    executor = X25519PrivateKey.from_private_bytes(raw(found["executor_private"]))
+    item = found["item"]
+    opened = secrets.verify_open(raw(found["root_public"]), item["device"], executor, item)
+    assert (opened.value, opened.owner) == (found["body"]["secret"], found["body"]["owner"])
+    for case in found["refused"]:
+        changed = {**item, **({"version": case["version"]} if "version" in case else {})}
+        with pytest.raises(secrets.Refused) as refused:
+            secrets.verify_open(raw(found["root_public"]), case.get("own_device", item["device"]), executor, changed)
+        assert refused.value.reason == case["reason"]
+
+
 def test_every_refused_case_fails(vectors: dict[str, Any]) -> None:
     boot = X25519PrivateKey.from_private_bytes(raw(vectors["boot_private"]))
     suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)

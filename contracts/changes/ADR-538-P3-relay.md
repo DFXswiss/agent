@@ -47,6 +47,23 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
   `src/agent_guest/contract_changes/ADR-538-P3-relay.json`; the runner sends the relay form only to a guest with that
   change and a boot key.
 
+## The operator's secrets at the central executor (ADR-538 sections 2 and 5)
+
+- `POST /v1/platform/central-secrets` (root, `api/platform-central-secrets-post.{request,response}.json`): items
+  `{id, version, kind, name, created_at, device, sealed, sig}` (04-crypto.md section 4.15d) -> `{results: [{id,
+  device, version, result}]}` with `result` `stored`, `kept`, `not_central`, `stale` or `conflict`. Hub migration
+  `20261212130512_central_secrets` (`hub.central_secret`, appended, never changed).
+- `GET /v1/platform/central-secrets` (root, read `platform.central_secrets`): the newest version of every secret,
+  metadata only (`{secrets: [{id, kind, name, version, devices}]}`).
+- `GET /v1/device/central-secrets` (read `device.central_secrets`): the items of the newest version of every secret
+  sealed to the asking device, only for a valid central executor that announced `central.secrets`; else empty.
+- `central.functions` gains `secrets` (feature `central.secrets`, announced with `central.relay` by an installation
+  with `RELAY_URL` and `RELAY_LISTEN`): a runner device of the platform stops issuing DFX keys (`dfx_key_state
+  {issuer: false}`) and measuring the platform key's spend while it is named.
+- Audit actions `read.platform.central_secrets`, `read.device.central_secrets` (group `read`, empty detail).
+- Operator command `agent-hub platform secret --kind platform-key|management-key|pool [--name LABEL --owner USER]
+  (--file PATH | --remove)`.
+
 ## Compatibility
 
 Hub first. An older runner never announces `model.relay` and keeps its provisioning; an older central executor

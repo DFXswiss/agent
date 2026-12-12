@@ -46,7 +46,6 @@ def make(context: Any, **over: Any) -> resolver.ExecutorResolver:
     options: dict[str, Any] = {
         "platform_key": lambda: "PLATFORMKEY",
         "pool_allowed": lambda org: False,
-        "file_token": lambda name: {"a": "FILETOKEN"}.get(name),
         "now": lambda: NOW,
     }
     options.update(over)
@@ -170,11 +169,10 @@ def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: py
     assert run(make(context), listed(SHARED), SUBSCRIPTION).value == "T"
 
 
-def test_an_operator_subscription_of_the_executors_pool(context: Any) -> None:
+def test_no_token_file_is_served(context: Any) -> None:
+    # ADR-538 section 2: the pool comes as further subscriptions with `use: pool` (`source: shared`), never a file
     on_file = {"seq": 3, "kind": "subscription", "source": "file", "file": "a"}
-    assert run(make(context), listed(on_file), SUBSCRIPTION).value == "FILETOKEN"
-    assert run(make(context), listed({**on_file, "file": "b"}), SUBSCRIPTION) == orders.ABSENT
-    assert run(make(context), listed({**on_file, "file": 3}), SUBSCRIPTION) == orders.ABSENT
+    assert run(make(context), listed(on_file), SUBSCRIPTION) == orders.ABSENT
 
 
 @pytest.mark.parametrize(

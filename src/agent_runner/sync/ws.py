@@ -194,7 +194,15 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
+    if getattr(config, "relay_url", None) is not None and getattr(config, "relay_listen", None) is not None:
+        # a central executor with its model relay (ADR-538 section 3a): it serves the relay and the secrets the
+        # operator sealed to it (`relay.secrets`); the hub gives it either only while a central certificate names it
+        found.extend(RELAY_FEATURES)
     return tuple(found)
+
+
+RELAY_FEATURES = ("central.relay", "central.secrets")
+"""What a central executor with `RELAY_URL` and `RELAY_LISTEN` announces (ADR-538 section 3a and section 5)."""
 
 
 def name_headers(name: str | None) -> dict[str, str]:

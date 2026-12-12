@@ -8,11 +8,10 @@
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization (`orgs` names it, or `pool` while the platform log grants the organization the operator's
   subscriptions, `pool_allowed`): else `sealed_use`.
-- `file` (`subscription`): an operator subscription of the pool of this executor by name (`OPERATOR_SUBSCRIPTION_DIR`
-  of the central executor's host, never of a runner device) until the operator imported it as a further subscription
-  with `use: pool` (ADR-538 section 5).
-- `platform`: the platform model key of the executor (`platform_key`, the operator's record or until its import the
-  executor's `OPENROUTER_KEY_FILE`).
+- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
+  replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
+  secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
+- `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 
 Every failure is a reason of `access_refused` (`model.orders`): `missing`, `unreadable`, `record_invalid`,
 `sealed_use`, `token_expired`, `order_invalid`. Nothing here chooses another access.
@@ -63,13 +62,11 @@ class ExecutorResolver:
         *,
         platform_key: Callable[[], str | None],
         pool_allowed: Callable[[str], bool],
-        file_token: Callable[[str], str | None],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.context = context
         self.platform_key = platform_key
         self.pool_allowed = pool_allowed
-        self.file_token = file_token
         self.now = now
 
     def upstream(self, injection: families.Injection) -> str | None:
@@ -93,9 +90,7 @@ class ExecutorResolver:
             record = access.get("subscription_id")
             return await self._shared(str(record), listed.org_id) if isinstance(record, str) else orders.ORDER_INVALID
         if source == "file" and injection.credential_kind == "claude_subscription":
-            name = access.get("file")
-            token = self.file_token(name) if isinstance(name, str) else None
-            return orders.ABSENT if token is None else families.Secret(token)
+            return orders.ABSENT
         return orders.ORDER_INVALID
 
     async def _own(self, owner: str, kind: str) -> families.Secret | str:

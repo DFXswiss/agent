@@ -27,6 +27,29 @@ older hub (it waits for `model_fallback.api` in the device state).
 Rollback: stop at the step that misbehaves. A runner of the previous release ignores the new fields; the hub's new
 columns and tables stay unused.
 
+## 1a. The operator's secrets at the central executor (ADR-538 step P3)
+
+Once a central executor runs with `RELAY_URL` and `RELAY_LISTEN` and a central certificate names it, the operator
+imports the secrets that so far lay in files on runner devices - once, from the files, on the operator's own machine
+(never on a device), with the root key file:
+
+```
+agent-hub platform secret --key-file root.key --hub https://<hub> --kind platform-key --file <platform key file>
+agent-hub platform secret --key-file root.key --hub https://<hub> --kind management-key --file <management key file>
+agent-hub platform secret --key-file root.key --hub https://<hub> --kind pool --name <label> --owner <operator account> \
+  --file <token file>      # once per token file of OPERATOR_SUBSCRIPTION_DIR
+```
+
+Each command seals the secret to every valid central executor (the device keys from the platform log the CLI
+verifies) and prints the result per executor (`stored`, `kept`, `not_central`, ...). The central executor reads them
+within a minute: the relay serves DFX access with the platform key, the DFX key issuer and the spend measurement run
+there, and every pool token becomes a further subscription of `--owner` with `use: pool` (the page "My
+subscriptions" of that account lists it; release it to organizations as every such subscription, ADR-788). Then the
+hub names the function `secrets` and the runner devices stop issuing DFX keys and measuring the spend. Run the
+commands again after a new central executor is named (it gets the newest value) and when a key or token is renewed;
+`--remove` ends a secret. The files on the runner devices stay until the strip (P6), for the sessions whose guest has
+no boot key.
+
 ## 2. The provider's management key (DFX access on own hardware)
 
 > **Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78), 2026-12-11): the steps only keep the devices

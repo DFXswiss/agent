@@ -64,8 +64,45 @@ def build() -> dict[str, object]:
     }
 
 
+SECRETS_OUT = OUT.parent / "central-secret.json"
+
+
+def build_secret() -> dict[str, object]:
+    """04-crypto.md section 4.15d: one central secret with fixed keys (the operator's seal) and what it opens to."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: PLC0415
+
+    from agent_hub.central import secretformat  # noqa: PLC0415 - the operator's side is the hub package's
+
+    root = Ed25519PrivateKey.from_private_bytes(bytes(range(96, 128)))
+    executor = X25519PrivateKey.from_private_bytes(bytes(range(128, 160)))
+    ephemeral = X25519PrivateKey.from_private_bytes(bytes(range(160, 192)))
+    fields = {
+        "created_at": "2026-12-12T12:00:00.000Z",
+        "device": "01a269d0-0000-7000-8000-000000000004",
+        "id": "01a269d0-0000-7000-8000-0000000000a3",
+        "kind": "operator_subscription",
+        "name": "pool-a",
+        "version": 1,
+    }
+    body = {"secret": "test-pool-token-not-real", "owner": "01a269d0-0000-7000-8000-000000000006"}
+    item = secretformat.seal(root, fields, executor.public_key().public_bytes_raw(), body, ephemeral)
+    return {
+        "description": "04-crypto.md section 4.15d: a central secret sealed to a central executor and signed by the root",
+        "root_public": b64u(root.public_key().public_bytes_raw()),
+        "executor_private": b64u(executor.private_bytes_raw()),
+        "ephemeral_private": b64u(ephemeral.private_bytes_raw()),
+        "body": body,
+        "item": item,
+        "refused": [
+            {"case": "another_recipient", "own_device": "01a269d0-0000-7000-8000-000000000009", "reason": "recipient"},
+            {"case": "changed_version", "version": 2, "reason": "signature"},
+        ],
+    }
+
+
 def main() -> None:
     OUT.write_text(json.dumps(build(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    SECRETS_OUT.write_text(json.dumps(build_secret(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

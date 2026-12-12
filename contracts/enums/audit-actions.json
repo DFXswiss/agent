@@ -602,6 +602,14 @@
       "group": "read"
     },
     {
+      "action": "read.platform.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "read.device.central_secrets",
+      "group": "read"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },
