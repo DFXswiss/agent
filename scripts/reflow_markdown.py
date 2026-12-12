@@ -19,8 +19,8 @@ Reflow (`reflow`) changes the line breaks and the prefix of lazy continuation li
    would start a list item).
 4. A lazy continuation line (a line of a paragraph in a list item or block quote without that container's indentation
    or markers) gets the prefix of its paragraph's continuation lines, unless it would then become a setext underline
-   or a table's delimiter row (`may_indent`); it renders the same, and a later reflow of an older version of the file
-   then gives the same lines as the converted file.
+   or a table's delimiter row or it starts with an HTML tag (`may_indent`); it renders the same, and a later reflow of
+   an older version of the file then gives the same lines as the converted file.
 
 Headings, code, HTML blocks, front matter and link reference definitions stay as they are.
 
@@ -202,8 +202,9 @@ def split_points(
 
 def may_indent(content: str) -> bool:
     """A lazy continuation line with `content` may take the prefix of its paragraph: it would not become a setext
-    underline or the delimiter row of a table."""
-    return not (check.SETEXT_RE.match(content) or check.DELIMITER_ROW_RE.match(content))
+    underline or the delimiter row of a table, and it starts with no HTML tag (an anchor line such as
+    `<a id="a-1"></a>` stays at the start of the line, where documents and their tests keep it)."""
+    return not (content.startswith("<") or check.SETEXT_RE.match(content) or check.DELIMITER_ROW_RE.match(content))
 
 
 def reflow(text: str, path: str = "") -> str:

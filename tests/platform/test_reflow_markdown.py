@@ -74,6 +74,8 @@ def test_sentences(text: str, expected: str) -> None:
         # not where it would become a setext underline or a table's delimiter row
         ("- a\n===\n", "- a\n===\n"),
         ("- a | b\n--|--\n", "- a | b\n--|--\n"),
+        # nor an anchor line, which documents keep at the start of the line
+        ('- a\n<a id="a-2"></a>\n', '- a\n<a id="a-2"></a>\n'),
         # a line that continues every container keeps its indentation
         ("- a\n    b\n", "- a\n    b\n"),
     ],
