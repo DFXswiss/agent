@@ -301,6 +301,40 @@ def test_a_guest_that_refuses_the_trees_as_too_large_never_makes_the_session_imp
     run(rig, body)
 
 
+def test_a_dropped_request_then_an_identical_export_releases_the_hold(rig: Rig) -> None:
+    """Review 1 of #1042 at 13aeb807: an older guest's state is known only after `strip`, so an identical export wrote
+    none and a `dropped` of a request in between stayed next to the taken checkpoint - the paused session held the
+    golden switch for ever. The taken checkpoint's state is kept with it (`archive_state`) and written again; when it is
+    not known (a checkpoint of a runner before) the export is taken as a new checkpoint."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ck.guest.archives[sid] = archive(work={f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()})
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+        await checkpoint_object(ck, sid)
+        assert await checkpoint_state(ck, sid) == "git"
+        worked = {"turns": 1, "known": True, "due": False, "here": False, "archive_sha256": "a" * 64, "cached": True}
+        assert store._hold({**worked, "checkpoint_state": "dropped"}) == "checkpoint_missing"  # the hold found
+        assert store._hold({**worked, "checkpoint_state": "git"}) is None
+        async with ck.pk.env.pool.connection() as conn:
+            await store.drop_due(conn, sid, due_at=ck.contexts.now(), at=ck.contexts.now())
+        assert await checkpoint_state(ck, sid) == "dropped"
+        before = len(await objects(ck))
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"
+        assert len(await objects(ck)) == before
+        assert await checkpoint_state(ck, sid) == "git"  # the hold is released
+        async with ck.pk.env.pool.connection() as conn:
+            # a checkpoint of a runner before this one: its state is not known - the export is taken anew
+            await conn.execute("UPDATE runner.context_session SET archive_state = NULL, checkpoint_state = 'dropped'")
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
+        assert len(await objects(ck)) == before + 1
+        assert await checkpoint_state(ck, sid) == "git"
+
+    run(rig, body)
+
+
 def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> None:
     """A commit made with `github.commit` and not pushed: the workspace equals its tree (nothing unsaved), the
     reference names it as `head` with the branch it was made for, and the note says to push it before the

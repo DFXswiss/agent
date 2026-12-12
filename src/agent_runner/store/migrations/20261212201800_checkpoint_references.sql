@@ -6,5 +6,14 @@
 -- content. When the session's `runner.git_tree` rows are gone, its next checkpoint adopts them again
 -- (`agent_runner.contexts.checkpoint`), so the reference is never lost. NULL: no checkpoint of this release yet.
 
+--
+-- `context_session.archive_state`: the workspace state of the checkpoint `archive_sha256` names (`git`,
+-- `git_unsaved`, or a state of a checkpoint sealed before). An identical export of an older guest - whose state is
+-- known only after the archive is stripped - takes it again, so a `dropped`, `impossible` or `nothing` of a request in
+-- between never stays next to a taken checkpoint (it would hold the golden switch, ADR-093 section 1). NULL: not known
+-- (a checkpoint of a runner before): the export is taken as a new checkpoint.
+
 ALTER TABLE runner.context_session ADD COLUMN checkpoint_refs jsonb
     CHECK (checkpoint_refs IS NULL OR jsonb_typeof(checkpoint_refs) = 'array');
+ALTER TABLE runner.context_session ADD COLUMN archive_state text
+    CHECK (archive_state IN ('full', 'partial', 'omitted', 'empty', 'git', 'git_unsaved'));

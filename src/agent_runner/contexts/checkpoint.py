@@ -321,12 +321,13 @@ class Checkpointer:
             if found.session_id != sid or found.task_id != session.task_id:
                 raise _Stop("archive_invalid code=context_invalid")
             await self._watch_turn(session, vm, found)
-            if found.content_sha256 == due.archive_sha256:
-                # the state of the checkpoint it equals stays (an older guest's is known only after `strip`)
-                state = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else None
+            # identical: the state of the checkpoint it equals, written again over a `dropped` of a request in between
+            # (an older guest's is known only after `strip`: the one stored with it; unknown - taken anew)
+            same = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else due.archive_state
+            if found.content_sha256 == due.archive_sha256 and same is not None:
                 async with env.sessions.transaction() as conn:
                     await store.taken(
-                        conn, sid, due_at=due.due_at, sha256=found.content_sha256, workspace=state, at=env.now()
+                        conn, sid, due_at=due.due_at, sha256=found.content_sha256, workspace=same, at=env.now()
                     )
                 env.line(f"checkpoint_identical session_id={sid}")
                 return None

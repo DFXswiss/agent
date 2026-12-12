@@ -484,7 +484,7 @@ None beyond ADR-001.
 
 ## Addendum 2026-12-12: stored operations carry no file contents
 
-The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". The rule of this ADR - only what git does not hold is stored -
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". The rule of this ADR since then - a checkpoint holds no workspace, the hub stores no copies of code ([E-67](../KONZEPT.md#e-67)) -
 holds for every event and row of the hub, not only for checkpoints, and without exception: the hub stores no copy of
 code or of a file's content in any form, also not sealed. What the hub needs to show what happened is metadata. The
 one place where file contents the session read or wrote remain is, by the owner's decision, the conversation a

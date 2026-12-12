@@ -2162,8 +2162,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `<home>/contexts/` whose name holds an ID of the task (its operations' scratch, its checkpoints and logs) is removed,
   never through a link, in the bulk-file pool, and so are the kept GitHub archives (`<home>/github-archives`) and the
   blobs of the blob store (`<contexts>/blobs`) only this task used (`runner.github_archive_use`,
-  `runner.context_blob_use`; the blobs under the store's exclusive lock, a checkpoint or restore holding it holds the
-  wipe: `blobs`); in one transaction every row of every table of the schema `runner` but
+  `runner.context_blob_use`; the blobs under the store's exclusive lock, a restore of a checkpoint sealed before
+  2026-12-12 holding it holds the wipe: `blobs` - since the ADR-072 addendum of 2026-12-12 no checkpoint records, writes
+  or locks a blob); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
   `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
   such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read

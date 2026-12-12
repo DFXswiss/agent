@@ -52,6 +52,9 @@ class DueSession:
     due_at: datetime
     archive_sha256: str | None
     attempts: int
+    archive_state: str | None = None
+    """The workspace state of the checkpoint `archive_sha256` names (None: not known, a checkpoint of a runner
+    before)."""
 
 
 @dataclass(frozen=True)
@@ -145,7 +148,7 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
 
 DUE_COLUMNS = (
     "c.session_id::text AS session_id, c.task_id::text AS task_id, c.org_id::text AS org_id, c.wg_id::text AS wg_id,"
-    " c.due_at, c.archive_sha256, c.attempts"
+    " c.due_at, c.archive_sha256, c.attempts, c.archive_state"
 )
 _WAITING_VM = (
     "EXISTS (SELECT 1 FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id WHERE s.id = c.session_id"
@@ -209,19 +212,20 @@ async def taken(
     *,
     due_at: datetime,
     sha256: str,
-    workspace: str | None,
+    workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
 ) -> None:
-    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace` (None: an
-    identical one whose state stays) and the `references` of its `git.json` (None: they stay); a request that arrived
-    meanwhile stays due."""
+    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace` - kept as
+    `archive_state` next to `archive_sha256`, so an identical export takes it again (`DueSession.archive_state`) and
+    a `dropped` of a request in between never stays - and the `references` of its `git.json` (None: they stay); a
+    request that arrived meanwhile stays due."""
     await conn.execute(
-        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = COALESCE(%s, checkpoint_state),"
+        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = %s, archive_state = %s,"
         " checkpoint_refs = COALESCE(%s, checkpoint_refs), last_at = %s, attempts = 0,"
         " next_at = NULL, impossible_reason = NULL, impossible_turns = NULL, impossible_vm_id = NULL,"
         " due_at = CASE WHEN due_at <= %s THEN NULL ELSE due_at END WHERE session_id = %s",
-        (sha256, workspace, None if references is None else Jsonb(references), at, due_at, session_id),
+        (sha256, workspace, workspace, None if references is None else Jsonb(references), at, due_at, session_id),
     )
 
 
