@@ -312,6 +312,23 @@ def test_a_read_waits_out_a_gate_closed_for_at_most_the_longest_wait(github: Git
     run(body)
 
 
+def test_a_gate_that_opens_this_moment_holds_nothing(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.blocked_until = github.clock()
+        client, sleeps = make(github, gate=gate)
+        token = quota.CALLER.set(("github.get_pull_request", "s"))
+        try:
+            async with client:
+                answer = await client.request("GET", f"/repos/{REPO}")
+        finally:
+            quota.CALLER.reset(token)
+        assert answer.status == 200
+        assert sleeps.calls == []
+
+    run(body)
+
+
 def test_a_scheduler_hold_and_github_s_own_refusal_are_counted_per_lane(github: GitHub) -> None:
     async def body() -> None:
         gate = RateGate()

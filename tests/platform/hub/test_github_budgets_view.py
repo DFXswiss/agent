@@ -114,6 +114,7 @@ def test_a_budget_of_one_request_is_a_budget() -> None:
     found = view.merge("i", "core", [word("a", 0, limit=1)], [], sessions=0, now=NOW)
     assert found is not None
     assert (found.limit, found.remaining) == (1, 0)
+    assert found.longest == {"write": 0.0, "read": 0.0, "background": 0.0}  # nothing counted: nothing held
 
 
 def test_the_view_raises_the_low_alarm() -> None:
