@@ -1070,6 +1070,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the owner's settings of the writing mail operations (migration 20261211171931_mailbox_write, ADR-904 stage S2a;
+    # a held mail.send is in the one hold, vault_send)
+    "mailbox_write": [("credential_id", U), ("owner_id", U), ("business", BOOL), ("confirm", BOOL), ("set_at", TS)],
     # the workgroup of a personal rules record as its owner's client tells it (migration
     # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
@@ -1125,7 +1128,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261211193612_vault_telegram)
         ("send_confirm_by", U),
     ],
-    # the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration)
+    # the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration), and the
+    # mail.send operations held for a mailbox's owner (stage S2a): the one hold, keyed by operation and subject
+    # (migration 20261212090949_hold_subjects)
     "vault_send": [
         ("operation_id", U),
         ("item_id", U),
@@ -1138,6 +1143,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("until", TS),
         ("allow", BOOL),
         ("decided_at", TS),
+        ("subject", T),
+        ("mailbox_id", U),
+        ("subject_id", U),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1521,7 +1529,9 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
-    "vault_send": ("operation_id", "item_id"),  # ADR-904 stage S2b, migration 20261211193612_vault_telegram
+    # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
+    # stages S2b and S2a, migration 20261212090949_hold_subjects)
+    "vault_send": ("operation_id", "subject_id"),
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
@@ -1657,7 +1667,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
     # presence rows, also against the previous hub code (migration 0095_device_presence_kept), the guard of a
     # session's model binding (ADR-791, migration 0101_session_model_binding), and what keeps the rows the hub deletes
-    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives)
+    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives), and the
+    # subject of the one hold of a send, also for an insert of the previous hub code (ADR-904 stages S2a and S2b,
+    # migration 20261212090949_hold_subjects)
     assert functions == sorted(
         [
             ("device_presence_kept",),
@@ -1673,6 +1685,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_number",),
             ("task_status",),
             ("task_workflow_status",),
+            ("vault_send_subject",),
             *((f"{table}_removed",) for table in ARCHIVED),
         ]
     )
@@ -1786,6 +1799,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        # the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)
+        (
+            "vault_send",
+            "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)",
+        ),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
@@ -2133,6 +2151,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "access_limit",
             "vault_item",
             "vault_send",
+            "mailbox_write",
             "workflow",
             "workflow_status",
             "workflow_transition",
@@ -2144,7 +2163,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
-            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram)
+            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
+            # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
+            # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
+            # 20261212090949_hold_subjects)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

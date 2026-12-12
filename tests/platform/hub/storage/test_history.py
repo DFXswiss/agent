@@ -15,6 +15,7 @@ import ast
 import hashlib
 import re
 import secrets
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from agent_hub.mailboxes import store as mailboxes_store
 from agent_hub.storage import history
 from agent_hub.storage.history import (
     ARCHIVED,
@@ -36,6 +38,7 @@ from agent_hub.storage.history import (
     SEL_KINDS,
     Kept,
 )
+from agent_hub.subscriptions import store as subscriptions_store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -618,6 +621,146 @@ def test_the_rows_of_a_cascade_are_kept(writer: Connection) -> None:
     )
     writer.execute("DELETE FROM hub.credential WHERE id = %s", (record,))
     assert [row[1] for row in _history(writer, "subscription_use")] == [{"credential_id": str(record)}]
+
+
+LATER = FIXED_NOW + timedelta(seconds=15)
+LATEST = FIXED_NOW + timedelta(seconds=30)
+
+
+def test_a_repeated_vm_state_keeps_the_time_the_vm_entered_its_state(writer: Connection) -> None:
+    """Review 1 of #1022: `vm.state_at` is no bump column. A repeated `vm_state` (the golden switch reports the
+    running VM again with a new `at`, vm/golden_switch.py via vm/pool.py `emit`) moves only `state_at`; its version is
+    the only place that keeps the time the VM entered its state (T0) once a later update replaces the row (E-66)."""
+    device = _principal(writer, "device")
+    upsert = (
+        "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+        " state_at) VALUES ('vm-0000000d', %s, NULL, %s, 'g1', 2, 2048, 20, %s, %s) ON CONFLICT (id) DO UPDATE SET"
+        " wg_id = EXCLUDED.wg_id, state = EXCLUDED.state, golden_version = EXCLUDED.golden_version,"
+        " cpus = EXCLUDED.cpus, memory_mib = EXCLUDED.memory_mib, disk_gib = EXCLUDED.disk_gib,"
+        " state_at = EXCLUDED.state_at WHERE hub.vm.device_id = EXCLUDED.device_id"
+    )  # outbox/handlers_vm.py
+    writer.execute(upsert, (device, "running", FIXED_NOW, FIXED_NOW))  # running at T0
+    writer.execute(upsert, (device, "running", FIXED_NOW, LATER))  # reported again at T1
+    writer.execute("UPDATE hub.vm SET upgrade = %s", (Jsonb({"golden_version": "g2"}),))  # vmswitch apply_report
+    writer.execute(upsert, (device, "stopped", FIXED_NOW, LATEST))  # stopped at T2
+    assert [values for _op, _key, values, _kind, _sel in _history(writer, "vm")] == [
+        {"state_at": "2026-11-21T12:00:00.123+00:00"},  # T0
+        {"upgrade": None},
+        {"state": "running", "state_at": "2026-11-21T12:00:15.123+00:00"},  # T1
+    ]
+    assert all(not kept.bumped for kept in HISTORY["vm"])
+
+
+def _bump_dfx_issuer(connection: Connection) -> tuple[str, dict[str, Any]]:
+    """An issuer announced again (models/outbox.py `dfx_key_state`), then a row of another device."""
+    device, other = _principal(connection, "device"), _principal(connection, "device")
+    upsert = (
+        "INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)"
+        " ON CONFLICT (device_id) DO UPDATE SET announced_at = EXCLUDED.announced_at"
+    )
+    connection.execute(upsert, (device, FIXED_NOW))
+    connection.execute(upsert, (device, LATER))
+    assert _history(connection, "dfx_issuer") == []
+    connection.execute("UPDATE hub.dfx_issuer SET device_id = %s, announced_at = %s", (other, LATEST))
+    return "dfx_issuer", {"device_id": str(device), "announced_at": "2026-11-21T12:00:15.123+00:00"}
+
+
+T0 = "2026-11-21T12:00:00.123+00:00"
+
+
+def _set_subscription_use(connection: Connection, record: UUID, user: UUID, value: list[str], now: Any) -> None:
+    # `pool` stays true; an empty list with `pool` false would be the removal
+    subscriptions_store.set_use(connection, record, user, pool=True, orgs=value, now=now)
+
+
+def _set_mailbox_use(connection: Connection, record: UUID, user: UUID, value: list[str], now: Any) -> None:
+    mailboxes_store.set_use(connection, record, user, wgs=value, now=now)
+
+
+def _remove_subscription_use(connection: Connection, record: UUID, user: UUID, value: list[str], now: Any) -> None:
+    subscriptions_store.set_use(connection, record, user, pool=False, orgs=value, now=now)
+
+
+def _remove_mailbox_use(connection: Connection, record: UUID, user: UUID, value: list[str], now: Any) -> None:
+    mailboxes_store.set_use(connection, record, user, wgs=value, now=now)
+
+
+Write = Callable[[Connection, UUID, UUID, list[str], Any], None]
+USE_MIRRORS: dict[str, tuple[str, Write, str, Write]] = {
+    # table: (credential kind, write of a value, the value column, the removal - written with an empty value)
+    "subscription_use": ("claude_subscription", _set_subscription_use, "orgs", _remove_subscription_use),
+    "mailbox_use": ("mailbox", _set_mailbox_use, "wgs", _remove_mailbox_use),
+}
+
+
+@pytest.fixture
+def open_workgroups(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mailbox mirror names only workgroups the owner may access (checked by `wg_access`); here every one."""
+    monkeypatch.setattr(mailboxes_store, "wg_access", lambda *_args: "member")
+
+
+@pytest.mark.usefixtures("open_workgroups")
+@pytest.mark.parametrize("table", sorted(USE_MIRRORS))
+def test_a_use_mirror_sent_again_keeps_the_time_its_release_began(writer: Connection, table: str) -> None:
+    """Review 2 of #1022 (E-66): `row_history` records no insert, and every write of a record sends its use mirror
+    again (src/agent_platform/subscriptions.py, mailboxes.py). The same value again updates nothing (`set_use` updates
+    only a changed value), so `set_at` stays T0, no version is written, and the removal keeps T0 - the start of the
+    release; a changed value keeps the version of the value it replaced with its time."""
+    kind, write, column, remove = USE_MIRRORS[table]
+    user = _principal(writer)
+    record = _credential(writer, user, kind, "user")
+    first, second = [str(uuid7())], [str(uuid7())]
+    write(writer, record, user, first, FIXED_NOW)  # T0
+    write(writer, record, user, first, LATER)  # the same value at T1
+    assert _history(writer, table) == []
+    live = writer.execute(f"SELECT set_at FROM hub.{table}").fetchone()
+    assert live == (FIXED_NOW,)
+    remove(writer, record, user, [], LATEST)  # T2
+    [(op, _key, kept, _kind, _sel)] = _history(writer, table)
+    assert (op, kept["set_at"], kept[column]) == ("delete", T0, first)
+    # another value replaces the release and keeps the one it replaced, with the time that one was set
+    write(writer, record, user, first, FIXED_NOW)
+    write(writer, record, user, second, LATER)
+    replaced = _history(writer, table)[-1]
+    assert (replaced[0], replaced[2]) == ("update", {column: first, "set_at": T0})
+
+
+def _bump_personal_rules_use(connection: Connection) -> tuple[str, dict[str, Any]]:
+    """Personal rules set again for the same workgroup (credentials/personal_rules.py), then for another."""
+    user = _principal(connection)
+    record = _credential(connection, user, "personal_rules", "user")
+    first, second = uuid7(), uuid7()
+    upsert = (
+        "INSERT INTO hub.personal_rules_use (credential_id, owner_id, wg_id, set_at) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (credential_id) DO UPDATE SET wg_id = EXCLUDED.wg_id, set_at = EXCLUDED.set_at"
+    )
+    connection.execute(upsert, (record, user, first, FIXED_NOW))
+    connection.execute(upsert, (record, user, first, LATER))
+    assert _history(connection, "personal_rules_use") == []
+    connection.execute(upsert, (record, user, second, LATEST))
+    return "personal_rules_use", {"wg_id": str(first), "set_at": "2026-11-21T12:00:15.123+00:00"}
+
+
+@pytest.mark.parametrize("bump", [_bump_dfx_issuer, _bump_personal_rules_use])
+def test_a_new_bump_time_alone_keeps_nothing_and_a_real_change_keeps_it_too(writer: Connection, bump: Any) -> None:
+    """Task 01a2699c (`20261212095639_row_history_bumps`): the same values written again with a new time keep no
+    version; the next real change keeps one, with the time the replaced values were written."""
+    table, old = bump(writer)
+    [(op, _key, values, _kind, _sel)] = _history(writer, table)
+    assert (op, values) == ("update", old)
+    assert {kept.bumped for kept in HISTORY[table]} == {tuple(column for column in old if column.endswith("_at"))}
+
+
+def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -> None:
+    plain = Kept(history.DEVICE, ("device_id",))
+    bumped = Kept(history.DEVICE, ("device_id",), bumped=("announced_at", "seen_at"))
+    assert len(plain.arguments()) == 6
+    assert bumped.arguments() == (*plain.arguments(), "announced_at,seen_at")
+    assert bumped.columns() == {"device_id", "announced_at", "seen_at"}
+    assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
+        "dfx_issuer",
+        "personal_rules_use",
+    }
 
 
 def test_presence_keeps_a_replaced_connection_and_its_delete_writes_back(writer: Connection) -> None:

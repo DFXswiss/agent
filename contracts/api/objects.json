@@ -5343,6 +5343,9 @@
               "type": "null"
             }
           ]
+        },
+        "write": {
+          "$ref": "#/$defs/mailbox_write"
         }
       },
       "required": [
@@ -5356,7 +5359,24 @@
         "use"
       ],
       "additionalProperties": false,
-      "description": "metadata of a mailbox (a mailbox credential record, ADR-099); never the address, host, user, password, name or purpose"
+      "description": "metadata of a mailbox (a mailbox credential record, ADR-099); never the address, host, user, password, name or purpose; write: the owner's settings of mail.draft, mail.send and mail.label (ADR-904 stage S2a; sent by the hub since that stage)"
+    },
+    "mailbox_write": {
+      "type": "object",
+      "description": "the owner's settings of the writing operations on a mailbox (ADR-904 stage S2a, decisions 8 and 13): business - a business mailbox serves every task of a workgroup it is released to (ADR-099 section 3); otherwise it is personal and serves only the owner's own tasks in a workgroup of the owner's private organization where the owner is the only writer; confirm - every mail.send waits for the owner's confirmation of the message (optional, off by default, E-11)",
+      "properties": {
+        "business": {
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "business",
+        "confirm"
+      ],
+      "additionalProperties": false
     },
     "mailbox_record": {
       "type": "object",
@@ -5702,6 +5722,9 @@
         },
         "groups": {
           "$ref": "#/$defs/task_count_groups"
+        },
+        "people": {
+          "$ref": "#/$defs/task_count_people"
         }
       },
       "required": [
@@ -5759,6 +5782,45 @@
       "required": [
         "field",
         "values",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "task_count_people": {
+      "type": "object",
+      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "person_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "active": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "person_id",
+              "open",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
         "complete"
       ],
       "additionalProperties": false
@@ -7502,13 +7564,22 @@
     },
     "vault_confirmation": {
       "type": "object",
-      "description": "a telegram.send the hub holds for the confirmation of the user who switched the item's confirmation on (ADR-904 stage S2b, decision 8): the operation, the item, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
+      "description": "a send the hub holds for the confirmation of one user (ADR-904 decision 8; the one hold of agent_hub.vault.hold): a telegram.send with a vault item (subject vault_item, stage S2b) for the user who switched the item's confirmation on, or a mail.send with a mailbox (subject mailbox, stage S2a) for the mailbox's owner. It names the operation, the subject, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text, or recipients, subject and body - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
       "properties": {
         "operation_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
+        "subject": {
+          "type": "string",
+          "enum": [
+            "vault_item",
+            "mailbox"
+          ],
+          "description": "what the send acts with: a vault item (telegram.send) or a mailbox record (mail.send)"
+        },
         "item_id": {
-          "$ref": "../common.json#/$defs/uuid"
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the subject's ID - the vault item, or for subject mailbox the mailbox record; the {id} of PUT /v1/vault/items/{id}/confirmations/{operation}"
         },
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7551,6 +7622,7 @@
       },
       "required": [
         "operation_id",
+        "subject",
         "item_id",
         "task_id",
         "session_id",
