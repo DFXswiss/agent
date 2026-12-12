@@ -1153,6 +1153,36 @@
       ],
       "additionalProperties": false
     },
+    "body_filter_profile": {
+      "type": "object",
+      "description": "A saved filter (ADR-906 section 6): the text of a query of the query language under a name; header ref = the filter ID. Owned by the author of the first event of a ref: the newest verified event of that author wins, an event of another member on that ref is ignored (checked by the clients). The hub never reads the text: the client parses it and sends the hub the resolved tree of its hub part.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-100 characters, single line; characters only - a client refuses half of a surrogate pair, which a pattern cannot say",
+          "pattern": "^[^\r\n]{1,100}$"
+        },
+        "shared": {
+          "type": "boolean",
+          "description": "true: listed for every member of the organization; false: listed for its author only (sealed under the organization key all the same)"
+        },
+        "query": {
+          "type": "string",
+          "description": "the query text in the grammar of ADR-906 section 6, at most 4000 characters; the empty text selects every task",
+          "maxLength": 4000
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "true: the filter is removed from the lists (every version stays stored)"
+        }
+      },
+      "required": [
+        "name",
+        "shared",
+        "query"
+      ],
+      "additionalProperties": false
+    },
     "body_prompt": {
       "type": "object",
       "properties": {

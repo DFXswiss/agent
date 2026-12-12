@@ -51,9 +51,9 @@ check nothing: the static check of the base reports a broken declaration, and re
 merge of its fix.
 
 Permissions (ADR-681 §2): the declaration and the directories are `contents`, which every merge token holds; the pull
-request's files need `pull_requests: read`. A company account's App token gets it only for a declaring base and only
-when no gate reads it already (`merge.MIGRATION_READS`), so a repository without series is merged with exactly the
-permissions as before.
+request's files need `pull_requests: read`. Since PR #1002 every App token of `github.merge` holds it (the merge reads
+the pull request itself, which GitHub refuses without it on a private repository, ADR-681 §2), so the check's client
+(`merge.MIGRATION_READS`) has the same permissions and reuses the kept token.
 
 Two merges of the platform at once: on a declaring base the executor merges one pull request at a time per
 repository and base (`merge.serialised`): an in-process lock first, so a waiting merge holds no store connection, then

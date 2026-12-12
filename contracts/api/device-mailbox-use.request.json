@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-mailbox-use.request.json",
+  "title": "POST /v1/device/mailboxes/{id}/use request",
+  "description": "Asked by the device that executes the mail.find operation operation_id before it uses the provider sign-in of the owner's mailbox {id} (ADR-904 stage S2c): the hub decides (rules E-76 and E-62) - an open mail.find this device executes (for a session on a platform device only as the valid central executor the hub routed it to), of a workgroup the record's release mirror names, a device eligible for the owner's CK; 403 forbidden otherwise.",
+  "type": "object",
+  "properties": {
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "owner_id",
+    "operation_id"
+  ],
+  "additionalProperties": false
+}

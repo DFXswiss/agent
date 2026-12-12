@@ -748,6 +748,7 @@
         "topic.fields",
         "label.profile",
         "view.profile",
+        "filter.profile",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -1182,14 +1183,15 @@
             },
             "quota": {
               "type": "object",
-              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4)",
+              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4); or the time of one statement of a read that carries a query, in milliseconds (scope query, ADR-906 section 6: the statement was stopped at the limit, used equals limit)",
               "properties": {
                 "scope": {
                   "type": "string",
                   "enum": [
                     "object",
                     "org",
-                    "task"
+                    "task",
+                    "query"
                   ]
                 },
                 "limit": {
@@ -1458,6 +1460,7 @@
             "topic.fields",
             "label.profile",
             "view.profile",
+            "filter.profile",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",

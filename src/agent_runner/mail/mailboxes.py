@@ -16,7 +16,8 @@ A record that fails any of these is left out silently (it is not this session's 
 fails the operation `hub_unreachable` (retryable). `choose(found, wanted)` picks the mailbox by its ID or its name
 (`not_found` naming the released ones, E-05; two released mailboxes of one name are `not_found` naming their IDs,
 so the hub's order never decides). The opened body lives only in the returned `Mailbox` for the operation and is
-never logged.
+never logged. A mailbox with the provider's own sign-in (`oauth` in place of `imap_password`, ADR-904 stage S2c)
+carries its opened body and record version as `grant`, for `oauth.access`.
 """
 
 from __future__ import annotations
@@ -45,23 +46,37 @@ class Mailbox:
     name: str | None
     email: str
     server: Server = field(repr=False)
+    grant: Grant | None = field(default=None, repr=False)
+    """The provider's own sign-in (ADR-904 stage S2c): the body as opened and the record version it was opened from,
+    for `oauth.access`; None for a mailbox with an IMAP password."""
 
 
-def _mailbox(record_id: str, owner: str, body: dict[str, Any], wg_id: str) -> Mailbox | None:
+@dataclass(frozen=True)
+class Grant:
+    """What `oauth.access` needs of a mailbox with the provider's own sign-in: the opened body (it seals the next
+    version from it when the provider rotates the refresh token) and the version of the record it came from."""
+
+    body: dict[str, Any] = field(repr=False)
+    version: int
+
+
+def _mailbox(record_id: str, owner: str, body: dict[str, Any], wg_id: str, version: int) -> Mailbox | None:
     if not acting.released(body, wg_id):
         return None
+    oauth = body.get("oauth")
     try:
         server = Server(
             host=str(body["imap_host"]),
             port=int(body["imap_port"]),
             user=str(body["imap_user"]),
-            password=str(body["imap_password"]),
+            password="" if isinstance(oauth, dict) else str(body["imap_password"]),
         )
         email = str(body["email"])
     except (KeyError, TypeError, ValueError):
         return None
     name = body.get("name")
-    return Mailbox(record_id, owner, name if isinstance(name, str) else None, email, server)
+    grant = Grant(dict(body), version) if isinstance(oauth, dict) else None
+    return Mailbox(record_id, owner, name if isinstance(name, str) else None, email, server, grant)
 
 
 async def released(context: Any, session: LocalSession) -> list[Mailbox]:
@@ -86,8 +101,9 @@ async def released(context: Any, session: LocalSession) -> list[Mailbox]:
         except CredentialUnavailable:
             continue
         header = item["record"]["header"]
-        current = header.get("id") == record_id and await _newest(context, record_id, owner, int(header["version"]))
-        mailbox = _mailbox(record_id, owner, body, session.wg_id) if current else None
+        version = int(header["version"])
+        current = header.get("id") == record_id and await _newest(context, record_id, owner, version)
+        mailbox = _mailbox(record_id, owner, body, session.wg_id, version) if current else None
         body.clear()
         if mailbox is not None:
             found.append(mailbox)

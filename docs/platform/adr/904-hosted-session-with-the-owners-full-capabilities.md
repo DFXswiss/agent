@@ -98,7 +98,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
 | 1c | Personal memory (about 200 files) | today (index + reading on demand) / change (delivery at start) | Today: personal rules ([ADR-344](344-personal-harness-rules.md), level 4 of [ADR-478](478-harness-rules-on-four-levels.md), at most 20 000 characters) hold the index and the hard rules; the session reads the rest with `github.checkout` of the private memory repository into its workspace. Change (stage S3): a **personal knowledge source** - the owner names a repository and manifest once, pinned and delivered read-only at every start like ADR-433 at the personal level. Writing the memory is a signed commit to that repository through `github.commit` (today). |
 | 1d | Own hooks, own status line | no (as such) | Managed settings allow only the platform's hooks ([05-runner.md](../spec/05-runner.md) §4.2): an own hook would run code outside the sandbox. What a hook enforces becomes a personal rule or a platform gate; the status line is the platform's ([ADR-105](105-claude-code-view-as-task-default.md)). |
 | 1e | Permission mode "bypass" | no (in the session) / today (as outcome) | The bypass mode is disabled in the session (`disableBypassPermissionsMode`). The outcome - no question before an action - is the platform's default: the work VM allows everything, operations need no approval unless technically required ([E-11](../KONZEPT.md#e-11)). |
-| 2a | Two mailboxes, reading | today | Mailbox credentials released to the workgroup, read with `mail.find` ([ADR-099](099-mailboxes-read-by-the-platform.md)); the business mailbox in a DFX workgroup, the private one only in the private organization. Requires mailbox access by password (IMAP); a mailbox that allows only the provider's own sign-in needs stage S2. |
+| 2a | Two mailboxes, reading | today | Mailbox credentials released to the workgroup, read with `mail.find` ([ADR-099](099-mailboxes-read-by-the-platform.md)); the business mailbox in a DFX workgroup, the private one only in the private organization. Requires mailbox access by password (IMAP); a mailbox that allows only the provider's own sign-in needs stage S2. Built with stage S2c (note in section 6): such a mailbox is signed in once by its owner with `agent-platform mailbox signin` and read with `mail.find` like any other. |
 | 2b | Mailboxes, drafting, sending, labels | change | New operations `mail.draft`, `mail.send`, `mail.label` on a released mailbox, executed by the central executor (stage S2, question 8). Today [ADR-098](098-working-modes.md) §5 keeps outside messages content-free and [ADR-640](640-business-agent.md) proposes only `report.mail`. |
 | 2c | Project-tracking service | change | Vault item of kind API key, used by the web-request tool of ADR-101 decision 2 (stage S1); a dedicated operation only if needed often. |
 | 2d | Telegram, sending | today (orchestrator channel) / change (as the owner; built: stage S2b, section 9) | The hosted orchestrator's conversation reaches the owner's linked chats ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-835](835-telegram-voice-messages-and-files.md)). Sending as the owner to other chats from any session: new operation `telegram.send` with the owner's credential from the vault (stage S2, question 8). |
@@ -251,6 +251,54 @@ device may pass the central relay depending on D-538-1 of ADR-538.
 
 Each stage is its own pull request with its own ADR changes and tests. No new working mode or profile is added
 (decision 11 (a)).
+
+Note (2026-12-12, stage S2c: mailboxes that allow only the provider's own sign-in, row 2a):
+
+- **Where the sign-in lives.** In the mailbox credential record of [ADR-099](099-mailboxes-read-by-the-platform.md),
+  not in a vault item: the body takes `oauth {token_url, authorize_url?, client_id, client_secret?, refresh_token,
+  scope?}` in place of `imap_password` (exactly one of the two, `contracts/credentials/mailbox.json`). Reason: `mail.find`
+  reads only mailbox records, with their sealed release and the owner's explicit access (decision 13, E-72 point 1B as
+  for every mailbox), and ADR-099 rejected a second store for one mailbox; a rotated refresh token must be written back
+  by the executing device, which credential records already allow (a device-authored version under the owner's `CK`,
+  as the renewal of further subscriptions, ADR-092 §2) and vault items do not. Section 6's "the sign-in credentials
+  are vault items" is therefore met by the owner's credential key `CK` - the sealing of a personal vault collection -
+  without a second record.
+- **The owner's one-time sign-in** is the agent tool's only (`agent-platform mailbox signin`, OAuth 2.0 authorization
+  code with PKCE through a loopback redirect, the owner's browser). The owner registers an own client at the provider;
+  the platform keeps no client or secret of its own, and the web has no sign-in form (it shows such a mailbox, releases
+  and deletes it).
+- **Every use** (`agent_runner.mail.oauth.access`, the one function of the mailbox path; the writing operations of
+  stage S2a adopt it) is decided by the hub first (`POST /v1/device/mailboxes/{id}/use`, rules E-76 and E-62, audited
+  as `mailbox.use`): for a session on a platform device only the valid central executor the hub routed the
+  `mail.find` to may use the sign-in - never the runner device the session runs on, also when nothing was routed (the
+  rule of `vault.store.session`); that device gets `rights_denied` before anything is sent. For a session on a device
+  of an organization that device itself (ADR-538 §6, D-538-1). The allowed device then gets a short-lived access token
+  with the refresh token, checks the token address and the IMAP host against the public-address rule of
+  `web.request`, and signs in with `AUTHENTICATE XOAUTH2`. Nothing is cached or scheduled on the device. A refused
+  sign-in (`invalid_grant`) is `upstream_error` naming the remedy (sign in again).
+- **A rotated refresh token** is sealed back as the record's next version under the owner's `CK` (author the device)
+  with one `PUT /v1/device/mailboxes/{id}`; the hub decides the write by the same rule. The hub sees ciphertext only.
+  The device tries no second write (rule E-76: a retry rule is no device's). Residual: a write that fails after the
+  provider rotated the token - a conflicting change of the owner, a refusal, a hub out of reach - leaves the old
+  token in the record; the next use then succeeds where the provider keeps old refresh tokens valid, and otherwise
+  asks the owner to sign in again.
+- **What the hub cannot narrow.** The parameters of `mail.find` are sealed under the workgroup key, so the hub does not
+  know which mailbox an operation names. During an open `mail.find` the executing device may therefore use the
+  provider sign-in of, and store a rotated token for, any mailbox released to that workgroup - not only the one the
+  session named. That is acceptable: these are exactly the records the hub answers that device for the workgroup
+  (`GET /v1/device/mailboxes`) and that it opens with the owner's `CK` it already holds; the decision adds no access,
+  it only bounds the use to the time of an open operation of that device and workgroup, and every use is audited.
+- **The owner's sign-in per provider** (after Review 2 of #997): the tool redirects to a loopback address with a free
+  port and no path, as each provider matches it - `http://localhost:<port>` for Microsoft (Entra ignores the port only
+  of `localhost`; the owner registers `http://localhost`, and the tool's listener answers on `127.0.0.1` and `::1`),
+  `http://127.0.0.1:<port>` for Google (a desktop client takes any loopback port) and any other provider. The preset
+  (`oauth.provider`) is sealed with the mailbox, so `mailbox signin --id` alone signs in again with the same
+  parameters (Google's `access_type=offline`, `prompt=consent`) and redirect.
+- **Not in this stage:** the automatic Claude login and `mailbox.check` keep signing in with a password only. A mailbox
+  with the provider's own sign-in is therefore never the primary record (the mailbox of the automatic login): its
+  writes carry `login: false`, the hub never makes such a record primary and refuses `login: false` for the primary
+  one, so the user's first password mailbox becomes primary; `credentials set-mailbox` never replaces a provider
+  sign-in, and the primary mailbox cannot be switched to one (`invalid_argument` `primary_mailbox`).
 
 ### 7. Decisions of the owner
 

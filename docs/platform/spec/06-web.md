@@ -107,7 +107,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   client and scope (only the first page reads it); when the windows below the head find nothing, a search by halves
   finds the newest older match, so a chat whose content lies far below the head never opens empty (the view shows
   its loading state meanwhile; an emulated page is empty only when nothing older exists).
-- **After `resync`** the channel pulls only the non-bulk kinds up to the head; every mounted view reads its newest
+- **After `resync`** the channel pulls only the non-bulk kinds up to the head - without the kinds of a feature the
+  hub has switched off, publishes no switch for or whose configuration is not read yet, because the hub refuses a
+  read that names such a kind like one that names an unknown kind (`core/work/kinds.ts`, ADR-906 §11) -; every
+  mounted view reads its newest
   page again. A `resync` that arrives while an earlier one still waits in the channel's queue is dropped (the waiting
   one covers both): a burst of oversized frames brings hundreds of them.
 - **Timeline.** A change of the events alone is merged into the sorted timeline (new and replaced items only); a
@@ -147,8 +150,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings/connections/vault` | the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
 | `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
-| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
-| `/subscriptions/usage/all` | its full list: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103) | user |
+| `/subscriptions/usage/people` | its full list: every person of the period with search and order (§4.0, ADR-796) | user |
+| `/subscriptions/usage/all` | the view per subscription, a secondary link: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
 | `/subscriptions/usage/:subscription` | one subscription: its people, their tokens and their sessions (§4.0, ADR-796) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/manage/all` | its full list: every subscription with search, order and filters (§8.2, ADR-796) | user |
@@ -436,16 +440,16 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
   a check, as the line of a category counts them), the next release, and how many are only to look at. Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
-  (the visible label "Time range"), side by side on a wide screen (from `lg`; stacked, the page measured 1817 px at
-  1470 × 923, over C2) and one below the other on a phone, there with a sparkline per line, as before. The owner,
+  (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
+  width and on one time axis (owner, 2026-12-11, ADR-796 §8 point 6), on a phone with a sparkline per line, as before. The owner,
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
   subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
   (`asksOwner`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
   without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
   for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
-  subscription that holds no token yet, with its "Log in now". The page keeps C2 also with all three open
-  (owner, 2026-12-11, ADR-796 §8 point 5): the table "When free again – without further use" below the course is
+  subscription that holds no token yet, with its "Log in now". The page may exceed C2 (ADR-796 §8 point 6); to keep it
+  short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
   Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
   subscriptions (n)" below the ones that need an action; each row is shown once), the way to the full list and
@@ -567,8 +571,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
   when shown, when
   the range changes and every minute; only the user reads it.
-  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): beside
-  the course of "net free" on a wide screen and directly below it on a phone, a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
+  below the course of "net free", on its time axis and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
   from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
   that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
   use an empty slot. Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
@@ -577,14 +581,15 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
   into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
   colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note above
-  the chart (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
+  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note behind
+  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
   hours are those of the viewer's clock (they begin at the minute of
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
-  form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
-  end) and the exact value of each line under the mouse, and on the keyboard – the chart takes the focus, the arrow
-  keys, Page Up and Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a
+  form: short numbers on the value axis ("2B"), the tooltip with the hour (its start with the date, and its
+  end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
+  the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
+  end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
   sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
   first (at most 360 rows, §9.1: for 30 and
   90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
@@ -612,7 +617,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
   sub-navigation (§12.1).
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
-  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview" ("Vorschau", until 2026-12-07
+  top of the page (ADR-091 §3c) has beside the range switch, in the one row above both charts, the switch "Preview" ("Vorschau", until 2026-12-07
   "Preview as long as the range"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
   R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
   more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
@@ -620,9 +625,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
-  figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
+  figure the list shows. One sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
-  written, "already now", "not within 7 days"). The tooltip, the legend and the data table mark the foreseen values
+  written, "already now", "not within 7 days"). The legend names every line once, without values; the tooltip and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
   "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
   Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
@@ -639,28 +644,40 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). They load lazily. The period is the running 5-hour window, the
   running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
   stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
-  between the three pages keep it.
-  - **The landing page** opens with the period switch and three figures – subscriptions (the rows of the hub's
-    answer), in use (the rows the hub lists people for) and unused (the rows it lists none for). The page counts no "full" or "nearly
-    full": the hub delivers no such state (rule E-58, ADR-796 C14), so the bars of the rows – coloured as the share
-    left is on "My subscriptions" – and their order, the fullest first by the hub's measured share, carry it. Then the
-    ten fullest subscriptions somebody used, one row each: the name (an
-    own one as in the list; a further one of another owner "Shared subscription", never its owner, its ID behind the
-    copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
-    of <name>"; one of another owner outside the user's workspace marked "your use only" – a subscription of the
-    workspace, `workspace` of the hub, shows everybody of its organizations, ADR-896), the used share of the measured
-    window as a bar ("no measurement of this
-    window" without a reading), the time to its reset and the three people who used most of it with their share of
-    the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). On the landing page the people of a row
-    take at most two lines, so ten rows stay within C2 with long names as well; a longer text is cut with an ellipsis
-    and stands in full in its `title`, on the full list and on the page of the subscription. "Show all {n}" leads to
-    the full list,
-    the unused subscriptions are one line that leads to the full list filtered by them, and a row leads to the page of
-    its subscription.
-  - **The full list** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`): every subscription of
-    the answer as the same row, the fullest first, with a search (names of subscriptions and people), the orders
-    fullest, most tokens and name, and the filters use (in use, unused) and owner (my subscriptions, other
-    people's: the hub's `own`).
+  between the pages keep it.
+  - **The landing page: one row per person** (the owner's decision of 2026-12-11, verbatim: "diese darstellung macht
+    überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es
+    verbraucht hat ist absolutes detail"; before, it listed one row per subscription). It opens with the period switch
+    and three figures of the hub's `people_total` and `people` (rule E-58): people with use, consumed in total (in
+    percent of one subscription's quota; for a chosen span the tokens in total) and who consumed most (the first
+    person of the hub's order). One sentence below explains the unit: the consumption in **percent of one
+    subscription's quota** – 100 % is one subscription's full window –, estimated by the hub as the sum over the
+    subscriptions of the person's share of the tokens times the measured use of that subscription's window
+    (`quota_percent`, ADR-103 §7); the bar is the person's share of everything consumed (`quota_share`). For a chosen
+    span the provider measures no quota: the sentence says the people are ordered by tokens and the bar is the share of
+    all tokens. Then the ten people who consumed most, in the hub's order, one row each (`subusage.people.person`): the
+    name (oneself "you", a colleague by the member names of the user's organizations, an agent as its own row "Agent
+    of …"), the bar with its value as text (`role="meter"`, its percentage beside it), "≈ 60 % of one subscription"
+    (a dash without a measured window), and quieter the tokens and sessions. Which subscriptions the person used is
+    the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its name as
+    the pages name it (an own one as in the list; a further one of another owner "Shared subscription", never its
+    owner – ADR-703 §6, ADR-754 §9 –; another person's own one "Subscription of <name>") with the person's estimated
+    share of its quota and of its tokens, leading to its page. "Show all {n}" leads to the full list of the people; the
+    view per subscription is one secondary link ("Show by subscription", `/subscriptions/usage/all`), and so are the
+    unused subscriptions (that list filtered by them). Every figure is the hub's; the page computes none (owner rule of
+    2026-12-10).
+  - **The full list of the people** `/subscriptions/usage/people` (`FullListPage`, list `subscriptions.usage.persons`):
+    every person as the same row, the hub's order (most consumed) first, with a search by name and the orders most
+    consumed, most tokens and name.
+  - **The view per subscription** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`), reached only
+    through the secondary link: every subscription of the answer, one row each – the name (one of another owner
+    outside the user's workspace marked "your use only"; one of the workspace, `workspace` of the hub, shows everybody
+    of its organizations, ADR-896), the used share of the measured window as a bar ("no measurement of this window"
+    without a reading; coloured as the share left is on "My subscriptions", no level of its own, rule E-58), the time
+    to its reset and the three people who used most of it with their share of the tokens, the others as "+n" –, the
+    fullest first, with a search (names of subscriptions and people), the orders fullest, most tokens and name, and
+    the filters use (in use, unused) and owner (my subscriptions, other people's: the hub's `own`); a row leads to the
+    page of its subscription.
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
     measured use as a bar with the time of the reading and of the reset, that another person's subscription outside
     the workspace shows the user's own use only and that one of the workspace shows the use of every member of the
@@ -675,7 +692,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
-  - On all three, closed until asked for (`?explain=1`): that the share is an estimate (the provider measures per
+  - On all four, closed until asked for (`?explain=1`): that the share is an estimate (the provider measures per
     subscription only) or, for a chosen span, that the provider measures no quota for it; that "tokens in total" is
     the sum of the four kinds and mostly "cache read"; why a subscription has no measurement; and the command of the
     agent tool that lists the same figures. No ID is visible anywhere, nothing scrolls sideways, percentages follow
@@ -2378,7 +2395,11 @@ login" on the primary one; "Add a mailbox" (name, purpose, address, IMAP host, p
 to; the sealed `use {wgs}` and its plaintext mirror), "Check" (device request `mailbox.check` with the mailbox body,
 sealed to the device) and "Remove" (one confirmation). Sessions of a released workgroup read the mailbox with
 `mail.find`; the password never leaves the record and the device. The view and its texts (area `mailbox`) are a chunk
-of their own loaded when the settings show the section, so the first load keeps its budget.
+of their own loaded when the settings show the section, so the first load keeps its budget. A mailbox with the
+provider's own sign-in (ADR-904 stage S2c, body `oauth`, made with `agent-platform mailbox signin`) shows "Signs in at
+its provider" with the command that signs it in again, and offers "Release" and "Remove" only: there is no sign-in
+form in the web, no "Change" and no "Check" (`startMailboxCheck` refuses it); no token or client secret reaches the
+DOM.
 
 **Subscriptions side by side (KOR-73, [ADR-100](../adr/100-parallel-subscription-logins.md)).** When the preselected
 device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;
@@ -2985,7 +3006,7 @@ bookmark). A **sub-page** is a route below it that a person opens on purpose.
 | # | Criterion |
 |---|---|
 | C1 | Every criterion holds at a desktop viewport of 1470 × 923 and a phone viewport of 390 × 844 CSS px. Principle 4 (360 × 640) stays the floor of the layout. |
-| C2 | The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens). |
+| C2 | The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens). Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6). |
 | C3 | A list on a landing page has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`). A list with more shows its first ten in the page's main order and the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. |
 | C4 | A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5. Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4). The list rules of §12.4 stay; newest first, where it applies, is the default sort. |
 | C5 | At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters. Every active filter is a removable chip; "Zurücksetzen" / "Reset" is offered while any is active. The state stands in the address as in C4. |
@@ -3006,7 +3027,8 @@ table and the action group.
 A spec of the volume suite (`web/e2e/volume/`, with its large data set) opens every route at both sizes of C1 and
 checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible text that matches
 `\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b` or an ISO time with milliseconds, for C8 on an element whose whole trimmed text is
-one of the codes above. `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
+one of the codes above. C2 is not checked for the landing pages of `C2_ACCEPTED` in `web/e2e/volume/calm.ts`, each
+with the decision that accepts it. `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet, each with the work
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)). The list only shrinks: a
 listed route that passes fails the run and is removed in the change that made it pass, and no entry is added. Reviews
 check the rule for every change of the web client (REVIEW.md "Calm pages"). A change that converts a page lists every

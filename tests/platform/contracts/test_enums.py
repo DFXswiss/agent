@@ -218,6 +218,8 @@ DECIDED_AUDIT = (
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
+# ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
+ADR904_S2C_AUDIT = "mailbox.use"
 # ADR-798 addendum 1: a platform operator creates or ends a GitHub webhook of a GitHub owner
 ADR798_WEBHOOKS_AUDIT = "github_hook.create github_hook.retire"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
@@ -352,6 +354,7 @@ SPEC_EVENT_MATRIX = [
     ("topic.fields", "org", "user", "org_member"),
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
+    ("filter.profile", "org", "user", "org_member"),  # ADR-906 section 6 (contracts/changes/WM-10.md)
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -410,6 +413,7 @@ SPEC_EVENT_KINDS = (
     " rules.org rules.workgroup"  # ADR-478 section 2
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
+    " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
 )
 
 

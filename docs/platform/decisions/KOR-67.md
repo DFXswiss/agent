@@ -22,6 +22,10 @@ person) and E-19 (the class, not the single case).
 4. **Branch of the archive:** `ad5f2026-live`, as before: production follows it; `develop` is the same commit.
    Amended 2026-12-10: `main`. Production follows `main` (ADR-758), and `ad5f2026-live` stopped on 2026-12-07
    (4249c10f, without `telegram`) while the hub went on, so the installed tool lacked commands the hub served.
+   Amended 2026-12-12: production runs a commit of `main` only after its release with two device approvals
+   ([ADR-758 amendment](../adr/758-three-environments-each-follows-its-branch.md#amendment-2026-12-12-production-only-after-two-device-approvals));
+   until then the archive of `main` can be ahead of the production hub, so the installed tool can have commands the
+   production hub does not serve yet. Open: which archive the installer takes for production.
 5. **No checksum of the installer** beyond the pinned version: the same trust as the former `git+https` install from
    GitHub; the gate runs the pinned installer on every run.
 6. **The block runs in the gates as written** (`tests/platform/test_install_block.py`): in an empty environment (fresh
