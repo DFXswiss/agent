@@ -8,9 +8,18 @@ from tests.platform.contracts.harness import CONTRACTS
 
 
 def test_the_mailbox_of_a_check_request_is_the_credential_body() -> None:
+    """Since ADR-904 stage S2c the request names the body itself instead of a copy that a test kept equal: the body
+    has two closed forms (`oneOf`), which a copy could only repeat."""
     request = json.loads((CONTRACTS / "requests" / "mailbox.check.request.json").read_text(encoding="utf-8"))
+    assert request["properties"]["mailbox"] == {"$ref": "../credentials/mailbox.json#/$defs/mailbox"}
+    assert "$defs" not in request
     body = json.loads((CONTRACTS / "credentials" / "mailbox.json").read_text(encoding="utf-8"))
-    copy = request["$defs"]["mailbox"]
-    assert {key: copy[key] for key in ("type", "properties", "required", "additionalProperties")} == {
-        key: body[key] for key in ("type", "properties", "required", "additionalProperties")
-    }
+    assert body["oneOf"] == body["$defs"]["mailbox"]["oneOf"]
+    forms = [body["$defs"][name] for name in ("password_form", "oauth_form")]
+    assert [sorted(set(form["required"]) - {"imap_host", "imap_port", "imap_user", "email"}) for form in forms] == [
+        ["imap_password"],
+        ["oauth"],
+    ]
+    assert [set(form["properties"]) - {"imap_password", "oauth"} for form in forms] == [
+        {"imap_host", "imap_port", "imap_user", "email", "name", "purpose", "use"}
+    ] * 2

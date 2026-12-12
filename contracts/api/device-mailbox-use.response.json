@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-mailbox-use.response.json",
+  "title": "POST /v1/device/mailboxes/{id}/use response",
+  "description": "The hub allows the use (an empty object); a refusal is 403 forbidden.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

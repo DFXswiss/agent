@@ -3,7 +3,9 @@
 Supported commands and states:
 
 - any state: ``CAPABILITY``, ``NOOP``, ``LOGOUT``;
-- not authenticated: ``LOGIN user password`` (``NO [AUTHENTICATIONFAILED]`` for wrong credentials);
+- not authenticated: ``LOGIN user password`` (``NO [AUTHENTICATIONFAILED]`` for wrong credentials) and
+  ``AUTHENTICATE XOAUTH2`` with an access token the provider double issued (`agent_doubles.mail.oauth`; ``NO
+  [AUTHENTICATIONFAILED]`` for any other token, ``NO [CANNOT]`` for another mechanism);
 - authenticated: ``LIST reference pattern`` (reference ``""``; patterns with ``*`` and ``%``; the spam folder carries
   ``\\Junk`` unless the account leaves it out), ``SELECT`` and ``EXAMINE`` (``[READ-ONLY]``);
 - selected: ``SEARCH``, ``FETCH``, ``UID SEARCH``, ``UID FETCH`` and ``CLOSE``.
@@ -22,6 +24,7 @@ commands in the wrong state) are failures of the double's state; ``NO`` answers 
 
 from __future__ import annotations
 
+import base64
 import re
 import socket
 from collections.abc import Callable
@@ -455,6 +458,32 @@ class IMAPConnection(Connection):
             return body
         self.account = account
         self.complete(tag, "OK", f"[CAPABILITY {CAPABILITIES}] LOGIN completed", "LOGIN", body)
+        return body
+
+    def cmd_authenticate(self, tag: str, args: list[Token]) -> Any:
+        """``AUTHENTICATE XOAUTH2``: one continuation, then the Base64 client response ``user=<user>^Aauth=Bearer
+        <token>^A^A`` with a token the provider double issued (`MailStore.grant_bearer`)."""
+        self.need("unauthenticated")
+        (mechanism,) = self.args(args, 1)
+        if mechanism.upper() != "XOAUTH2":
+            self.complete(tag, "NO", "[CANNOT] unsupported mechanism", "AUTHENTICATE", args)
+            return args
+        self.write(b"+ \r\n")
+        text = self.readline().decode("ascii", "replace").strip()
+        try:
+            decoded = base64.b64decode(text, validate=True).decode()
+        except (ValueError, UnicodeDecodeError):
+            raise Bad("invalid XOAUTH2 response") from None
+        fields = dict(part.split("=", 1) for part in decoded.split("\x01") if "=" in part)
+        user, auth = fields.get("user", ""), fields.get("auth", "")
+        token = auth[len("Bearer ") :] if auth.startswith("Bearer ") else ""
+        body = {"mechanism": "XOAUTH2", "user": user, "token": redacted(token)}
+        account = self.store.authenticate_bearer(user, token)
+        if account is None:
+            self.complete(tag, "NO", "[AUTHENTICATIONFAILED] Invalid credentials", "AUTHENTICATE", body)
+            return body
+        self.account = account
+        self.complete(tag, "OK", f"[CAPABILITY {CAPABILITIES}] AUTHENTICATE completed", "AUTHENTICATE", body)
         return body
 
     # -- authenticated ---------------------------------------------------------------------------------------------

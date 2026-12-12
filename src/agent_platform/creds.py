@@ -232,7 +232,11 @@ KEPT_MAILBOX_FIELDS = ("name", "purpose", "use")
 
 
 def keep_release(body: Mapping[str, Any], _record: object, current: Mapping[str, Any] | None) -> None:
-    """Keep the name, purpose and release of the stored primary mailbox (ADR-099 section 2) in a new version."""
+    """Keep the name, purpose and release of the stored primary mailbox (ADR-099 section 2) in a new version; a stored
+    mailbox with the provider's own sign-in (ADR-904 stage S2c, never primary by the hub's rule) is never replaced by a
+    password (`invalid_argument` `provider_sign_in`)."""
+    if current is not None and "oauth" in current:
+        raise PlatformError("invalid_argument", reason="provider_sign_in")
     for key in KEPT_MAILBOX_FIELDS:
         if current is not None and key in current:
             cast(dict[str, Any], body).setdefault(key, current[key])
