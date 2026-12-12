@@ -70,6 +70,16 @@ def test_the_rights_and_the_end_are_checked_again_under_the_lock(board: Board, m
     assert _error(response) == (409, "conflict")
 
 
+def test_a_milestone_is_found_only_through_its_own_organization(board: Board) -> None:
+    """A member of two organizations does not reach a milestone of one through the path of the other."""
+    scene = board.scene
+    milestone = board.created()
+    other = scene.world.public_org(scene.writer)
+    response = scene.writer.browser.get(f"/v1/orgs/{other.id}/milestones/{milestone}")
+    assert _error(response) == (404, "not_found")
+    assert board.show(scene.writer, milestone).status_code == 200
+
+
 def test_a_session_links_only_its_own_task_and_its_link_rows(board: Board) -> None:
     scene = board.scene
     milestone = board.created()

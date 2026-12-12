@@ -142,6 +142,60 @@
       }
     },
     {
+      "kind": "milestone.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "milestone.profile",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "empty",
+        "session": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "milestone.item",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "milestone.item",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "empty",
+        "session": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "whiteboard.entry",
       "scope": "org",
       "authors": [
@@ -623,64 +677,6 @@
         "ref": "set"
       },
       "note": "only for a run this device wrote first, under the same task (hub)"
-    },
-    {
-      "kind": "milestone.profile",
-      "scope": "org",
-      "authors": [
-        "user"
-      ],
-      "right": "org_member",
-      "header": {
-        "wg": "empty",
-        "task": "empty",
-        "ref": "set"
-      },
-      "note": "a milestone of the organization (ADR-1049 section 2); taken only through the milestone routes, which check the manager or contributor right"
-    },
-    {
-      "kind": "milestone.profile",
-      "scope": "wg",
-      "authors": [
-        "user"
-      ],
-      "right": "wg_write",
-      "header": {
-        "wg": "scope_id",
-        "task": "empty",
-        "session": "empty",
-        "ref": "set"
-      },
-      "note": "a milestone of a workgroup (ADR-1049 section 2); taken only through the milestone routes"
-    },
-    {
-      "kind": "milestone.item",
-      "scope": "org",
-      "authors": [
-        "user"
-      ],
-      "right": "org_member",
-      "header": {
-        "wg": "empty",
-        "task": "empty",
-        "ref": "set"
-      },
-      "note": "a milestone of the organization (ADR-1049 section 2); taken only through the milestone routes, which check the manager or contributor right"
-    },
-    {
-      "kind": "milestone.item",
-      "scope": "wg",
-      "authors": [
-        "user"
-      ],
-      "right": "wg_write",
-      "header": {
-        "wg": "scope_id",
-        "task": "empty",
-        "session": "empty",
-        "ref": "set"
-      },
-      "note": "a milestone of a workgroup (ADR-1049 section 2); taken only through the milestone routes"
     }
   ]
 }

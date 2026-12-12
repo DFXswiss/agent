@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/milestone.list.params.json",
+  "title": "operation milestone.list params",
+  "description": "Parameters of the operation type milestone.list (03-api.md section 9, ADR-1049 section 8); additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_milestone_list"
+}

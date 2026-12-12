@@ -715,6 +715,13 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("item", "chat", "text"),
     ),
+    # ADR-1049 section 8: the hub does the work when it accepts the registration
+    "milestone.list": TypeRules({"state": _one_of("open", "ended")}, ()),
+    "milestone.show": TypeRules({"milestone_id": UUID}, ("milestone_id",)),
+    "milestone.link_pr": TypeRules(
+        {"milestone_id": UUID, "repo": REPO, "number": _number}, ("milestone_id", "repo", "number")
+    ),
+    "milestone.link_task": TypeRules({"milestone_id": UUID}, ("milestone_id",)),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 

@@ -66,7 +66,11 @@
     "test.run": "run",
     "web.request": "write",
     "workvm.release": "run",
-    "workvm.request": "run"
+    "workvm.request": "run",
+    "milestone.list": "read",
+    "milestone.show": "read",
+    "milestone.link_pr": "write",
+    "milestone.link_task": "write"
   },
   "rights": {
     "browser.input": "run"

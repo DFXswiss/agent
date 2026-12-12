@@ -81,6 +81,43 @@
         "executor_id": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "an operation that needs a credential (ADR-538 section 4, step P1): the central executor the hub routed it to, only for a registering runner that announced central.handover; that device executes and reports the operation, the session's device does not. Absent: the session's device executes it as before"
+        },
+        "milestone": {
+          "description": "milestone.* (ADR-1049 section 8): the hub's answer, computed when it accepted the registration; the executor returns it as the result, or fails with its error",
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/result_milestone_list"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/result_milestone_show"
+            },
+            {
+              "$ref": "../ops/objects.json#/$defs/result_milestone_link_pr"
+            },
+            {
+              "type": "object",
+              "description": "the work was refused: the milestone is unknown or unreadable (not_found), the task owner may not change it (rights_denied), the link is not allowed (params_invalid with reason pr_not_linked, not_own_task, other_workgroup or milestone_ended) or a bound is reached (limit_exceeded)",
+              "properties": {
+                "error": {
+                  "type": "string",
+                  "enum": [
+                    "not_found",
+                    "rights_denied",
+                    "params_invalid",
+                    "limit_exceeded"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z_]{0,31}$"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

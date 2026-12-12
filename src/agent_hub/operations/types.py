@@ -1,7 +1,8 @@
 """The operation types the hub knows and their duplicate windows (03-api.md section 9, `contracts/ops/`).
 
 `OPERATION_TYPES` is check H3 of the registration (03-api.md section 8.3): a type outside it is `rejected` with
-`unknown_type`. Every known type is enabled in v1 (there is no switch to disable one). `WINDOWS` holds the duplicate
+`unknown_type`. Every known type is enabled, except the types of a feature that is off in the hub's environment
+(`FEATURE_TYPES`, ADR-906 section 11): they are unknown there. `WINDOWS` holds the duplicate
 window of every type with a dedupe field set (`contracts/ops/dedupe-fields.json`); a type without one has duplicate
 protection only through an idempotency key, whose window is `IDEMPOTENCY_WINDOW` (the hub only sees the tag and cannot
 tell the two cases apart, 04-crypto.md section 4.10). Tests compare both with the contracts.
@@ -71,8 +72,17 @@ OPERATION_TYPES = frozenset(
         "host.file",
         "telegram.find",
         "telegram.send",
+        # ADR-1049 section 8: only while the feature `milestones` is on (`agent_hub.operations.register`, H3)
+        "milestone.list",
+        "milestone.show",
+        "milestone.link_pr",
+        "milestone.link_task",
     }
 )
+FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
+    dict.fromkeys(("milestone.list", "milestone.show", "milestone.link_pr", "milestone.link_task"), "milestones")
+)
+"""The types of a feature (`agent_hub.features`): unknown while the feature is off (ADR-1049 section 10)."""
 SUBAGENT_REQUEST = "subagent.request"
 PERSON_REQUEST = "person.request"
 """A session reaches another person: the hub captures a task for that person (ADR-351)."""

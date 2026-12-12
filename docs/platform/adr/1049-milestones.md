@@ -122,6 +122,7 @@ CREATE INDEX milestone_task_of ON hub.milestone_task (task_id) WHERE ended_at IS
 CREATE TABLE hub.milestone_item (                         -- a checklist item; its text is the sealed milestone.item
   id            uuid        PRIMARY KEY,                  -- UUIDv7 chosen by the client (the ref of the sealed text)
   milestone_id  uuid        NOT NULL REFERENCES hub.milestone (id),
+  org_id        uuid        NOT NULL,                     -- the milestone's organization: the selection of its kept versions
   position      integer     NOT NULL CHECK (position >= 1),
   created_at    timestamptz NOT NULL,
   created_by    uuid        NOT NULL,
@@ -134,7 +135,7 @@ CREATE TABLE hub.milestone_item (                         -- a checklist item; i
 );
 CREATE INDEX milestone_item_of ON hub.milestone_item (milestone_id, position) WHERE ended_at IS NULL;
 
-CREATE TABLE hub.milestone_transition (                   -- append-only: every state the hub recorded
+CREATE TABLE hub.milestone_transition (                   -- append-only (hub.refuse_change, SELECT and INSERT only)
   milestone_id  uuid        NOT NULL REFERENCES hub.milestone (id),
   seq           integer     NOT NULL CHECK (seq >= 1),
   state         text        NOT NULL CHECK (state IN ('open', 'at_risk', 'overdue', 'reached', 'cancelled')),
@@ -156,7 +157,14 @@ CREATE TABLE hub.milestone_transition (                   -- append-only: every 
   scope). An organization milestone stays one.
 - **Bounds** (ADR-086, ADR-906 invariant 8): at most 100 live pull requests, 100 live tasks and 50 live checklist
   items per milestone, 500 milestones neither reached nor cancelled per organization; beyond it `413 quota_exceeded`
-  with `detail.quota {scope, limit, used}`, the refusal of the bound of task links (`agent_hub.tasks.links`).
+  with `detail.quota {scope, limit, used}`, the refusal of the bound of task links (`agent_hub.tasks.links`); `scope`
+  is `object` for a bound of one milestone and `org` for the open milestones (the closed list of the error contract).
+- **Kept versions** (`agent_hub.storage.history.HISTORY`): `milestone` by its organization (watched: responsible
+  person, target, due time, reached, cancelled), `milestone_pr` by its workgroup, `milestone_task` by its task,
+  `milestone_item` by its organization (its own `org_id`, the one column the item adds to the sketch above, so its
+  versions belong to the organization's export); the end and the tick columns are watched. `milestone_transition` is
+  append-only (`hub.refuse_change()`, grants `SELECT, INSERT`): the notification is written before the transition
+  row, so `notified` is set with its insert.
 
 ### 2. Sealed names
 
@@ -168,6 +176,12 @@ Two sealed event kinds, each in two scopes like the whiteboard kinds (04-crypto.
 | `milestone.profile` (`ref` = the milestone; `wg`, `task` empty) | org, for a milestone of the organization | user | a manager of the milestone (section 5); at creation `org:admin` | `{title, goal}`: title 1–120 characters on one line, goal 1–500 characters |
 | `milestone.profile` (`ref` = the milestone; `task` empty) | wg, for a milestone of a workgroup | user | `wg:write` | the same |
 | `milestone.item` (`ref` = the item; `task` empty) | the scope of its milestone | user | a contributor of the milestone (section 5) | `{text}`: 1–300 characters |
+
+The kind matrix (`agent_hub.log.events.KIND_RULES`, `contracts/enums/event-kinds.json`) holds what a reader can
+verify from the signed log: `org_member` in the org scope and `wg_write` in the wg scope. The finer rights of
+section 5 (a manager for the profile, at creation an admin) are checked by the hub, and only the milestone routes take
+the two kinds: `POST /v1/events` refuses them like `session.input` (`agent_hub.events.routes.ROUTED_ONLY`), so no
+member can overwrite a title through the generic route.
 
 The newest verified event of a `ref` wins, as for `topic.profile`. The hub stores the events and never opens them; a
 reader who cannot open them sees the neutral label "Milestone" and the hub's figures (ADR-906 invariant 16). Not
@@ -313,6 +327,11 @@ milestone, `task_id` where a task is linked:
 | `milestone.state` | `{seq, from, to, reasons, cause, notified}` (actor the hub) |
 | `read.milestones` / `read.milestone` | the read log of the two read routes (`read_resource`) |
 
+An audit detail is flat (strings, integers, booleans and null, `agent_hub.audit.detail_schemas`): `milestone.edit`
+writes each changed field as `<field>_from` and `<field>_to` (for example `due_at_from`, `due_at_to`) instead of the
+nested `changed` object, and `milestone.state` writes its reasons as one comma-separated text in their order
+(`due_soon,prs_open`; empty for none).
+
 A session's change is audited with the session as actor on behalf of the registration's `triggered_by`, as every
 operation (`agent_hub.operations.steps.audit_step`).
 
@@ -324,18 +343,22 @@ Area `agent_hub.milestones` (`routes.py:router`, every route `feature="milestone
 the caller cannot read), `forbidden`, `id_conflict` (a client-chosen ID taken with other content), `conflict` with
 `detail.reason` `milestone_ended`, and `quota_exceeded` for the bounds.
 
+Every answer is `200`, as everywhere in the hub (no route answers `201`); a link answers `created` (false for the same
+live link again, which changes nothing). The edit is a `PUT` with optional fields, as `PUT /v1/tasks/{task}/fields`:
+the contract index knows bodies only for `POST` and `PUT`.
+
 | Route | Request | Answer |
 |---|---|---|
-| `POST /v1/orgs/{org}/milestones` | `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` (`event`: the sealed `milestone.profile`, stored in the same transaction) | `201 {milestone}` |
-| `GET /v1/orgs/{org}/milestones` | `state=open\|ended` (default `open`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor` | `{items: [milestone], counts {open, at_risk, overdue}, next_cursor, profiles {<id>: <newest milestone.profile event>}}`; `open` ordered by `due_at` ascending then `id`, `ended` by `updated_at` descending then `id` descending |
-| `GET /v1/orgs/{org}/milestones/{milestone}` | – | `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, profiles, item_texts {<item>: <newest milestone.item event>}}` |
-| `PATCH /v1/orgs/{org}/milestones/{milestone}` | `{target?, responsible_id?, event?}` | `{milestone}` |
+| `POST /v1/orgs/{org}/milestones` | `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` (`event`: the sealed `milestone.profile`, stored in the same transaction) | `{milestone}`; the same ID with the same content again answers it, other content `409 id_conflict` |
+| `GET /v1/orgs/{org}/milestones` | `state=open\|ended` (default `open`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor` | `{items: [milestone], counts {open, at_risk, overdue}, next_cursor, profiles {<id>: <newest milestone.profile event>}}`; `open` ordered by `due_at` ascending then `id`, `ended` by `updated_at` descending then `id` descending; `counts` over the readable open milestones within the filters |
+| `GET /v1/orgs/{org}/milestones/{milestone}` | – | `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, missing {prs, items}, profiles, item_texts {<item>: <newest milestone.item event>}}`; `missing`: the IDs of the visible pull requests that are not merged and of the items not done, in list order (section 3) |
+| `PUT /v1/orgs/{org}/milestones/{milestone}` | `{target?, responsible_id?, event?}` (at least one) | `{milestone}` |
 | `POST /v1/orgs/{org}/milestones/{milestone}/cancel` | `{}` | `{milestone}` |
-| `POST /v1/orgs/{org}/milestones/{milestone}/prs` | `{wg_id, epoch, tag}` | `201 {pr, milestone}`; the same live link again: `200` with it (idempotent) |
+| `POST /v1/orgs/{org}/milestones/{milestone}/prs` | `{wg_id, epoch, tag}` | `{pr, created, milestone}` |
 | `POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | `{}` | `{pr, milestone}` |
-| `POST /v1/orgs/{org}/milestones/{milestone}/tasks` | `{task_id}` | `201 {task, milestone}` (idempotent like `prs`) |
+| `POST /v1/orgs/{org}/milestones/{milestone}/tasks` | `{task_id}` | `{task, created, milestone}` |
 | `POST /v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | `{}` | `{task, milestone}` |
-| `POST /v1/orgs/{org}/milestones/{milestone}/items` | `{id, event}` (`event`: the sealed `milestone.item`) | `201 {item, milestone}` |
+| `POST /v1/orgs/{org}/milestones/{milestone}/items` | `{id, event}` (`event`: the sealed `milestone.item`) | `{item, milestone}`; the same ID in the same milestone answers the item, in another one `409 id_conflict` |
 | `PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done` | `{done: true\|false}` | `{item, milestone}` |
 | `POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end` | `{}` | `{item, milestone}` |
 
@@ -346,8 +369,9 @@ Objects (`contracts/api/objects.json`):
   cancelled_by, created_at, created_by, updated_at}` – `state`, `reasons` and `figures` from section 3 at request
   time.
 - `pr`: `{id, wg_id, epoch, tag, task_id, state, added_at, added_by, session_id, link}` with `state` of section 3 and
-  `link` the link row as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` answers it (with `sealed`, so the client
-  opens repository and number with `open_row`), or null when `missing`.
+  `link` the link row as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` answers it without `watch` and `auto_merge`
+  (`{task_id, session_id, linked_by, sealed, created_at, outcome, outcome_at}`, so the client opens repository and
+  number with `open_row`), or null when `missing`.
 - `task`: `{id, task_id, added_at, added_by, session_id}`; the client reads the task as everywhere.
 - `item`: `{id, position, done, done_at, done_by, created_at, created_by}`.
 
@@ -357,8 +381,8 @@ then merged, each by `added_at`; items by `position`; tasks by `added_at`.
 ### 8. Session operations
 
 Four types in `agent_hub.operations.types` and `contracts/ops/` (params and result schemas with fixtures in
-`contracts/fixtures/ops/`), formal checks in `agent_runner.operations.checks`, executors in
-`agent_runner.milestones.executors` (or the operation area's `EXECUTORS`). The hub does the work when it accepts the
+`contracts/fixtures/ops/`), formal checks in `agent_runner.operations.checks`, executors in the operation area's
+`EXECUTORS` (`agent_runner.operations.executors`), the examples in the harness rules (`images/harness/RULES.md`). The hub does the work when it accepts the
 registration, from clear fields of the registration, as for `person.request`; the executor returns the hub's answer
 and decides nothing (E-76). While `milestones` is off the hub rejects the four types with `unknown_type` (check H3).
 Rights profile categories (`agent_hub.profiles.model`): `milestone.list` and `milestone.show` READ,
@@ -373,6 +397,25 @@ Rights profile categories (`agent_hub.profiles.model`): `milestone.list` and `mi
 
 Titles and goals stay sealed and are not in the results: the session learns the milestone ID from its instruction or
 picks it by date and figures. A session never unlinks, ticks, edits or cancels; those are acts of people.
+
+How it is carried out (`agent_hub.milestones.operations`, `agent_hub.operations.register`,
+`agent_runner.operations.register.milestone_fields`, `agent_runner.operations.executors.milestone_answer`):
+
+- The device computes the tag of `milestone.link_pr` under the workgroup's **current** key and epoch, as when it
+  registers a link (`agent_runner.contexts.prlinks`). A link row registered under an older epoch is not found and the
+  operation fails `pr_not_linked`; a person links it with `agent-platform milestone link-pr`, whose lookup reads every
+  epoch.
+- A registration without its clear field, or with the field of another type, is `rejected` `params_invalid` (check
+  H4b, beside H4a of `person.request`).
+- An accepted registration answers the work as `milestone` in the decision (03-api.md section 8.3); the runner keeps it
+  in the operation's `checked` and the executor returns it. A work the hub refuses is accepted with `{error, reason?}`
+  and the executor fails the operation with it: `not_found` (unknown or unreadable milestone), `rights_denied` (the
+  task owner is no contributor), `params_invalid` with the reason `pr_not_linked`, `milestone_ended` or
+  `other_workgroup`, `limit_exceeded` (a bound); the refused work writes nothing (a savepoint). A repeated registration
+  answers the work again: a read as of now, a link that is live already with `created` false.
+- The audit row of a link names the session as actor (`main_agent` or `subagent`) on behalf of the registration's
+  person; `added_by` is the task owner, `session_id` the session. A transition the link records notifies like any
+  other; the registration publishes the notification after its commit.
 
 ### 9. Web client
 

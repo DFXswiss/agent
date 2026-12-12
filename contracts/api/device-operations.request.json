@@ -156,6 +156,42 @@
             "review1"
           ],
           "additionalProperties": false
+        },
+        "milestone_query": {
+          "type": "object",
+          "description": "for milestone.list and milestone.show (ADR-1049 section 8), exactly then: the clear fields the hub answers from (the parameters stay sealed): the state of the list, or the milestone to show",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "ended"
+              ]
+            },
+            "milestone_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "milestone_link": {
+          "type": "object",
+          "description": "for milestone.link_pr and milestone.link_task (ADR-1049 section 8), exactly then: the milestone, and for link_pr the epoch and tag of the task's link row that the device computed from repository and number (crypto.pr_link_tag under the workgroup's current key)",
+          "properties": {
+            "milestone_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "epoch": {
+              "$ref": "../common.json#/$defs/epoch"
+            },
+            "tag": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            }
+          },
+          "required": [
+            "milestone_id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

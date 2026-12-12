@@ -337,6 +337,30 @@
       "params": "ops/telegram.send.params.json",
       "result": "ops/telegram.send.result.json",
       "dedupe": false
+    },
+    {
+      "type": "milestone.list",
+      "params": "ops/milestone.list.params.json",
+      "result": "ops/milestone.list.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.show",
+      "params": "ops/milestone.show.params.json",
+      "result": "ops/milestone.show.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.link_pr",
+      "params": "ops/milestone.link_pr.params.json",
+      "result": "ops/milestone.link_pr.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.link_task",
+      "params": "ops/milestone.link_task.params.json",
+      "result": "ops/milestone.link_task.result.json",
+      "dedupe": false
     }
   ]
 }
