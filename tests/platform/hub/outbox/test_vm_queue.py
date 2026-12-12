@@ -104,6 +104,52 @@ def test_a_replaced_queue_is_kept(outbox: Outbox) -> None:
     ]
 
 
+def kept_versions(outbox: Outbox) -> list[tuple[Any, ...]]:
+    return outbox.desk.rows(
+        "SELECT old_values -> 'entries', old_values -> 'counts' FROM hub.row_history"
+        " WHERE table_name = 'device_vm_queue' ORDER BY changed_at"
+    )
+
+
+def shifted(text: str, milliseconds: int) -> str:
+    return format_time(parse_time(text) + timedelta(milliseconds=milliseconds))
+
+
+def test_the_same_queue_again_moves_its_time_and_keeps_no_version(outbox: Outbox) -> None:
+    """Task 01a2699c: a device reports its queue every 15 s. The same queue again - also with each `since` a few
+    milliseconds off, as a runner before the fix derived it anew from two clocks at every sample - keeps the stored
+    entries and writes no `hub.row_history` row; the queue's time still moves, so the readers see it fresh."""
+    device = outbox.device.id
+    since, held = outbox.now(-90), outbox.now(-30)
+    first = queue(entry(since), entry(held, task_id=None, reason=None, hold=True))
+    jittered = queue(entry(shifted(since, 7)), entry(shifted(held, -999), task_id=None, reason=None, hold=True))
+    samples = [
+        sample("device", device, outbox.now(), vm_queue=first),
+        sample("device", device, outbox.now(15), vm_queue=first),  # the same bytes
+        sample("device", device, outbox.now(30), vm_queue=jittered),  # each since less than a second off
+    ]
+    for seq, reported in enumerate(samples, 1):
+        assert outbox.statuses(item(seq, "metrics", {"samples": [reported]})) == [(seq, "ok", None)]
+    [(_device, ts, counts, entries)] = stored(outbox)
+    assert (format_time(ts), counts, entries) == (samples[-1]["ts"], first["counts"], first["entries"])
+    assert kept_versions(outbox) == []
+
+
+def test_a_queue_that_changed_keeps_the_replaced_one(outbox: Outbox) -> None:
+    """A `since` a second or more away is another wait (a new hold of the same task), and another reason, another
+    request or another order is another queue: each replaces the stored entries and keeps them in `row_history`."""
+    device = outbox.device.id
+    since = outbox.now(-90)
+    first = queue(entry(since), entry(outbox.now(-30), task_id=None))
+    later = queue(entry(shifted(since, 1000)), entry(outbox.now(-30), task_id=None))
+    other_reason = queue(entry(shifted(since, 1000), reason="cpu"), entry(outbox.now(-30), task_id=None))
+    for seq, reported in enumerate((first, later, other_reason), 1):
+        pushed = sample("device", device, outbox.now(15 * seq), vm_queue=reported)
+        assert outbox.statuses(item(seq, "metrics", {"samples": [pushed]})) == [(seq, "ok", None)]
+    assert stored(outbox)[0][3] == other_reason["entries"]
+    assert [found for found, _counts in kept_versions(outbox)] == [first["entries"], later["entries"]]
+
+
 def test_only_a_device_sample_carries_a_queue_and_its_shape_is_closed(outbox: Outbox) -> None:
     _task, session = outbox.session()
     ts = outbox.now()

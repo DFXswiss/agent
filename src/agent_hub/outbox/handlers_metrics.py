@@ -19,9 +19,16 @@ Rollups and pruning belong to the monitoring area (HUB-16).
 
 The VM start queue of a device sample (`vm_queue`, VM-QUEUE) is not a series: the hub keeps the newest one per device
 in `hub.device_vm_queue` (the item's newest device sample with a queue; an older sample never replaces a newer row).
+Its time `ts` moves with every newer sample (the readers judge freshness by it), but the stored `entries` stay as they
+are when the newer sample reports the same requests in the same order and each `since` less than `SINCE_JITTER` from
+the stored one (`steady_entries`): a runner before task 01a2699c derived `since` anew at every sample from two clocks,
+a few milliseconds off each time, and every such sample kept a new version of the whole queue in `hub.row_history`.
 """
 
 from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
 
 from psycopg.types.json import Jsonb
 
@@ -62,6 +69,26 @@ QUEUE = (
     " ON CONFLICT (device_id) DO UPDATE SET ts = EXCLUDED.ts, counts = EXCLUDED.counts, entries = EXCLUDED.entries"
     " WHERE hub.device_vm_queue.ts < EXCLUDED.ts"
 )
+STORED_QUEUE = "SELECT entries FROM hub.device_vm_queue WHERE device_id = %s"
+SINCE_JITTER = timedelta(seconds=1)
+"""How far a reported `since` may lie from the stored one and still be the same wait (module docstring)."""
+
+
+def _without_since(entry: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in entry.items() if key != "since"}
+
+
+def steady_entries(stored: list[dict[str, Any]] | None, reported: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The entries to store (module docstring): the stored ones when `reported` names the same waiting requests in the
+    same order, each `since` less than `SINCE_JITTER` from the stored one; else the reported ones."""
+    if stored is None or len(stored) != len(reported):
+        return reported
+    for old, new in zip(stored, reported, strict=True):
+        if _without_since(old) != _without_since(new):
+            return reported
+        if abs(moment(old["since"]) - moment(new["since"])) >= SINCE_JITTER:
+            return reported
+    return stored
 
 
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
@@ -138,4 +165,6 @@ def store_queue(item: ItemContext, body: MetricsBody) -> None:
     newest = max(queued, key=lambda sample: moment(sample.ts))
     assert newest.vm_queue is not None
     queue = newest.vm_queue.model_dump(mode="json")
-    item.connection.execute(QUEUE, (item.device, moment(newest.ts), Jsonb(queue["counts"]), Jsonb(queue["entries"])))
+    row = item.connection.execute(STORED_QUEUE, (item.device,)).fetchone()
+    entries = steady_entries(None if row is None else row[0], queue["entries"])
+    item.connection.execute(QUEUE, (item.device, moment(newest.ts), Jsonb(queue["counts"]), Jsonb(entries)))

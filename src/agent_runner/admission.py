@@ -57,7 +57,10 @@ carries the task it starts for (`Ticket.task_id`: the work VM's task, or the tas
 `requesting` names it for the session area), the size it asked for (`memory_mib`, `cpus`) and the reason of its last
 refusal (`Ticket.reason`, one of `REASONS` - the reasons of the verdict, never a reason of its own; None before the
 first look and while nothing the admission judges holds it back). `report` gives them, oldest first, with the device
-sample. A session hold is one per kind and task (`hold`): it keeps the age of the task's first refusal and its newest
+sample; each entry's `since` is the wall time its ticket stored when it was made (`Ticket.since_wall`), so an unchanged
+queue is reported with the same bytes at every sample - deriving it anew from the wall and the monotonic clock moved it
+by the milliseconds between the two readings and made the hub keep a new version of the queue every 15 s (task
+01a2699c). A session hold is one per kind and task (`hold`): it keeps the age of the task's first refusal and its newest
 reason, and the report marks it as a hold - the hub places that session's next attempt, here or on another device, so
 the hold ends with the next start of the task here or after `REFUSAL_HOLD_S`.
 """
@@ -212,6 +215,8 @@ class Ticket:
     kind: str
     memory_mib: int
     since: float
+    since_wall: datetime
+    """`since` as a wall time, fixed when the ticket is made (`Admission.ticket`): what the queue report names."""
     group: str | None = None
     ticket: str = field(default_factory=lambda: secrets.token_hex(8))
     until: float | None = None
@@ -232,6 +237,11 @@ def _nothing() -> int:
     return 0
 
 
+def wall_now() -> datetime:
+    """The wall time (UTC) a new ticket stores as `since_wall`."""
+    return datetime.now(UTC)
+
+
 class Admission:
     def __init__(
         self,
@@ -240,6 +250,7 @@ class Admission:
         cpu_load_max: float = 1.0,
         clock: Callable[[], float] = time.monotonic,
         cpu_sample: Callable[[], Awaitable[CpuSample]] | None = None,
+        wall: Callable[[], datetime] = wall_now,
     ) -> None:
         self.lock = asyncio.Lock()
         """The one transaction of the device: held from a check to its claim by every area."""
@@ -248,6 +259,8 @@ class Admission:
         self.cpu_load_max = cpu_load_max
         """The share of the cores that may be busy (`CPU_LOAD_MAX_PERCENT`); the rest is the host's reserve."""
         self.clock = clock
+        self.wall = wall
+        """The wall clock a new ticket reads once for `Ticket.since_wall`."""
         self.cpu_sample = cpu_sample
         """The measurement of the idle cores (the daemon: `host_cpu_sample`); None: the former rule by `cpu_load`."""
         self.sample: CpuSample | None = None
@@ -279,6 +292,15 @@ class Admission:
             self.tickets.remove(ticket)
         return list(self.tickets)
 
+    def ticket(self, kind: str, memory_mib: int, since: float | None = None, **values: Any) -> Ticket:
+        """A new ticket of `kind`, waiting since `since` (the admission's clock; None: now) - an earlier `since` keeps
+        the place of an earlier request. Its wall time is read here, once: a wait that began in the future of the
+        clock is a wait from now."""
+        now = self.clock()
+        began = now if since is None else since
+        wall = self.wall() - timedelta(seconds=max(now - began, 0.0))
+        return Ticket(kind, memory_mib, began, wall, **values)
+
     @contextlib.asynccontextmanager
     async def waits(
         self,
@@ -293,7 +315,7 @@ class Admission:
         """A request of `kind` waits while inside; the ticket says since when, for which task and of which size
         (module docstring) - `since` when the request keeps the place of an earlier one of its task or session
         (`workvm.manager.Place`)."""
-        ticket = Ticket(kind, memory_mib, self.clock() if since is None else since, group, task_id=task_id, cpus=cpus)
+        ticket = self.ticket(kind, memory_mib, since, group=group, task_id=task_id, cpus=cpus)
         self.tickets.append(ticket)
         try:
             yield ticket
@@ -318,7 +340,7 @@ class Admission:
         of the same task (`requesting`) keeps the age of its first refusal."""
         found = self.hold(kind)
         if found is None:
-            found = Ticket(kind, memory_mib, self.clock(), task_id=_TASK.get(), cpus=cpus)
+            found = self.ticket(kind, memory_mib, task_id=_TASK.get(), cpus=cpus)
             self.tickets.append(found)
         found.until = self.clock() + REFUSAL_HOLD_S
         found.reason = known_reason(reason)
@@ -541,11 +563,11 @@ class Admission:
         active, waiting = await self.active(), await self.waiting()
         return {kind: (active[kind], waiting[kind]) for kind in KINDS}
 
-    def report(self, wall: datetime) -> dict[str, Any]:
+    def report(self) -> dict[str, Any]:
         """The VM start queue for the device sample (VM-QUEUE, `contracts/outbox/objects.json#/$defs/vm_queue`):
         `counts` of every waiting request and hold per kind, and `entries`, the oldest `REPORT_MAX` of them, each with
-        its kind, task, size, since when it waits (wall time, `wall` being now) and the reason of its last refusal."""
-        now = self.clock()
+        its kind, task, size, since when it waits (the wall time its ticket stored, `Ticket.since_wall`) and the reason
+        of its last refusal. An unchanged queue gives the same entries at every sample."""
         waiting = sorted(self.live(), key=lambda ticket: ticket.since)
         counts = Counter(ticket.kind for ticket in waiting)
         return {
@@ -556,7 +578,7 @@ class Admission:
                     "task_id": ticket.task_id,
                     "memory_mib": ticket.memory_mib,
                     "cpus": ticket.cpus,
-                    "since": format_time(wall - timedelta(seconds=max(now - ticket.since, 0.0))),
+                    "since": format_time(ticket.since_wall),
                     "reason": ticket.reason,
                     "hold": ticket.until is not None,
                 }
