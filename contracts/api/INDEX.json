@@ -2076,6 +2076,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/auto-merge-attempts",
+      "name": "device-auto-merge-attempts-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-auto-merge-attempts-post.request.json",
+      "response": "api/device-auto-merge-attempts-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-695"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
       "section": "6.1",
