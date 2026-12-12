@@ -200,7 +200,10 @@ def test_single_token() -> None:
         ("-\n  b\n", ["blank", "prose"]),
         ("-      wide\n  next\n", ["code", "prose"]),
         ("1. a\n2. b\n", ["prose", "prose"]),
+        ("- a\n-\n", ["prose", "blank"]),
         ("Text\n2. not a list\n", ["prose", "prose"]),
+        ("| a | b |\n|---|---|\n2. x\n", ["table", "table", "prose"]),
+        ("| a | b |\n|---|---|\n-\n", ["table", "table", "blank"]),
         ("Text\n1. a list\n", ["prose", "prose"]),
         ("Text\n-\n", ["heading", "heading"]),
         ("Text\n- - -\n", ["prose", "break"]),
@@ -232,8 +235,26 @@ def test_scan_starts_and_paragraphs() -> None:
     assert [line.paragraph for line in TOOL.scan("> a\nlazy\n> b\n")] == [0, 0, 0]
 
 
+@pytest.mark.parametrize(
+    ("text", "starts"),
+    [
+        # CommonMark: only the item that interrupts a paragraph must be non-empty and, if ordered, start at 1; `2.`
+        # after the paragraph of item `1.` (or of a bullet item, or of a block quote) leaves that container: an item
+        ("1. First item.\n2. Second item.\n", [3, 3]),
+        ("1. a\n\n2. b\n3. c\n", [3, 0, 3, 3]),
+        ("- a\n2. b\n", [2, 3]),
+        ("> a\n2. b\n", [2, 3]),
+        ("1. a\n   2) b\n", [3, 3]),  # continues every container: interrupts the paragraph itself, so no item
+        ("Text\n2. b\n", [0, 0]),
+    ],
+)
+def test_a_later_list_item_after_a_paragraph(text: str, starts: list[int]) -> None:
+    assert [line.start for line in TOOL.scan(text)] == starts
+
+
 def test_long_lines_that_are_exempt() -> None:
     assert found("- " + "x" * 450 + "\n") == []
+    assert found("1. a\n2. https://example.com/" + "x" * 420 + "\n") == []
     assert found("```\n" + LONG + "\n```\n") == []
     assert found("    " + LONG + "\n") == []
 

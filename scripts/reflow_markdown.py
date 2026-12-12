@@ -136,7 +136,8 @@ def tables_as_lists(text: str, path: str = "") -> str:
 
 def _starts_block(rest: str) -> bool:
     """A new paragraph line with `rest` as its content would start a block of its own, underline the paragraph or look
-    like a table row."""
+    like a table row; any list item counts, also one that could not interrupt the paragraph in its own container (`2.`
+    after the item `1.`), so that a break never depends on whether the new line continues every container."""
     return check.block_start(rest) or bool(check.SETEXT_RE.match(rest)) or rest.startswith("|")
 
 

@@ -109,6 +109,10 @@ def test_a_token_longer_than_a_line_stands_alone() -> None:
         ("a | b", {3: (4, "space")}),
         ("a > b", {3: (4, "space")}),
         ("a 1. b", {4: (5, "space")}),
+        # a line that starts with a later number or an empty item is no break either: after a list item's paragraph it
+        # would be the next item
+        ("a 2. b", {4: (5, "space")}),
+        ("a -", {}),
         ("a ===", {}),
         ("a\\ b", {}),
         (f"a; b: c, d {EN_DASH} e", {2: (3, ";"), 5: (6, ":"), 8: (9, ","), 10: (11, "dash"), 12: (13, "space")}),

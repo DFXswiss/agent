@@ -166,8 +166,8 @@ def _indent(text: str) -> int:
 
 
 def _item_allowed(item: re.Match[str], rest: str, leaf: str | None) -> bool:
-    """A list item may start here: no thematic break, and inside a paragraph only a non-empty one, an ordered one only
-    at 1."""
+    """A list item may start here: no thematic break, and where it would interrupt the open paragraph (`leaf`) only a
+    non-empty one, an ordered one only at 1."""
     if THEMATIC_RE.match(rest):
         return False
     if leaf != "paragraph":
@@ -176,12 +176,16 @@ def _item_allowed(item: re.Match[str], rest: str, leaf: str | None) -> bool:
 
 
 def block_start(rest: str) -> bool:
-    """`rest` is blank or starts a block that interrupts a paragraph, so it is no continuation line of one."""
-    item = ITEM_RE.match(rest)
+    """`rest`, the rest of a line that does not continue every open container, is blank or starts a block, so it is no
+    lazy continuation line of the open paragraph and no row of the open table.
+
+    Every list item counts here: the rule that a list item must be non-empty and, if ordered, start at 1 binds only an
+    item that interrupts a paragraph in the paragraph's own container (`_item_allowed`), as in CommonMark. So `2.` after
+    the paragraph of item `1.` is the next item of the list, not a continuation line."""
     return bool(
         not rest.strip()
         or QUOTE_RE.match(rest)
-        or (item is not None and _item_allowed(item, rest, "paragraph"))
+        or ITEM_RE.match(rest)
         or FENCE_RE.match(rest)
         or HEADING_RE.match(rest)
         or THEMATIC_RE.match(rest)
@@ -262,7 +266,7 @@ class _Scanner:
             if self.html_end is not None and self.html_end.search(rest):
                 self.leaf = None
             return True
-        if self.leaf == "table" and inside and not block_start(rest):
+        if self.leaf == "table" and inside and not block_start(rest):  # a table ends at any list item
             self._add("table", pos)
             return True
         if self.leaf in ("fence", "html", "table"):
