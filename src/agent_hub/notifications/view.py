@@ -24,11 +24,13 @@ values and split nothing themselves.
 | `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 | `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
+| `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
-`members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`) and `org_skills` (`org`: the page
+`members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `milestone` (`org`, `milestone`: its
+detail page, ADR-1049) and `org_skills` (`org`: the page
 "Organization skills" of that organization, whose section shows the active organization, so the client makes `org` the
 active one first, ADR-433 section 6). Only the viewer's own check stays in
 the client: a support person who is no member of the row's organization opens the support area instead (the client
@@ -189,6 +191,18 @@ def _monitor(ref: str | None) -> Detail | None:
     return {"event": ref} if ref in MONITOR_EVENTS else None
 
 
+MILESTONE_KINDS = frozenset({"milestone.at_risk", "milestone.overdue", "milestone.reached"})
+"""The transitions of a milestone that notify its responsible person (ADR-1049 section 4)."""
+SEQ_MAX = 2**31 - 1
+
+
+def _milestone(ref: str | None) -> Detail | None:
+    parts = _split(ref, 2)
+    if parts is None or not is_uuid7(parts[0]) or not re.fullmatch(r"[1-9][0-9]{0,9}", parts[1]):
+        return None
+    return {"milestone": parts[0], "seq": int(parts[1])} if int(parts[1]) <= SEQ_MAX else None
+
+
 DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "whiteboard.entry": _id("entry"),
     "task.idle": _none,
@@ -209,6 +223,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "subscription.attention": _subscription,
     "skills.failed": _skills,
     "monitor.alert": _monitor,
+    **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
 
 
@@ -234,6 +249,8 @@ def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | N
         )
     if org_id is None:
         return {"kind": "settings"}
+    if kind in MILESTONE_KINDS:
+        return _milestone_target(str(org_id), ref)
     return _org_target(kind, str(org_id), _text(wg_id), _text(task_id), ref)
 
 
@@ -284,3 +301,13 @@ def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str 
     if kind in TASK_KINDS:
         return _task_or_org(org, task)
     return {"kind": ORG_PAGES.get(kind, "org"), "org": org}
+
+
+def _milestone_target(org: str, ref: str | None) -> Detail:
+    """A milestone's notification opens its detail page; a reference of another form the org's home."""
+    found = _milestone(ref)
+    return (
+        {"kind": "org", "org": org}
+        if found is None
+        else {"kind": "milestone", "org": org, "milestone": found["milestone"]}
+    )

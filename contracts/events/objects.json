@@ -1183,6 +1183,44 @@
       ],
       "additionalProperties": false
     },
+    "body_milestone_profile": {
+      "type": "object",
+      "description": "The title and goal of a milestone (ADR-1049 section 2); header ref = the milestone ID, in the org scope for a milestone of the organization, in its workgroup's scope otherwise. The newest verified event of a ref wins. The hub stores it and never opens it.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "1-120 characters on one line",
+          "pattern": "^[^\\r\\n]{1,120}$"
+        },
+        "goal": {
+          "type": "string",
+          "description": "1-500 characters",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "title",
+        "goal"
+      ],
+      "additionalProperties": false
+    },
+    "body_milestone_item": {
+      "type": "object",
+      "description": "The text of a checklist item of a milestone (ADR-1049 section 2); header ref = the item ID, in the scope of its milestone. The newest verified event of a ref wins.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "1-300 characters",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "body_prompt": {
       "type": "object",
       "properties": {

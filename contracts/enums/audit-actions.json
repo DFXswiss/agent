@@ -1508,6 +1508,62 @@
     {
       "action": "read.me.host",
       "group": "read"
+    },
+    {
+      "action": "milestone.create",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.edit",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.cancel",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.pr_link",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.pr_unlink",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.task_link",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.task_unlink",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_add",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_remove",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_done",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_undone",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.state",
+      "group": "milestone"
+    },
+    {
+      "action": "read.milestones",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone",
+      "group": "read"
     }
   ]
 }

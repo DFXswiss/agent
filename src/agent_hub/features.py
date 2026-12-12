@@ -50,9 +50,14 @@ ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
 DEVICE_RETIREMENT = "device_retirement"
 """A platform operator retires a device that will not return (ADR-1006): the route of `agent_hub.platform.retire`."""
-FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT)
+MILESTONES = "milestones"
+"""Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
+the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, MILESTONES)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
-KIND_FEATURES: Mapping[str, str] = MappingProxyType({"filter.profile": WORK_MANAGEMENT})
+KIND_FEATURES: Mapping[str, str] = MappingProxyType(
+    {"filter.profile": WORK_MANAGEMENT, "milestone.profile": MILESTONES, "milestone.item": MILESTONES}
+)
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in
 the hub's environment the hub takes no new event of the kind and no read names it (`Switches.off_kinds`,
 `agent_hub.events.store.configure`); the events it stored while the feature was on stay stored and valid. The package

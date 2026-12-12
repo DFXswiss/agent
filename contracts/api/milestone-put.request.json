@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-put.request.json",
+  "title": "PUT /v1/orgs/{org}/milestones/{milestone} request",
+  "description": "Change the target, the responsible person or the sealed profile of a milestone (ADR-1049 sections 5, 7; at least one, else 400 request_invalid). A manager only (403 forbidden); a reached or cancelled milestone takes only a new profile (409 conflict, detail.reason milestone_ended).",
+  "type": "object",
+  "properties": {
+    "target": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "$ref": "../common.json#/$defs/milestone_day"
+        },
+        "time": {
+          "$ref": "../common.json#/$defs/milestone_time"
+        },
+        "zone": {
+          "$ref": "../common.json#/$defs/milestone_zone"
+        }
+      },
+      "required": [
+        "day",
+        "zone"
+      ],
+      "additionalProperties": false
+    },
+    "responsible_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "event": {
+      "$ref": "../common.json#/$defs/event",
+      "description": "the sealed event, stored in the same transaction (04-crypto.md section 4.3)"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

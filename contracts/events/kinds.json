@@ -475,6 +475,32 @@
       ],
       "max_ct_bytes": 262144,
       "device_pull": false
+    },
+    {
+      "kind": "milestone.profile",
+      "body": "events/milestone.profile.json",
+      "scopes": [
+        "org",
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
+      "kind": "milestone.item",
+      "body": "events/milestone.item.json",
+      "scopes": [
+        "org",
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
     }
   ]
 }

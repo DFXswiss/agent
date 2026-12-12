@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone.request.json",
+  "title": "GET /v1/orgs/{org}/milestones/{milestone} request",
+  "description": "A milestone with its visible pull requests (not merged first: closed, missing, open, then merged, each by added_at), tasks (by added_at) and items (by position), the numbers of the pull requests and tasks of workgroups the caller cannot read (hidden), the IDs of what is missing (the visible pull requests not merged and the items not done, in list order), its newest profile and the newest text of each item (ADR-1049 section 7). 404 not_found for a milestone the caller cannot read.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

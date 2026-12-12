@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-tasks-post.request.json",
+  "title": "POST /v1/orgs/{org}/milestones/{milestone}/tasks request",
+  "description": "Add a task to a milestone (ADR-1049 sections 5, 7): a contributor with task:read on it (404 not_found); a workgroup milestone takes only tasks of its workgroup (400 request_invalid at /task_id); the same live link answers created false; 100 live tasks are 413 quota_exceeded.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "task_id"
+  ],
+  "additionalProperties": false
+}

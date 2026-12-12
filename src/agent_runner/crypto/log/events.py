@@ -129,6 +129,17 @@ KIND_RULES: tuple[KindRule, ...] = (
         KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"})
         for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile")
     ),
+    # the title and goal of a milestone and the text of its checklist items (ADR-1049 section 2)
+    *(
+        rule
+        for kind in ("milestone.profile", "milestone.item")
+        for rule in (
+            KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
+            KindRule(
+                kind, "wg", (USER,), WG_WRITE, {"wg": "scope_id", "task": "empty", "session": "empty", "ref": "set"}
+            ),
+        )
+    ),
     *(
         rule
         for kind in ("whiteboard.entry", "whiteboard.edit", "whiteboard.delete")

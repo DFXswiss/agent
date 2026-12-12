@@ -233,6 +233,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "view.profile",
             "filter.profile",
             "task.fields",
+            # ADR-1049 section 2: no device reads a milestone
+            "milestone.profile",
+            "milestone.item",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

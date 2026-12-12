@@ -187,6 +187,15 @@ def write_account(connection: Connection, recipient: UUID, kind: str, at: dateti
     return _write(connection, recipient, kind, at, org_id=None, ref=ref)
 
 
+def milestone_rule(
+    connection: Connection, recipient: UUID, kind: str, at: datetime, *, org_id: UUID, wg_id: UUID | None, ref: str
+) -> list[Notification]:
+    """One row of a milestone's transition to `at_risk`, `overdue` or `reached` (ADR-1049 section 4): the caller
+    (`agent_hub.milestones.service.record`) writes it once per recorded transition, `ref` `<milestone>:<seq>`, no
+    task."""
+    return _write(connection, recipient, kind, at, org_id=org_id, wg_id=wg_id, ref=ref)
+
+
 def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:
     found = connection.execute(
         "SELECT 1 FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id JOIN hub.org_member m ON m.org_id = w.org_id"
