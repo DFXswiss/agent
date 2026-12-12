@@ -53,6 +53,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | stay-signed-in | shell, screens/login, settings/passkeys (rule E-40: a browser that stays signed in renews its session by itself) | (renews a browser session; an agent's own key does not expire and needs no renewal) | n/a |
 | me-view | shell | `status` | done |
 | settings-language | settings/language | `settings set --locale` | done |
+| settings-appearance | settings/appearance (WM-04, ADR-906 §10: the theme of the web client – like the device, light or dark –, only on a hub with work management switched on) | `settings set --theme` | done |
 | push-devices | settings/push (every push subscription of the account, stored on the hub: push service, since, last used; this browser's own row marked) | `notifications push-devices` | done |
 | push-remove | settings/push (stop push notifications to one app or browser of the account, also another device's) | `notifications push-remove --id` | done |
 | push-subscribe | settings/push, shell (switch push on for this browser: the browser's consent, its service worker, the hub's key and the subscription, renewed at every start of the app) | (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`) | n/a |
@@ -346,7 +347,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `PUT /v1/vault/items/{id}/vm/sessions/{session}` | vault-confirm |
 | `POST /v1/me/recovery/begin` | recovery-new |
 | `DELETE /v1/me/registration` | register |
-| `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |
+| `PUT /v1/me/settings` | settings-language, settings-appearance, settings-model, attention-model-always |
 | `GET /v1/monitoring/overview` | monitoring |
 | `GET /v1/monitoring/series` | monitoring |
 | `GET /v1/monitoring/job` | test-runs, job-timeline |

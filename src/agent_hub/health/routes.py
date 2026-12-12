@@ -1,4 +1,5 @@
-"""`GET /v1/health` (anon): `{"ok": true, "version": ...}` while the database answers, else `503 unavailable`."""
+"""`GET /v1/health` (anon): `{"ok": true, "version": ..., "commit": ...}` while the database answers, else
+`503 unavailable`. `commit` is the commit the hub image was built from (`AGENT_HUB_COMMIT`) or `unknown`."""
 
 from __future__ import annotations
 
@@ -26,4 +27,4 @@ async def health(context: Context) -> dict[str, Any]:
         await asyncio.to_thread(_probe, context)
     except Exception:
         raise HubError("unavailable") from None
-    return {"ok": True, "version": __version__}
+    return {"ok": True, "version": __version__, "commit": context.config.commit}

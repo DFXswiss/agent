@@ -2,7 +2,7 @@
 
 Worked comments for the visible text in [docs/a38.md](../docs/a38.md). Each comment below is a complete declaration. A second-run declaration on schema `a38-review/v2` includes the JSON boolean `blocks_merge`. This file is not a second specification.
 
-`EN:` comes first. Each label is its own line. The first review has a title and two sentences in each language. The second review has a title and one sentence: no defects, defects that do not block the merge, or defects that must be fixed. A blank line separates the languages. The title of a pass run names the review session, the same text in both languages: `First review with <review session>` / `Erster Review mit <review session>`, and `Second review with <review session>` / `Zweiter Review mit <review session>`. `<review session>` is `Review session <ID>`, the ID of the session that ran that review. That text is the `Model` line of every pass lane in the comment; `Provider` is `agent` and `Model number` is the ID. No review comment names a vendor or a model of AI: the platform refuses such a text (ADR-657). The guard requires the slot on the comment Ready reads and does not judge the name, so older comments that name a model stay readable. An `n_a` run names no model. Two review comments are required before Ready. One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. Each comment still holds exactly one run. The task sentence and the machine block stay in `<details>`.
+`EN:` comes first. Each label is its own line. The first review has a title and two sentences in each language. The second review has a title and one sentence: no defects, defects that do not block the merge, or defects that must be fixed. A blank line separates the languages. The title of a pass run names the model its review session ran with, the same text in both languages: `First review with <model>` / `Erster Review mit <model>`, and `Second review with <model>` / `Zweiter Review mit <model>`. `<model>` is the model's label (`Claude Opus 5.5`). That text is the `Model` line of every pass lane in the comment; `Provider` is the model's provider (`Anthropic`) and `Model number` is the model's ID (`claude-opus-5-5`). On agent.dfx.swiss the platform checks the three against the model it recorded for a subagent session of the task (start the review subagent with an explicit model) and refuses a session ID, a placeholder or any other model; these are the only model names the platform lets through to GitHub, and only in the title and lane fields (KONZEPT E-80, an exception of ADR-657). The guard requires the slot on the comment Ready reads and does not judge the name, so older comments that name a review session stay readable. An `n_a` run names no model. Two review comments are required before Ready. One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. Each comment still holds exactly one run. The task sentence and the machine block stay in `<details>`.
 
 The head below is a placeholder. Use the current 40-hex head (64-hex in a SHA-256 repository). When the base revision has no `REVIEW.md`, the prompts are the two sentences shown. When it has `REVIEW.md`, each prompt is the compliance sentence from the specification.
 
@@ -12,12 +12,12 @@ This is the comment Ready reads. Post it only when that run found no defects. `N
 
 ````
 EN:
-First review with Review session 01a24262-6d40-7bac-aa53-f04673e75547
+First review with Claude Opus 5.5
 Ready after 2 review passes.
 The payment amount is checked against the invoice before it is sent.
 
 DE:
-Erster Review mit Review session 01a24262-6d40-7bac-aa53-f04673e75547
+Erster Review mit Claude Opus 5.5
 Bereit nach 2 Review-Durchläufen.
 Der Zahlungsbetrag wird vor dem Senden gegen die Rechnung geprüft.
 
@@ -27,18 +27,18 @@ Der Zahlungsbetrag wird vor dem Senden gegen die Rechnung geprüft.
 Head: `0123456789abcdef0123456789abcdef01234567`
 Runs: `conformity-a` with `logic-a`. Two reviews are required.
 Lane `conformity-a`:
-Provider: agent
-Model: Review session 01a24262-6d40-7bac-aa53-f04673e75547
-Model number: 01a24262-6d40-7bac-aa53-f04673e75547
+Provider: Anthropic
+Model: Claude Opus 5.5
+Model number: claude-opus-5-5
 Result: pass
 Prompt:
 ```text
 Review the complete PR diff for conformity with CONTRIBUTING.md.
 ```
 Lane `logic-a`:
-Provider: agent
-Model: Review session 01a24262-6d40-7bac-aa53-f04673e75547
-Model number: 01a24262-6d40-7bac-aa53-f04673e75547
+Provider: Anthropic
+Model: Claude Opus 5.5
+Model number: claude-opus-5-5
 Result: pass
 Prompt:
 ```text
@@ -49,7 +49,7 @@ Set aside: none.
 
 <!-- A38-REVIEW:v1 -->
 ```json
-{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":2,"defects":0,"set_aside":"none","lanes":[{"id":"conformity-a","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d40-7bac-aa53-f04673e75547","model_number":"01a24262-6d40-7bac-aa53-f04673e75547","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-a","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d40-7bac-aa53-f04673e75547","model_number":"01a24262-6d40-7bac-aa53-f04673e75547","prompt":"Review the complete PR diff for logical correctness."}]}
+{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":2,"defects":0,"set_aside":"none","lanes":[{"id":"conformity-a","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Opus 5.5","model_number":"claude-opus-5-5","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-a","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Opus 5.5","model_number":"claude-opus-5-5","prompt":"Review the complete PR diff for logical correctness."}]}
 ```
 <!-- /A38-REVIEW:v1 -->
 
@@ -62,11 +62,11 @@ A later comment. Ready requires it together with the first review. One review is
 
 ````
 EN:
-Second review with Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Second review with Claude Fable 5.2
 No defects.
 
 DE:
-Zweiter Review mit Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Zweiter Review mit Claude Fable 5.2
 Keine Mängel.
 
 <details>
@@ -79,18 +79,18 @@ Der Zahlungsbetrag wird vor dem Senden gegen die Rechnung geprüft.
 Head: `0123456789abcdef0123456789abcdef01234567`
 Runs: `conformity-b` with `logic-b`. Two reviews are required.
 Lane `conformity-b`:
-Provider: agent
-Model: Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
-Model number: 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
 Result: pass
 Prompt:
 ```text
 Review the complete PR diff for conformity with CONTRIBUTING.md.
 ```
 Lane `logic-b`:
-Provider: agent
-Model: Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
-Model number: 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
 Result: pass
 Prompt:
 ```text
@@ -101,7 +101,7 @@ Set aside: none.
 
 <!-- A38-REVIEW:v1 -->
 ```json
-{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":0,"set_aside":"none","blocks_merge":false,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","model_number":"01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","model_number":"01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","prompt":"Review the complete PR diff for logical correctness."}]}
+{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":0,"set_aside":"none","blocks_merge":false,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for logical correctness."}]}
 ```
 <!-- /A38-REVIEW:v1 -->
 
@@ -114,11 +114,11 @@ One sentence. `blocks_merge` is false and `defects` is an integer >= 1. Each def
 
 ````
 EN:
-Second review with Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Second review with Claude Fable 5.2
 There are defects that do not block the merge.
 
 DE:
-Zweiter Review mit Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Zweiter Review mit Claude Fable 5.2
 Es gibt Mängel, die den Merge nicht blockieren.
 
 <details>
@@ -131,18 +131,18 @@ Der Betrag kommt aus dem Request, der Aufrufer kann zu wenig zahlen. Das blockie
 Head: `0123456789abcdef0123456789abcdef01234567`
 Runs: `conformity-b` with `logic-b`. Two reviews are required.
 Lane `conformity-b`:
-Provider: agent
-Model: Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
-Model number: 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
 Result: pass
 Prompt:
 ```text
 Review the complete PR diff for conformity with CONTRIBUTING.md.
 ```
 Lane `logic-b`:
-Provider: agent
-Model: Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
-Model number: 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
 Result: pass
 Prompt:
 ```text
@@ -153,7 +153,7 @@ Set aside: none.
 
 <!-- A38-REVIEW:v1 -->
 ```json
-{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":2,"set_aside":"none","blocks_merge":false,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","model_number":"01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","model_number":"01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","prompt":"Review the complete PR diff for logical correctness."}]}
+{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":2,"set_aside":"none","blocks_merge":false,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for logical correctness."}]}
 ```
 <!-- /A38-REVIEW:v1 -->
 
@@ -166,11 +166,11 @@ One sentence. `blocks_merge` is true and `defects` is an integer >= 1. The guard
 
 ````
 EN:
-Second review with Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Second review with Claude Fable 5.2
 There are defects that must be fixed.
 
 DE:
-Zweiter Review mit Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Zweiter Review mit Claude Fable 5.2
 Es gibt Mängel, die behoben werden müssen.
 
 <details>
@@ -183,18 +183,18 @@ Der Betrag kommt aus dem Request, der Aufrufer kann zu wenig zahlen. Das muss vo
 Head: `0123456789abcdef0123456789abcdef01234567`
 Runs: `conformity-b` with `logic-b`. Two reviews are required.
 Lane `conformity-b`:
-Provider: agent
-Model: Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
-Model number: 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
 Result: pass
 Prompt:
 ```text
 Review the complete PR diff for conformity with CONTRIBUTING.md.
 ```
 Lane `logic-b`:
-Provider: agent
-Model: Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
-Model number: 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
 Result: pass
 Prompt:
 ```text
@@ -205,7 +205,7 @@ Set aside: none.
 
 <!-- A38-REVIEW:v1 -->
 ```json
-{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":1,"set_aside":"none","blocks_merge":true,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","model_number":"01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"agent","model":"Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","model_number":"01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a","prompt":"Review the complete PR diff for logical correctness."}]}
+{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":1,"set_aside":"none","blocks_merge":true,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for logical correctness."}]}
 ```
 <!-- /A38-REVIEW:v1 -->
 
@@ -229,7 +229,7 @@ The pass-count lines are not the second review. Neither is a mixed pair, nor the
 
 ```
 EN:
-Second review with Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Second review with Claude Fable 5.2
 There are defects.
 They do not block the merge.
 ```
@@ -243,7 +243,7 @@ No defects, and nothing in this review blocks the merge.
 
 ```
 EN:
-Second review with Review session 01a24262-6d41-7c2e-9a0b-5f3e2d1c0b9a
+Second review with Claude Fable 5.2
 No defects.
 Nothing in this review blocks the merge.
 ```

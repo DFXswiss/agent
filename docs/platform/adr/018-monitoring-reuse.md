@@ -7,7 +7,7 @@ Status: Accepted (2026-11-21)
 - Summary: Monitoring reuses the existing stack
 
 ## Context
-- KONZEPT §7: full resource monitoring device → Lima VM → AI session (CPU, RAM, storage, network, runtime, reachability, state, free capacity), historised; reuse the monitoring stack of `DFXswiss/server` (Grafana and proven components); separate operation allowed but technologically consistent; relevant metrics also in the web UI; optional: bottleneck warnings and capacity-based task distribution.
+- KONZEPT §7: full resource monitoring device → Lima VM → AI session (CPU, RAM, storage, network, runtime, reachability, state, free capacity), historised; reuse the monitoring stack of the private server repository (Grafana and proven components); separate operation allowed but technologically consistent; relevant metrics also in the web UI; optional: bottleneck warnings and capacity-based task distribution.
 - Infrastructure conventions: node_exporter + Alloy (Homebrew, LaunchDaemon) pushing via `remote_write` with a `server` label; own host metrics via the textfile collector with atomic writes, `*_timestamp_seconds` and `probe_ok`; Grafana dashboards/alerts as provisioned files; no cgroup exporter in use; metric stores are treated as personal data (IDs only).
 - Spike A: VM metrics readable from the host (`limactl list --json`, VZ process via `lsof` on the disk file); session metrics need an in-VM agent (cgroups).
 

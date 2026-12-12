@@ -12,6 +12,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
+import psycopg.errors
 import pytest
 
 from agent_core.signing import b64url_decode, b64url_encode
@@ -21,11 +22,13 @@ from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.keys import ed25519_seed, x25519_private_raw
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
-from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
+from tests.platform.hub.conftest import HubHarness, SignedClient, switched_off, uuid7
 
 NO_CONTRACT = {"contract": False}
 
 DEFAULT_FALLBACK = {"own_to_dfx": False, "operator_to_platform": True}
+DEFAULT_THEME = {"theme": "system"}
+"""The theme of a person who chose nothing, as a hub with work management switched on answers it (WM-04)."""
 
 
 def rows(hub: HubHarness, query: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -56,7 +59,13 @@ def test_me_of_a_new_user(browser: FakeBrowser, account: Account, client: Signed
             "kem_pub": b64url_encode(account.identity.kem_public()),
             "sig_pub": b64url_encode(account.identity.sig_public()),
         },
-        "settings": {"model_access": "auto", "model_id": None, "locale": "en", "fallback": DEFAULT_FALLBACK},
+        "settings": {
+            "model_access": "auto",
+            "model_id": None,
+            "locale": "en",
+            "fallback": DEFAULT_FALLBACK,
+            **DEFAULT_THEME,
+        },
         "orgs": [],
         "platform_roles": [],
         "unread_notifications": 0,
@@ -368,12 +377,12 @@ def test_a_recovery_id_of_another_user_is_a_conflict(browser: FakeBrowser, accou
 def test_settings_are_stored(browser: FakeBrowser, client: SignedClient, access: str, model: str | None) -> None:
     settings = {"model_access": access, "model_id": model, "locale": "de"}
     response = client.put("/v1/me/settings", json=settings)
-    stored = {**settings, "fallback": DEFAULT_FALLBACK}
+    stored = {**settings, "fallback": DEFAULT_FALLBACK, **DEFAULT_THEME}
     assert (response.status_code, response.json()) == (200, stored)
     assert client.get("/v1/me").json()["settings"] == stored
     assert rows(browser.hub, "SELECT updated_at FROM hub.user_settings") == [(browser.hub.clock(),)]
     # the new values are audited (metadata the hub stores in clear, ADR-063 section 2)
-    audited = {**settings, **DEFAULT_FALLBACK}
+    audited = {**settings, **DEFAULT_FALLBACK, **DEFAULT_THEME}
     assert rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put'") == [(audited,)]
 
 
@@ -381,17 +390,17 @@ def test_the_fallback_settings_are_stored_and_kept(browser: FakeBrowser, client:
     """KOR-50, ADR-081 section 1: `fallback` is optional; without it the stored values stay."""
     chosen = {"own_to_dfx": True, "operator_to_platform": False}
     settings = {"model_access": "auto", "model_id": None, "locale": "de", "fallback": chosen}
-    assert client.put("/v1/me/settings", json=settings).json() == settings
+    assert client.put("/v1/me/settings", json=settings).json() == {**settings, **DEFAULT_THEME}
     assert client.get("/v1/me").json()["settings"]["fallback"] == chosen
     later = {"model_access": "subscription", "model_id": None, "locale": "en"}
-    assert client.put("/v1/me/settings", json=later).json() == {**later, "fallback": chosen}
+    assert client.put("/v1/me/settings", json=later).json() == {**later, "fallback": chosen, **DEFAULT_THEME}
     details = rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put' ORDER BY seq")
     assert [detail[0]["own_to_dfx"] for detail in details] == [True, True]
     back = {**later, "fallback": DEFAULT_FALLBACK}
-    assert client.put("/v1/me/settings", json=back).json() == back
+    assert client.put("/v1/me/settings", json=back).json() == {**back, **DEFAULT_THEME}
     # a new row takes the given values
     fresh = {"model_access": "platform", "model_id": None, "locale": "en", "fallback": chosen}
-    assert browser.hub.browser().put("/v1/me/settings", json=fresh).json() == fresh
+    assert browser.hub.browser().put("/v1/me/settings", json=fresh).json() == {**fresh, **DEFAULT_THEME}
 
 
 def test_overwritten_settings_are_kept(browser: FakeBrowser, client: SignedClient) -> None:
@@ -401,7 +410,7 @@ def test_overwritten_settings_are_kept(browser: FakeBrowser, client: SignedClien
     second = {"model_access": "subscription", "model_id": None, "locale": "en"}
     assert client.put("/v1/me/settings", json=first).status_code == 200
     assert client.put("/v1/me/settings", json=second).status_code == 200
-    assert client.get("/v1/me").json()["settings"] == {**second, "fallback": DEFAULT_FALLBACK}
+    assert client.get("/v1/me").json()["settings"] == {**second, "fallback": DEFAULT_FALLBACK, **DEFAULT_THEME}
     [(user,)] = rows(browser.hub, "SELECT user_id FROM hub.user_settings")
     kept = rows(
         browser.hub,
@@ -432,11 +441,23 @@ def test_a_model_outside_the_catalog_is_refused(client: SignedClient, access: st
         {"model_access": "other", "model_id": None, "locale": "en"},
         {"model_access": "auto", "locale": "en"},
         {"model_access": "auto", "model_id": " bad", "locale": "en"},
-        {"model_access": "auto", "model_id": None, "locale": "en", "theme": "dark"},
+        {"model_access": "auto", "model_id": None, "locale": "en", "density": "compact"},
         {"model_access": "auto", "model_id": None, "locale": "en", "fallback": {"own_to_dfx": True}},
         {"model_access": "auto", "model_id": None, "locale": "en", "fallback": None},
+        {"model_access": "auto", "model_id": None, "locale": "en", "theme": "sepia"},
+        {"model_access": "auto", "model_id": None, "locale": "en", "theme": None},
     ],
-    ids=["locale", "access", "missing", "model-form", "unknown", "fallback-partial", "fallback-null"],
+    ids=[
+        "locale",
+        "access",
+        "missing",
+        "model-form",
+        "unknown",
+        "fallback-partial",
+        "fallback-null",
+        "theme",
+        "theme-null",
+    ],
 )
 def test_malformed_settings_are_refused(client: SignedClient, body: dict[str, Any]) -> None:
     response = client.put("/v1/me/settings", json=body, extensions=NO_CONTRACT)
@@ -449,7 +470,87 @@ def test_settings_of_a_user_without_a_settings_row_are_created(browser: FakeBrow
     assert browser.hub.browser().put("/v1/me/settings", json=settings).json() == {
         **settings,
         "fallback": DEFAULT_FALLBACK,
+        **DEFAULT_THEME,
     }
+
+
+# --- the theme (ADR-906 section 10, work package WM-04) ---------------------------------------------------------------
+
+PLAIN = {"model_access": "auto", "model_id": None, "locale": "en"}
+"""A settings body as a client from before the theme sends it."""
+
+
+def test_the_theme_is_stored_kept_and_audited(browser: FakeBrowser, client: SignedClient) -> None:
+    """`theme` is optional: a body without it keeps the stored theme, so a client from before the theme (and the
+    language and model pages, which send none) never resets a person's choice."""
+    assert client.put("/v1/me/settings", json={**PLAIN, "theme": "dark"}).json() == {
+        **PLAIN,
+        "fallback": DEFAULT_FALLBACK,
+        "theme": "dark",
+    }
+    assert client.get("/v1/me").json()["settings"]["theme"] == "dark"
+    assert client.put("/v1/me/settings", json={**PLAIN, "locale": "de"}).json()["theme"] == "dark"
+    assert client.put("/v1/me/settings", json={**PLAIN, "theme": "light"}).json()["theme"] == "light"
+    assert client.put("/v1/me/settings", json={**PLAIN, "theme": "system"}).json()["theme"] == "system"
+    assert rows(browser.hub, "SELECT theme FROM hub.user_settings") == [("system",)]
+    details = rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put' ORDER BY seq")
+    assert [detail[0]["theme"] for detail in details] == ["dark", "dark", "light", "system"]
+    # rule E-66: every overwritten theme stays readable (the row of the sign-up held `system`; the put that changed
+    # only the language overwrote no theme)
+    kept = rows(
+        browser.hub,
+        "SELECT old_values ->> 'theme' FROM hub.row_history WHERE table_name = 'user_settings'"
+        " AND old_values ? 'theme'",
+    )
+    assert sorted(old for (old,) in kept) == ["dark", "light", "system"]
+
+
+def test_a_new_settings_row_takes_the_given_theme(browser: FakeBrowser) -> None:
+    body = {**PLAIN, "theme": "light"}
+    assert browser.hub.browser().put("/v1/me/settings", json=body).json() == {**body, "fallback": DEFAULT_FALLBACK}
+
+
+def test_a_row_written_by_the_previous_release_has_the_default_theme(
+    browser: FakeBrowser, client: SignedClient
+) -> None:
+    """ADR-906 section 12, invariant 6: the previous hub code inserts and updates `user_settings` without naming the
+    column; the row is valid and reads as `system`. The check of the column refuses any other code."""
+    [(user,)] = rows(browser.hub, "SELECT user_id FROM hub.user_settings")
+    with browser.hub.pool.connection() as connection:
+        connection.execute("DELETE FROM hub.user_settings WHERE user_id = %s", (user,))
+        connection.execute(
+            "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+            " VALUES (%s, 'auto', NULL, 'de', now())",
+            (user,),
+        )
+    assert client.get("/v1/me").json()["settings"]["theme"] == "system"
+    with pytest.raises(psycopg.errors.CheckViolation), browser.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.user_settings SET theme = 'sepia' WHERE user_id = %s", (user,))
+
+
+@switched_off
+def test_switched_off_the_theme_is_refused_and_the_settings_are_as_before(
+    browser: FakeBrowser, client: SignedClient
+) -> None:
+    """ADR-906 section 12, invariants 10 and 11: while work management is off the field is refused like a field the
+    hub does not take, the settings and their audit row are those of before, and the stored value stays valid and
+    untouched."""
+    refused = client.put("/v1/me/settings", json={**PLAIN, "theme": "dark"})
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/theme"]}},
+    )
+    assert rows(browser.hub, "SELECT count(*) FROM hub.audit WHERE action = 'settings.put'") == [(0,)]
+    # a value stored while the switch was on (or by another environment's release) stays as it is
+    with browser.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.user_settings SET theme = 'dark'")
+    stored = {**PLAIN, "locale": "de", "fallback": DEFAULT_FALLBACK}
+    assert client.put("/v1/me/settings", json={**PLAIN, "locale": "de"}).json() == stored
+    assert client.get("/v1/me").json()["settings"] == stored
+    assert rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put'") == [
+        ({**PLAIN, "locale": "de", **DEFAULT_FALLBACK},)
+    ]
+    assert rows(browser.hub, "SELECT theme FROM hub.user_settings") == [("dark",)]
 
 
 # --- zero knowledge ---------------------------------------------------------------------------------------------------

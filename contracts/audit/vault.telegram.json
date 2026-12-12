@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/vault.telegram.json",
+  "title": "audit detail vault.telegram",
+  "description": "detail of audit rows with action vault.telegram: a session read or sent with the owner's Telegram account from an agent vault item through the operation telegram.find or telegram.send (ADR-904 stage S2b); the item is target_id (target_kind vault_item). The operation, the item's collection scope, which of the two, the number of chats or messages answered (find) or sent (send: 1, 0 without a send) and the outcome - never a chat, a name, a username, a phone number or a text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "scope": {
+      "$ref": "../common.json#/$defs/vault_scope"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "find",
+        "send"
+      ]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "params_invalid",
+        "rights_denied",
+        "not_found",
+        "limit_exceeded",
+        "upstream_error",
+        "timeout"
+      ]
+    }
+  },
+  "required": [
+    "operation_id",
+    "scope",
+    "action",
+    "count",
+    "result"
+  ],
+  "additionalProperties": false
+}

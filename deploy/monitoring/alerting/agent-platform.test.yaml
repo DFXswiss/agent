@@ -613,6 +613,27 @@ tests:
               cause: token_expired
               blocker: human_check
 
+  # Start failures of a device (rule E-78 point 6): 3 fire at once, 2 never.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_device_start_failures{server="hub-host", device="failing-device"}'
+        values: '3x40'
+      - series: 'agent_hub_device_start_failures{server="hub-host", device="flaky-device"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-device-start-failing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: failing-device }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_device_start_failures{server="hub-host", device="flaky-device"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-device-start-failing
+        exp_alerts: []
+
   # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
   # never fires.
   - interval: 15s

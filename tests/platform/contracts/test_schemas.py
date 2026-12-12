@@ -235,8 +235,9 @@ def test_numbers_reject_booleans(contracts: Contracts) -> None:
 
 def test_pattern_end_anchor_is_ecma(contracts: Contracts) -> None:
     """`$` must not match before a trailing line feed (Python `re` would)."""
-    assert contracts.errors("api/health.response.json", {"ok": True, "version": "0.1.0\n"})
-    contracts.validate("api/health.response.json", {"ok": True, "version": "0.1.0"})
+    assert contracts.errors("api/health.response.json", {"ok": True, "version": "0.1.0\n", "commit": "unknown"})
+    contracts.validate("api/health.response.json", {"ok": True, "version": "0.1.0", "commit": "unknown"})
+    assert contracts.errors("api/health.response.json", {"ok": True, "version": "0.1.0", "commit": "unknown\n"})
 
 
 def test_load_from_another_root(tmp_path: Path) -> None:

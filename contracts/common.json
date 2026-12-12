@@ -818,7 +818,7 @@
     },
     "vault_kind": {
       "type": "string",
-      "description": "the kind of a vault item (ADR-101 decision 1; api_key holds an API key or a token)",
+      "description": "the kind of a vault item (ADR-101 decision 1; api_key holds an API key or a token; telegram_account the owner's Telegram account - app api_id, api_hash and a signed-in MTProto session - for telegram.find and telegram.send, ADR-904 stage S2b)",
       "enum": [
         "login",
         "api_key",
@@ -826,12 +826,13 @@
         "ssh_key",
         "totp",
         "certificate",
-        "secure_note"
+        "secure_note",
+        "telegram_account"
       ]
     },
     "vault_tool": {
       "type": "string",
-      "description": "a tool that uses a vault item without showing it (ADR-101 decision 2; work_env: ADR-904 question 3): web_request (S1b); work_env and test_env the masked environment of a work VM job and of a test run, vm_file the plain value as a file in either (ADR-904 decision 3, S1c); ssh an SSH key forwarded into a work VM job as an SSH agent connection (S1d)",
+      "description": "a tool that uses a vault item without showing it (ADR-101 decision 2; work_env: ADR-904 question 3): web_request (S1b); work_env and test_env the masked environment of a work VM job and of a test run, vm_file the plain value as a file in either (ADR-904 decision 3, S1c); ssh an SSH key forwarded into a work VM job as an SSH agent connection (S1d); telegram the owner's Telegram account used by telegram.find and telegram.send (S2b)",
       "enum": [
         "browser",
         "mail",
@@ -840,7 +841,8 @@
         "totp",
         "test_env",
         "work_env",
-        "vm_file"
+        "vm_file",
+        "telegram"
       ]
     },
     "request_kind": {
@@ -1234,12 +1236,16 @@
                 "vm",
                 "kind",
                 "confirm",
+                "declined",
+                "unconfirmed",
+                "decided",
+                "rate",
                 "transition",
                 "condition",
                 "in_use",
                 "archived"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); forbidden with `kind`, `declined`, `unconfirmed` or `rate` from POST /v1/device/vault/items/{id}/use for the tool telegram (ADR-904 stage S2b): `kind` an item that is no telegram_account, `declined` or `unconfirmed` a held telegram.send its owner declined or did not confirm in time (decision 8), `rate` more telegram.send with the item in the last minute than the hub allows; conflict with `kind` from PUT /v1/vault/items/{id}/send for an item that sends no messages, and with `decided` or `expired` from PUT /v1/vault/items/{id}/confirmations/{operation} for a held message decided otherwise or run out (ADR-904 stage S2b); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1)"
             },
             "conditions": {
               "type": "array",
