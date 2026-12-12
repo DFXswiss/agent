@@ -89,7 +89,11 @@ themselves. Where such a walk finds nothing and nothing to wait for, the session
 pinned to a relayed family (`openai`, `google`) walks no step at all: its access is the central relay of ADR-538
 section 3 (`agent_hub.agents.relay`), never a record a runner could open. Its owner needs a usable record of the pinned
 kind, sealed to a central executor (`relay.has_record`), else the session gets no access with `combination_unavailable`
-and the detail `credential`; while no relay is there it gets none with the detail `relay`. While the feature
+and the detail `credential`; while no relay serves the session (`relay.deployed`: a central executor serves the relay,
+the device's runner reaches it, the kind is an API key) it gets none with the detail `relay`. Otherwise its order is
+the **relay order** (`_pinned_order`): the pinned kind from the owner's own record, which only the relay opens and
+injects - the runner carries it out in the relay form of ADR-538 section 3a and never holds a credential. While the
+feature
 `multi_agent` is off a task pinned to the first agent program decides as before, and one pinned to another program
 gets no access with the detail `feature_off`. The detail stands in the order's `cause` (`cause_of`) and in the
 decision log.
@@ -143,6 +147,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.agents import combinations, pinning, relay
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
+from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -165,6 +170,7 @@ from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Shared, released_in
 from agent_hub.subscriptions.store import reading_of
+from agent_hub.usage.binding import online_window
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -792,6 +798,9 @@ class Facts:
     relay_record: bool = False
     """For a task pinned to a relayed family: its owner holds a usable record of the pinned kind, sealed to a central
     executor (`relay.has_record`, the credential store's `has_usable`); False for every other session."""
+    relay_served: bool = False
+    """For a task pinned to a relayed family: the central model relay serves the session now (`relay.deployed`); False
+    for every other session."""
 
 
 LOGS_READ = (
@@ -888,6 +897,7 @@ def facts_of(
     known = bound.access()
     held = pinning.effective(combinations.find(row[18], row[19], row[20]), OFF if known is None else known.features)
     pinned = held.combination
+    relayed = pinned if pinned is not None and pinned.relayed else None
     return Facts(
         session=UUID(str(session_id)),
         org=row[0],
@@ -911,8 +921,14 @@ def facts_of(
         logs=bool(row[17]),
         pinned=pinned,
         unavailable=held.unavailable,
-        relay_record=pinned is not None and pinned.relayed and relay.has_record(connection, row[1], pinned, root_key),
+        relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
+        relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
     )
+
+
+def relay_online(now: datetime) -> central_relay.Online:
+    """The hub time and the online window an executor must be within to serve the relay (#1030's `Online`)."""
+    return central_relay.Online(now, online_window())
 
 
 def has_record(connection: Connection, owner: UUID, kind: str) -> bool:
@@ -1243,6 +1259,10 @@ def bind(connection: Connection, facts: Facts, order: Order, catalog: ModelCatal
     runner's first transition that reports a model access does (`agent_hub.sessions.transitions.record`)."""
     if facts.bound or not applies(facts, order):
         return
+    if facts.pinned is not None and facts.pinned.relayed:
+        # ADR-1027: the relay order of `openai`/`google` is no Claude access - the task's pin is the session's binding
+        # (`Facts.family`; the relay lists it with the pinned family, `agent_hub.central.relay.listed`)
+        return
     assert order.kind is not None  # an order that applies names an access
     connection.execute(BIND, (FAMILIES[order.kind], bound_model(facts, order.kind, catalog), facts.session))
 
@@ -1345,17 +1365,20 @@ def _fixed(facts: Facts) -> Order | None:
     """The order of a session whose pinned combination decides it without a walk (module docstring, ADR-1027): no
     access with `combination_unavailable` - `feature_off` while the feature is off for a task pinned to another
     program, for a relayed family `credential` while its owner holds no usable record of the pinned kind
-    (`Facts.relay_record`) and else `relay` while no relay serves it (`relay.deployed`: the relay is the only access
-    such a session ever gets, never a record a runner could open). None for every other session: the walk decides."""
+    (`Facts.relay_record`), `relay` while no relay serves it (`Facts.relay_served`), else the relay order
+    (`_pinned_order`): the relay is the only access such a session ever gets, never a record a runner could open. None
+    for every other session: the walk decides."""
     if facts.unavailable is not None:
         return Order(reason=combinations.UNAVAILABLE, detail=facts.unavailable)
     if facts.pinned is None or not facts.pinned.relayed:
         return None
     if not facts.relay_record:
         return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
-    # no relay is deployed yet (`agent_hub.agents.relay`): the session fails visibly, nothing else is tried
-    assert not relay.deployed(facts.pinned)
-    return Order(reason=combinations.UNAVAILABLE, detail=combinations.RELAY)
+    if not facts.relay_served:
+        # no relay serves it (a subscription kind, no serving executor, a device without `model.relay`): the session
+        # fails visibly, nothing else is tried
+        return Order(reason=combinations.UNAVAILABLE, detail=combinations.RELAY)
+    return _pinned_order(facts, Order(reason=UNAVAILABLE))
 
 
 def _walked(
@@ -1389,7 +1412,11 @@ def _walked(
 def _pinned_order(facts: Facts, order: Order) -> Order:
     """A pinned session that gets no access and has nothing to wait for fails with `combination_unavailable` and the
     detail `credential` (module docstring): its access kind has no record it could run on, and no other kind is tried.
-    Every other order stays as the walk gave it."""
+    A session pinned to a relayed family that the relay serves (`_fixed` checked the record and the relay) gets the
+    relay order: the pinned kind from the owner's own record (`OWN`), which only the central executor opens; the
+    runner carries it out in the relay form. Every other order stays as the walk gave it."""
+    if facts.pinned is not None and facts.pinned.relayed and facts.relay_record and facts.relay_served:
+        return Order(facts.pinned.kind, OWN)
     if facts.pinned is None or order.kind is not None or order.wait_until is not None or order.reason != UNAVAILABLE:
         return order
     return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)

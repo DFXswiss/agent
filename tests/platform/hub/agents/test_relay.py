@@ -8,6 +8,7 @@ never counts.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,8 @@ import pytest
 
 from agent_hub.agents import combinations, relay
 from agent_hub.agents.combinations import Combination
+from agent_hub.central import relay as central_relay
+from agent_hub.central import store as central_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.model_credentials.store import KINDS
 from tests.platform.hub.central.test_central import root_public
@@ -50,14 +53,59 @@ def test_the_credential_kind_of_each_relayed_combination() -> None:
         relay.credential_kind(combinations.ALLOWED[0])  # the first program's families have no relayed record
 
 
-def test_no_relay_serves_a_session_yet_and_never_a_subscription_kind(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Until #1030 is in the base branch no combination is served; a subscription kind is not served even then (the
-    credential store's `relay_serves`, ADR-1027 section 12 points b and c)."""
+ONLINE = central_relay.Online(datetime(2026, 12, 12, 12, 0, tzinfo=UTC), 60)
+DEVICE = UUID(int=7)
+
+
+@pytest.mark.parametrize(("serving", "runs"), [(True, True), (False, True), (True, False), (False, False)])
+def test_the_relay_serves_an_api_key_only_with_a_serving_executor_and_a_device_that_reaches_it(
+    monkeypatch: pytest.MonkeyPatch, serving: bool, runs: bool
+) -> None:
+    """`deployed`: a valid central executor serves the relay (#1030's `serves`) and the session's device announced
+    `model.relay`; a subscription kind is never served (the credential store's `relay_serves`, ADR-1027 section 12
+    points b and c)."""
+    monkeypatch.setattr(relay, "serving", lambda _connection, _root, _online: serving)
+    monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: runs)
     rows = (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)
-    assert [relay.deployed(item) for item in rows] == [False] * 4
-    monkeypatch.setattr(relay, "RELAY_IN_BASE", True)
-    assert [relay.deployed(item) for item in rows] == [True, False, True, False]
-    assert (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE) == ("central.relay", "model.relay")  # the names of #1030
+    found = [relay.deployed(None, item, DEVICE, b"root", ONLINE) for item in rows]  # type: ignore[arg-type]
+    both = serving and runs
+    assert found == [both, False, both, False]
+    assert (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE) == (central_relay.FEATURE, central_relay.RUNNER_FEATURE)
+    names = (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE, relay.RELAY_FUNCTION)
+    assert names == ("central.relay", "model.relay", "relay")
+
+
+def test_any_serving_executor_serves(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`serving` asks #1030's `serves` for each valid central executor: one that serves is enough (ADR-538
+    section 1)."""
+    first, second = UUID(int=1), UUID(int=2)
+    asked: list[UUID] = []
+    monkeypatch.setattr(central_store, "executors", lambda _connection, _root: [first, second])
+
+    def serves(_connection: Any, executor: UUID, _root: bytes, online: central_relay.Online) -> bool:
+        assert online is ONLINE
+        asked.append(executor)
+        return executor == second
+
+    monkeypatch.setattr(central_relay, "serves", serves)
+    assert relay.serving(None, b"root", ONLINE)  # type: ignore[arg-type]
+    assert asked == [first, second]
+    monkeypatch.setattr(central_store, "executors", lambda _connection, _root: [first])
+    assert not relay.serving(None, b"root", ONLINE)  # type: ignore[arg-type]
+    monkeypatch.setattr(central_store, "executors", lambda _connection, _root: [])
+    assert not relay.serving(None, b"root", ONLINE)  # type: ignore[arg-type]
+
+
+def test_only_a_platform_device_that_announced_model_relay_reaches_the_relay(desk: Desk) -> None:
+    """A platform device reaches the relay once its runner announced `model.relay`; a device of an organization never
+    does (D-538-1: its sessions are never listed): tests/platform/hub/models/test_pinned.py."""
+    device = UUID(executor(desk).id)  # a platform device
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (device,))
+        assert not relay.runs_relay(connection, device)
+        connection.execute("UPDATE hub.device SET features = ARRAY['model.relay'] WHERE id = %s", (device,))
+        assert relay.runs_relay(connection, device)
+        assert not relay.runs_relay(connection, UUID(int=9))
 
 
 def test_only_a_usable_record_of_exactly_the_pinned_kind_counts(desk: Desk) -> None:

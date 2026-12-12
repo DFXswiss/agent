@@ -22,13 +22,14 @@ import pytest
 from agent_hub.agents import combinations, defaults, orchestrator, pinning, relay
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.capacity import room as capacity_room
+from agent_hub.central import relay as central_relay
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.handover import target as handover_target
 from agent_hub.model_credentials import store as credential_store
-from agent_hub.models.access import SHARED, Order
+from agent_hub.models.access import SHARED, Order, relay_online
 from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.sessions import rows
@@ -419,7 +420,106 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
     assert entry["agent_program"] == "codex-app-server"  # the runner names it to the guest (ADR-1027)
     assert "relay" not in entry  # no sealed grant of the relay either: none is deployed
     assert ALLOWED[4] == Combination("codex-app-server", "openai", "api_key")
-    assert not relay.deployed(ALLOWED[4])
+
+
+def _relay_ready(keys: Keys, monkeypatch: pytest.MonkeyPatch, *features: str) -> list[tuple[str, str]]:
+    """The owner's record of the pinned kind is usable and a central executor serves the relay (#1030's `serves`); the
+    scene's device announces `features`. The owner and kind each record question asked."""
+    asked: list[tuple[str, str]] = []
+
+    def usable(_connection: Any, owner: UUID, kind: str, _root: bytes) -> bool:
+        asked.append((str(owner), kind))
+        return True
+
+    monkeypatch.setattr(credential_store, "has_usable", usable)
+    monkeypatch.setattr(relay, "serving", lambda _connection, _root, _online: True)
+    _obeying(keys, *features)
+    return asked
+
+
+def _platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene's organization device stands in for a platform device, whose sessions alone reach the relay
+    (D-538-1, `relay.runs_relay`): the announcement of `model.relay` is still read from the device's row."""
+
+    def runs(connection: Any, device: UUID) -> bool:
+        row = connection.execute(
+            "SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (relay.RUNNER_FEATURE, device)
+        )
+        found = row.fetchone()
+        return found is not None and bool(found[0])
+
+    monkeypatch.setattr(relay, "runs_relay", runs)
+
+
+def test_a_relayed_api_key_gets_the_relay_order_and_binds_its_family(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The relay serves the session: its order is the pinned kind from the owner's own record - which only the
+    central executor opens - and the session is bound to the pinned family, never a Claude access."""
+    desk = _desk(keys)
+    _pooled(keys)  # a Claude record of the organization and DFX access would serve an unpinned task
+    assert _put(keys, CODEX_KEY).status_code == 200
+    asked = _relay_ready(keys, monkeypatch, "agent.codex-app-server", relay.RUNNER_FEATURE)
+    _platform(monkeypatch)
+    _task, session = desk.started()
+    kind, source, key, cause = _order(keys, session)
+    assert (kind, source, key) == ("api_key", "own", None)
+    assert cause.get("reason") is None
+    assert "detail" not in cause
+    assert set(asked) == {(keys.bill.scene.writer.id, "openai_api_key")}
+    assert _log(keys, session)[-1][8] == []  # no step of the walk was read
+    with keys.hub.pool.connection() as connection:
+        row = connection.execute("SELECT bound_family FROM hub.session WHERE id = %s", (session,)).fetchone()
+    assert row is not None
+    assert row[0] is None  # never bound to a Claude family: the pin is its binding
+    # the relay lists it with the pinned family (#1030's `listed`, `_family`), never the family of its order's kind
+    assert central_relay._family(row[0], "api_key", "openai") == "openai"
+    assert central_relay._family("claude", "api_key", "claude") == "claude"
+    assert central_relay._family(None, "api_key", None) == "claude"
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    assert entry["access"]["kind"] == "api_key"
+    assert entry["agent_program"] == "codex-app-server"
+
+
+@pytest.mark.parametrize(
+    "features",
+    [("agent.codex-app-server",), ("agent.codex-app-server", "model.relay")],
+    ids=["platform-without-model-relay", "org-device-with-model-relay"],
+)
+def test_a_device_that_does_not_reach_the_relay_gets_no_relay_order(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, features: tuple[str, ...]
+) -> None:
+    """A serving executor is not enough: the session's device must reach the relay - a platform device whose runner
+    announced `model.relay`; a device of an organization never does (D-538-1) - else nothing a runner could open is
+    ordered and the session fails visibly."""
+    desk = _desk(keys)
+    _pooled(keys)
+    assert _put(keys, CODEX_KEY).status_code == 200
+    _relay_ready(keys, monkeypatch, *features)
+    if "model.relay" not in features:
+        _platform(monkeypatch)  # the platform device's own rule, without the announcement
+    _task, session = desk.started()
+    assert _order(keys, session) == (None, None, None, RELAY_FAILED)
+
+
+def test_a_relayed_subscription_gets_no_relay_order_even_with_the_relay(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's open point (ADR-1027 section 12 b and c): a subscription kind is never served by the relay, also
+    while an executor serves it and the device reaches it - the order names no access, never a record a runner
+    could open."""
+    _relay_ready(keys, monkeypatch, "agent.codex-app-server", relay.RUNNER_FEATURE)
+    _platform(monkeypatch)
+    login = Combination("codex-app-server", "openai", "subscription")
+    assert login in ALLOWED
+    with keys.hub.pool.connection() as connection:
+        assert not relay.deployed(connection, login, UUID(keys.device.id), b"root", relay_online(T0))
+        assert relay.deployed(connection, ALLOWED[4], UUID(keys.device.id), b"root", relay_online(T0))
+    # the workgroup default cannot even name it while the owner has not decided
+    answer = _put(
+        keys, {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
+    )
+    assert answer.status_code == 409
 
 
 def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(keys: Keys) -> None:
