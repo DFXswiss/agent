@@ -10,7 +10,10 @@ import {
   overviewTarget,
   parseOverview,
   parsePerson,
+  PEOPLE_SORTS,
   personTarget,
+  sortOf,
+  TASK_SORTS,
 } from '../../../src/core/costs/costs';
 import type { CostQuery } from '../../../src/core/costs/period';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -358,6 +361,25 @@ describe('the requests', () => {
       `/v1/orgs/${ORG}/costs?period=range&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-02T00%3A00%3A00.000Z&bucket=hour&tz=UTC&people=all`,
     );
     expect(overviewTarget(ORG, WEEK, 'tasks')).toBe(`/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&tasks=all`);
+  });
+
+  it('ask the hub for its order of a full list, and never for the default one', () => {
+    expect(overviewTarget(ORG, WEEK, 'people', 'tasks_desc')).toBe(
+      `/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&people=all&people_sort=tasks_desc`,
+    );
+    expect(overviewTarget(ORG, WEEK, 'tasks', 'number_asc')).toContain('&tasks=all&tasks_sort=number_asc');
+    expect(overviewTarget(ORG, WEEK, 'tasks', 'computed_desc')).toBe(overviewTarget(ORG, WEEK, 'tasks'));
+    // the first rows of the overview are always the hub's default order
+    expect(overviewTarget(ORG, WEEK, 'top', 'real_asc')).toBe(overviewTarget(ORG, WEEK));
+    expect(personTarget(ORG, ADA, WEEK, 'c 1', 'real_asc')).toBe(
+      `/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich&sort=real_asc&before=c+1`,
+    );
+    expect(personTarget(ORG, ADA, WEEK, null, 'computed_desc')).toBe(personTarget(ORG, ADA, WEEK));
+    expect([sortOf(TASK_SORTS, 'number_desc'), sortOf(TASK_SORTS, 'tasks_desc'), sortOf(PEOPLE_SORTS, '')]).toEqual([
+      'number_desc',
+      'computed_desc',
+      'computed_desc',
+    ]);
   });
 
   it("ask one person's tasks from the hub's cursor on", () => {

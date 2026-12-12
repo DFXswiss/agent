@@ -405,19 +405,59 @@ export function parsePerson(body: unknown): PersonView {
 /** What the overview lists in full: the ten of each list (default), every person or every task. */
 export type OverviewScope = 'top' | 'people' | 'tasks';
 
+/** The orders of the people the hub takes (`people_sort`, 03-api.md section 4.11b), its default first. */
+export const PEOPLE_SORTS = [
+  'computed_desc',
+  'computed_asc',
+  'real_desc',
+  'real_asc',
+  'tasks_desc',
+  'tasks_asc',
+] as const;
+/** The orders of the tasks the hub takes (`tasks_sort` of the overview, `sort` of one person), its default first. */
+export const TASK_SORTS = [
+  'computed_desc',
+  'computed_asc',
+  'real_desc',
+  'real_asc',
+  'number_desc',
+  'number_asc',
+] as const;
+export type PeopleSort = (typeof PEOPLE_SORTS)[number];
+export type TaskSort = (typeof TASK_SORTS)[number];
+
+/** The order `value` of `orders`, the hub's default (the first) for any other value. */
+export const sortOf = <T extends string>(orders: readonly T[], value: string): T =>
+  (orders as readonly string[]).includes(value) ? (value as T) : orders[0]!;
+
 const orgPath = (org: string) => `/v1/orgs/${encodeURIComponent(org)}/costs`;
 
-/** The request target of the overview for `query` and `scope`. */
-export function overviewTarget(org: string, query: CostQuery, scope: OverviewScope = 'top'): string {
+/** The request target of the overview for `query` and `scope`; `sort`: the hub's order of the full list of `scope`
+ *  (`people_sort` or `tasks_sort`; the default order is not sent). The hub orders, the client never. */
+export function overviewTarget(
+  org: string,
+  query: CostQuery,
+  scope: OverviewScope = 'top',
+  sort: PeopleSort | TaskSort | null = null,
+): string {
   const params = queryParams(query);
   if (scope === 'people') params.set('people', 'all');
   if (scope === 'tasks') params.set('tasks', 'all');
+  if (scope !== 'top' && sort !== null && sort !== 'computed_desc') params.set(`${scope}_sort`, sort);
   return `${orgPath(org)}?${params.toString()}`;
 }
 
-/** The request target of one person's tasks for `query`, from the cursor `before` on (null: the first page). */
-export function personTarget(org: string, user: string, query: CostQuery, before: string | null = null): string {
+/** The request target of one person's tasks for `query` in the hub's order `sort` (the default not sent), from the
+ *  cursor `before` on (null: the first page; a cursor belongs to the order it was read in). */
+export function personTarget(
+  org: string,
+  user: string,
+  query: CostQuery,
+  before: string | null = null,
+  sort: TaskSort | null = null,
+): string {
   const params = queryParams(query);
+  if (sort !== null && sort !== 'computed_desc') params.set('sort', sort);
   if (before !== null) params.set('before', before);
   return `${orgPath(org)}/people/${encodeURIComponent(user)}?${params.toString()}`;
 }
@@ -439,8 +479,9 @@ export function loadOverview(
   org: string,
   query: CostQuery,
   scope: OverviewScope = 'top',
+  sort: PeopleSort | TaskSort | null = null,
 ): Promise<CostOverview> {
-  return readOverview(context, overviewTarget(org, query, scope));
+  return readOverview(context, overviewTarget(org, query, scope, sort));
 }
 
 export function loadPerson(
@@ -449,6 +490,7 @@ export function loadPerson(
   user: string,
   query: CostQuery,
   before: string | null = null,
+  sort: TaskSort | null = null,
 ): Promise<PersonView> {
-  return readPerson(context, personTarget(org, user, query, before));
+  return readPerson(context, personTarget(org, user, query, before, sort));
 }

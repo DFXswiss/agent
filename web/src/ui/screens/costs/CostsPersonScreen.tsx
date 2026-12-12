@@ -2,11 +2,14 @@
 // drill-down person -> tasks -> task consumption. The person's two headline figures (real and computed, never added),
 // the split by type and the course, then the person's tasks in the hub's order, 50 per page with "Load more" (the
 // hub's cursor), each linking to the task's tab "Consumption" where the caller reads it. A person without costs in the
-// period answers zeros. The period is the overview's, kept in the address.
+// period answers zeros. The period is the overview's, kept in the address. The tasks in the hub's order (`sort`:
+// computed or real costs, the task's number; "Load more" asks the next page in the same order) and a search by number
+// in the rows the page holds (the hub reads no title).
 import { useParams } from 'react-router-dom';
+import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow } from './lists';
+import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText } from './lists';
 import { ByType, costsPath, Course, Headline, PeriodBar, ReadState, usePersonName } from './parts';
 import { useCostPerson, useCostPeriod } from './useCosts';
 
@@ -14,7 +17,9 @@ export function CostsPersonScreen() {
   const { org, user } = useParams() as { org: string; user: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const read = useCostPerson(org, user, state.query);
+  const order = useHubSort<TaskItem, TaskSort>(TASK_SORTS);
+  const text = useTaskText();
+  const read = useCostPerson(org, user, state.query, order.sort);
   const name = usePersonName(org)(user);
   const answer = read.answer;
   const items = taskItems(org, read.tasks, null, state.search);
@@ -27,6 +32,9 @@ export function CostsPersonScreen() {
       getKey={taskKey}
       Row={TaskRow}
       rowAttributes={taskAttributes}
+      text={text}
+      searchLabel={t('costs.person.search')}
+      sorts={order.sorts}
       ready={answer !== null}
       page={50}
       hasMore={read.hasMore}

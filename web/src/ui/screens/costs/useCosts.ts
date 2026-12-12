@@ -12,6 +12,8 @@ import {
   type CostOverview,
   type OverviewScope,
   overviewTarget,
+  type PeopleSort,
+  type TaskSort,
   type PersonTask,
   type PersonView,
   personTarget,
@@ -141,10 +143,15 @@ const ofKey = <T>(found: Keyed<T> | null, key: string | null): T | null =>
   found !== null && found.key === key ? found.value : null;
 
 /** The overview of `org` for `query` (`scope`: the first rows of each list, every person or every task). */
-export function useCostOverview(org: string, query: CostQuery | null, scope: OverviewScope): CostRead<CostOverview> {
+export function useCostOverview(
+  org: string,
+  query: CostQuery | null,
+  scope: OverviewScope,
+  sort: PeopleSort | TaskSort | null = null,
+): CostRead<CostOverview> {
   const { app } = useAppEnv();
-  // the request is the key of everything read for it
-  const target = query === null ? null : overviewTarget(org, query, scope);
+  // the request is the key of everything read for it (the period and the hub's order of the list)
+  const target = query === null ? null : overviewTarget(org, query, scope, sort);
   const [found, setFound] = useState<Keyed<CostOverview> | null>(null);
   const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [round, setRound] = useState(0);
@@ -210,9 +217,14 @@ function readFirst(
 /** One person's figures and tasks for `query`:the first page read as the overview is, further pages on request
  *  ("Load more" with the hub's cursor). While more than the first page is shown the page is not read again by itself
  *  (that would drop the pages the viewer asked for); a change of the period or "Reload" starts at the first page. */
-export function useCostPerson(org: string, user: string, query: CostQuery | null): PersonRead {
+export function useCostPerson(
+  org: string,
+  user: string,
+  query: CostQuery | null,
+  sort: TaskSort | null = null,
+): PersonRead {
   const { app } = useAppEnv();
-  const target = query === null ? null : personTarget(org, user, query);
+  const target = query === null ? null : personTarget(org, user, query, null, sort);
   const [pages, setPages] = useState<Keyed<Pages> | null>(null);
   const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -236,7 +248,8 @@ export function useCostPerson(org: string, user: string, query: CostQuery | null
     };
   }, [app, target, paged]);
   const before = current?.next ?? null;
-  const more = query === null || before === null ? null : personTarget(org, user, query, before);
+  // the next page in the same order: a cursor belongs to the order it was read in
+  const more = query === null || before === null ? null : personTarget(org, user, query, before, sort);
   // "Load more" is offered only while the hub names a further page of the period read (`hasMore`): `more` and the
   // period's `target` are set then
   const loadMore = () => {

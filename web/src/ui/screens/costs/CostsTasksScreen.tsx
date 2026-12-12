@@ -1,11 +1,22 @@
 // Every task of the period by cost (ADR-1010, 06-web.md section 9.3, route `/o/:org/costs/tasks`): the full list of
 // the overview's most expensive tasks (`?tasks=all`, up to 1000, the hub says when it cut the list), in the hub's
-// order, with the period of the overview kept in the address. Each task names its responsible person and leads to its
-// tab "Consumption" where the caller reads it.
+// order (`tasks_sort`: computed or real costs, the task's number), with the period of the overview kept in the
+// address and a search by number and person in the rows the page holds (the hub reads no title). Each task names its
+// responsible person and leads to its tab "Consumption" where the caller reads it.
 import { useParams } from 'react-router-dom';
+import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, usePeople } from './lists';
+import {
+  taskAttributes,
+  type TaskItem,
+  taskItems,
+  taskKey,
+  TaskRow,
+  useHubSort,
+  usePeople,
+  useTaskText,
+} from './lists';
 import { costsPath, PeriodBar, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
@@ -13,7 +24,9 @@ export function CostsTasksScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const read = useCostOverview(org, state.query, 'tasks');
+  const order = useHubSort<TaskItem, TaskSort>(TASK_SORTS);
+  const text = useTaskText();
+  const read = useCostOverview(org, state.query, 'tasks', order.sort);
   const answer = read.answer;
   const { name } = usePeople(org, [], state.search);
   const items = answer === null ? [] : taskItems(org, answer.topTasks, name, state.search);
@@ -26,6 +39,9 @@ export function CostsTasksScreen() {
       getKey={taskKey}
       Row={TaskRow}
       rowAttributes={taskAttributes}
+      text={text}
+      searchLabel={t('costs.tasks.search')}
+      sorts={order.sorts}
       ready={answer !== null}
       page={50}
       intro={

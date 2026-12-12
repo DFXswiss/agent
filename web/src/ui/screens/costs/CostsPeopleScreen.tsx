@@ -1,10 +1,13 @@
 // Every person of the cost monitoring (ADR-1010, 06-web.md section 9.3, route `/o/:org/costs/people`): the full list
 // of the overview's people (`?people=all`, at most 10 000, the hub says when it cut the list), in the hub's order,
-// with the period of the overview kept in the address and a search by name. Each row leads to the person's page.
+// with the period of the overview kept in the address, a search by name (in the rows the page holds: the hub reads no
+// name) and the hub's orders (`people_sort`: computed or real costs, number of tasks). Each row leads to the person's
+// page.
 import { useParams } from 'react-router-dom';
+import { PEOPLE_SORTS, type PeopleSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { type PersonItem, personAttributes, personKey, PersonRow, personText, usePeople } from './lists';
+import { type PersonItem, personAttributes, personKey, PersonRow, personText, useHubSort, usePeople } from './lists';
 import { costsPath, PeriodBar, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
@@ -12,7 +15,8 @@ export function CostsPeopleScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const read = useCostOverview(org, state.query, 'people');
+  const order = useHubSort<PersonItem, PeopleSort>(PEOPLE_SORTS);
+  const read = useCostOverview(org, state.query, 'people', order.sort);
   const answer = read.answer;
   const people = usePeople(org, answer?.people ?? [], state.search);
   return (
@@ -26,6 +30,7 @@ export function CostsPeopleScreen() {
       rowAttributes={personAttributes}
       text={personText}
       searchLabel={t('costs.people.search')}
+      sorts={order.sorts}
       ready={answer !== null}
       page={50}
       intro={

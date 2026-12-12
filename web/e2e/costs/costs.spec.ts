@@ -90,13 +90,10 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await expect(page.getByTestId('costs.real.value')).toHaveText(usd(totals.real_micro_usd!));
   await expect(page.getByTestId('costs.computed.label')).toHaveText('Computed costs (equivalent at market prices)');
   await expect(page.getByTestId('costs.computed.value')).toHaveText(usd(totals.computed_micro_usd!));
-  // by type: the hub's computed types, with tokens, vCPU and memory among them
-  const types = page.getByTestId('costs.types.computed').getByTestId('costs.type');
-  await expect(types.first()).toBeVisible();
-  const shown = await types.evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.type));
-  expect(shown).toEqual(expect.arrayContaining(['tokens', 'vcpu', 'memory']));
-  // the course of the 7 days, and the person with the task
-  await expect(page.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
+  // the compact overview: the split by type and the course closed until asked for (C6)
+  await expect(page.getByTestId('costs.types-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('costs.course-detail.toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('costs.course')).toHaveCount(0);
   const person = page.getByTestId('costs.people.list').getByTestId('costs.person.link');
   await expect(person).toHaveText(['Ada Lovelace']);
   // the hub's order: the most expensive task first
@@ -111,6 +108,24 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
     await shoot(page, 'costs-overview-7d-phone');
     await page.setViewportSize(size);
   }
+  // opened: by type the hub's computed types (tokens, vCPU and memory among them), and the course of the 7 days
+  await page.getByTestId('costs.types-detail.toggle').click();
+  const types = page.getByTestId('costs.types.computed').getByTestId('costs.type');
+  await expect(types.first()).toBeVisible();
+  const shown = await types.evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.type));
+  expect(shown).toEqual(expect.arrayContaining(['tokens', 'vcpu', 'memory']));
+  await page.getByTestId('costs.course-detail.toggle').click();
+  await expect(page.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
+  await expect(page).toHaveURL(/\/costs\?period=7d&types=1&course=1$/);
+  await expect(page.getByTestId('monitoring.chart')).toHaveCount(2);
+  await shoot(page, 'costs-overview-7d-desktop-opened');
+  // the models of the period: one model, so no "Show all"; its full list keeps the period
+  await page.getByTestId('costs.models.toggle').click();
+  await expect(page.getByTestId('costs.models.table').getByTestId('costs.models.table.row')).toHaveCount(1);
+  await navigateInApp(page, `/o/${user.org}/costs/models?period=7d`);
+  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
+  await page.goBack();
+  await expect(page.getByTestId('costs.people.list')).toBeVisible();
 
   // the drill-down: the person's page with the period kept and every task of it
   const tasks = answer(page, '/costs/people/');
@@ -125,6 +140,17 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   expect(listed).toBe(3);
   const order = page.getByTestId('costs.person.page.rows').locator('[data-task]');
   expect(await order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task))).toEqual(started);
+  // the hub's order "task number, highest first": the hub answers the last task first
+  const sorted = answer(page, 'sort=number_desc');
+  await page.getByTestId('costs.person.page.sort').selectOption('number_desc');
+  await sorted;
+  await expect
+    .poll(() => order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task)))
+    .toEqual([...started].reverse());
+  await page.getByTestId('costs.person.page.sort').selectOption('computed_desc');
+  await expect
+    .poll(() => order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task)))
+    .toEqual(started);
   for (const row of await rows.all()) {
     await row.scrollIntoViewIfNeeded();
     await expect(row).toBeVisible();
@@ -158,6 +184,11 @@ test('the overview keeps the period in its address and the person page its way b
   // a new organization without costs: the figures at 0, nobody listed
   await expect(page.getByTestId('costs.empty')).toHaveText('No costs in this period.');
   await expect(page.getByTestId('costs.real.value')).toHaveText('$0.00');
+  // an end before the start: the hub refuses it with the pointer /to, said at that field
+  await navigateInApp(page, `/o/${user.org}/costs?period=range&from=2026-12-10T00:00&to=2026-12-01T00:00`);
+  await expect(page.getByTestId('costs.refused.to')).toBeVisible();
+  await expect(page.getByTestId('costs.to')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByTestId('costs.failed')).toHaveCount(0);
   await navigateInApp(page, `/o/${user.org}/costs/people/${'0'.repeat(8)}-0000-7000-8000-000000000000?period=30d`);
   await expect(page.getByTestId('costs.person.page.back')).toHaveAttribute('href', `/o/${user.org}/costs?period=30d`);
 });

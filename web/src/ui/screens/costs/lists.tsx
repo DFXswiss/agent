@@ -3,8 +3,12 @@
 // person. Each row is the hub's row as it is: the person by name with the link to the person's page, the task by its
 // number and title with the link to its tab "Consumption" where the caller reads it, the real and the computed amount
 // apart and labeled, the hub's share as a bar and the hub's number of tasks. The order is the hub's.
+import { useCallback, useMemo } from 'react';
+import { SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import type { PersonCosts, PersonTask, TopTask } from '../../../core/costs/costs';
+import { type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
+import type { SortDef } from '../../calm/FullListPage';
+import { useQueryParam } from '../../calm/useQuery';
 import { UsageBar } from '../../calm/UsageBar';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -24,6 +28,33 @@ export interface TaskItem {
   readonly org: string;
   /** The responsible person (the overview's tasks; null on a person's page, whose tasks are all that person's). */
   readonly responsible: { readonly id: string; readonly name: string; readonly to: string } | null;
+}
+
+/** A row keeps its place: the hub has ordered the list (the client orders nothing, E-58). */
+const hubOrder = (): number => 0;
+
+/** The order control of a full list (`FullListPage` `sorts`, `?sort=` in the address) over the hub's `orders`: the
+ *  chosen order goes to the hub, which answers the rows in it; each choice keeps the rows as the hub sent them. */
+export function useHubSort<T, S extends string>(
+  orders: readonly S[],
+): { readonly sort: S; readonly sorts: readonly SortDef<T>[] } {
+  const { t } = useI18n();
+  const [value] = useQueryParam(SORT_KEY);
+  const sorts = useMemo(
+    () => orders.map((id) => ({ id, label: t(`costs.sort.${id}`), compare: hubOrder })),
+    [orders, t],
+  );
+  return { sort: sortOf(orders, value), sorts };
+}
+
+/** The text a search of a list of tasks matches: the task's number and its responsible person (the hub reads no
+ *  title, and the client searches the rows it holds). */
+export function useTaskText(): (item: TaskItem) => string {
+  const { t } = useI18n();
+  return useCallback(
+    (item: TaskItem) => [t('costs.task.number', { number: item.task.number }), item.responsible?.name ?? ''].join(' '),
+    [t],
+  );
 }
 
 /** The task states the catalog names (contracts/enums/task-states.json). */

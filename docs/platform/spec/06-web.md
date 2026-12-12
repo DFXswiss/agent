@@ -2689,17 +2689,24 @@ task by its number and, where the caller reads it, its title.
      readable, the responsible person, real and computed amount, linking to the task's tab Consumption
      (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task N · not
      readable for you", without a title and without a link. "Show all" leads to `/o/:org/costs/tasks`.
+- **Search and order of the full lists** (C4 of §12.3c). The order is the hub's: the `FullListPage` order control
+  (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
+  tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; each descending or
+  ascending), sends the chosen one to the hub (the default `computed_desc` is not sent) and shows the rows as the hub
+  answers them; the client orders nothing. The search (`#q=`) filters the rows the page holds, as every full list does:
+  the hub reads no name and no title - people by their name, tasks by "Task N" and the responsible person's name.
 - **Every person** (`/o/:org/costs/people`, `?people=all`): `FullListPage` with the same columns as 4, the period of the
   overview kept in the address, the hub's order.
 - **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type, course and the
-  person's tasks (50 per page, "Load more" sends the hub's `next` back as `before` - an opaque cursor the client never
-  builds or reads), each linking to the task's tab Consumption when `readable` ("Task N · not readable for you"
+  person's tasks (50 per page, "Load more" sends the hub's `next` back as `before` with the same `sort` - an opaque
+  cursor the client never builds or reads), each linking to the task's tab Consumption when `readable` ("Task N · not readable for you"
   otherwise, without state, title or link); this is the drill-down person -> tasks -> task consumption. A person
   without costs in the span shows the figures at 0.
 - **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
 - **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
   computed first, the model not known last), each with the computed and the real amount, the hub's share as a
-  `UsageBar` and the tokens; a search by the model's name; the period of the overview kept in the address.
+  `UsageBar` and the tokens; a search by the model's name; the period of the overview kept in the address. It has no
+  order control: the hub offers no other order of `models`.
 - **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
   answers `404 not_found` and the page shows "not found" like any unknown address.
 - **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's

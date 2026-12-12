@@ -5,8 +5,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
-import { parseOverview, parsePerson } from '../../../src/core/costs/costs';
-import { ADA, overview, personAnswer, personTask, TASK_A, TASK_B } from './fixtures';
+import {
+  overviewTarget,
+  parseOverview,
+  parsePerson,
+  PEOPLE_SORTS,
+  personTarget,
+  TASK_SORTS,
+} from '../../../src/core/costs/costs';
+import { ADA, ORG, overview, personAnswer, personTask, TASK_A, TASK_B } from './fixtures';
 
 const CONTRACTS = new URL('../../../../contracts/', import.meta.url);
 const json = (path: string): Record<string, unknown> =>
@@ -34,6 +41,29 @@ describe('the answers of the page tests', () => {
     const check = schema('api/org-costs-person.response.json');
     const body = personAnswer(ADA, [personTask(TASK_A, 41, true), personTask(TASK_B, 42, false)], 'c2');
     expect(check(body), JSON.stringify(check.errors)).toBe(true);
+  });
+});
+
+describe('the requests of the client', () => {
+  const query = { period: 'range', from: '2026-12-01T00:00:00.000Z', to: '2026-12-02T00:00:00.000Z', bucket: 'hour', tz: 'Europe/Zurich' } as const; // prettier-ignore
+  const params = (target: string) => Object.fromEntries(new URL(target, 'https://hub.example').searchParams);
+
+  it('are overview requests the contract allows, with every order of the full lists', () => {
+    const check = schema('api/org-costs.request.json');
+    const targets = [
+      overviewTarget(ORG, query),
+      ...PEOPLE_SORTS.map((sort) => overviewTarget(ORG, query, 'people', sort)),
+      ...TASK_SORTS.map((sort) => overviewTarget(ORG, query, 'tasks', sort)),
+    ];
+    for (const target of targets) expect(check(params(target)), JSON.stringify(check.errors)).toBe(true);
+  });
+
+  it("are requests of one person's tasks the contract allows, in every order and from a cursor", () => {
+    const check = schema('api/org-costs-person.request.json');
+    for (const sort of TASK_SORTS) {
+      const target = personTarget(ORG, ADA, query, '2000_1000_500_0190f000-0000-7000-8000-0000000000d1', sort);
+      expect(check(params(target)), JSON.stringify(check.errors)).toBe(true);
+    }
   });
 });
 
