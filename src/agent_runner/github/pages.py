@@ -9,7 +9,9 @@ result stays bounded and the session pages on with `next_page`:
   link, never its URL; a missing link, a link without a decimal `page` or a page outside 2-1000 (the contract's range)
   is `None`;
 - `fit(result, key)`: drops the last entries of `result[key]` while the result is larger than `RESULT_BUDGET` bytes
-  of body JSON (the result travels in one encrypted event, as `github.get_pull_request`), each drop sets `truncated`.
+  of body JSON (the bound of the session's answer, as for `github.get_pull_request`; these types carry no file
+  contents, so their `operation.result` event holds the whole result, `operations.contentfree.result`), each drop
+  sets `truncated`.
 """
 
 from __future__ import annotations

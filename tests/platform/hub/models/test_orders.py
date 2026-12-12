@@ -16,7 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import MODEL_ACCESS_ORDER, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
@@ -730,6 +730,8 @@ def test_the_registration_answers_the_model_the_childs_order_was_decided_for(key
     _record(keys, keys.bill.scene.writer.id, "claude_subscription")
     parent = _session(keys)
     _obeys(keys, parent)
+    # the parent's runner runs a task's model: its child may start with it there (ADR-641 section 2 as amended)
+    _features(keys, parent, MODEL_ACCESS_ORDER, TASK_MODEL)
 
     def answered(**more: Any) -> tuple[Any, Any]:
         """`child_model` of the answer, and the model and its flag the decision of that child read."""
@@ -754,5 +756,14 @@ def test_the_registration_answers_the_model_the_childs_order_was_decided_for(key
     # the model the request asked for: required, before the task's
     assert answered(child_model=DEEPSEEK) == ({"model_id": DEEPSEEK, "required": True}, (DEEPSEEK, True))
     # a runner without the feature gets neither field: its parser refuses unknown fields
-    _obeys(keys, parent, False)
+    _features(keys, parent, TASK_MODEL)
     assert set(ops.decide(parent, "subagent.request")[1]) == {"state", "child_session_id"}
+
+
+def _features(keys: Keys, session: str, *features: str) -> None:
+    """The runner of the session's device announced exactly `features`."""
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        list(features),
+        session,
+    )

@@ -42,6 +42,11 @@ noted for the step. A daemon's clients (`GitHubSettings.client`) give a kept ans
 checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends that), and a
 `GET` that is already on its way for the same token and URL is joined instead of sent again (`quota.Flights`).
 
+ADR-1052: a client of a GitHub App reads (`GET`, `graphql_read`, `download`) with the read token of its installation and
+repository (`read_with`) and keeps its answers under that token's key; writes, GraphQL mutations and Git fetches go
+with its own token. A query with REST as its fallback (`graphql_try`) never waits for the `graphql` budget and leaves
+the running step's note as it was when it fails.
+
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
 may set `github_options` (`GitHubOptions`) on the context.
@@ -56,9 +61,10 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
@@ -216,6 +222,10 @@ class _Ask:
     touched: tuple[int, int] = (0, 0)
     """What of the repository the read is (`quota.scope_of`) and its event generation at the start (ADR-798 A1): an
     event of GitHub's webhooks in between makes the stored answer stale as a write does."""
+
+
+_NO_WAIT: ContextVar[bool] = ContextVar("github_no_wait", default=False)
+"""A query with a REST fallback runs (`GitHubClient.graphql_try`): no request of it waits for a used-up budget."""
 
 
 @dataclass
@@ -409,6 +419,8 @@ class GitHubClient:
         self._token = token
         # the token's digest, or the key all tokens of one App installation share (`quota.installation_key`)
         self._token_key = cache_key if cache_key is not None and token is not None else quota.token_key(token)
+        self._read_token: str | None = None
+        """The token of the reads (`read_with`; an App's read token of the repository), None: the token itself."""
         self.meter = meter if meter is not None else quota.Meter()
         self.cache = cache if cache is not None else quota.ResponseCache()
         self.flights = flights if flights is not None else quota.Flights()
@@ -452,12 +464,20 @@ class GitHubClient:
 
     @property
     def cache_key(self) -> str:
-        """The digest that stands for the client's token in the caches (`quota.token_key`; for an App's installation
-        token `quota.installation_key`), never the token."""
+        """The digest that stands for the token of the client's reads in the caches (`quota.token_key`; for an App's
+        installation token `quota.installation_key`, of its read token once `read_with` named one), never the
+        token."""
         return self._token_key
 
+    def read_with(self, token: str, cache_key: str) -> None:
+        """Read with `token` from now on (`app.AppTokens.reader`, ADR-809 as amended): every `GET`, GraphQL query
+        (`graphql_read`) and download goes with it and keeps its answers under `cache_key`; every write, a GraphQL
+        mutation and a Git fetch go with the client's own token. Only a client with a token reads with another one."""
+        if self._token is not None:
+            self._read_token, self._token_key = token, cache_key
+
     async def aclose(self) -> None:
-        self._token = None
+        self._token = self._read_token = None
         await self._client.aclose()
 
     async def __aenter__(self) -> GitHubClient:
@@ -466,10 +486,12 @@ class GitHubClient:
     async def __aexit__(self, *exc: object) -> None:
         await self.aclose()
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, *, read: bool = False) -> dict[str, str]:
+        """The headers of a request; `read`: a read, which goes with the read token where the client has one."""
         headers = {"Accept": ACCEPT, "X-GitHub-Api-Version": API_VERSION, "User-Agent": USER_AGENT}
-        if self._token is not None:
-            headers["Authorization"] = f"Bearer {self._token}"
+        token = self._read_token if read and self._read_token is not None else self._token
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
         return headers
 
     def low(self, resource: str = "core") -> bool:
@@ -485,7 +507,7 @@ class GitHubClient:
         wait = self.gate.budget(resource).blocked_until - self.wall()
         if wait <= 0:
             return
-        if wait > RATE_WAIT_MAX_S:
+        if wait > RATE_WAIT_MAX_S or _NO_WAIT.get():  # a query with a REST fallback goes to REST at once
             raise self._limited(wait)
         await self.sleep(wait)
 
@@ -517,10 +539,11 @@ class GitHubClient:
             return None, False
         query = urlencode(sorted((name, str(value)) for name, value in (params or {}).items()))
         address = f"{target}?{query}" if query else target
-        path = urlsplit(target).path
-        base = urlsplit(self.api_url).path.rstrip("/")
-        relative = path.removeprefix(base) if base and path.startswith(base) else path
-        fixed = urlsplit(target).query == "" and quota.immutable(method, relative, params)
+        # the query of the path (the A38 guard names `?ref=<sha>` in it) and the parameters together
+        named = parse_qsl(urlsplit(target).query, keep_blank_values=True)
+        query_of = dict(named)
+        fixed = len(query_of) == len(named) and not set(query_of) & set(params or {})
+        fixed = fixed and quota.immutable(method, self._relative(target), {**query_of, **(params or {})})
         return (self._token_key, address), fixed
 
     def _relative(self, target: str) -> str:
@@ -585,7 +608,8 @@ class GitHubClient:
         repository's owner are live, ADR-798 A1), else None - counted as a fallback read when only its window ended."""
         live = self.cache.is_live(repo, self.wall())
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
-        if self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
+        kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
+        if self.cache.fresh(cached, window, self.wall()) and kept:
             self.meter.count(endpoint, "fresh")
             return _from_cache(cached)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
@@ -681,7 +705,7 @@ class GitHubClient:
             self._admit(resource, "GET" if ask.reads else method)
             await self._gate_wait(resource)
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
-            headers = self._headers()
+            headers = self._headers(read=method == "GET" or ask.reads)
             if content is not None:
                 headers["Content-Type"] = "application/json"
             if cached is not None and cached.etag is not None:
@@ -716,6 +740,7 @@ class GitHubClient:
                 if key is not None and (fixed or etag):
                     self.cache.put(key, entry)
                 return GitHubResponse(status, data, answer_headers), entry
+            # once more after the gate's wait (`_gate_wait`, which a query with a REST fallback does not wait)
             if status in (403, 429) and exhausted is not None and exhausted <= RATE_WAIT_MAX_S and not waited:
                 waited = True
                 continue
@@ -762,6 +787,28 @@ class GitHubClient:
         if data is None and not listed:
             raise GitHubError("invalid_response", status=answer.status)
         return data, listed
+
+    async def graphql_try(
+        self, query: str, variables: Mapping[str, object]
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """`graphql_read` of a caller that reads with REST when the query fails (ADR-1052 section 6: `pullquery`,
+        `pullbatch`, the CI controller's open pull requests). It never waits for the `graphql` budget: while the budget
+        is used up, or when GitHub answers that it is, it fails `rate_limited` at once instead of sleeping up to
+        `RATE_WAIT_MAX_S`, so the caller reads with REST now. Its failure leaves the running step's note (`quota.Note`)
+        as it was: the wait for the `graphql` reset, or GitHub's failure of the query, belongs to a request the REST
+        fallback replaces, so it never makes the step wait for that reset or count as transient - the fallback's own
+        failure notes its own."""
+        note = quota.NOTE.get()
+        kept = None if note is None else (note.seconds, note.transient)
+        token = _NO_WAIT.set(True)
+        try:
+            return await self.graphql_read(query, variables)
+        except GitHubError:
+            if note is not None and kept is not None:
+                note.seconds, note.transient = kept
+            raise
+        finally:
+            _NO_WAIT.reset(token)
 
     async def items(
         self, path: str, *, key: str | None = None, max_pages: int = 100, query: Mapping[str, str] | None = None
@@ -816,7 +863,7 @@ class GitHubClient:
         log; the number of bytes. More than `max_bytes` is `invalid_response`."""
         self._admit("core", "GET")
         await self._gate_wait()
-        request = self._client.build_request("GET", self.api_url + path, headers=self._headers())
+        request = self._client.build_request("GET", self.api_url + path, headers=self._headers(read=True))
         try:
             response = await self._client.send(request, stream=True)
             try:

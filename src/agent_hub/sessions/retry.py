@@ -143,6 +143,7 @@ def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effe
             binding.online_window(),
             pin=load.task_pin(connection, task.id),
             owner=task.owner_id,
+            model=load.task_model(connection, task.id),
         )
     found = create_main_session(
         connection,

@@ -179,6 +179,11 @@
     "body": "The execution device is offline – the task starts as soon as it is back.",
     "action": "No action needed."
   },
+  "device_outdated": {
+    "title": "No device of the workgroup runs the chosen model yet",
+    "body": "A model is chosen for this task, and no device of the workgroup has a runner version that knows chosen models. The task starts as soon as one does.",
+    "action": "Update a device of the workgroup, or set the task's model back to the default."
+  },
   "device_short": {
     "title": "Ended for a move to a device with room",
     "body": "This session ended because its device had no room and the task is to move to a device with room. The task continues from its last saved checkpoint.",
@@ -466,8 +471,13 @@
   },
   "model_not_allowed": {
     "title": "Model not allowed",
-    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
-    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
+    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with. A subagent is refused with it as well while the device its parent runs on does not run the task's chosen model – until the device is updated or the model cleared.",
+    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session. For a refused subagent: update the device its parent runs on, or set the task's model back to the default."
+  },
+  "model_outdated": {
+    "title": "Moved for the chosen model",
+    "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there. The task continues in a new session on a device that runs the model – by itself when an instruction was waiting, otherwise with your next prompt. A subagent ended this way is not continued: its main agent sees it failed and may ask for it again.",
+    "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",
