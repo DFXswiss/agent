@@ -29,6 +29,7 @@
     "model_not_allowed",
     "access_order_missing",
     "context_overflow",
-    "model_outdated"
+    "model_outdated",
+    "combination_unavailable"
   ]
 }

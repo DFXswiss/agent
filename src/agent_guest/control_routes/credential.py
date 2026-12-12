@@ -7,7 +7,9 @@ provisioning replaces an older one) until the API process takes it on the sessio
 
 * ``PUT /v1/sessions/{id}/credential`` - body ``guest/session-credential.request.json`` -> ``{}``; unknown or
   inactive session ``404 not_found``; rules the schema cannot state (reserved or repeated extra header names,
-  user information, query or fragment in the upstream URL) ``400 request_invalid`` with the pointer. After the
+  user information, query or fragment in the upstream URL) ``400 request_invalid`` with the pointer; a plaintext
+  provider credential for a session of a relay-only program (``relay.refuse_plaintext``, ADR-1027) ``400
+  request_invalid`` with ``/auth_value``, never stored. After the
   hand-off slot is filled, ``sessions.credential_provisioned`` starts the agent of a session that waits in
   ``sandbox_ready`` (05 section 6.1 step 5, GST-05); for a running session it does nothing (refresh).
 * op ``credential.take {session_id} -> {credential: body | null, active: [session IDs]}`` - removes and returns the
@@ -23,7 +25,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from agent_guest import sessions
+from agent_guest import relay, relay_grant, sessions
 from agent_guest.control import ControlContext
 from agent_guest.gateway_credentials import CredentialInvalid, parse_credential
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
@@ -69,17 +71,46 @@ def _active(context: ControlContext) -> set[str]:
     return {session.id for session in context.state.sessions() if session.state not in INACTIVE_STATES}
 
 
+def _relay(context: ControlContext, session_id: str, data: dict[str, Any]) -> dict[str, Any] | Response:
+    """The provisioning body of the relay form (``relay_grant``), or the answer ``{grant: "stale", boot_key}`` when
+    the boot key of this start (``ControlContext.boot_key``, ``bootkey.BootKey``) does not open the grant: the runner
+    keeps and reports that key and provisions the next grant."""
+    key = context.boot_key
+    relay = data["relay"]
+    try:
+        grant = relay_grant.open_grant(key, session_id, str(relay["grant_id"]), str(relay["sealed"]))
+    except relay_grant.GrantStale:
+        return json_response({"grant": "stale", "boot_key": key.public_text})
+    except relay_grant.GrantInvalid:
+        raise HttpError("request_invalid", detail=["/relay/sealed"]) from None
+    return relay_grant.credential_body(grant, data)
+
+
 def provision(context: ControlContext, request: Request) -> Response:
     session_id = request.params["id"]
     if session_id not in _active(context):
         raise HttpError("not_found")
+    body: dict[str, Any] = request.data
+    answer: dict[str, Any] = {}
+    if "relay" in body:
+        found = _relay(context, session_id, body)
+        if isinstance(found, Response):
+            return found
+        body = found
+        answer = {"grant": "opened", "boot_key": context.boot_key.public_text}
     try:
-        parse_credential(request.data)
+        family = sessions.session_program(context, session_id).family
+        relay.refuse_plaintext(family, request.data)
+    except relay.RelayError:
+        # ADR-1027, E-62: a provider key of a relay-only family never enters the VM, not even as a refused body kept
+        raise HttpError("request_invalid", detail=["/auth_value"]) from None
+    try:
+        parse_credential(body)
     except CredentialInvalid as error:
         raise HttpError("request_invalid", detail=[error.pointer]) from None
-    handoff(context).offer(session_id, request.data)
+    handoff(context).offer(session_id, body)
     sessions.credential_provisioned(context, session_id)
-    return json_response({})
+    return json_response(answer)
 
 
 def take(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:

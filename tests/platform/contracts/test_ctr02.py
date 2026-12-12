@@ -67,16 +67,18 @@ SPEC_GUEST = {
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
-        # contracts/changes/GUEST-FSCRYPT.md; boot_key of the answer:
-        # contracts/changes/ADR-538-P3-boot-key.md
-        "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile fs_key",
+        # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
+        # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
+        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
+        "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
+        " initial_prompt limits profile fs_key tools",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
-        # access, models_allowed, budget: contracts/changes/GST-04.md
-        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget",
-        "",
+        # access, models_allowed, budget: contracts/changes/GST-04.md; relay and the answer of the relay form:
+        # contracts/changes/ADR-538-P3-relay.md
+        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget relay",
+        "grant boot_key",
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)

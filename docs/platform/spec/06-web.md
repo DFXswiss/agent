@@ -136,6 +136,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
 | `/o/:org/workgroups` | workgroups (§7.2) | org:member (edit: admin) |
 | `/o/:org/pulls` and `/o/:org/w/:wg/pulls` | pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48) | wg:read (link, fix: wg:write) |
+| `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch` | the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`) | org:member (only readable workgroups; the list changes: org:admin) |
 | `/o/:org/starts` | who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715) | org:member (only readable workgroups) |
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
@@ -875,7 +876,10 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
-  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  §8.2. Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
+  no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
+  `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
+  filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with
@@ -1869,6 +1873,24 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
 
+### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
+
+The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off). The
+landing page opens with two summary figures that no column shows - the repositories blocked by a red `develop` or
+`staging` and the superseded pull requests, both the hub's -, the note of every repository whose `develop` or
+`staging` is red (it blocks every merge there), and a table with one row per watched repository - open, drafts,
+conflicts, red CI, ready, open issues, CI of develop / staging / main, the age or the error of the newest read (a
+readable text per error code) - and the total row with the hub's totals, the one place of the column totals (no figure
+repeats them); at most ten rows, "Show all" leads to
+`/o/:org/repos/all`. A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
+GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
+filters class, author and "without living task" and the switch to the release pull requests. The watched list is
+`/o/:org/repos/manage`, a full-list sub-page: every entry the user reads with its workgroup and the age or error of its
+newest read; an org admin adds a repository under a workgroup chosen there (the default workgroup first) and removes
+one after a confirmation.
+Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you". Every frame
+`repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
+
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
 - **Links.** A pull request belongs to a task through a link: the device registers one after
@@ -1959,7 +1981,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
   `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
   ended shows its outcome at once) and never reads the
-  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
+  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). A link past the bound of ADR-608
+  shows the hub's `untold` on its line: why its conflict was not told to the agent, or why nobody read it, in the
+  catalog's words, and since when (the first report of the conflict, the last read, or the link's creation, as the
+  hub's `basis` says) - the reason the attention text of `blocked/conflict_untold` points to; the frame `pr_watch`
+  sets or clears it live. An entry whose record is `blocked/conflict_untold` loads its task's list also without a
+  link of its own: the list then holds the closed task's link the task works on (`watching_task_id`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A
   person's link can be removed ("Unlink"); a device's link stays.

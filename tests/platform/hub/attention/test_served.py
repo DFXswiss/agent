@@ -80,6 +80,7 @@ BY_RECORD = {
     "blocked/vm_set_aside": "failed",
     "blocked/quota_wait": "paused",
     "blocked/skills_unavailable": "failed",
+    "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -130,6 +131,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "operation_refused", None),
         # the admins must fix the organization's skill source first; a retry alone fails the same way (ADR-433)
         ("blocked", "skills_unavailable", None),
+        # "Open task": the pull request's link names why (ADR-608 amendment of 2026-12-12)
+        ("blocked", "conflict_untold", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
         # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)

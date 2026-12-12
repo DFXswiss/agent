@@ -176,6 +176,7 @@ CPU and disk.
 | `BROWSER_IDLE_SECONDS` / `BROWSER_LIVE_MAX_KBPS` / `BROWSER_SEARCH_URL` | 600 / 3000 / empty | KOR-44: idle teardown of a platform browser session (60–3600, `browser.open` may set its own), the cap of the live picture's bandwidth (100–100000 kbit/s), the prepared search switch (an http(s) URL template with `{q}`; empty = off, question F9; 13-work-vm.md §13) |
 | `STORE_CONNECTIONS` | empty = one per daemon task plus one per GiB of the host's memory (at least 32) for the sessions' work | HOT-40: the daemon's connections to its store (8–1000; at least 12 are opened), a quarter of them (at least 8) a read lane for the sessions' reads (HOT-42); no fixed share - the platform device of 512 GiB takes 512 for the sessions, and the daemon starts its own cluster with the `max_connections` this needs (one restart of the cluster at the daemon's start, `store.cluster.ensure_connections`); 8 writer connections stay open while quiet, and a request waits up to 30 s for a connection (20 s on the read lane; no queue, a wait is a bug) before `PoolTimeout`, which raises the alert; session starts and resumes are counted, never held back (`sessions.gate`, metric `agent_runner_device_session_starts`; HOT-42, owner 2026-12-01: a wait for a place while the host has reserves is a bug); never more than the server admits (`max_connections` less its reserved connections and 6 for the commands beside the daemon; a capped size is logged `runner.store pool_capped`); the transactions of the session area write their outbox items right before their commit, so they hold the outbox lock only for those statements (`sync.outbox.deferred`); `doctor` check `store_connections`, metrics `agent_runner_store_connections*` |
 | `MAC_IDLE_SECONDS` / `MAC_QUEUE_SECONDS` / `MAC_LOST_SECONDS` | 3600 / 3600 / 300 | ADR-325: a dedicated Mac without a call and without a running job is released (60–604800), how long `mac.request` waits for a free box (0–86400), a box that does not answer is released `failed` (30–86400; 17-dedicated-mac.md §5) |
+| `RELAY_URL` / `RELAY_LISTEN` | empty / empty | ADR-538 §3a, a central executor only (refused on org devices; both or neither): the base URL at which the guests reach its central model relay (`https://…/relay/v1`, named in every grant it issues) and the `host:port` the relay listens on behind the host's TLS front (§10.2a) |
 | `MAC_MDM_COMMAND` / `MAC_OPERATORS` | empty / empty | ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`) |
 | `LOG_MAX_MIB` | 256 | KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3) |
 | `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS` | 600 / 86400 | work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md |
@@ -1244,10 +1245,11 @@ use it up to 100 %.
   as below). While the newest ready golden reaches the minimum, no session starts or resumes on a VM below it
   (`vm.guest_unsupported`; preferences included): the session gets a running VM with room, a stopped or a new VM of a
   supported guest (§3.3, the room check of HOT-32 applies to them as to every VM). A device whose golden is still below
-  the minimum is unchanged. ADR-538 §4 raises the minimum to the guest of step P3 (the guest change
-  `ADR-538-P3-boot-key`), so that VMs without a boot key are replaced as they become idle; that raise comes with the
-  central model relay, the first user of the boot key, and is not built yet: until then a guest without a boot key
-  stays supported and keeps the former path.
+  the minimum is unchanged. **Raised with ADR-538 step P3** (§4 of the decision), with the central model relay, the
+  first user of the boot key: the minimum also requires the guest change `ADR-538-P3-relay`
+  (`vm.guest_stand.MIN_CHANGES`) - a guest with the boot key of `ADR-538-P3-boot-key` that also opens the session grant
+  of the central model relay (§10.2a) - so the VMs of an older golden, also those with a boot key but without the
+  relay change, are replaced as they become idle once the newest ready golden has it.
 - **Clean-up** of unused goldens: §3.1.
 - **Figures**: `status` and `doctor` (§1.2) read the store and the Lima home only (allocated blocks of the instance
   directories); no `limactl` call.
@@ -2508,6 +2510,40 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (provider is only known after the response starts).
 - Egress only from the `platform` UID (nftables §4.3).
 
+### 10.2a The central model relay (ADR-538 §3 and §3a, step P3 part 2)
+
+On a platform device whose hub names `relay` in `central.functions` (a valid central executor announced
+`central.relay`) and whose runner announces `model.relay`, the gateway's upstream is the central model relay:
+
+- **Runner** (`agent_runner.model.relay`): reports the boot key of every start and resume answer of a session
+  (`relay_key`), provisions a session whose guest reported a boot key with the relay form of `PUT .../credential` from
+  `sessions[].relay` (the sealed grant whose `boot_key` is the guest's current one) and builds no body with a secret
+  for it; the guest's answer `200 {grant: "stale", boot_key}` reports the guest's new key and waits for the grant the
+  hub lists next. A session without a grant for its current key gets no provisioning yet: its start waits for the
+  hub's answer (at most 90 s, transport, then `model_access_unavailable`); a running session keeps what its gateway
+  holds. The ordered access must serve the session's model (`ordered.model_of`; `access_refused` with
+  `model_not_served` otherwise, as on the direct path). The usage records of a relayed session report nothing about
+  its access (`model.usage`): only the relay reports what the provider answered. A guest without a boot key and every
+  device of an organization keep the provisioning of §10.1 and §10.2 (ADR-538 §4, D-538-1).
+- **Guest** (`agent_guest.relay_grant`, control process): opens the grant with the boot key of this start
+  (`ControlContext.boot_key`, `BootKey.open(info, sealed)`, 04-crypto.md §4.15b) and hands the API process a
+  credential with the upstream `<relay>/<wire>` and `Authorization: Bearer <token>`; the gateway keeps every check of
+  §10.2 and injects no provider header for it. A seal its boot key cannot open is answered `200 {grant: "stale",
+  boot_key}` - the runner keeps that key as a start answer's (`runner.session.boot_key`, `sessions.bootkey.reported`)
+  and reports it -, a document that is not a grant of this session and grant ID `400 request_invalid`
+  (`/relay/sealed`) (04-crypto.md §4.15d).
+- **Central executor** (`agent_runner.relay`, settings `RELAY_LISTEN`, `RELAY_URL`): runs only while a central
+  certificate in the desired state names the device and verifies under `PLATFORM_ROOT_KEY` (with step P2 the role
+  check of `agent_runner.central.role`; no setting names the role); a runner with only the two settings never listens, opens no secret and issues no DFX key. It
+  issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
+  it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
+  carries no list, checks the grant of every request, resolves the credential of the session's current access order,
+  injects it per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
+  observation. At most 256 connections at once (one more is answered `503`), every socket operation of a client
+  bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
+  executor's.
+
 ### 10.3 Session environment (allow-list; nothing inherited)
 
 `ANTHROPIC_BASE_URL=http://127.0.0.1:7700/model`, `ANTHROPIC_AUTH_TOKEN=<session token>`, `ANTHROPIC_API_KEY=`
@@ -2597,7 +2633,8 @@ heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm po
 pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log. Every runner of this release announces the features `central.requests` and
-`central.measurement` (`sync.ws.CENTRAL_FEATURES`); the hub uses them only for a device a valid certificate names.
+`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+`RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
@@ -3261,6 +3298,16 @@ session's agent took it (its platform prompt accepted), and a session that ends 
 is sealed for the hub; a notice is attributed in the audit to the person of the last turn, else to the person sealed
 into a notice the hub relays for the link (ADR-636: attribution only). A link the device could not read or open is reported `checking`, so it goes
 behind the others in the hub's order.
+ADR-608 amendment of 2026-12-12: an assignment item with `tell` true is the hub's order to tell its conflict by the
+watch itself in every live state - an idle or suspended session too (resumed), with the keeper's prompt ID and text,
+so the conflict is still told once; the device decides nothing about it and `tell` absent or false leaves an idle
+session to the keeper as above. Every report of `checking`, and of a conflict not told, carries `reason`: what
+happened this round - `unopened` (no record of the session, a link or epoch it cannot open), `owner_gone`/`no_owner`,
+`identity`, `not_connected`, `repo_not_allowed`, `quota`, `pending` (GitHub or the keeper's merge has not settled it),
+`github`, `failed`; for a conflict `keeper` (left to the keeper's round), `waiting` (a person's prompt, a pause or the
+session's lock comes first), `handed` (not taken yet), `in_turn` (the same files on the same head in a turn). An item
+may name a closed task's link for the open task that works on it: it is opened with the sealed body and origin the
+item carries, like any link.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a

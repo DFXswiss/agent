@@ -808,6 +808,21 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
+**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
+repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
+current by the platform from GitHub's webhooks. One call answers it within a second; you need no GitHub token and never
+ask GitHub per repository. Open pull requests are those from a feature branch into `develop` (the default branch where
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+A red CI on `develop` or `staging` (`blocked`) blocks every merge there. While the hub has the switch off, every `repo`
+command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+
+```sh
+agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
+agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
+agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
+agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
@@ -830,6 +845,14 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
 pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
 the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+`untold` of a link (`pr list` and `pr show`, on each link) says since when and why no session of the task was told of
+the link's current conflict, or nobody read the link, for longer than 15 minutes - for example `device_away` (the
+session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
+or `owner_gone` (the device cannot read the pull request for the task) - as the platform decides it (ADR-608, amendment
+of 2026-12-12); it is null within the 15 minutes, once a session was told, and for a settled pull request. Its `basis`
+says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
+base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
+was never read).
 While `current` is true, `merge_state` comes from it (`state_source: platform`, no device read) - except that
 `pr show` reads a kept `conflict` through a device all the same (`state_source: device`), because `fixable` and
 `pr fix-conflicts` need the pull request itself;

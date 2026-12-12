@@ -18,7 +18,8 @@ Rules (fixed; the options only name the per-session paths):
 
 * read-only: ``/usr``, ``/lib``, ``/etc``, ``/opt/claude``, ``/opt/agent-guest``, ``/proc``,
   ``/sys/devices/system/cpu`` and the harness file;
-* read-write (no execute, no device nodes): the session directory and ``/tmp``;
+* read-write (no execute, no device nodes): the session directory and ``/tmp``; with
+  ``--session-read-only``, the session directory is read-only and only explicit ``--rw`` children are writable;
 * devices ``/dev/null``, ``/dev/zero``, ``/dev/urandom``, ``/dev/random``, ``/dev/tty``, ``/dev/pts``, ``/dev/ptmx``:
   ``READ_FILE | WRITE_FILE`` (+ ``IOCTL_DEV`` from ABI 5);
 * ``EXECUTE | READ_FILE`` only on the ``--exec`` files and their ELF interpreters (``PT_INTERP``);
@@ -28,8 +29,8 @@ Standard system paths that do not exist are skipped (a missing path grants nothi
 command line must exist. All paths are resolved with ``os.path.realpath`` before a rule is added
 (05 section 4.6 no. 2).
 
-``--ro``/``--rw`` add further paths; only the sandbox self-test (read access to its probe) and the Linux tests
-use them, the session unit never does.
+``--ro``/``--rw`` add further paths. The Codex session unit uses ``--session-read-only`` with explicit writable
+children; the sandbox self-test and Linux tests also use the extra path options.
 
 Interface:
 
@@ -108,7 +109,7 @@ _MAX_INTERP = 4096
 
 USAGE = (
     "usage: landlock.py --session-dir DIR [--harness FILE] --exec FILE [--exec FILE ...] [--connect PORT ...] "
-    "[--ro PATH ...] [--rw PATH ...] -- PROGRAM [ARG ...]"
+    "[--session-read-only] [--ro PATH ...] [--rw PATH ...] -- PROGRAM [ARG ...]"
 )
 
 
@@ -120,6 +121,7 @@ class LauncherError(Exception):
 class Options:
     session_dir: str
     harness: str | None
+    session_read_only: bool
     execs: tuple[str, ...]
     connect: tuple[int, ...]
     extra_ro: tuple[str, ...]
@@ -143,6 +145,7 @@ class Plan:
 
 _MULTI = {"--exec": "execs", "--connect": "connect", "--ro": "extra_ro", "--rw": "extra_rw"}
 _SINGLE = {"--session-dir": "session_dir", "--harness": "harness"}
+_FLAGS = {"--session-read-only": "session_read_only"}
 
 
 def parse_args(argv: Sequence[str]) -> Options:
@@ -152,9 +155,16 @@ def parse_args(argv: Sequence[str]) -> Options:
     split = list(argv).index("--")
     opts, command = list(argv[:split]), tuple(argv[split + 1 :])
     single: dict[str, str] = {}
+    flags: set[str] = set()
     multi: dict[str, list[str]] = {name: [] for name in _MULTI.values()}
     while opts:
         flag = opts.pop(0)
+        if flag in _FLAGS:
+            name = _FLAGS[flag]
+            if name in flags:
+                raise LauncherError(f"option {flag} given twice")
+            flags.add(name)
+            continue
         if flag not in _SINGLE and flag not in _MULTI:
             raise LauncherError(f"unknown option {flag!r}")
         if not opts:
@@ -166,10 +176,12 @@ def parse_args(argv: Sequence[str]) -> Options:
             raise LauncherError(f"option {flag} given twice")
         else:
             single[_SINGLE[flag]] = value
-    return _validated(single, multi, command)
+    return _validated(single, multi, flags, command)
 
 
-def _validated(single: dict[str, str], multi: dict[str, list[str]], command: tuple[str, ...]) -> Options:
+def _validated(
+    single: dict[str, str], multi: dict[str, list[str]], flags: set[str], command: tuple[str, ...]
+) -> Options:
     if "session_dir" not in single:
         raise LauncherError("--session-dir is required")
     if not multi["execs"]:
@@ -189,6 +201,7 @@ def _validated(single: dict[str, str], multi: dict[str, list[str]], command: tup
     return Options(
         session_dir=single["session_dir"],
         harness=harness,
+        session_read_only="session_read_only" in flags,
         execs=tuple(multi["execs"]),
         connect=tuple(ports),
         extra_ro=tuple(multi["extra_ro"]),
@@ -291,7 +304,7 @@ def plan(
         add(path, READ, required=True)
     if options.harness is not None:
         add(options.harness, READ_FILE, required=True)
-    add(session_dir, READ | WRITE, required=True)
+    add(session_dir, READ if options.session_read_only else READ | WRITE, required=True)
     for path in standard_rw:
         add(path, READ | WRITE, required=False)
     for path in options.extra_rw:
