@@ -55,11 +55,12 @@ def fresh(**changes: Any) -> Json:
 
 
 class FakeAccount:
-    """The paired account as the bridge uses it: its home and its calls to the hub (answered from `answers`)."""
+    """The paired account as the bridge uses it: its home and its calls to the hub (answered from `answers`; the hub's
+    view of the bridge is switched on unless a test answers it otherwise)."""
 
     def __init__(self, home: Home, answers: dict[tuple[str, str], Any] | None = None) -> None:
         self.home = home
-        self.answers = answers or {}
+        self.answers = {("GET", "/v1/me/host"): view(), **(answers or {})}
         self.calls: list[tuple[str, str, Any]] = []
 
     def call(self, method: str, path: str, body: object | None = None) -> Json:
@@ -600,6 +601,64 @@ def test_the_bridge_asks_the_hub_right_before_a_command_starts(home: Home, user_
         hostbridge.run_command(home, {"command": "touch ~/ran"}, user_home, watch)
     assert refused.value.reason == hostgate.OFF
     assert not (user_home / "ran").exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "on"),
+    [
+        (PlatformError("hub_unreachable"), True),  # no connection, or no answer in time
+        (PlatformError("hub_refused", hub_error="unavailable", status=503), True),
+        (PlatformError("hub_refused", hub_error="timeout", status=504), True),
+        (PlatformError("hub_refused", hub_error="internal", status=500), True),
+        (PlatformError("hub_refused", hub_error="rate_limited", status=429, retry_after=1), True),
+        (PlatformError("agent_revoked"), False),
+        (PlatformError("not_paired", hub_error="key_unknown"), False),
+        (PlatformError("hub_refused", hub_error="unauthorized", status=401), False),
+        (PlatformError("hub_refused", hub_error="forbidden", status=403), False),
+        (PlatformError("hub_refused", hub_error="device_revoked", status=403), False),
+        (PlatformError("hub_refused", reason="bad_signature"), False),
+        (PlatformError("hub_refused", reason="response_invalid", status="500"), False),
+    ],
+)
+def test_only_a_hub_out_of_reach_counts_as_on(home: Home, error: PlatformError, on: bool) -> None:
+    """A refusal is an answer: a revoked agent, an unknown key, 401/403 or an answer that does not verify count as off;
+    only no connection, a timeout, a server error or the rate limit leave the bridge on."""
+    account: Any = FakeAccount(home, {("GET", "/v1/me/host"): error})
+    assert hostbridge.hub_on(account) is on
+
+
+@pytest.mark.parametrize("refusal", [PlatformError("agent_revoked"), PlatformError("hub_refused", status=403)])
+def test_a_refusal_of_the_hub_stops_the_running_command_and_switches_the_bridge_off(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, refusal: PlatformError
+) -> None:
+    """The hub refuses the bridge's question while a command runs (the agent revoked, the device denied): the command
+    is stopped at once and the off marker written, so a LaunchAgent's restart stays off."""
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    monkeypatch.setattr(hostgate, "HUB_CHECK_SECONDS", 0.2)
+    answers: list[Any] = [view(), refusal]
+    account: Any = FakeAccount(home, {("GET", "/v1/me/host"): answers})
+    watch = hostgate.OffWatch(home, lambda: hostbridge.hub_on(account))
+    started = time.monotonic()
+    with pytest.raises(Refusal) as refused:
+        hostbridge.run_command(home, {"command": "touch started; sleep 30"}, user_home, watch)
+    assert refused.value.reason == hostgate.OFF
+    assert time.monotonic() - started < 10
+    assert (user_home / "started").exists()  # it ran, and was stopped by the refusal
+    assert hostgate.is_off(home)
+
+
+def test_a_hub_out_of_reach_lets_the_running_command_end(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub cannot be reached while a command runs: the command runs to its end, nothing is switched off."""
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    monkeypatch.setattr(hostgate, "HUB_CHECK_SECONDS", 0.05)
+    account: Any = FakeAccount(home, {("GET", "/v1/me/host"): PlatformError("hub_unreachable")})
+    watch = hostgate.OffWatch(home, lambda: hostbridge.hub_on(account))
+    result = hostbridge.run_command(home, {"command": "sleep 0.5; echo done"}, user_home, watch)
+    assert (result["exit_code"], result["stdout"]) == (0, "done\n")
+    assert len(account.calls) > 2  # asked again and again, each time out of reach
+    assert not hostgate.is_off(home)
 
 
 def test_the_hub_counts_as_on_while_it_cannot_be_reached(home: Home) -> None:

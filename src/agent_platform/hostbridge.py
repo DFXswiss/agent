@@ -602,13 +602,25 @@ def _answer(account: Account, request: Mapping[str, Any], body: Mapping[str, Any
         raise unverified("response_invalid")
 
 
+def unreachable(error: PlatformError) -> bool:
+    """The hub could not be asked: no connection or no answer in time (`hub_unreachable`, `agent_platform.hub`), a
+    server error (5xx) or the key's rate limit (429, the hub's own pacing). Every other failure is an answer: a refusal
+    (401/403, a revoked agent, a key the hub does not know, a denied device) or an answer that does not verify."""
+    if error.code == "hub_unreachable":
+        return True
+    status = error.fields.get("status")
+    limited = error.fields.get("hub_error") == "rate_limited"
+    return error.code == "hub_refused" and isinstance(status, int) and (status >= 500 or limited)
+
+
 def hub_on(account: Account) -> bool:
-    """Whether the hub still holds the bridge switched on; a hub out of reach counts as on (the command's own timeout
-    and the local `host off` still end it)."""
+    """Whether the hub still holds the bridge switched on. Only a hub out of reach (`unreachable`) counts as on - the
+    command's own timeout and the local `host off` still end it; a refusal (a revoked agent, a denied device, 401/403)
+    or an answer that does not verify counts as off, so the running command is stopped and the off marker written."""
     try:
         return _view(account.call("GET", "/v1/me/host"))["enabled"] is True
-    except PlatformError:
-        return True
+    except PlatformError as error:
+        return unreachable(error)
 
 
 def switch(account: Account, enabled: bool) -> dict[str, Any]:
