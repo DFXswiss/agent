@@ -88,6 +88,12 @@ def hold(
     return until
 
 
+def lock(connection: Connection, subject_id: UUID) -> None:
+    """Serialise the uses of one subject until the transaction ends, before its stored send is read: two first asks at
+    once never both insert (the primary key would refuse the second) nor both record a new hold."""
+    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"vault_send:{subject_id}",))
+
+
 def held(connection: Connection, operation_id: UUID, subject_id: UUID) -> tuple[Any, ...] | None:
     """The stored send of the operation and subject, locked (`confirm_by`, `until`, `allow`), None before it is asked
     about."""

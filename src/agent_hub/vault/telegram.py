@@ -111,7 +111,7 @@ def decide(
     holds a send until (None: act now), and whether this answer is new (False: a held send asked about again)."""
     if op.type != SEND:
         return None, None, True
-    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"vault_send:{item_id}",))
+    hold.lock(connection, item_id)
     row = hold.held(connection, op.id, item_id)
     if row is None:
         if _recent(connection, item_id, now) >= MAX_SENDS_PER_MINUTE:

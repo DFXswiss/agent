@@ -211,6 +211,7 @@ def use(
     identity = load_identity(connection, record_id, MAILBOX)
     if identity is None:
         raise HubError("not_found")
+    hold.lock(connection, identity.id)  # two first asks at once: the second waits and finds the first one's hold
     asked = connection.execute(
         "SELECT 1 FROM hub.vault_send WHERE operation_id = %s AND subject_id = %s", (op.id, identity.id)
     ).fetchone()

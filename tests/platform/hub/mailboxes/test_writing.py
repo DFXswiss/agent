@@ -6,6 +6,8 @@ confirmation - audited without content."""
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -446,6 +448,59 @@ def test_held_mails_and_telegram_messages_share_one_hold_one_list_and_one_decisi
         session,
     )
     assert rows == [("vault_item", tg.item, None), ("mailbox", None, mailbox)]
+
+
+def test_a_held_mail_is_decided_only_while_its_owner_owns_the_mailbox(desk: Desk) -> None:
+    """The one decision path checks a held mail's subject as the caller's own mailbox (`mailboxes.store.own`), not only
+    the user the hold waits for: a hold whose user does not own the mailbox, and one whose mailbox record was deleted,
+    are `404` and stay undecided."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    session = _session(desk, _task(desk, own.wg, writer), own.device)
+    send = _operation(desk, session, "mail.send")
+    assert _use(desk, own.device, mailbox, session, send).json()["held_until"] is not None
+    # a hold that waits for another user than the mailbox's owner is not that user's to decide
+    desk.fleet.execute("UPDATE hub.vault_send SET confirm_by = %s WHERE operation_id = %s", reader.id, send)
+    assert _answer(reader.browser.put(_decision(mailbox, send), json={"allow": True})) == (404, {"error": "not_found"})
+    desk.fleet.execute("UPDATE hub.vault_send SET confirm_by = %s WHERE operation_id = %s", writer.id, send)
+    # a deleted mailbox: its hold is not decided any more
+    assert writer.browser.delete(f"/v1/mailboxes/{mailbox}").status_code == 200
+    assert _answer(writer.browser.put(_decision(mailbox, send), json={"allow": True})) == (404, {"error": "not_found"})
+    assert desk.world.rows("SELECT allow FROM hub.vault_send WHERE operation_id = %s", send) == [(None,)]
+    assert desk.audit("mail.confirm") == []
+
+
+def test_two_first_asks_at_once_hold_the_send_once(desk: Desk) -> None:
+    """Two asks of the executing device for one `mail.send` and mailbox that arrive together (a retry while the first
+    is still open): the hub serialises them on the hold's lock (`hold.lock`), so the second finds the first one's hold -
+    one row, one audited hold, both answered `held_until` - instead of a second insert the primary key refuses."""
+    writer = desk.scene.writer
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    session = _session(desk, _task(desk, own.wg, writer), own.device)
+    send = _operation(desk, session, "mail.send")
+    answers: list[httpx.Response] = []
+    threads = [
+        threading.Thread(target=lambda: answers.append(_use(desk, own.device, mailbox, session, send)))
+        for _ in range(2)
+    ]
+    with desk.hub.pool.connection() as blocker, blocker.transaction():
+        # hold the lock while both asks start, so both pass every step before it and wait there together; the lock
+        # ends with this transaction
+        blocker.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"vault_send:{mailbox}",))
+        for thread in threads:
+            thread.start()
+        time.sleep(1.0)
+    for thread in threads:
+        thread.join(timeout=30)
+    assert [answer.status_code for answer in answers] == [200, 200], [answer.text for answer in answers]
+    assert answers[0].json() == answers[1].json()
+    assert answers[0].json()["held_until"] is not None
+    assert desk.world.rows("SELECT count(*) FROM hub.vault_send WHERE operation_id = %s", send) == [(1,)]
+    assert [row[2] for row in _uses(desk)] == [{"operation_id": send, "action": "send", "held": True}]
 
 
 def test_a_hold_names_exactly_one_subject(desk: Desk) -> None:

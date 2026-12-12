@@ -385,7 +385,12 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
   `PUT /v1/mailboxes/{id}/write` has the semantics of `PUT /v1/vault/items/{id}/send`: every later send waits for the
   user who switched it on, for a mailbox always its owner. Declined is `declined`, not decided in time `unconfirmed`.
   The session's call answers `pending` meanwhile, and the harness rules tell it to tell the person and not to request
-  it again.
+  it again. Two first asks of one send at once wait on one lock per subject (`hold.lock`, the lock of S2b's rate
+  bound), so the second finds the first one's hold. **Residual of a rollback**: a hub rolled back to the release
+  before this stage after the migration ran keeps the widened table; its `GET /v1/me/vault-confirmations` would list a
+  held mail with an `item_id` that names no item (it reads `item_id`, which a mail's hold leaves null, and knows no
+  subject), and its decision path would not find it; that release has no `mail.send` either - such a hold runs out
+  after its 15 minutes as `unconfirmed`, nothing is sent; the rows stay and serve again after the roll forward.
 - **Failures.** A server that cannot be reached (no connection) or refuses the sign-in (also one that offers none)
   ends with a sentence that says nothing was sent or stored; only a server that stops answering after the request left
   ends with "may have been sent/stored", never retried, and so does a send or draft found running after a restart.
