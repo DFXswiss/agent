@@ -14,7 +14,8 @@ commit the files came from and which blob each path had there:
   reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
   tree its unsaved files are counted against (`gitpart.UnsavedCount`). `adopt_references` writes the references of a
   restored session, `adopt` the bases of one restored from a checkpoint before 2026-12-12
-  (`agent_runner.contexts.restore`); `prune` drops rows untouched for `KEEP_DAYS`.
+  (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names, and `prune` drops rows untouched
+  for `KEEP_DAYS` - so only rows of sessions that ended or moved on go, never the reference of a living session.
 
 Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON.
 """
@@ -177,8 +178,24 @@ async def adopt_references(
             await _insert(conn, session_id, Base(directory, repo, head, branch, {}), pushed=False)
 
 
+async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip]) -> int:
+    """Refresh the rows a checkpoint names (each tip's base and unpushed head), so `prune` never drops the reference
+    of a living session that made no git operation for `KEEP_DAYS` days. Both rows of a tip get the same time; `tips`
+    still takes the unpushed head first."""
+    pairs = [(tip.base.dir, base.commit) for tip in found for base in (tip.base, tip.head) if base is not None]
+    if not pairs:
+        return 0
+    cur = await conn.execute(
+        "UPDATE runner.git_tree SET updated_at = now() WHERE session_id = %s"
+        " AND (dir, commit_sha) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
+        (session_id, [pair[0] for pair in pairs], [pair[1] for pair in pairs]),
+    )
+    return cur.rowcount
+
+
 async def prune(conn: AsyncConnection[Any]) -> int:
-    """One batch of rows untouched for `KEEP_DAYS` days (in the transaction of the daemon's retention)."""
+    """One batch of rows untouched for `KEEP_DAYS` days (in the transaction of the daemon's retention): rows of
+    sessions that ended or moved on - every checkpoint of a living session refreshes the rows it names (`touch`)."""
     cur = await conn.execute(
         "DELETE FROM runner.git_tree WHERE ctid IN (SELECT ctid FROM runner.git_tree"
         " WHERE updated_at < now() - make_interval(days => %s) LIMIT %s)",

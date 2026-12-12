@@ -138,7 +138,7 @@ workgroup VM (it was updated while the session was paused); your workspace start
 no copies of code - git holds it …", followed by the repositories to check out and what git did not hold. The audit
 `session.context_restored` names `workspace` `git` or `git_unsaved` with `unsaved` and the optional `moved: "golden"`;
 the hub stores `context_reason` `workspace_from_git` or `workspace_unsaved` (the workspace reason comes first), and the
-task shows "Continued with the full conversation; the code comes back from git …". Without the work-VM sentence of the
+task shows "Continued with the full conversation; git held all of the work …". Without the work-VM sentence of the
 other places: work VMs are separate and still there.
 Before 2026-12-12 (checkpoints sealed then, restored as before): the note said "your files were carried over: your
 workspace was restored as it was.", the hub stored `context_reason = golden_switch` and the task showed "Continued on

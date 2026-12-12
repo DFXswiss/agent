@@ -845,7 +845,7 @@ describe('task page', () => {
       ['workspace_omitted', 'Continued with the full conversation; the workspace was too large and was not restored.'],
       [
         'workspace_from_git',
-        'Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).',
+        'Continued with the full conversation; git held all of the work – the session checks out its branches again, if it had any.',
       ],
       [
         'workspace_unsaved',
@@ -1263,7 +1263,7 @@ describe('task page', () => {
       ],
       [
         'workspace_from_git',
-        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück – die Sitzung checkt ihren Branch wieder aus (nichts war ungepusht).',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; Git hielt die ganze Arbeit – die Sitzung checkt ihre Branches wieder aus, falls sie welche hatte.',
       ],
       [
         'workspace_unsaved',

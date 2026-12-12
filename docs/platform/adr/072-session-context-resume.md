@@ -301,14 +301,19 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    scratch directory; the runner counts `unsaved` from it and leaves every `work/` member out before it seals anything
    (`agent_runner.contexts.gitpart.strip`), as it leaves out the file history (addendum of 2026-12-08). There is no
    switch: from the runner's release on, no checkpoint of any VM holds a workspace. Nothing goes into the device's blob
-   store any more (`gitpart.Blobs`); it only ages out. A guest with the change that serves an older runner (one that
-   sends no trees) writes `workspace: "empty"` without `unsaved`, which that runner accepts.
+   store any more (`gitpart.Blobs`); it only ages out. A guest with the change that gets no trees (an older runner, or
+   more repositories than the request takes) writes `workspace: "omitted_too_large"` with zero counts and without
+   `unsaved`: nothing was counted. An older runner then names the workspace as not restored and holds a switch of the
+   VM to a new golden; this release records the checkpoint as `git_unsaved`, not counted. Never `empty`, which an older
+   runner would take for a complete workspace (no note, no hold) - a silent loss on a rollback.
 3. **Restore: the code comes back from git, through the session's own `github.checkout`.** The conversation is
    restored with `claude --resume` as before (§7); the workspace starts empty. The `restore.note` names, for every
    repository of `git.json`, the operation to make - `github.checkout` of the repository with `ref` its branch (the
    commit it held at the checkpoint named for comparison), else at its commit -, and an unpushed `head` to
    `github.push` to the branch first. The restored session adopts the references (`gittree.adopt_references`), so its
-   next checkpoint names them again until it checks the repositories out.
+   next checkpoint names them again until it checks the repositories out. Every checkpoint refreshes the
+   `runner.git_tree` rows it names (`gittree.touch`), so the retention (`gittree.prune`, rows untouched for 30 days)
+   drops only rows of sessions that ended or moved on, never the reference of a living session without git operations.
    **Decision and reason.** Considered: (a) the hub or the central executor performs the checkout into the new
    session's workspace before the agent starts; (b) the note tells the session exactly which repository, branch and
    commit to check out, and the session requests `github.checkout`. Chosen: **(b)**. A runner holds no credential
@@ -339,7 +344,9 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
 5. **The web and the audit.** `session.context_restored` names `workspace` `git` or `git_unsaved` and `unsaved` (the
    number of files, null when not counted); the hub stores `context_reason` `workspace_from_git` or `workspace_unsaved`
    (hub migration `20261212145950_context_reason_from_git`), and the task shows "Continued with the full conversation;
-   the code comes back from git ..." or "... but changes that were not committed and pushed are lost". A hub names that
+   git held all of the work ..." or "... the code comes back from git, but changes that were not committed and pushed
+   are lost". The first holds in every case `git` covers: a session without a repository, and an unpushed `head` -
+   GitHub holds that commit, and the note names the push to make. A hub names that
    it knows them with `contexts.api` 2 in its device state; an older hub gets `full` or `partial` and no `unsaved`.
 6. **Older runners.** A checkpoint of a runner of this release (`workspace: "none"`, `git.json` v2) cannot be restored
    by an older runner: its archive check refuses both, so that start takes the reported emergency path

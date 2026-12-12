@@ -6,7 +6,8 @@
   no copies of code, ADR-072 addendum 2026-12-12) in any state of a session whose sandbox exists (also ``suspended``,
   ``stopped`` and ``failed``: the directories are kept after the end). ``trees`` (``[{dir, files, format?}]``, the
   session's repositories with the blobs of their newest commit): ``context.json`` names ``workspace: "none"`` and
-  ``unsaved``, what of the workspace git does not hold (``contexts.Unsaved``); without it ``workspace: "empty"``.
+  ``unsaved``, what of the workspace git does not hold (``contexts.Unsaved``); without it
+  ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
   Unknown session ``404 not_found``; a session without conversation (or without a recorded task) ``409
   state_conflict``; a transcript over ``transcript_max_bytes`` ``413 size_exceeded``. The export first waits, bounded,
   for a quiet transcript -

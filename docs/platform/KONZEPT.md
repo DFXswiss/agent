@@ -2156,8 +2156,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Noch offen (widerspricht der Regel, wird entfernt, ist keine Erlaubnis):** Die Übergabe eines laufenden
     `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
     §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
-    hoch; ebenso tragen die Journal-Ereignisse `session.file` (Patch) und `session.tool` heute noch Dateiinhalte –
-    diese ändert ein eigener Pull Request.
+    hoch.
 
 <a id="e-68"></a>
 

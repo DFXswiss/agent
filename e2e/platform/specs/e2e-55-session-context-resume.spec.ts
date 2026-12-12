@@ -87,7 +87,7 @@ const OUTCOMES = {
     unsaved: 0,
     data: 'from_git',
     note: 'Git held all of your work at the checkpoint.',
-    text: 'Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).',
+    text: 'Continued with the full conversation; git held all of the work – the session checks out its branches again, if it had any.',
   },
   git_unsaved: {
     reason: 'workspace_unsaved',

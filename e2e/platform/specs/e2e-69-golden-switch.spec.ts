@@ -8,7 +8,7 @@
 // workgroup screen says which session holds it since when. Once both are paused the runner makes a VM of the current
 // golden ready, then deletes the old one (`replaced_by` at the hub). A follow-up of each task resumes the SAME session
 // and conversation on the new VM: the earlier turn is in the model's request, the hub row says `workspace_from_git`
-// (the audit `moved: golden`) and the task shows the one line "… the code comes back from git …". The hub side holds
+// (the audit `moved: golden`) and the task shows the one line "… git held all of the work …". The hub side holds
 // none of the texts (plaintext scan). Runs on T1. Hooks: orchestrator/routes/golden_switch.py.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
@@ -37,7 +37,7 @@ const IDLE_SECONDS = 240;
 const SWITCH_TIMEOUT = 360_000;
 const OUTDATED = 'e2e-outdated';
 const GIT_LINE =
-  'Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).';
+  'Continued with the full conversation; git held all of the work – the session checks out its branches again, if it had any.';
 
 interface Turn {
   readonly prompt: string;

@@ -202,8 +202,10 @@ def test_trees_over_the_guest_limits_leave_the_count_out_never_the_checkpoint(
         ck = await ckit(env)
         sid = await ck.pk.add_session(state="idle")
         await guest_changes(ck, guest_features.NO_WORKSPACE.name)
-        # what the guest exports without trees: no workspace member, `empty`, nothing counted
-        head_json = json.dumps(context_json(workspace="empty", workspace_files=0, workspace_bytes=0)).encode()
+        # what the guest exports without trees: no workspace member, `omitted_too_large`, nothing counted
+        head_json = json.dumps(
+            context_json(workspace="omitted_too_large", workspace_files=0, workspace_bytes=0)
+        ).encode()
         ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, base())
@@ -282,6 +284,38 @@ def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> No
             await gittree.record_checkout(conn, sid, base(FIRST))
             assert [item.commit for item in await gittree.bases(conn, sid)] == [FIRST]
             assert await gittree.prune(conn) == 0
+
+    run(rig, body)
+
+
+def test_a_checkpoint_keeps_the_rows_it_names_from_the_prune(rig: Rig) -> None:
+    """Review 2 of #1042: `gittree.prune` drops rows untouched for `KEEP_DAYS`; a living session that made no git
+    operation for longer must not lose its reference. Every checkpoint refreshes the rows it names (base and unpushed
+    head); rows no checkpoint names (an ended session's) still go."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ended = session_id(7)
+        ck.guest.archives[sid] = archive(work={f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()})
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+            assert await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=FIRST,
+                commit=SECOND, entries=[],
+            )  # fmt: skip
+            await gittree.record_checkout(conn, ended, base())
+            await conn.execute(
+                "UPDATE runner.git_tree SET updated_at = now() - make_interval(days => %s)",
+                (gittree.KEEP_DAYS + 10,),
+            )
+        await checkpoint_object(ck, sid)
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.prune(conn) == 1  # the ended session's row only
+            [tip] = await gittree.tips(conn, sid)
+            assert (tip.base.commit, tip.head is not None and tip.head.commit) == (FIRST, SECOND)
+            assert await gittree.tips(conn, ended) == []
+            assert await gittree.touch(conn, sid, []) == 0
 
     run(rig, body)
 

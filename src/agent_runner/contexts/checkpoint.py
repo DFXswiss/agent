@@ -361,6 +361,7 @@ class Checkpointer:
         possible)."""
         async with self.env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid)
+            await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
         if not counts:
             return tips, None, True

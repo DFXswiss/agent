@@ -311,17 +311,19 @@ def test_export_holds_context_and_transcript_never_the_workspace(
     assert (checked.workspace_state, checked.unsaved is not None and checked.unsaved.files) == ("git_unsaved", 11)
 
 
-def test_export_for_a_runner_without_trees_names_an_empty_workspace(
+def test_export_for_a_runner_without_trees_names_the_workspace_not_counted(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
-    """A runner before ``CONTEXT-NO-WORKSPACE`` sends no trees: it gets ``workspace: "empty"`` (its checks accept no
-    other value) and still no member of the workspace; ``workspace_max_bytes`` changes nothing."""
+    """Review 2 of #1042: a runner before ``CONTEXT-NO-WORKSPACE`` (or one with too many repositories) sends no
+    trees: it gets ``workspace: "omitted_too_large"`` - an older runner names the workspace as not restored and holds a
+    golden switch, never the complete ``empty`` - and still no member of the workspace; ``workspace_max_bytes``
+    changes nothing."""
     build_session(manager, context)
     for limit in (0, 1 << 30):
         raw = export(control_client, workspace_max_bytes=limit).body
         assert not [name for name in tar_names(raw) if name == "work" or name.startswith("work/")]
         head = json.loads(members(raw)["context.json"])
-        assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("empty", 0, 0)
+        assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("omitted_too_large", 0, 0)
         assert "unsaved" not in head
         assert "workspace_omitted" not in head
 
