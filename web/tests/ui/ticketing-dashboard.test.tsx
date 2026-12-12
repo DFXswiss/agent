@@ -1255,6 +1255,102 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
   });
 
+  it('replaces every filter of the view of before when another view is applied', async () => {
+    const { t } = await world();
+    const FULL = '0190f000-0000-7000-8000-0000000000dc';
+    const BARE = '0190f000-0000-7000-8000-0000000000dd';
+    const FLAG = '0190f000-0000-7000-8000-0000000000f2';
+    const view = (ref: string, name: string, filters: Record<string, unknown>, sort: unknown) =>
+      event(t, t.org, { kind: 'view.profile', ref }, { name, shared: false, mode: 'list', filters, columns: [], sort });
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        {
+          fields: [
+            { id: FIELD, name: 'ID', type: 'text' },
+            { id: FLAG, name: 'Flag', type: 'bool' },
+          ],
+        },
+      ),
+      // a view that sets every filter a view can hold: the ones of the address, the column filters with closed values
+      // (a range, an answer), a text filter and a sealed free text of the page's state
+      view(
+        FULL,
+        'Everything',
+        {
+          state: 'idle',
+          overview: 'todo',
+          status: 'todo',
+          urgency: 'high',
+          assignee: 'none',
+          topic: TOPIC,
+          github_repo: 'acme/vault',
+          labels: [LABEL],
+          mine: true,
+          search: 'audit',
+          not_unique: true,
+          number: { min: 1, max: 5 },
+          fields: { [FIELD]: { text: 'sec' }, [FLAG]: { bool: 'empty' } },
+        },
+        { column: 'created', direction: 'desc' },
+      ),
+      // a view without any filter, in the default order
+      view(BARE, 'Nothing', {}, DEFAULT_SORT),
+    ]);
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const query = () => Object.fromEntries(new URLSearchParams(router.state.location.search));
+    const chips = () => screen.queryAllByTestId('calm.filter.chip').map((node) => node.dataset.key);
+    chooseView(FULL);
+    await waitFor(() => expect(query().view).toBe(FULL));
+    expect(query()).toEqual({
+      filters: '1',
+      view: FULL,
+      state: 'idle',
+      overview: 'todo',
+      status: 'todo',
+      urgency: 'high',
+      assignee: 'none',
+      topic: TOPIC,
+      labels: LABEL,
+      mine: '1',
+      not_unique: '1',
+      sort: 'created',
+      'f.number': '1..5',
+      [`f.${fieldColumn(FLAG)}`]: 'empty',
+    });
+    expect(router.state.location.hash).toBe('#q=audit');
+    expect(chips()).toEqual(
+      expect.arrayContaining(['mine', 'state', 'overview', 'status', 'urgency', 'assignee', 'topic', 'githubRepo']),
+    );
+    expect(chips()).toEqual(
+      expect.arrayContaining(['labels', 'number', fieldColumn(FIELD), fieldColumn(FLAG), 'notUnique']),
+    );
+    // the view without filters: nothing of the view of before is left, in the address or in the page's state
+    chooseView(BARE);
+    await waitFor(() => expect(query().view).toBe(BARE));
+    expect(query()).toEqual({ filters: '1', view: BARE });
+    expect(router.state.location.hash).toBe('');
+    expect(chips()).toEqual([]);
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters$/);
+    expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    // and back, as one step of the history: the filters of the view of before stand in the address again
+    await act(async () => router.navigate(-1));
+    await waitFor(() => expect(query().view).toBe(FULL));
+    expect(query()['f.number']).toBe('1..5');
+    expect(query().not_unique).toBe('1');
+    // "No saved view" after a view leaves the dashboard as it is: the filters stay, only the view is left
+    chooseView('');
+    await waitFor(() => expect(query().view).toBeUndefined());
+    expect(query()['f.number']).toBe('1..5');
+    expect(query().status).toBe('todo');
+    expect(chips()).toContain('number');
+  });
+
   it('keeps the applied view in the address: a reload and going back apply it again', async () => {
     const { t } = await world();
     const router = mount(t);

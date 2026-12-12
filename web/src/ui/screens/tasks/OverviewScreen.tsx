@@ -160,13 +160,15 @@ function columnFilterText(t: (key: string, params?: Record<string, string | numb
   }
 }
 
-/** The filters of a saved view that stand in the address (module comment): the value of each of `VIEW_KEYS`, ''
- *  for one the view does not set, and its column filters with closed values under their keys. */
-function viewChanges(view: SavedView): Readonly<Record<string, string>> {
+/** The filters of a saved view as changes of the address that holds `address` (module comment): the value of each of
+ *  `VIEW_KEYS`, '' for one the view does not set, its column filters with closed values under their keys, and ''
+ *  for every column filter of the address the view does not set – a view replaces the filters of before completely. */
+function viewChanges(view: SavedView, address: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
   const filters = view.filters;
   const order = hubOrder(view.sort);
+  const columns = tableChanges(address, [...filters.fields, ...filters.ranges], filters.notUnique);
   return {
-    ...(tableChanges({}, [...filters.fields, ...filters.ranges], filters.notUnique) as Record<string, string>),
+    ...Object.fromEntries(Object.entries(columns).map(([key, value]) => [key, value ?? ''])),
     [NOT_UNIQUE]: filters.notUnique ? YES : '',
     [LABELS]: filters.labels.join(','),
     [ORG]: filters.orgs.join(','),
@@ -375,7 +377,7 @@ export function OverviewScreen() {
    *  and its filters and its ID in the address – a step of its own in the history. */
   const apply = (view: SavedView) => {
     applySettings(view);
-    write({ ...viewChanges(view), [VIEW]: view.id }, 'push');
+    write({ ...viewChanges(view, address), [VIEW]: view.id }, 'push');
   };
   // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
   // views are read (state derived during render: the address names a view whose settings are not applied yet)
@@ -390,7 +392,7 @@ export function OverviewScreen() {
     // the filters of that view: the address keeps the ones it carries (a reload restores the filters as they were,
     // also ones changed after the view was applied); an address that names the view alone takes the view's
     if (VIEW_KEYS.every((key) => stored[key] === '') && Object.keys(columnParams).length === 0)
-      setAdopting(viewChanges(pending));
+      setAdopting(viewChanges(pending, stored));
   }
   // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
   const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
