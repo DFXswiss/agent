@@ -107,3 +107,18 @@ the merge, before the next release pull request `staging` -> `main` can pass.
   `platform-static` run after 50 seconds: the job-level group of a job that calls a workflow cancels the workflow-level
   run of the same group name. The push runs of a feature branch before that each started one canceller run of six
   skipped caller jobs, in one or two seconds and without a runner (48822352982).
+
+## Addendum: this repository's guard workflow is gone (ADR-871 phase 3)
+
+[ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) phase 3 deletes `.github/workflows/a38-guard.yml` and
+`.github/workflows/a38-pr-event.yml` from this repository; the approval gate of agent.dfx.swiss judges A38 for it. The
+guard's rule in the Summary, point 2 above, the guard runs in the table and the guard sentences of the Consequences
+described that workflow and no longer apply here: no completed run of this repository starts a guard run, and on a
+release pull request `release source branch` is the only `pull_request` run that takes a runner. The first reason of
+"Why no gate becomes weaker" named the guard's lifecycle, which this repository no longer runs or pins; here the push
+run of the head's commit is read by branch protection, which matches the required check by its name on that commit,
+and by the approval gate; auto-merge merges no release pull request (ADR-695). In the Consequences, the conflict limit
+of `a38 pr event` and the reason for keeping the six old canceller paths in `ignored_workflows` (a guard that no
+longer runs here) no longer apply either. Points 1, 3 and 4 stand unchanged. The consumer example
+`examples/a38-guard.yml`, which the other repositories of the rule install, keeps taking the signal's `pull_request`
+run alone and has no `branches-ignore`; an adopter that wants point 2 adapts its own copy.

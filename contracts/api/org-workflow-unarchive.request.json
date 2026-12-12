@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-unarchive.request.json",
+  "title": "POST /v1/orgs/{org}/workflows/{workflow}/unarchive request",
+  "description": "Body of POST /v1/orgs/{org}/workflows/{workflow}/unarchive (03-api.md section 4.6.7, ADR-906 section 1): empty.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

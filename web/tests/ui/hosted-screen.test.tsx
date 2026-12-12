@@ -218,6 +218,8 @@ describe('OrchestratorScreen', () => {
         await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
       });
       expect(await screen.findByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.getByTestId('hosted.error')).toHaveAttribute('data-stop', 'changed');
+      expect(screen.getByTestId('hosted.error')).toHaveTextContent('Your orchestrator changed');
       expect(screen.queryByTestId('hosted.held')).toBeNull();
       expect(mocks.startHosted).toHaveBeenCalledTimes(1);
       // nothing follows it any more
@@ -288,6 +290,47 @@ describe('OrchestratorScreen', () => {
     const start: Held = { held: status({ phase: 'starting', step: 'vm_assigning' }), resumed: false };
     expect(goesOn(start, status({ phase: 'starting', step: 'agent_starting' }))).toBe(false);
     expect(goesOn(start, status({ phase: 'connecting' }))).toBe(true);
+    // a reconnect held past the start goes on once the hub no longer says `claim_missing` (revoked: pair anew)
+    const back: Held = { held: status({ phase: 'connecting', reason: 'claim_missing' }), resumed: false };
+    expect(goesOn(back, status({ phase: 'connecting', reason: 'claim_missing' }))).toBe(false);
+    expect(goesOn(back, status({ phase: 'connecting' }))).toBe(true);
+    // a plain `connecting` held stays held while it stays so
+    expect(goesOn({ held: status({ phase: 'connecting' }), resumed: false }, status({ phase: 'connecting' }))).toBe(
+      false,
+    );
+  });
+
+  it('starts anew and pairs when a held reconnect ends in a revoked agent (11-agent-access, step 3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const missing = status({ phase: 'connecting', reason: 'claim_missing' });
+    mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+      // `reconnect` gave up after `START_MS`: the start ends held with `claim_missing`
+      progress('reconnect', TASK, missing);
+      return { held: missing, resumed: false } satisfies Held;
+    });
+    mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
+      progress('pairing', TASK, status({ phase: 'connecting' }));
+      return new Promise(() => undefined);
+    });
+    mocks.loadHosted
+      .mockResolvedValueOnce(entry(missing))
+      .mockResolvedValueOnce(entry(status({ phase: 'connecting' })));
+    await show();
+    await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+    expect(screen.getByTestId('hosted.reason')).toHaveAttribute('data-reason', 'claim_missing');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    // still reconnecting: the page stays held
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('hosted.held')).toBeVisible();
+    // the hub revoked the agent (`connecting` without a reason): never stuck on "being connected", a new start pairs
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'pairing'));
+    expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben');
   });
 
   it('has words for every reason the platform reports, in both languages', () => {
@@ -308,6 +351,20 @@ describe('OrchestratorScreen', () => {
     }
   });
 
+  it('says that the orchestrator reconnects by itself and names no approval (ADR-320 section 4)', async () => {
+    mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+      progress('reconnect', TASK, status({ phase: 'connecting', reason: 'claim_missing' }));
+      return new Promise(() => undefined);
+    });
+    await show();
+    await waitFor(() =>
+      expect(screen.getByTestId('hosted.step')).toHaveTextContent('die Plattform verbindet ihn selbst wieder'),
+    );
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('es muss nichts neu freigegeben werden');
+    expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'reconnect');
+    expect(screen.queryByText('Der Orchestrator wird freigegeben')).toBeNull();
+  });
+
   it('says the approval only once', async () => {
     mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
       progress('pairing', TASK, status({ phase: 'connecting' }));
@@ -317,8 +374,64 @@ describe('OrchestratorScreen', () => {
     await waitFor(() =>
       expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben'),
     );
-    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Die Sitzung des Orchestrators läuft');
+    // `connecting`: the session runs, its claim is not confirmed yet - being connected (also the first pairing, so
+    // never "again"; a reconnect is told by `step.reconnect` and `reason.claim_missing`), never "runs"
+    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator wird verbunden');
+    expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('wieder');
+    expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('läuft');
     expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('freigegeben');
+  });
+
+  it('says that the session or the claim did not come in time, with "Try again", never an unreachable platform', async () => {
+    for (const [stop, words] of [
+      ['keys', 'The session has not answered yet'],
+      ['claim', 'Still waiting for the orchestrator'],
+      ['claim_failed', 'The approval was not taken over'],
+      ['changed', 'Your orchestrator changed'],
+    ] as const) {
+      mocks.startHosted.mockReset();
+      mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+        progress('pairing', TASK, status({ phase: 'connecting' }));
+        throw new HubError('unavailable', 0, { stop });
+      });
+      mocks.startHosted.mockImplementation(() => new Promise(() => undefined));
+      const { view } = await show('en');
+      const shown = await screen.findByTestId('hosted.error');
+      expect(shown).toHaveAttribute('data-stop', stop);
+      expect(shown).toHaveAttribute('role', 'status');
+      expect(shown).toHaveTextContent(words);
+      expect(shown).not.toHaveTextContent('not reachable');
+      fireEvent.click(screen.getByTestId('hosted.retry'));
+      await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+      view.unmount();
+    }
+    // a request without an answer stays the platform that cannot be reached
+    mocks.startHosted.mockReset();
+    mocks.startHosted.mockRejectedValueOnce(new HubError('unavailable', 0));
+    await show('en');
+    const alert = await screen.findByTestId('hosted.error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).not.toHaveAttribute('data-stop');
+  });
+
+  it("starts under the page's Web Lock and says when another tab starts the orchestrator", async () => {
+    const locks = { request: vi.fn() };
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+    try {
+      let seen: unknown;
+      mocks.startHosted.mockImplementationOnce(async (env: { locks: unknown }, progress: Progress) => {
+        seen = env.locks;
+        progress('other', null, null);
+        return new Promise(() => undefined);
+      });
+      await show();
+      await waitFor(() =>
+        expect(screen.getByTestId('hosted.step')).toHaveTextContent('Ein anderer Tab dieses Browsers startet'),
+      );
+      expect(seen).toBe(locks);
+    } finally {
+      delete (navigator as { locks?: unknown }).locks;
+    }
   });
 
   it('says a pause reason the error catalog does not know with words of its own', async () => {

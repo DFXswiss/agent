@@ -723,7 +723,8 @@ and change nothing.
 A person chose that the platform merges the pull requests of this task by itself (ADR-695). It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say. The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
-every condition holds on exactly its current head: the guard's status `success`, Review 1 and a Review 2 without any
+every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
+the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed. Never request `github.merge` for it, never
 ask a person to merge it, and never switch auto-merge on for another task or pull request. A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
