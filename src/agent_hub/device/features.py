@@ -59,9 +59,10 @@ only while every active device assigned to a workgroup of the org has announced 
 (`agent_hub.analysis.request`, `409 peer_outdated`).
 
 `task.model` (KONZEPT E-65, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
-runs the task's model as a required model (never the access default instead). The hub refuses to store a task's model
-(`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
-has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
+runs the task's model as a required model (never the access default instead). The hub places, moves and resumes a
+task whose model is chosen only on a device that announced it, and the task waits `device_outdated` while none does
+(`agent_hub.scheduler.load.with_model`; ADR-641 section 2 as amended 2026-12-12: before, one such device made the hub
+refuse every chosen model of the org with `409 peer_outdated`).
 
 `login.cli_missing`: the runner's login program (`LOGIN_ARGV`, default `claude setup-token`) is not found in its
 `PATH`; it is announced instead of `subscriptions` and `subscriptions.parallel`, and the hub chooses no such device for
@@ -147,11 +148,12 @@ AGENT_CODEX = "agent.codex-app-server"
 AGENT_ANTIGRAVITY = "agent.antigravity-cli"
 """The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 30 since `agent.codex-app-server` and `agent.antigravity-cli`,
-ADR-1027: the 24 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912, the
-three GitHub ways and `ci.checks` after a CI area, ADR-631, and the two runtime features of an attested golden) and
-some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
-runner's full announcement whole."""
+"""Room for every token a runner announces (at most 32 since `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027, and ADR-538 step P2: the 24 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and
+`orchestrator.lookups`, ADR-912, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
+`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of step P2 announces and the two runtime features of an attested
+golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test
+keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

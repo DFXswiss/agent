@@ -144,6 +144,7 @@ def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effe
             pin=load.task_pin(connection, task.id),
             owner=task.owner_id,
             task=task.id,
+            model=load.task_model(connection, task.id),
         )
     found = create_main_session(
         connection,

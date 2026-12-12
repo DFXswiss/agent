@@ -114,6 +114,9 @@ audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
+renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid owner_id:uuid
+  base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid
+  outcome:code
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
   created_at:time expires_at:time used_at:time pairing_id:uuid@agents
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time
@@ -300,6 +303,8 @@ task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid ca
   wait_until:time
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
+token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number
+  input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time

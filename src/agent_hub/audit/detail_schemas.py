@@ -804,6 +804,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "too_large",
                         "failed",
                         "hub_error",
+                        "upstream_error",
+                        "outdated",
+                        "params_lost",
                     ],
                 }
             ],
@@ -2179,6 +2182,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
     "read.org.topics.work": {"properties": {}, "required": []},
+    "read.org.usage.hours": {"properties": {}, "required": []},
     "read.org.workflow": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
@@ -2442,6 +2446,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
+    "renewal_handover.confirm": {
+        "properties": {
+            "subscription": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "base_version": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "sender": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["written", "gone", "superseded", "refused"]}],
+        },
+        "required": ["subscription", "base_version", "sender", "outcome"],
+    },
+    "renewal_handover.put": {
+        "properties": {
+            "subscription": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "base_version": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "executors": [{"type": "integer", "minimum": 1, "maximum": 8}],
+        },
+        "required": ["subscription", "base_version", "executors"],
+    },
     "request.refused": {
         "properties": {
             "method": [{"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]}],
@@ -2657,6 +2684,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                         "combination_unavailable",
                     ],
                 }
@@ -2783,6 +2811,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                         "combination_unavailable",
                     ],
                 }
@@ -2835,6 +2864,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                         "combination_unavailable",
                     ],
                 }

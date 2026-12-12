@@ -239,7 +239,14 @@ def target(
     combination_unavailable detail=device_runtime runtime=` - it never moves to a device that runs another program."""
     source = load.Source(failed.device_id, failed.kind, failed.owner_org)
     found = load.elsewhere(
-        connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
+        connection,
+        task.wg_id,
+        source,
+        now,
+        task_id=task.id,
+        owner=task.owner_id,
+        online_seconds=online_seconds,
+        model=load.task_model(connection, task.id),
     )
     if not found.candidates:
         if found.runtime is not None:

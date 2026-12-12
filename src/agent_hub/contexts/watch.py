@@ -391,6 +391,7 @@ def _start(connection: Connection, task: TaskRow, *, now: datetime, online_secon
         pin=load.task_pin(connection, task.id),
         owner=task.owner_id,
         task=task.id,
+        model=load.task_model(connection, task.id),
     )
     created = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
     create_main_session(connection, task, created, decision, at, actor=HUB, effects=effects, reason=WAKE_REASON)

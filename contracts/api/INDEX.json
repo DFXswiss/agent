@@ -4002,6 +4002,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/usage/hours",
+      "name": "org-usage-hours",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-usage-hours.request.json",
+      "response": "api/org-usage-hours.response.json",
+      "read_resource": "org.usage.hours",
+      "streaming": false,
+      "owner": "WS-HOURS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions/summary",
       "name": "subscriptions-summary",
       "section": "4.8",
@@ -4759,6 +4778,40 @@
       "request_kind": "body",
       "request": "api/platform-central-post.request.json",
       "response": "api/platform-central-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/renewal-handovers",
+      "name": "device-renewal-handovers-post",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-renewal-handovers-post.request.json",
+      "response": "api/device-renewal-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/renewal-handovers/confirm",
+      "name": "device-renewal-handovers-confirm",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-renewal-handovers-confirm.request.json",
+      "response": "api/device-renewal-handovers-confirm.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-538"

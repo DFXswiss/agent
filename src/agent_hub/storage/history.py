@@ -482,6 +482,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("cursor", "the next task number of an org"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
+        "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
@@ -553,6 +554,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
             " (20261210111730_central_executor, central/store.py)",
+        ),
+        "renewal_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
+            " 20261211140635_renewal_handover, central/renewals.py)",
         ),
         "job_memory": (
             "kept",

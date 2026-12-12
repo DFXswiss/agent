@@ -1,8 +1,10 @@
 // One tool call as Claude Code's detailed transcript draws it (reference Claude Code 2.1.330): `● Name(args)` with the
 // bullet green for a result and red for a failure and the name in bold, below it `⎿` and the result – "Read 2 lines",
-// "Found 1 file" with the paths, the output, "Error: …" in red, or for a call that ended without a result
-// "Interrupted · What should Claude do instead?". The head comes from the call's input (`core/chat/claude.ts`).
-import { toolHead, toolResult } from '../../../core/chat/claude';
+// "12 lines of output" (an event keeps only the line count of a result since the owner's decision of 2026-12-12; an
+// older event shows "Found 1 file" with the paths or the output), "Error: …" in red, or for a call that ended without a
+// result "Interrupted · What should Claude do instead?". The head comes from the call's input facts
+// (`core/chat/claude.ts`).
+import { resultLines, toolHead, toolResult } from '../../../core/chat/claude';
 import { formatNumber } from '../../../core/i18n';
 import { isRecord } from '../../../core/registry';
 import type { TimelineItem } from '../../../core/chat/timeline';
@@ -21,7 +23,7 @@ export function ToolCall({ item }: { readonly item: TimelineItem }) {
   const name = text(body, 'name');
   const failed = isRecord(body) && body.is_error === true;
   const head = toolHead(name, text(body, 'input'), text(body, 'input_summary'));
-  const result = toolResult(name, text(body, 'result_summary'), failed);
+  const result = toolResult(name, text(body, 'result_summary'), failed, resultLines(body));
   const first = result.lines[0] ?? '';
   const prefixed = result.error && !first.startsWith('Error');
   return (

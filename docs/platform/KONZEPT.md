@@ -2462,17 +2462,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dürfen (Freigabe seiner Organisation, Pool des Operators für sie), gehört zu seinem Workspace. Jedes Mitglied sieht
   alles vom Verbrauch der Abos seines Workspace durch die Sessions seiner Organisationen: den Gesamtverbrauch, den
   Verbrauch je Person mit ihrem Namen und ihre Sessions. Das Diagramm „Tokenverbrauch pro Stunde“ zählt den Verbrauch
-  aller auf den Abos, die die Seite zeigt, je Kategorie. Für Abos ausserhalb seines Workspace bleibt es beim eigenen
+  aller auf den Abos, die die Seite zeigt, je Kategorie (mit `workspace_usage` jede Session des Workspace auf jedem
+  Zugang, siehe Nachtrag 2026-12-12). Für Abos ausserhalb seines Workspace bleibt es beim eigenen
   Verbrauch; der Verbrauch der Sessions einer fremden Organisation auf einem Pool-Abo bleibt verborgen.
 - **Wortlaut:** „dass die Tabelle mit dem Diagramm, mit dem Verbrauch nur meinen eigenen Verbrauch anzeigt und gar
   nicht den Gesamtverbrauch vom DFX Workspace.“ · auf die Frage, ob die Regeln dafür geändert werden: „alle workspace
   mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen“
 - **Bezug:** ändert [E-30](#e-30) („nichts vom Verbrauch anderer“, 2026-12-03) für die Abos des Workspace; ergänzt
   [E-31](#e-31) und [E-61](#e-61) (der Verbrauch steht an einem Ort, „Wer hat wie viel genutzt“).
+- **Nachtrag 2026-12-12:** Anordnung des Owners auf „KI-Abos“: „Ich will hier beim Tokenverbrauch den Gesamtverbrauch
+  sehen, nicht nur meinen.“ Das Diagramm „Tokenverbrauch pro Stunde“ zählt im aktiven Workspace jede Session auf
+  jedem Zugang, je Person oder je Zugang, nicht mehr nur die Abos, die die Seite zeigt
+  ([ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md) §8, hinter dem Schalter `workspace_usage`).
 - **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
   `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
-  und zählen nicht mit. **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
+  und zählen nicht mit (geändert durch ADR-896 §8, 2026-12-12: mit `workspace_usage` zählt das Diagramm jede Session
+  des aktiven Workspace auf jedem Zugang, Token-Dateien als Pool; `agent_hub.subscriptions.tokens`, `WorkspaceHoursChart`,
+  `agent-platform subscriptions workspace-hours`). **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
   genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
   kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes detail“: Die Seite zeigt eine Zeile je
   Person (Mitarbeiter, Kollege, Agent je eigene Zeile), nach Verbrauch geordnet, in Prozent des Kontingents eines Abos

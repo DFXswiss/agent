@@ -76,6 +76,7 @@ FAILURE_REASONS = frozenset(
         "model_not_allowed",
         "access_order_missing",
         "context_overflow",
+        "model_outdated",
         "combination_unavailable",
     }
 )

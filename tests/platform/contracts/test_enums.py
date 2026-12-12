@@ -128,6 +128,9 @@ SPEC_SESSION_FAILURES = (
     " access_order_missing"
     # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
     " context_overflow"
+    # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md): a start queued on a device without
+    # `task.model` ended by the hub when the task's model was chosen
+    " model_outdated"
     # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
     " combination_unavailable"
 )
@@ -259,8 +262,9 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
-# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
-ADR538_AUDIT = "platform_central.put"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
+ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
 # ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
 # stored or hidden
 ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
@@ -349,6 +353,7 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
     " load_unknown"  # ADR-819 section 6 (contracts/changes/E-71.md): no device reports a fresh load measurement
+    " device_outdated"  # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md)
     " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).

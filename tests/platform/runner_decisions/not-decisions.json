@@ -91,9 +91,6 @@
     "agent_guest.sandbox.selftest": {
       "TIMEOUT": "transport"
     },
-    "agent_guest.scanner": {
-      "TEXT_CACHE_BUDGET": "bound"
-    },
     "agent_guest.schema": {
       "_Walk.choice": "format"
     },

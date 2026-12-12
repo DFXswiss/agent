@@ -333,6 +333,8 @@ RULES: tuple[TableRule, ...] = (
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too
     TableRule("usage_model_counter", SESSION_ROWS),
+    # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8), by token_usage_org
+    TableRule("token_usage", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
@@ -398,6 +400,10 @@ RULES: tuple[TableRule, ...] = (
     # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
     # certificate is kept and none changes (E-66), so the writer may only insert.
     TableRule("central_certificate", ALL_ROWS, append_only=True),
+    # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
+    # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
+    # row is kept, its confirmation is set once (E-66).
+    TableRule("renewal_handover", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),

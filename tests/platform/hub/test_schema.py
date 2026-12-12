@@ -1226,6 +1226,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("thinking_tokens", BI),
         ("cost_micro_usd", BI),
     ],
+    # the tokens per session, slot, person and access kind (ADR-896 section 8, migration 20261212095519_token_usage)
+    "token_usage": [
+        ("slot", TS),
+        ("session_id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("access", T),
+        ("model_id", T),
+        ("requests", BI),
+        ("input_tokens", BI),
+        ("output_tokens", BI),
+        ("cache_read_tokens", BI),
+        ("cache_write_tokens", BI),
+        ("cost_micro_usd", BI),
+    ],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
@@ -1595,6 +1610,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
     # the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)
     "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
+    # the pending renewals handed to a central executor (ADR-538 section 6, migration 20261211140635_renewal_handover)
+    "renewal_handover": [
+        ("id", U),
+        ("device_id", U),
+        ("executor_id", U),
+        ("executor_seq", BI),
+        ("subscription_id", U),
+        ("owner_id", U),
+        ("base_version", BI),
+        ("sealed", B),
+        ("sig", B),
+        ("created_at", TS),
+        ("confirmed_at", TS),
+        ("confirmed_by", U),
+        ("outcome", T),
+    ],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1752,6 +1783,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
+    "token_usage": ("slot", "session_id", "user_id", "access", "model_id"),  # ADR-896 section 8
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
@@ -1777,6 +1809,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
+    "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -2412,6 +2445,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "vault_item",
             "vault_send",
             "mailbox_write",
+            "renewal_handover",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -2422,6 +2456,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "resolution",
             "topic_workflow",
         ):
+            # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
+            # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);

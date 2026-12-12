@@ -662,6 +662,21 @@ class Estate:
                 "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
                 (device.id, secrets.token_bytes(64), now),
             ),
+            # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
+            (
+                "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
+                " base_version, sealed, sig, created_at) VALUES (%s, %s, %s, 2, %s, %s, 1, %s, %s, %s)",
+                (
+                    new_id(),
+                    device.id,
+                    device.id,
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(80),
+                    secrets.token_bytes(64),
+                    now,
+                ),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"
@@ -679,6 +694,13 @@ class Estate:
                 "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
                 " VALUES (%s, 'claude-opus-5-5', 2, 100, 5000)",
                 (self.session,),
+            ),
+            (
+                # the tokens of the session per slot, person and access kind (ADR-896 section 8)
+                "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, model_id, requests,"
+                " input_tokens, cost_micro_usd) SELECT date_trunc('hour', %s::timestamptz), id, org_id, owner_id,"
+                " 'own_key', 'm-1', 2, 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
             ),
             (
                 "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"

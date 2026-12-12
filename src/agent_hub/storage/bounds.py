@@ -301,7 +301,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
         ),
+        "renewal_handover": (
+            "record",
+            "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
+            " confirmation (ADR-538 section 6, step P2; the writer has no DELETE)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
+        "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),

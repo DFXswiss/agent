@@ -56,6 +56,13 @@ candidates but none announces the runtime, the session waits with `combination_u
 `device_runtime` in the placement log) until a device that runs the program is there: it never runs on another
 program. A task without a pin, and one pinned to the first program, places as before; so does every task while the
 switch `multi_agent` is off (`runtime_of`).
+
+The task's model (KONZEPT E-65, ADR-641 section 2 as amended 2026-12-12): for a task whose model is chosen
+(`hub.task.model_id`, `task_model`) a device that has not announced `task.model` (`agent_hub.device.features`) counts
+with `Candidate.runs_model` False (`with_model`): an older runner reads past `model_required` and would run the access
+default. So the hub places, moves (`elsewhere`) and resumes such a task only on a device that runs its model, and the
+task waits `device_outdated` while none does; one outdated device no longer holds back the choice of a model in the
+whole organization.
 """
 
 from __future__ import annotations
@@ -70,6 +77,7 @@ import psycopg
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MULTI_AGENT
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, settings
@@ -306,6 +314,26 @@ def no_runtime(runtime: str) -> NoPlacement:
     return NoPlacement(UNAVAILABLE, f"detail={DEVICE_RUNTIME} runtime={runtime}")
 
 
+def with_model(connection: Connection, found: list[Candidate], model: bool) -> list[Candidate]:
+    """The candidates for a task whose model is chosen (`model`, module docstring): a device that has not announced
+    `task.model` counts with `runs_model` False; for a task without a chosen model the candidates as they are."""
+    if not model:
+        return found
+    outdated = set(outdated_devices(connection, [item.device_id for item in found], TASK_MODEL))
+    return [replace(item, runs_model=False) if item.device_id in outdated else item for item in found]
+
+
+def for_model(connection: Connection, found: Inputs, model: bool) -> Inputs:
+    """`found` with its candidates judged for the task's model (`with_model`)."""
+    return replace(found, candidates=with_model(connection, found.candidates, model))
+
+
+def task_model(connection: Connection, task_id: UUID | str) -> bool:
+    """The task's model is chosen (`hub.task.model_id`, ADR-641 section 1); False for an unknown task."""
+    row = connection.execute("SELECT model_id IS NOT NULL FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def pinned(found: list[Candidate], pin: Pin | None) -> tuple[list[Candidate], str | None]:
     """All candidates, the chosen device among them marked as preferred while it is one (a chosen VM only while it is
     live there); never only the chosen device (rule E-78 point 6, `agent_hub.scheduler.core.choose`)."""
@@ -359,6 +387,7 @@ def elsewhere(
     owner: UUID | str,
     online_seconds: int,
     session: bool = True,
+    model: bool = False,
 ) -> Inputs:
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device as
     the preference while it is not the source), only devices of the same organization when the source is an
@@ -367,15 +396,22 @@ def elsewhere(
     `session`: the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
     without a candidate left `Inputs.runtime` names the feature of a task that needs one: no other device runs its
     program, which the failover sweep reports); false for a test run or CI check handed off the device
-    (`agent_hub.handover.target`), which runs no agent program."""
-    found = inputs(
+    (`agent_hub.handover.target`), which runs no agent program.
+    `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
+    test runs and CI checks handed to another device (`agent_hub.handover.target`), which never run the task's
+    model."""
+    found = for_model(
         connection,
-        wg_id,
-        now,
-        online_seconds,
-        pin=task_pin(connection, task_id),
-        owner=owner,
-        task=task_id if session else None,
+        inputs(
+            connection,
+            wg_id,
+            now,
+            online_seconds,
+            pin=task_pin(connection, task_id),
+            owner=owner,
+            task=task_id if session else None,
+        ),
+        model,
     )
     rest = [item for item in found.candidates if item.device_id != source.device_id]
     preferred = None if found.preferred == source.device_id else found.preferred
@@ -439,10 +475,15 @@ def decide(
     owner: UUID | str | None = None,
     task: UUID | str | None = None,
     runtime: str | None = None,
+    model: bool = False,
 ) -> Decision:
     """The scheduler's decision for a new session of the workgroup (module docstring); `task` and `runtime` as for
-    `inputs`."""
-    found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime)
+    `inputs`; `model`: the task's model is chosen (`task_model`, `with_model`)."""
+    found = for_model(
+        connection,
+        inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime),
+        model,
+    )
     if found.runtime is not None:
         return no_runtime(found.runtime)
     if not found.candidates:

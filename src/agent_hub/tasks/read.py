@@ -7,6 +7,7 @@
   the last activity of the page's last row instead of its creation time (the task overview of the web client merges
   the lists of several workgroups by activity and pages each with its own cursor). The ticket filters of ADR-107
   (`status`, `urgency`, `assignee`, `topic`; `none` for tasks without a person or topic) combine with the state.
+  `mine` ("My tasks") keeps the tasks the caller created or is assigned to (`MINE_SQL`); the counters take it too.
   `order="urgency"` (ADR-108) puts the most urgent first, then the latest activity; its cursor adds the rank.
   `order` = a consumption figure (`tokens`, `value`, `core_time`, `memory_peak`, `runtime`, `equivalent`; ADR-477
   sections 4 and 7) puts the largest first, then the ID; every row then carries `consumption`, the six figures (a CPU
@@ -88,11 +89,23 @@ OVERVIEW_SQL = (
 its attention record has a category of the overview and is not `done/closed`."""
 
 
+_AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
+MINE_SQL = (
+    f"(t.owner_id = %s OR t.assignee_id = %s OR t.owner_id = ANY({_AGENTS_SQL}) OR t.assignee_id = ANY({_AGENTS_SQL}))"
+)
+"""A task of one person ("My tasks", the query `mine=1`; parameters: the user four times): the person created it or is
+assigned to it - the task's owner or its person is that user or an agent account of that user (ADR-082: an agent acts
+for its user). The agents are read once into an array (as `agent_hub.audit.query.ACCOUNT_ROWS` does), never per task
+row."""
+
+
 @dataclass(frozen=True)
 class TicketFilter:
     """The ticket filters of a list (ADR-107 section 5): a status, an urgency, a person and a topic (an ID, or `none`
     for tasks without one), the overview of the open tasks (`working`, `waiting`, `no_agent`; ADR-108) and their
-    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53); None filters nothing."""
+    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53), and `mine`, the user whose own tasks are kept (the
+    caller, whom the route resolves from the authenticated request - never an ID of the query; `MINE_SQL`); None
+    filters nothing."""
 
     status: str | None = None
     urgency: str | None = None
@@ -100,11 +113,15 @@ class TicketFilter:
     topic: UUID | str | None = None
     overview: str | None = None
     situation: str | None = None
+    mine: UUID | None = None
 
     def clauses(self) -> tuple[list[str], list[Any]]:
         """The SQL conditions over `hub.task t` and their parameters."""
         clauses: list[str] = []
         params: list[Any] = []
+        if self.mine is not None:
+            clauses.append(MINE_SQL)
+            params.extend([self.mine] * 4)
         if self.overview is not None:
             clauses.append(OVERVIEW_SQL)
             params.extend([list(OVERVIEW[self.overview]), DONE, CLOSED])
@@ -340,7 +357,7 @@ def count_tasks(
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
-    more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic).clauses()
+    more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic, mine=ticket.mine).clauses()
     found, grouped = _counted(connection, clauses + more, params + values, ticket, group)
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
