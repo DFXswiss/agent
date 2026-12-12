@@ -644,6 +644,7 @@ class SessionManager:
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "access": data["model"]["access"],
+                "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
                 "stopped_at": None,
                 **keys,
@@ -752,6 +753,7 @@ class SessionManager:
                 **({} if folder_key is None else {"folder_key": folder_key}),
                 "identity": _identity(data),
                 "access": data["model"]["access"],
+                "program": relay.program_of(data.get("agent_program")).name,
                 "profile": data.get("profile"),
                 "stopped_at": None,
                 **keys,
@@ -1779,6 +1781,17 @@ def manager(context: ControlContext) -> SessionManager:
         created._cleanup = threading.Thread(target=created.cleanup_loop, name="agent-guest-cleanup", daemon=True)
         created._cleanup.start()
         return install(context, created)
+
+
+def session_program(context: ControlContext, session_id: str) -> relay.Program:
+    """The recorded agent program of a session (``SessionManager.program``) without creating a manager: the meta
+    file under the installed manager's paths (or the golden image's). Nothing recorded is the first program; an unknown
+    recorded name raises ``relay.RelayError``."""
+    try:
+        value = json.loads(Path(f"{paths_of(context).meta_dir}/{session_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        value = {}
+    return relay.program_of(value.get("program") if isinstance(value, dict) else None)
 
 
 def credential_provisioned(context: ControlContext, session_id: str) -> bool:
