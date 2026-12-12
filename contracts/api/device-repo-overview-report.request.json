@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-repo-overview-report.request.json",
+  "title": "POST /v1/device/repo-overview/{watch} request",
+  "description": "body of POST /v1/device/repo-overview/{watch} (03-api.md section 6.1, ADR-1035): what one read of a watched repository found (the entry's reader only, ADR-1035 section 4)",
+  "type": "object",
+  "properties": {
+    "read_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "snapshot": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "private": {
+              "type": "boolean"
+            },
+            "open_issues": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "branches": {
+              "type": "object",
+              "properties": {
+                "develop": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "failure",
+                        "pending",
+                        "none"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "staging": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "failure",
+                        "pending",
+                        "none"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "main": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "failure",
+                        "pending",
+                        "none"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "develop",
+                "main",
+                "staging"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "branches",
+            "open_issues",
+            "private"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pulls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "merged",
+              "closed"
+            ]
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "release",
+              "superseded",
+              "draft",
+              "conflict",
+              "red",
+              "ready",
+              "waiting"
+            ]
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "release": {
+            "type": "boolean"
+          },
+          "counted": {
+            "type": "boolean"
+          },
+          "ci": {
+            "type": "string",
+            "enum": [
+              "success",
+              "failure",
+              "pending",
+              "none"
+            ]
+          },
+          "mergeable": {
+            "type": "string",
+            "enum": [
+              "clean",
+              "conflict",
+              "unknown"
+            ]
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "changes_requested",
+              "review_required",
+              "none"
+            ]
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "sealed": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "minLength": 16,
+            "maxLength": 2770
+          },
+          "fp": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "links": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "object",
+              "properties": {
+                "epoch": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "tag": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              },
+              "required": [
+                "epoch",
+                "tag"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ci",
+          "class",
+          "counted",
+          "draft",
+          "epoch",
+          "fp",
+          "mergeable",
+          "release",
+          "review",
+          "sealed",
+          "state",
+          "tag"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 500
+    },
+    "error": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "read_at"
+  ],
+  "additionalProperties": false
+}

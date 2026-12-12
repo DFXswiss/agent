@@ -535,6 +535,9 @@
         },
         {
           "$ref": "#/$defs/frame_browser_live"
+        },
+        {
+          "$ref": "#/$defs/frame_repo_overview"
         }
       ]
     },
@@ -641,6 +644,40 @@
         },
         "data": {
           "$ref": "#/$defs/data_browser_live"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_repo_overview": {
+      "type": "object",
+      "description": "the repository overview of the workgroup changed (ADR-1035): reload GET /v1/orgs/{org}/repo-overview",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_repo_overview": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "repo_overview"
+        },
+        "data": {
+          "$ref": "#/$defs/data_repo_overview"
         }
       },
       "required": [

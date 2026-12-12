@@ -48,6 +48,7 @@
   "category.account": "Account",
   "page.tasks": "All tasks",
   "page.starts": "Who started whom",
+  "page.repos": "Repositories",
   "page.subscriptions": "My subscriptions",
   "page.usage": "Who used how much",
   "page.manage": "Manage subscriptions",

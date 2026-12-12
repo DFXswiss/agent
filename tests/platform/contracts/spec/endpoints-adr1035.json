@@ -1,0 +1,62 @@
+{
+  "description": "Endpoints added by ADR-1035: the central repository overview - the watched list of an organization, the overview read, and the feed and report of the central executor; 03-api.md sections 4.19 and 6.1.",
+  "rights": [
+    "device",
+    "org:admin",
+    "org:member"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repo-watches",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.19"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/repo-watches",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.19"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/repo-watches/{id}/remove",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.19"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repo-overview",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.19"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/repo-overview",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/repo-overview/{watch}",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

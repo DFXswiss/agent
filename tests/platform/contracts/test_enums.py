@@ -476,6 +476,8 @@ def test_outbox_audit_actions() -> None:
 
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
+"""ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

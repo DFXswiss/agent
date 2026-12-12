@@ -48,7 +48,9 @@ PATH = Path(__file__).with_name("features.json")
 LOCAL = "local"
 ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
-FEATURES = (WORK_MANAGEMENT,)
+REPO_OVERVIEW = "repo_overview"
+"""The central repository overview (ADR-1035)."""
+FEATURES = (WORK_MANAGEMENT, REPO_OVERVIEW)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType({"filter.profile": WORK_MANAGEMENT})
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

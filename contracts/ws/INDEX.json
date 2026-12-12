@@ -65,6 +65,10 @@
         {
           "type": "browser_live",
           "data": "ws/sse/browser_live.json"
+        },
+        {
+          "type": "repo_overview",
+          "data": "ws/sse/repo_overview.json"
         }
       ],
       "from_client": []
@@ -133,6 +137,10 @@
         {
           "type": "github_events",
           "data": "ws/device/github_events.json"
+        },
+        {
+          "type": "repo_overview",
+          "data": "ws/device/repo_overview.json"
         }
       ],
       "from_client": [

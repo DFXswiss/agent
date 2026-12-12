@@ -832,6 +832,66 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
+    # bodies only sealed under the workgroup key, states beside an opaque tag
+    "repo_watch": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("sealed", T),
+        ("added_by", U),
+        ("added_at", TS),
+        ("removed_by", U),
+        ("removed_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("read_by", U),
+    ],
+    "repo_snapshot": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("private", BOOL),
+        ("open_issues", INT),
+        ("ci_develop", T),
+        ("ci_staging", T),
+        ("ci_main", T),
+        ("superseded_at", TS),
+    ],
+    "repo_item": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("tag", T),
+        ("at", TS),
+        ("state", T),
+        ("class", T),
+        ("draft", BOOL),
+        ("release", BOOL),
+        ("counted", BOOL),
+        ("ci", T),
+        ("mergeable", T),
+        ("review", T),
+        ("epoch", INT),
+        ("sealed", T),
+        ("fp", T),
+        ("links", J),
+        ("superseded_at", TS),
+    ],
+    "repo_change": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("kind", T),
+        ("tag", T),
+        ("item_id", U),
+        ("ref", T),
+        ("from_value", T),
+        ("to_value", T),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -2079,6 +2139,13 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table in ("repo_watch", "repo_snapshot", "repo_item"):
+            # a watched repository is removed by a mark, an older version of a pull request or a snapshot is marked
+            # superseded: none is deleted (E-66; ADR-1035, migration 20261212121117_repo_overview)
+            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
+        elif table == "repo_change":
+            # every change of the overview is kept (E-66; ADR-1035)
+            assert granted == {"SELECT", "INSERT"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
             # migration 20261210111730_central_executor)

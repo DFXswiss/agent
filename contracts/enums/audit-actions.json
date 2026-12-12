@@ -1440,6 +1440,26 @@
     {
       "action": "read.vault.item",
       "group": "read"
+    },
+    {
+      "action": "repo_watch.add",
+      "group": "repo_watch"
+    },
+    {
+      "action": "repo_watch.remove",
+      "group": "repo_watch"
+    },
+    {
+      "action": "read.org.repo_watches",
+      "group": "read"
+    },
+    {
+      "action": "read.org.repo_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.device.repo_overview",
+      "group": "read"
     }
   ]
 }

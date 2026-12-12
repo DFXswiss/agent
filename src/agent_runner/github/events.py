@@ -221,6 +221,7 @@ async def route(
     live while this device can route what comes (module docstring, "Liveness"); the number of events applied (those
     that name a repository)."""
     from agent_runner.github import approval_gate  # noqa: PLC0415 - approval_gate reads checks through merge -> events
+    from agent_runner.github import overview  # noqa: PLC0415 - overview waits with `until` of this module
 
     events: list[Any] = answer["events"]
     hooks: list[Any] = answer["hooks"]
@@ -236,6 +237,7 @@ async def route(
         if keeper:
             feed.keeper.set()
         approval_gate.wake(context, found)
+        overview.wake(context, found)  # ADR-1035: the reads of the repository overview an event asks for
         if isinstance(found.get("repo"), str):
             applied += 1
     if routable:

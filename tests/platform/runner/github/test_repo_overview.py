@@ -1,0 +1,493 @@
+"""U-RUN-github ADR-1035: the reads of the repository overview on the central executor - the hub's class rule applied
+to GitHub's facts, the reads a webhook event asks for, the assignment, the full read with the end of the pull requests
+GitHub no longer lists, the reads of single pull requests and of the facts, the reports and every failure.
+
+GitHub and the hub are doubles of this module (their answers in the form the real ones give); the device's workgroup
+keys come from a stand-in of the key store."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.crypto import context as link_crypto
+from agent_runner.crypto import repos as crypto
+from agent_runner.github import overview
+from agent_runner.github.client import GitHubError
+from agent_runner.operations.extensions import CheckFailed
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+WK = bytes(range(32))
+ORG = "11111111-1111-7111-8111-111111111111"
+WG = "22222222-2222-7222-8222-222222222222"
+WATCH = "33333333-3333-7333-8333-333333333333"
+ADMIN = "44444444-4444-7444-8444-444444444444"
+REPO = "Example-Org/Example"
+KEYS = crypto.keys(WK)
+
+
+def sealed_name(repo: str = REPO) -> str:
+    return crypto.seal_watch(KEYS["watch"], org=ORG, wg=WG, epoch=1, watch_id=WATCH, repo=repo)
+
+
+def entry_item(**changes: Any) -> dict[str, Any]:
+    item = {"watch_id": WATCH, "org_id": ORG, "wg_id": WG, "epoch": 1, "sealed": sealed_name(), "added_by": ADMIN,
+            "open": []}
+    item.update(changes)
+    return item
+
+
+def node(number: int, **changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "number": number,
+        "title": f"Change {number}",
+        "isDraft": False,
+        "state": "OPEN",
+        "author": {"login": "someone"},
+        "headRefName": f"feature/{number}",
+        "baseRefName": "develop",
+        "headRefOid": f"{number:040x}",
+        "mergeable": "MERGEABLE",
+        "reviewDecision": "APPROVED",
+        "updatedAt": "2026-12-12T12:00:00Z",
+        "labels": {"nodes": []},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
+    }
+    found.update(changes)
+    return found
+
+
+def branch(state: str | None) -> dict[str, Any]:
+    return {"target": {"statusCheckRollup": None if state is None else {"state": state}}}
+
+
+FACTS = {
+    "isPrivate": False,
+    "defaultBranchRef": {"name": "main"},
+    "issues": {"totalCount": 4},
+    "develop": branch("SUCCESS"),
+    "staging": None,
+    "main": branch(None),
+}
+
+
+class Log:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.lines.append(text)
+
+    def flush(self) -> None:
+        return None
+
+
+@dataclass
+class Hub:
+    answers: dict[tuple[str, str], Any] = field(default_factory=dict)
+    sent: list[tuple[str, str, Any]] = field(default_factory=list)
+
+    async def request(self, method: str, target: str, body: Any = None) -> Any:
+        self.sent.append((method, target, body))
+        found = self.answers.get((method, target), {})
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+
+@dataclass
+class GitHub:
+    pages: list[list[dict[str, Any]]] = field(default_factory=lambda: [[node(1)]])
+    pulls: dict[int, dict[str, Any]] = field(default_factory=dict)
+    facts: dict[str, Any] = field(default_factory=lambda: dict(FACTS))
+    error: GitHubError | None = None
+    asked: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        name = query.split("(")[0].split()[-1]
+        self.asked.append((name, dict(variables)))
+        if self.error is not None:
+            raise self.error
+        if name == "RepoOverview":
+            index = 0 if variables["after"] is None else int(variables["after"])
+            more = index + 1 < len(self.pages)
+            page = {"pageInfo": {"hasNextPage": more, "endCursor": str(index + 1) if more else None},
+                    "nodes": self.pages[index]}
+            return {"repository": {**self.facts, "pullRequests": page}}
+        if name == "RepoPulls":
+            found = {key: self.pulls.get(value) for key, value in variables.items() if key.startswith("n")}
+            return {"repository": {**self.facts, **{f"p{key[1:]}": value for key, value in found.items()}}}
+        return {"repository": dict(self.facts)}
+
+
+@dataclass
+class World:
+    context: Any
+    hub: Hub
+    github: GitHub
+    held: dict[int, bytes]
+
+
+@pytest.fixture
+def world(monkeypatch: pytest.MonkeyPatch) -> World:
+    hub, github = Hub(), GitHub()
+    held = {1: WK}
+    context = SimpleNamespace(log=Log(), stopping=asyncio.Event(), pool=None)
+    setattr(context, overview.ATTRIBUTE, overview.State())
+    live = SimpleNamespace(is_live=lambda _repo, _now: False)
+    settings = SimpleNamespace(cache=live, wall=lambda: 1000.0)
+    monkeypatch.setattr(overview, "runtime", lambda _context: SimpleNamespace(client=hub, storage_key=b"s" * 32))
+    monkeypatch.setattr(overview.github_client, "settings_for", lambda _context: settings)
+
+    async def key(_context: Any, _storage: bytes, wg: str, epoch: int) -> bytes | None:
+        return held.get(epoch) if wg == WG else None
+
+    async def epochs(_context: Any, _wg: str) -> list[int]:
+        return sorted(held)
+
+    async def resolve(_request: Any) -> Any:
+        return SimpleNamespace(data=lambda: {"github_identity": "x"})
+
+    @contextlib.asynccontextmanager
+    async def identity_client(_context: Any, _operation: Any, _data: Any) -> AsyncIterator[GitHub]:
+        yield github
+
+    monkeypatch.setattr(overview, "_key", key)
+    monkeypatch.setattr(overview, "_epochs", epochs)
+    monkeypatch.setattr(overview.identity, "resolve", resolve)
+    monkeypatch.setattr(overview.ops, "identity_client", identity_client)
+    hub.answers[("GET", overview.TARGET)] = {"entries": [entry_item()], "refresh_s": 60, "live_refresh_s": 300,
+                                             "min_interval_s": 5}
+    return World(context, hub, github, held)
+
+
+def run(coro: Any) -> Any:
+    return asyncio.run(coro)
+
+
+def reports(world: World) -> list[Any]:
+    return [body for method, target, body in world.hub.sent if method == "POST"]
+
+
+# -- the class rule --------------------------------------------------------------------------------------------------
+
+
+DEVELOP = overview.Facts(False, "main", 0, {"develop": "success", "staging": None, "main": None})
+NO_DEVELOP = overview.Facts(False, "main", 0, {"develop": None, "staging": None, "main": "none"})
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"headRefName": "develop", "baseRefName": "staging"}, "release"),
+        ({"headRefName": "staging", "baseRefName": "main", "isDraft": True}, "release"),
+        ({"labels": {"nodes": [{"name": "Superseded"}]}}, "superseded"),
+        ({"title": "[superseded by #3] old"}, "superseded"),
+        ({"isDraft": True}, "draft"),
+        ({"mergeable": "CONFLICTING"}, "conflict"),
+        ({"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "ERROR"}}}]}}, "red"),
+        ({"commits": {"nodes": []}}, "ready"),
+        ({"reviewDecision": "CHANGES_REQUESTED"}, "waiting"),
+        ({"mergeable": "UNKNOWN"}, "waiting"),
+        ({"commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}, "waiting"),
+    ],
+)
+def test_the_class_of_a_pull_request(changes: dict[str, Any], expected: str) -> None:
+    assert overview.classify(node(1, **changes), DEVELOP)["class"] == expected
+
+
+def test_the_counted_pull_requests_and_the_states() -> None:
+    found = overview.classify(node(1), DEVELOP)
+    assert found == {"state": "open", "class": "ready", "draft": False, "release": False, "counted": True,
+                     "ci": "success", "mergeable": "clean", "review": "approved"}
+    assert overview.classify(node(1, baseRefName="main"), DEVELOP)["counted"] is False
+    assert overview.classify(node(1, baseRefName="main"), NO_DEVELOP)["counted"] is True
+    assert overview.classify(node(1, headRefName="develop", baseRefName="main"), NO_DEVELOP)["counted"] is False
+    ended = overview.classify(node(1, state="MERGED", reviewDecision=None, mergeable="UNKNOWN"), DEVELOP)
+    assert (ended["state"], ended["review"], ended["mergeable"]) == ("merged", "none", "unknown")
+    assert overview.classify({"number": 2}, DEVELOP)["ci"] == "none"
+
+
+def test_the_facts_of_a_repository() -> None:
+    facts = overview.facts_of(FACTS)
+    assert facts == overview.Facts(False, "main", 4, {"develop": "success", "staging": None, "main": "none"})
+    assert facts.has_develop and facts.snapshot()["open_issues"] == 4
+    assert overview.facts_of({"issues": {"totalCount": 0}}).default == ""
+    for bad in ({}, {"issues": {"totalCount": -1}}, {"issues": {"totalCount": True}}):
+        with pytest.raises(GitHubError):
+            overview.facts_of(bad)
+
+
+# -- events and hints ------------------------------------------------------------------------------------------------
+
+
+def test_an_event_schedules_what_it_asks_for(world: World) -> None:
+    run(overview.assignment(world.context, b"s", overview.state_for(world.context), 0.0))
+    state = overview.state_for(world.context)
+    state.heads[WATCH] = {"a" * 40: 7}
+    overview.wake(world.context, {"event": "push", "repo": REPO.lower()})
+    overview.wake(world.context, {"event": "pull_request", "repo": REPO, "number": 3})
+    overview.wake(world.context, {"event": "status", "repo": REPO, "head_sha": "A" * 40})
+    overview.wake(world.context, {"event": "check_suite", "repo": REPO, "head_sha": "b" * 40})
+    assert state.facts_due == {WATCH} and state.pulls_due == {WATCH: {3, 7}} and state.wake.is_set()
+    state.wake.clear()
+    state.facts_due.clear()
+    overview.wake(world.context, {"event": "pull_request", "repo": "other/repo", "number": 1})
+    overview.wake(world.context, {"event": "pull_request", "repo": REPO})
+    overview.wake(world.context, {"event": "pull_request", "number": 1})
+    assert not state.wake.is_set() and not state.facts_due
+    run(overview.hint(world.context, {}))
+    assert state.hinted and state.wake.is_set()
+
+
+def test_the_pause_follows_the_hub(world: World) -> None:
+    state = overview.State()
+    assert overview.pause(state) == state.refresh_s
+    state.entries[WATCH] = None  # type: ignore[assignment]
+    assert overview.pause(state) == state.min_interval_s
+    state.facts_due.add(WATCH)
+    assert overview.pause(state) == overview.TICK_S
+
+
+# -- the assignment --------------------------------------------------------------------------------------------------
+
+
+def test_the_assignment_opens_the_entries_and_takes_the_timing(world: World) -> None:
+    world.hub.answers[("GET", overview.TARGET)] = {
+        "entries": [entry_item(), entry_item(watch_id=ORG), entry_item(epoch=9), "x", entry_item(sealed=5)],
+        "refresh_s": 30,
+        "live_refresh_s": True,
+        "min_interval_s": 0,
+    }
+    state = overview.state_for(world.context)
+    assert run(overview.assignment(world.context, b"s", state, 5.0)) is True
+    assert list(state.entries) == [WATCH]
+    assert state.entries[WATCH].repo == REPO
+    assert (state.refresh_s, state.live_refresh_s, state.min_interval_s) == (30.0, 300.0, 5.0)
+    assert sum("entry_unopened" in line for line in world.context.log.lines) == 4
+    world.hub.answers[("GET", overview.TARGET)] = {"entries": None}
+    assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
+    world.hub.answers[("GET", overview.TARGET)] = HubRefusal(404, "not_found") if True else None
+    assert run(overview.assignment(world.context, b"s", state, 7.0)) is False
+
+
+def test_without_a_hub_nothing_runs(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(overview, "runtime", lambda _context: None)
+    state = overview.state_for(world.context)
+    assert run(overview.assignment(world.context, b"s", state, 0.0)) is False
+    assert run(overview.report(world.context, WATCH, {})) is False
+    world.context.stopping.set()
+    run(overview.run(world.context))
+
+
+# -- the reads -------------------------------------------------------------------------------------------------------
+
+
+def open_item(number: int) -> dict[str, Any]:
+    body = overview.body_of(node(number), REPO)
+    tag, sealed, _fp = crypto.seal_pull(KEYS, watch_id=WATCH, epoch=1, body=body)
+    return {"tag": tag, "epoch": 1, "sealed": sealed}
+
+
+def test_a_full_read_reports_every_pull_request_and_the_ended_ones(world: World) -> None:
+    world.held[2] = bytes(32)
+    world.github.pages = [[node(1), node(2, isDraft=True)], [node(3, headRefName="develop", baseRefName="staging")]]
+    world.github.pulls = {9: node(9, state="MERGED")}
+    unopened = {"tag": "x" * 43, "epoch": 1, "sealed": "y"}
+    world.hub.answers[("GET", overview.TARGET)]["entries"] = [
+        entry_item(open=[open_item(1), open_item(9), unopened, {"tag": "z" * 43, "epoch": 7, "sealed": "q"}])
+    ]
+    run(overview.round_once(world.context, b"s", 100.0))
+    (body,) = reports(world)
+    assert body["snapshot"] == {"private": False, "open_issues": 4,
+                                "branches": {"develop": "success", "staging": None, "main": "none"}}
+    pulls = {item["tag"]: item for item in body["pulls"]}
+    assert len(pulls) == 4
+    merged = pulls[crypto.tag(KEYS["tag"], REPO, 9)]
+    assert (merged["state"], merged["epoch"]) == ("merged", 1)  # the entry's epoch, also after a rotation
+    release = pulls[crypto.tag(KEYS["tag"], REPO, 3)]
+    assert (release["class"], release["counted"]) == ("release", False)
+    one = pulls[crypto.tag(KEYS["tag"], REPO, 1)]
+    assert one["links"] == [
+        {"epoch": 1, "tag": link_crypto.pr_link_tag(link_crypto.pr_link_key(WK), REPO, 1)},
+        {"epoch": 2, "tag": link_crypto.pr_link_tag(link_crypto.pr_link_key(bytes(32)), REPO, 1)},
+    ]
+    opened = crypto.open_pull(KEYS, watch_id=WATCH, epoch=1, pull_tag=one["tag"], sealed=one["sealed"])
+    assert opened["title"] == "Change 1"
+    assert [name for name, _ in world.github.asked] == ["RepoOverview", "RepoOverview", "RepoPulls"]
+    state = overview.state_for(world.context)
+    assert state.heads[WATCH] == {f"{n:040x}": n for n in (1, 2, 3)}
+    # the next round reads nothing before its interval
+    world.hub.sent.clear()
+    run(overview.round_once(world.context, b"s", 110.0))
+    assert reports(world) == []
+
+
+def test_single_pull_requests_and_the_facts_are_read_when_due(world: World) -> None:
+    run(overview.round_once(world.context, b"s", 100.0))
+    world.hub.sent.clear()
+    state = overview.state_for(world.context)
+    world.github.pulls = {5: node(5), 6: node(6, state="CLOSED")}
+    state.pulls_due[WATCH] = {5, 6, 99}
+    state.facts_due.add(WATCH)
+    run(overview.round_once(world.context, b"s", 101.0))
+    (body,) = reports(world)
+    assert {item["state"] for item in body["pulls"]} == {"open", "closed"}
+    assert state.heads[WATCH][f"{5:040x}"] == 5 and f"{6:040x}" not in state.heads[WATCH]
+    # a pull request read a moment ago waits for the hub's interval; the facts come next
+    state.pulls_due[WATCH] = {5}
+    world.hub.sent.clear()
+    run(overview.round_once(world.context, b"s", 102.0))
+    (facts,) = reports(world)
+    assert set(facts) == {"read_at", "snapshot"}
+    assert state.pulls_due[WATCH] == {5}
+    run(overview.round_once(world.context, b"s", 107.0))
+    assert state.pulls_due[WATCH] == set()
+
+
+def test_a_read_that_fails_is_reported_with_its_code(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.github.error = GitHubError("forbidden")
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert reports(world)[-1]["error"] == "repo_unreadable"
+    world.github.error = GitHubError("unauthorized")
+    run(overview.round_once(world.context, b"s", 500.0))
+    assert reports(world)[-1]["error"] == "github_not_connected"
+    world.github.error = GitHubError("server_error")
+    count = len(reports(world))
+    run(overview.round_once(world.context, b"s", 900.0))
+    assert len(reports(world)) == count and any("read_failed" in line for line in world.context.log.lines)
+    world.github.error = None
+
+    async def refused(_request: Any) -> Any:
+        raise CheckFailed("github_not_connected", message="no")
+
+    monkeypatch.setattr(overview.identity, "resolve", refused)
+    run(overview.round_once(world.context, b"s", 1300.0))
+    assert reports(world)[-1]["error"] == "github_not_connected"
+
+
+def test_a_repository_github_does_not_answer_and_a_client_that_does_not_open(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def nothing(_query: str, _variables: dict[str, Any]) -> dict[str, Any]:
+        return {"repository": None}
+
+    monkeypatch.setattr(world.github, "graphql", nothing)
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert reports(world)[-1]["error"] == "repo_unreadable"
+
+    @contextlib.asynccontextmanager
+    async def closed(_context: Any, _operation: Any, _data: Any) -> AsyncIterator[Any]:
+        raise overview.ops.NotConnected()
+        yield  # pragma: no cover - the generator form of the context manager
+
+    monkeypatch.setattr(overview.ops, "identity_client", closed)
+    run(overview.round_once(world.context, b"s", 500.0))
+    assert reports(world)[-1]["error"] == "github_not_connected"
+
+
+def test_without_a_key_of_the_workgroup_the_entry_is_reported(world: World) -> None:
+    run(overview.assignment(world.context, b"s", overview.state_for(world.context), 0.0))
+    world.held.pop(1)
+    world.held[2] = bytes(32)  # a newer epoch alone does not seal for the entry
+    run(overview.round_once(world.context, b"s", 10.0))
+    assert reports(world)[-1]["error"] == "keys_missing"
+
+
+def test_a_report_the_hub_refuses_is_logged(world: World) -> None:
+    world.hub.answers[("POST", f"{overview.TARGET}/{WATCH}")] = HubTransportError("down")
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert any("report_failed" in line for line in world.context.log.lines)
+
+
+def test_the_daemon_runs_rounds_until_it_stops(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[float] = []
+
+    async def round_once(_context: Any, _storage: bytes, now: float) -> None:
+        calls.append(now)
+        if len(calls) == 2:
+            world.context.stopping.set()
+        raise RuntimeError("boom")
+
+    async def until(_context: Any, event: asyncio.Event, _seconds: float) -> bool:
+        return event.is_set()
+
+    monkeypatch.setattr(overview, "round_once", round_once)
+    monkeypatch.setattr(overview.events, "until", until)
+    run(overview.run(world.context))
+    assert calls == [1000.0, 1000.0]
+    assert sum("round_crashed" in line for line in world.context.log.lines) == 2
+
+
+def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    # a fresh daemon makes its state once
+    fresh = SimpleNamespace()
+    assert overview.state_for(fresh) is overview.state_for(fresh)
+    # a hub that refuses the assignment ends the round before any read
+    world.hub.answers[("GET", overview.TARGET)] = HubRefusal(403, "forbidden")
+    run(overview.round_once(world.context, b"s", 1.0))
+    assert world.github.asked == []
+    # a repository of more pages than the bound is read up to the bound
+    world.hub.answers[("GET", overview.TARGET)] = {"entries": [entry_item()]}
+    world.github.pages = [[node(1)], [node(2)], [node(3)]]
+    monkeypatch.setattr(overview, "PAGES_MAX", 2)
+    # an epoch whose key does not open here is passed over for the link tags
+    monkeypatch.setattr(overview, "_epochs", lambda _context, _wg: asyncio.sleep(0, [1, 5]))
+    run(overview.round_once(world.context, b"s", 2.0))
+    (body,) = reports(world)
+    assert len(body["pulls"]) == 2 and [link["epoch"] for link in body["pulls"][0]["links"]] == [1]
+
+
+def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(overview, "runtime", lambda _context: None)
+
+    async def until(_context: Any, _event: asyncio.Event, seconds: float) -> bool:
+        world.context.stopping.set()
+        return False
+
+    monkeypatch.setattr(overview.events, "until", until)
+    run(overview.run(world.context))
+    assert world.hub.sent == []
+
+
+def test_the_live_interval_and_the_key_store(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = overview.state_for(world.context)
+    entry = overview.Entry(WATCH, ORG, WG, 1, ADMIN, REPO, [])
+    live = SimpleNamespace(cache=SimpleNamespace(is_live=lambda _repo, _now: True), wall=lambda: 1.0)
+    monkeypatch.setattr(overview.github_client, "settings_for", lambda _context: live)
+    assert overview._interval(world.context, state, entry) == state.live_refresh_s
+    assert overview._time().endswith("Z") and len(overview._time()) == 24
+
+
+def test_the_key_store_of_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_key` and `_epochs` read the device's own store (`runner.scope_key`); a key that does not open is none."""
+
+    class Cursor:
+        async def fetchall(self) -> list[tuple[int]]:
+            return [(1,), (3,)]
+
+    class Conn:
+        async def execute(self, _query: str, _params: Any) -> Cursor:
+            return Cursor()
+
+    @contextlib.asynccontextmanager
+    async def session(_pool: Any) -> AsyncIterator[Conn]:
+        yield Conn()
+
+    async def load(_conn: Any, _storage: bytes, scope: str, scope_id: str, epoch: int) -> bytes:
+        if epoch == 3:
+            raise overview.CryptoError("decrypt_failed")
+        return bytes([epoch]) * 32
+
+    monkeypatch.setattr(overview, "session", session)
+    monkeypatch.setattr(overview, "load_scope_key", load)
+    context = SimpleNamespace(pool=None)
+    assert run(overview._epochs(context, WG)) == [1, 3]
+    assert run(overview._key(context, b"s", WG, 1)) == bytes([1]) * 32
+    assert run(overview._key(context, b"s", WG, 3)) is None
