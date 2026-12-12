@@ -91,9 +91,13 @@ offers it again):
   device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
   `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
-  at once; a `state_conflict` without a cause (the orchestrator is not claimed in the VM) asks the hub as above
-  (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired unclaimed,
-  or a live pairing that is not the row's -; any other `state_conflict` or `not_found` keeps it; `request_invalid`
+  at once; a `state_conflict` without a cause or a `not_found` (the orchestrator is not claimed in the VM) asks the hub
+  as above (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired
+  unclaimed, or a live pairing that is not the row's -, and `texts.RECONNECTING` at once where the hub names the row's
+  pairing `active` with its claim `missing` (the hub measured the claim lost in the session's VM after a VM switch and
+  restores it; `pairing.claim` of its device view); an `active` pairing without that measurement, and any other
+  `state_conflict`, keeps it;
+  `request_invalid`
   (nothing was sent, and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an
   unreachable guest, `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the
   same event ID: the hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once (but for
@@ -353,6 +357,10 @@ LIVE = {"open": "pairing_open", "confirmed": "pairing_confirmed", "active": "pai
 """The word of each state of a live pairing the hub names in its device view (`_connection`,
 `contracts/api/device-session-orchestrator-get.response.json`)."""
 OPEN, CONFIRMED, ACTIVE = LIVE["open"], LIVE["confirmed"], LIVE["active"]
+CLAIM_MISSING = "pairing_claim_missing"
+"""The word of an `active` pairing whose claim the hub stores as `missing` in the session's VM (`pairing.claim` of its
+device view, `hub.agent.vm_claim`, ADR-320 section 4): the hub's own measurement that the VM lost the claim it restores
+- the only word that answers a text `texts.RECONNECTING` (`_unclaimed`)."""
 NO_ROW, OTHER_PAIRING, EXPIRED = "pairing_without_row", "pairing_mismatch", "pairing_expired"
 """The reasons of `texts.NOT_CONNECTED` beside `NOT_CONNECTED` (`_judge`): a live pairing at the hub without a
 `runner.orchestrator` row here, one that is not the row's, and a row whose pairing is no longer live at the hub."""
@@ -367,6 +375,7 @@ OUTCOMES = {
     texts.NOT_CONNECTED: "not_connected",
     texts.NOT_APPROVED: "not_approved",
     texts.FIRST_MESSAGE: "first_message",
+    texts.RECONNECTING: "reconnecting",
 }
 """The word of the log line of each text that settles an update whose orchestrator cannot take it (`_unconnected`,
 `_outcome`)."""
@@ -1112,7 +1121,8 @@ async def _connection(context: Any, session_id: str) -> tuple[str, str | None]:
     section 6: the request, the keys, the approval and the handover of the page "Orchestrator"; ADR-320 section 2), with
     the ID of the live pairing it names (`GET /v1/device/sessions/{id}/orchestrator`): `CONNECTING` while it names a
     request the device has to answer with keys (`requested`), the word of the state of the session's live pairing
-    (`LIVE`: `open`, `confirmed`, `active`) with its `pairing_id`, `NOT_CONNECTED` when its view of this session names
+    (`LIVE`: `open`, `confirmed`, `active`; `CLAIM_MISSING` for an `active` one whose `claim` the hub stores as
+    `missing`) with its `pairing_id`, `NOT_CONNECTED` when its view of this session names
     neither; or why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal, `hub_response_invalid` for an
     answer that is no view of this session - another `session_id`, `requested` no boolean, no `pairing`, a pairing
     without its ID or with another state -, `no_runtime` without an enrolled device): only the hub's own word settles
@@ -1144,6 +1154,8 @@ def _word_of(view: Mapping[str, Any], session_id: str) -> tuple[str, str | None]
     word = LIVE.get(state) if isinstance(state, str) else None
     if not isinstance(found, str) or word is None:
         return "hub_response_invalid", None
+    if word == ACTIVE and live.get("claim") == "missing":  # a hub before `claim` names none: `ACTIVE` as before
+        return CLAIM_MISSING, found
     return word, found
 
 
@@ -1172,7 +1184,7 @@ async def _judged(item: _Item, current: records.LocalSession, row: Row) -> tuple
     text, reason, row = await _hub_word(item, row)
     if text is not None:
         return await _unconnected(item, text, reason), row
-    if reason == ACTIVE or current.state not in RUNNING:
+    if reason in (ACTIVE, CLAIM_MISSING) or current.state not in RUNNING:
         return None, row
     return await _hold(item, reason=reason), row
 
@@ -1194,7 +1206,8 @@ def _judge(word: str, live: str | None, row: orchestrator_store.Pairing | None) 
     - the row's own pairing `open` (`OPEN`): `texts.NOT_APPROVED` - only the owner's browser approves it;
     - `confirmed` (`CONFIRMED`): kept - the owner approved it and its handover comes (claimed within
       `ORCHESTRATOR_CLAIM_SECONDS` of the hub, else it is closed and answered `EXPIRED`);
-    - `active` (`ACTIVE`): the hand-over goes on (the guest is the judge)."""
+    - `active` (`ACTIVE`, or `CLAIM_MISSING` when the hub stores its claim as missing in the VM): the hand-over goes on
+      (the guest is the judge)."""
     if word == NOT_CONNECTED:
         return texts.NOT_CONNECTED, NOT_CONNECTED if row is None else EXPIRED
     if live is None:  # keys on their way, or the hub could not tell
@@ -1239,12 +1252,18 @@ async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = Fa
 
 
 async def _unclaimed(item: _Item) -> bool | None:
-    """The guest refused a hand-over with `state_conflict` and no cause (its orchestrator is not claimed): the outcome
-    when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's row expired or is not
-    this device's), else None (kept as before, `KEEP`)."""
+    """The guest refused a hand-over with `state_conflict` and no cause, or `not_found` (its orchestrator is not
+    claimed): the outcome when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's
+    row expired or is not this device's), or `texts.RECONNECTING` when the hub names the row's own pairing `active`
+    and its claim in the session's VM `missing` (`CLAIM_MISSING`: the hub measured the VM's claim lost and restores
+    it), each once and settled; else None (kept as before, `KEEP`) - also for an `active` pairing whose claim the hub
+    does not store as missing (the first claim of a handover still running, a claim that failed, a hub before the
+    field): only the hub's measurement settles that the VM lost the claim (ADR-820)."""
     async with session(item.context.pool) as conn:
         row = await orchestrator_store.get(conn, item.poll.session_id)
     text, reason, _row = await _hub_word(item, row)
+    if text is None and reason == CLAIM_MISSING:
+        text = texts.RECONNECTING
     return None if text is None else await _unconnected(item, text, reason, handed=True)
 
 
@@ -1548,8 +1567,8 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
         await _receipts(item)
         return True
     if refused.error in KEEP:
-        # not claimed in the VM (`state_conflict` without a cause): the hub's word tells whether it still can be
-        unclaimed = await _unclaimed(item) if refused.error == "state_conflict" and refused.cause is None else None
+        # not claimed in the VM (`state_conflict` without a cause, `not_found`): the hub's word tells whether it can be
+        unclaimed = await _unclaimed(item) if refused.error == "not_found" or refused.cause is None else None
         return unclaimed if unclaimed is not None else await _hold_handed(item, reason=_refusal_reason(refused))
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent

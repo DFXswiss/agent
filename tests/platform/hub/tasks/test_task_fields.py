@@ -23,6 +23,9 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
 ON = Switches("local", frozenset({WORK_MANAGEMENT}))
+DISCOVERED = ["status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
+"""The discovered fields in their order (areas sorted): the four ticket fields of the tasks area, then the two of the
+workflows area (ADR-906 section 1, `agent_hub.workflows.task_fields`)."""
 FLAG = "model_consent"
 """A column of `hub.task` no registered field writes: the test field of a feature."""
 SEEN: list[tuple[str, Any, str]] = []
@@ -118,10 +121,11 @@ def _flag_of(desk: Desk, task: str) -> bool:
 
 def test_the_four_ticket_fields_are_the_first_entries() -> None:
     found = fields.configure()
-    assert list(found) == ["status", "urgency", "assignee_id", "topic_id"]
-    assert found == task_fields.FIELDS
+    assert list(found) == DISCOVERED
+    assert {name: found[name] for name in DISCOVERED[:4]} == task_fields.FIELDS
     assert fields.registered() is found
-    for entry in found.values():
+    for entry in task_fields.FIELDS.values():
+        assert entry.after_status is False
         assert (entry.feature, entry.notifies, entry.topic_move, entry.types) == (None, False, None, (str,))
         assert entry.audit is fields.audit_text
     assert (found["status"].check, found["urgency"].check) == (None, None)
@@ -129,7 +133,7 @@ def test_the_four_ticket_fields_are_the_first_entries() -> None:
 
 def test_registered_discovers_on_first_use() -> None:
     fields._state.clear()
-    assert list(fields.registered()) == ["status", "urgency", "assignee_id", "topic_id"]
+    assert list(fields.registered()) == DISCOVERED
 
 
 @pytest.mark.parametrize(
@@ -145,7 +149,7 @@ def test_registered_discovers_on_first_use() -> None:
 def test_an_entry_out_of_form_is_refused(found: Any, message: str) -> None:
     with pytest.raises(RegistryError, match=message):
         fields.configure(found)
-    assert list(fields.registered()) == ["status", "urgency", "assignee_id", "topic_id"]
+    assert list(fields.registered()) == DISCOVERED
 
 
 def test_audit_text_is_the_text_of_a_value() -> None:
@@ -207,7 +211,7 @@ def test_optional_id() -> None:
 
 
 def test_a_field_of_a_feature_is_taken_only_while_the_feature_is_on(with_test_field: dict[str, TaskField]) -> None:
-    assert list(with_test_field) == ["status", "urgency", "assignee_id", "topic_id", FLAG]
+    assert list(with_test_field) == [*DISCOVERED, FLAG]
     assert fields.requested({FLAG: True, "status": "todo"}, ON) == {"status": "todo", FLAG: True}
     assert refused({FLAG: "yes"}) == [f"/{FLAG}"]  # another JSON type than the field's
     assert refused({FLAG: 1}) == [f"/{FLAG}"]

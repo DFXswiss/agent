@@ -175,15 +175,13 @@ describe('waitForPairing', () => {
       waitForPairing({ request }, view(null, false), { now: () => 0, sleep: vi.fn() }),
     );
     expect(refused).toBe('orchestrator_unavailable');
+    // no keys within WAIT_MS: the hub answered, the session's VM did not register keys yet - said as such (`stop`), never
+    // as a platform that cannot be reached
     let time = 0;
-    const late = await codeOf(() =>
-      waitForPairing({ request }, view(null), { now: () => (time += WAIT_MS), sleep: vi.fn() }),
-    );
-    expect(late).toBe('unavailable');
-    const closed = await codeOf(() =>
-      waitForPairing({ request }, view(null), { now: () => 0, sleep: vi.fn(), live: () => false }),
-    );
-    expect(closed).toBe('unavailable');
+    const late = waitForPairing({ request }, view(null), { now: () => (time += WAIT_MS), sleep: vi.fn() });
+    await expect(late).rejects.toMatchObject({ code: 'unavailable', detail: { stop: 'keys' } });
+    const closed = waitForPairing({ request }, view(null), { now: () => 0, sleep: vi.fn(), live: () => false });
+    await expect(closed).rejects.toMatchObject({ code: 'unavailable', detail: null });
     expect(request).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-workflow-put.response.json",
+  "title": "PUT /v1/orgs/{org}/topics/{topic}/workflow response",
+  "description": "What the hub holds about the topic after the change. The answer names no task and no number of tasks.",
+  "type": "object",
+  "properties": {
+    "topic": {
+      "$ref": "objects.json#/$defs/topic_work"
+    }
+  },
+  "required": [
+    "topic"
+  ],
+  "additionalProperties": false
+}

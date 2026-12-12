@@ -40,6 +40,10 @@ ROW_KEYS = (
     "last_activity_at",
     "closed_at",
     "state",
+    # the three columns of workflows (ADR-906 section 1, WM-02), answered while the hub serves work management
+    "status_id",
+    "resolution_id",
+    "status_at",
 )
 ATTENTION_KEYS = ("overview", "situation")
 
@@ -79,9 +83,24 @@ def _ok(response: Any) -> Any:
     return response.json()
 
 
+def _workflows(desk: Desk, scene: dict[str, Any]) -> None:
+    """The workflows of the scene with the topics that use them, and its resolutions, through the hub's routes by an
+    admin (ADR-906 section 1)."""
+    admin, org = desk.scene.admin, desk.org
+    for workflow in scene.get("workflows", []):
+        body = {"expected_version": 0, "statuses": workflow["statuses"], "transitions": workflow["transitions"]}
+        _ok(admin.browser.put(f"/v1/orgs/{org}/workflows/{workflow['workflow_id']}", json=body))
+        for topic in workflow["topics"]:
+            put = {"workflow_id": workflow["workflow_id"], "mapping": {}}
+            _ok(admin.browser.put(f"/v1/orgs/{org}/topics/{topic}/workflow", json=put))
+    for position, resolution in enumerate(scene.get("resolutions", [])):
+        _ok(admin.browser.put(f"/v1/orgs/{org}/resolutions/{resolution}", json={"position": position}))
+
+
 def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
-    """Create the scene - `{topics, tasks: [{task_id, set, times: [created, updated], closed?, micros?}], links}` -
-    in the test hub and answer the hub's rows of the workgroup, oldest first."""
+    """Create the scene - `{topics, workflows?, resolutions?, tasks: [{task_id, set, times: [created, updated],
+    closed?, micros?, status_at?, status_micros?}], links}` - in the test hub and answer the hub's rows of the
+    workgroup, oldest first."""
     writer = desk.scene.writer
     for topic in scene["topics"]:
         _ok(
@@ -89,6 +108,7 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
                 "/v1/events", json={"events": [{"event": desk.scene.org_event(writer, "topic.profile", ref=topic)}]}
             )
         )
+    _workflows(desk, scene)
     for item in scene["tasks"]:
         task = item["task_id"]
         events = [desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)]
@@ -98,9 +118,13 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
         # one write per task; a row of the scene that names no person names none (an empty body is refused)
         fields = {"assignee_id": None, **real(desk, item["set"])}
         status = fields.pop("status", None)
+        # an own status and a resolution are written after the category they belong to
+        own = {key: fields.pop(key) for key in ("status_id", "resolution_id") if key in fields}
         _ok(writer.browser.put(f"/v1/tasks/{task}/fields", json=fields))
         if status is not None:
             _ok(writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": status}))
+        if own:
+            _ok(writer.browser.put(f"/v1/tasks/{task}/fields", json=own))
     for index, (source, target, kind) in enumerate(scene["links"]):
         link = f"0193a000-0000-7000-8000-0000000002{index:02d}"
         body = {"link_id": link, "to_task_id": target, "kind": kind}
@@ -119,6 +143,11 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
         if "closed" in item:
             closed = datetime.fromisoformat(item["closed"]) + beyond[2]
             desk.execute("UPDATE hub.task SET closed_at = %s WHERE id = %s", closed, item["task_id"])
+        if "status_at" in item:
+            # the time of the last status change, like the other times (the row's trigger keeps a time that a
+            # statement sets itself)
+            changed = datetime.fromisoformat(item["status_at"]) + timedelta(microseconds=item.get("status_micros", 0))
+            desk.execute("UPDATE hub.task SET status_at = %s WHERE id = %s", changed, item["task_id"])
     listed = _ok(writer.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"limit": "200"}))
     return sorted(listed["tasks"], key=lambda row: int(row["number"]))
 

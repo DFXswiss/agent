@@ -523,7 +523,7 @@ def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> No
     type (for `empty` and `not_empty`: a value, a missing one, one of another type). A field or an operator that a
     package adds to the tables fails this test until its vectors exist."""
     pairs = _pairs()
-    assert len(pairs) == len(set(pairs)) == 186
+    assert len(pairs) == len(set(pairs)) == 206
     in_cases = {_pair(leaf) for case in EVALUATE["cases"] for leaf in queryplan._leaves(case["where"])}
     assert [pair for pair in pairs if pair not in in_cases] == []
     held: dict[tuple[str, str], set[str]] = {}

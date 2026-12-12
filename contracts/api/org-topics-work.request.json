@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topics-work.request.json",
+  "title": "GET /v1/orgs/{org}/topics/work request",
+  "description": "Query of GET /v1/orgs/{org}/topics/work (03-api.md section 4.6.7, ADR-906 section 1): workflow filters, before and limit page.",
+  "type": "object",
+  "properties": {
+    "workflow": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "only the topics that use this workflow"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the topics after this topic_id in the order"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list",
+      "description": "1-200, default 50"
+    }
+  },
+  "additionalProperties": false
+}
