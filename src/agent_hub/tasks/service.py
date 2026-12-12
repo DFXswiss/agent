@@ -358,17 +358,22 @@ def _handling(
     captured: bool,
     special: bool,
 ) -> tuple[str, str | None]:
-    """The handling a new task is stored with and its model (ADR-1012 sections 1 and 4): a handling a person chose
-    for a task with its prompt or `start` gives a task without a chosen model the organization's role model."""
-    stored = handling_task.for_new_task(connection, org_id, named, captured=captured, special=special)
-    if named is None or captured or special:
+    """The handling a new task is stored with and its model (ADR-1012 sections 1 and 4): a task that gets its main
+    session now (its prompt or `start`) and has no chosen model gets the organization's role model of its handling -
+    the one named or the organization's preselection; a captured task gets it with its first agent
+    (`handling_task.on_first_start`), the hosted orchestrator's task and an analysis never."""
+    switches = context.config.features
+    stored = handling_task.for_new_task(
+        connection, org_id, named, captured=captured, special=special, switches=switches
+    )
+    if captured or special:
         return stored, model_id
     return stored, handling_task.start_model(
         connection,
         org_id,
         stored,
         model_id,
-        switches=context.config.features,
+        switches=switches,
         root_key=context.config.platform_root_key,
     )
 

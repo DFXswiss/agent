@@ -168,6 +168,10 @@ Every other type of these classes - commit, push, rebase, merge base, branch, pu
 `web.request`, `telegram.send` and every new one until it is named here - writes or runs code and stays refused, and so
 does the right `browser.input`."""
 
+DEPLOYS = frozenset({"cloudflare.pages_deploy", "cloudflare.pages_rollback"})
+"""The deploys of the class `merge`: an orchestrator session merges under the merge rule but deploys nothing (ADR-1012
+section 2; the order names merges, not deploys)."""
+
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
 
@@ -200,7 +204,7 @@ BUILTIN: Mapping[str, Profile] = MappingProxyType(
         ORCHESTRATOR: Profile(ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, REACH_ALL),
         TASK_ORCHESTRATOR: Profile(
             TASK_ORCHESTRATOR,
-            of_classes((READ, DELEGATE, ASK, REVIEW, MERGE)) | COORDINATION_WRITES,
+            (of_classes((READ, DELEGATE, ASK, REVIEW, MERGE)) - DEPLOYS) | COORDINATION_WRITES,
             REACH_ALL,
         ),
     }

@@ -35,8 +35,11 @@ CODE = (
     "mac.release",
     "security.report",
     "web.request",
+    "cloudflare.pages_deploy",
+    "cloudflare.pages_rollback",
 )
-"""The types that write or run code (ADR-1012 section 2): every one is denied to an orchestrator session."""
+"""The types that write or run code, and the deploys (ADR-1012 section 2): every one is denied to an orchestrator
+session."""
 COORDINATION = (
     SUBAGENT,
     "subagent.instruct",

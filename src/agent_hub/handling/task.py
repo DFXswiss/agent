@@ -4,14 +4,19 @@
   before the database: refused at `/handling` while the feature `task_handling` is off, for a captured task anything
   but `todo`, for a task with its prompt or `start` `todo`, and for the hosted orchestrator's task or an analysis
   (`special`) anything but `session`.
-- `for_new_task(connection, org, requested, captured=...)`: the handling a new task is stored with: the requested one,
-  else `todo` for a captured task, else the organization's `default_handling` (`session` when that is `todo`).
-- `start_model(connection, org, handling, model_id, ...)`: the model a new or first started task is stored with when
-  the person chose none - the organization's role model while the feature is on and the organization passes the gate
-  `task.model` (ADR-641 section 1); otherwise none and no error.
-- `on_first_start(connection, task, ...)`: the first agent of a `todo` task makes it `session` (audit `task.handling`)
-  and stores its role model when it has no model; called under the task lock before its main session is created.
-- `change(connection, user, task, handling, ...)`: `PUT /v1/tasks/{task}/handling` on a locked writable task.
+- `for_new_task(connection, org, requested, captured=..., special=..., switches=...)`: the handling a new task is
+  stored with: the requested one, else `todo` for a captured task, else `session` for the hosted orchestrator's task,
+  an analysis and every task while the feature is off, else the organization's `default_handling` (`session` when
+  that is `todo`).
+- `start_model(connection, org, handling, model_id, ...)`: the model a task is stored with when its first main
+  session starts and the person chose none - the organization's role model while the feature is on and the
+  organization passes the gate `task.model` (ADR-641 section 1); otherwise none and no error.
+- `on_first_start(connection, task, ...)`: the first agent of a captured task: a `todo` becomes `session` (audit
+  `task.handling`) and a task without a model gets its role model; called under the task lock before its first main
+  session is created.
+- `change(connection, user, task, handling, ...)`: `PUT /v1/tasks/{task}/handling` on a locked writable task; `todo`
+  only for a task that never had a main session (`409 conflict`, reason `started`), so a task with an agent is never
+  a to-do and `on_first_start` is the one place a to-do turns into a session.
 """
 
 from __future__ import annotations
@@ -53,14 +58,17 @@ def requested(handling: str | None, *, captured: bool, special: bool, switches: 
     return handling
 
 
-def for_new_task(connection: Connection, org_id: UUID, named: str | None, *, captured: bool, special: bool) -> str:
+def for_new_task(
+    connection: Connection, org_id: UUID, named: str | None, *, captured: bool, special: bool, switches: Switches
+) -> str:
     """The handling a new task is stored with (module docstring); the hosted orchestrator's task and an analysis
-    (`special`) are always `session`."""
+    (`special`) are always `session`, and so is every task with a prompt while the feature is off (ADR-1012
+    section 6: no preselection of the organization applies then)."""
     if named is not None:
         return named
     if captured:
         return TODO
-    if special:
+    if special or not switches.enabled(TASK_HANDLING):
         return SESSION
     preselected = current(connection, org_id)["default_handling"]
     return SESSION if preselected == TODO else preselected
@@ -102,17 +110,18 @@ def on_first_start(
     switches: Switches,
     root_key: bytes,
 ) -> None:
-    """The first agent of a task starts (module docstring): a `todo` becomes `session` (no person chose it, so no role
-    model applies); a handling a person chose before the start gives a task without a model its role model."""
+    """The first agent of a task starts (module docstring): a `todo` becomes `session`, and a task without a chosen
+    model gets the role model of its handling (ADR-1012 section 4)."""
     stored = cast(
         tuple[str, str | None],
         connection.execute("SELECT handling, model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone(),
     )
-    if stored[0] == TODO:
-        connection.execute("UPDATE hub.task SET handling = %s WHERE id = %s", (SESSION, task.id))
-        audit(connection, actor, AUDIT, task, now, detail={"handling": SESSION})
-        return
-    model = start_model(connection, task.org_id, stored[0], stored[1], switches=switches, root_key=root_key)
+    handling = stored[0]
+    if handling == TODO:
+        handling = SESSION
+        connection.execute("UPDATE hub.task SET handling = %s WHERE id = %s", (handling, task.id))
+        audit(connection, actor, AUDIT, task, now, detail={"handling": handling})
+    model = start_model(connection, task.org_id, handling, stored[1], switches=switches, root_key=root_key)
     if model != stored[1]:
         connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model, task.id))
 
@@ -132,11 +141,20 @@ def _refusal(connection: Connection, task: TaskRow, handling: str) -> HubError |
         return HubError("forbidden", detail={"reason": "orchestrator"})
     if kind[0] and handling != SESSION:
         return HubError("forbidden", detail={"reason": "analysis"})
-    running = connection.execute(
-        "SELECT 1 FROM hub.session WHERE task_id = %s AND depth = 0 AND state <> ALL(%s) LIMIT 1",
-        (task.id, sorted(FINAL)),
-    ).fetchone()
-    return None if running is None else HubError("conflict", detail={"reason": "running"})
+    # NULL: the task never had a main session; true: one has not ended
+    running = cast(
+        tuple[bool | None],
+        connection.execute(
+            "SELECT bool_or(state <> ALL(%s)) FROM hub.session WHERE task_id = %s AND depth = 0",
+            (sorted(FINAL), task.id),
+        ).fetchone(),
+    )[0]
+    if running:
+        return HubError("conflict", detail={"reason": "running"})
+    if handling == TODO and running is not None:
+        # a task that had an agent is no to-do any more: its next prompt starts a session (ADR-1012 section 1)
+        return HubError("conflict", detail={"reason": "started"})
+    return None
 
 
 def change(

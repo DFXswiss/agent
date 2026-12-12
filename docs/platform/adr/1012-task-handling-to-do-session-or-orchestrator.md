@@ -54,12 +54,13 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 - **Changing it**: `PUT /v1/tasks/{task}/handling {handling}` (`task:write`) while the task has no main session that
   has not ended (`409 conflict`, `detail.reason: "running"` otherwise): a running session never changes its rights or
   tools under its feet, and the next main session takes the new handling. `todo` → `session`/`orchestrator` chooses
-  how the agent will work before the first prompt; `todo` is accepted only for an open task without a running main
-  session. The hosted orchestrator's task and an analysis keep `session` (`403 forbidden`, `detail.reason`
+  how the agent will work before the first prompt; `todo` is accepted only for a task that never had a main session
+  (`409 conflict`, `detail.reason: "started"`): a task that had an agent is never a to-do again, so its next prompt
+  always runs with a handling of `session` or `orchestrator`. The hosted orchestrator's task and an analysis keep `session` (`403 forbidden`, `detail.reason`
   `orchestrator` / `analysis`). Audit `task.handling {handling}` (none for an unchanged value), the `task` frame.
-- **The first agent of a to-do**: the first prompt of a `todo` task (or `start_agent`) starts it as `session` - the
-  person chooses `orchestrator` (or `session` with its role model, section 4) with the change above before, in the
-  web on the task page and in the tool with `task handling`. The change is part of the start's transaction and
+- **The first agent of a to-do**: the first prompt of a `todo` task (or `start_agent`) starts it as `session`, with
+  the role model of section 4 when it has no model - the person chooses `orchestrator` with the change above before,
+  in the web on the task page and in the tool with `task handling`. The change is part of the start's transaction and
   audited as `task.handling`.
 - **Migration**: every task that never had a session becomes `todo` (they are captured tasks, ADR-107), every other
   `session`. The previous hub ignores the column and writes the default.
@@ -67,7 +68,9 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 ### 2. The no-own-code rule is the platform's: the built-in profile `task_orchestrator`
 
 - **Built in, not assigned.** The built-in profile `task_orchestrator` holds the operation types of the classes
-  `read`, `delegate`, `ask`, `review` and `merge` (`contracts/ops/classes.json`, ADR-094 §2) and, of the classes
+  `read`, `delegate`, `ask`, `review` and `merge` (`contracts/ops/classes.json`, ADR-094 §2) - without the deploys
+  of the class `merge`, `cloudflare.pages_deploy` and `cloudflare.pages_rollback` (`profiles.model.DEPLOYS`: the
+  order names merges, not deploys) - and, of the classes
   `write` and `run`, only those that coordinate: `github.comment`, `github.create_issue`, `github.update_issue`,
   `github.update_pull_request`, `github.rerun`, `task.mode`, `task.set_title`, `browser.open`, `browser.close`
   (`agent_hub.profiles.model.TASK_ORCHESTRATOR_OPERATIONS`). It lacks everything that writes or runs code:
@@ -132,17 +135,19 @@ orchestrator session delegates to a subagent.
   (`400 request_invalid`); an unchanged value writes nothing; audit `org.task_handling` with the changed values. The
   old row is kept in `hub.row_history` (E-66).
 - **Where each value applies** (the settings page says it next to each field):
-  - `session_model`: the task's model (ADR-641 §1) of a task whose handling a person chose as `session` - named in
-    `POST /v1/tasks` with its prompt or `start`, or set with `PUT /v1/tasks/{task}/handling` before its first agent
-    starts - when the person chose no model: stored on the task as if chosen, so the task page shows it and the person
-    changes it as before. A task created without naming its handling (an older client) and a to-do that becomes
-    `session` by its first prompt keep today's rule: the owner's default.
-  - `orchestrator_model`: the same for a task handled by `orchestrator`.
+  - `session_model`: the task's model (ADR-641 §1) of a task handled by `session` whose first main session starts
+    without a model the person chose - created with its prompt or `start` (whether the request named the handling or
+    the organization's preselection gave it), or a to-do at its first prompt: stored on the task as if chosen, so the
+    task page shows it and the person changes it as before. The hosted orchestrator's task and an analysis keep the
+    owner's default.
+  - `orchestrator_model`: the same for a task handled by `orchestrator`, so the no-code profile never runs on a model
+    the organization did not choose for that role.
   - `executor_model`: the model of a subagent that an orchestrator session requests without a `model_id`: the hub
     stores it as the child's requested model (`session.requested_model`, ADR-818 §5), so the child runs on it as a
     required model; a `model_id` of the request wins. A child of an executing subagent inherits as before.
-  - `default_handling`: the choice the web dialog and the tool preselect, and the hub's handling of a task with a
-    prompt that names none (`todo` preselects to-do in the clients; the hub then takes `session`).
+  - `default_handling`: the choice the web dialog preselects once it has read the setting, and the hub's handling of
+    a task with a prompt that names none (`todo` preselects to-do in the web; the hub then takes `session`). A client
+    that has not read it, and the agent tool without `--handling`, send no handling and leave the choice to the hub.
   The setting applies at the moment named; a change never changes an existing task or a running session (ADR-791).
 - **The model gate.** A role model is stored on a task only when the organization passes the feature gate
   `task.model` (ADR-641 §1, `agent_hub.models.allowed.require_feature`); while it does not, the task keeps the owner's
@@ -153,7 +158,9 @@ orchestrator session delegates to a subagent.
 
 - **Web.** The dialog "New task" / "Task erfassen" offers the three choices as one group of three options
   ("To-do only", "One session", "Orchestrator session", each with one sentence), preselected with the organization's
-  `default_handling`; "To-do only" sends no prompt (a captured task), the other two send `handling`. The task page
+  `default_handling` once it is read (before, and after a failed read with "Try again", no option is selected and no
+  handling is sent: the form "New task" sends the task with its prompt and the hub decides, the capture dialog
+  captures a plain to-do and starts no agent); "To-do only" sends no prompt (a captured task), the other two send `handling`. The task page
   (tab "Details") shows the handling and, while no main session runs, lets a writer change it. The task overview shows
   the handling in a column and filters by it. The page "Task handling" (`/o/:org/settings/task-handling`, an admin
   edits, a member reads) shows the four values with the defaults and where each applies (section 4); the models come
@@ -162,9 +169,8 @@ orchestrator session delegates to a subagent.
 - **Agent tool.** `task create`, `task start` and `task capture` take `--handling todo|session|orchestrator`
   (`task capture` only `todo`); `task handling --task <task> --handling <value>` changes it; `task show` and `task
   list` name it; `org task-handling [--org <org>]` prints the setting and `org task-handling --set
-  orchestrator_model=… …` changes it (an admin). Without `--handling` the tool sends the organization's preselected
-  handling, as the web dialog preselects it (`session` for a task with a prompt when the preselection is `todo`). The
-  tool asks the hub's switch first, like work management (ADR-906 §11).
+  orchestrator_model=… …` changes it (an admin). Without `--handling` the tool sends no handling: the hub applies the
+  organization's preselection and role model. The tool asks the hub's switch first, like work management (ADR-906 §11).
 
 ### 6. Behind the feature switch `task_handling`
 
@@ -174,7 +180,8 @@ request, and the release pull requests carry it along `develop` → `staging` �
 
 - the hub refuses `handling` in `POST /v1/tasks` (`400 request_invalid` at `/handling`, `agent_hub.tasks.fields`-like
   refusal) and serves neither `PUT /v1/tasks/{task}/handling` nor the routes of section 4 (`404`); it applies no role
-  model; a new task's handling is set by the rule of section 1 (`todo` for a captured task, else `session`);
+  model and no preselection of the organization (a stored row included); a new task's handling is `todo` for a
+  captured task, else `session`;
 - the clients read `features.task_handling` of `GET /v1/config` and show nothing of this ADR; the agent tool refuses
   the new options with one sentence;
 - what exists stays: a task whose handling is `orchestrator` keeps its profile and its executor model (switching a
@@ -186,7 +193,8 @@ request, and the release pull requests carry it along `develop` → `staging` �
   refuses it whatever the model does, and every refusal is in the audit.
 - Plaintext at the hub: the handling of each task and the organization's four values (codes and model IDs, no
   content).
-- A task captured as to-do and started with a prompt runs as one session unless a person chose the orchestrator first.
+- A task captured as to-do and started with a prompt runs as one session on the organization's single-session model
+  unless a person chose the orchestrator or a model first.
 
 ## Open
 

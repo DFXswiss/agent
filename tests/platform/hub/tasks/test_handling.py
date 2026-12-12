@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.handling import task as handling_task
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import SWITCHED_OFF, switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
@@ -88,21 +88,21 @@ def test_a_chosen_handling_is_stored_with_its_role_model_and_a_repeat_names_the_
     assert _stored(desk, body["task_id"]) == ("orchestrator", FABLE)
 
 
-def test_without_a_handling_the_task_keeps_todays_rule(desk: Desk) -> None:
+def test_without_a_handling_the_organizations_preselection_and_role_model_apply(desk: Desk) -> None:
     _announce(desk)
     response, body = _create(desk)
     assert response.status_code == 200, response.text
-    assert _stored(desk, body["task_id"]) == ("session", None)  # no role model: nobody chose the handling
+    assert _stored(desk, body["task_id"]) == ("session", OPUS)  # DFX's preselection and single-session model
     assert "handling" not in audit_rows(desk, "task.create")[-1][3]
     captured, body = _create(desk, captured=True)
     assert (captured.json()["task"]["handling"], _stored(desk, body["task_id"])) == ("todo", ("todo", None))
-    # the organization's preselected handling applies to a task that names none; a preselected to-do means session
+    # the organization's preselected handling applies to a task that names none, with the model of that role
     assert _setting(desk, desk.scene.admin, TEAM).status_code == 200
     _response, body = _create(desk)
-    assert _stored(desk, body["task_id"]) == ("orchestrator", None)
+    assert _stored(desk, body["task_id"]) == ("orchestrator", OPUS)  # never the owner's default for the no-code role
     assert _setting(desk, desk.scene.admin, {**TEAM, "default_handling": "todo"}).status_code == 200
     _response, body = _create(desk)
-    assert _stored(desk, body["task_id"]) == ("session", None)
+    assert _stored(desk, body["task_id"]) == ("session", "claude-sonnet-5-5")  # a preselected to-do: one session
     _response, body = _create(desk, handling="session")
     assert _stored(desk, body["task_id"]) == ("session", "claude-sonnet-5-5")  # the team's role model
 
@@ -139,10 +139,19 @@ def test_the_hosted_orchestrator_and_an_analysis_are_created_as_one_session(desk
     assert _setting(desk, desk.scene.admin, TEAM).status_code == 200  # the team preselects the orchestrator
     with desk.hub.pool.connection() as connection:
         org = UUID(desk.org)
-        assert handling_task.for_new_task(connection, org, None, captured=False, special=True) == "session"
-        assert handling_task.for_new_task(connection, org, None, captured=False, special=False) == "orchestrator"
-        assert handling_task.for_new_task(connection, org, None, captured=True, special=False) == "todo"
-        assert handling_task.for_new_task(connection, org, "session", captured=False, special=False) == "session"
+        on, off = desk.hub.config.features, SWITCHED_OFF
+
+        def handled(named: str | None, *, captured: bool = False, special: bool = False, switches: Any = on) -> str:
+            return handling_task.for_new_task(
+                connection, org, named, captured=captured, special=special, switches=switches
+            )
+
+        assert handled(None, special=True) == "session"
+        assert handled(None) == "orchestrator"
+        assert handled(None, captured=True) == "todo"
+        assert handled("session") == "session"
+        assert handled(None, switches=off) == "session"  # off: no preselection of the organization applies
+        assert handled(None, captured=True, switches=off) == "todo"
 
 
 # ------------------------------------------------------------------------------- PUT /v1/tasks/{task}/handling
@@ -175,16 +184,33 @@ def test_a_writer_chooses_the_handling_of_a_to_do_before_its_agent_starts(
     assert (closed.status_code, closed.json()) == (409, {"error": "conflict", "detail": {"reason": "closed"}})
 
 
-def test_the_first_prompt_of_a_to_do_starts_one_session_without_a_role_model(desk: Desk) -> None:
+def test_the_first_prompt_of_a_to_do_starts_one_session_with_its_role_model(desk: Desk) -> None:
     _announce(desk)
     _captured, body = _create(desk, captured=True)
     task = body["task_id"]
     assert desk.prompt(desk.scene.writer, task).status_code == 200
-    assert _stored(desk, task) == ("session", None)
+    assert _stored(desk, task) == ("session", OPUS)
     assert [row[3] for row in audit_rows(desk, "task.handling")] == [{"handling": "session"}]
-    # a follow-up after the session ended creates no second change
+    # a further prompt creates no second change
     assert desk.prompt(desk.scene.writer, task).status_code == 200
     assert len(audit_rows(desk, "task.handling")) == 1
+
+
+def test_a_task_that_had_an_agent_never_becomes_a_to_do_again(desk: Desk) -> None:
+    writer = desk.scene.writer
+    _captured, body = _create(desk, captured=True)
+    task = body["task_id"]
+    assert desk.prompt(writer, task).status_code == 200
+    # its main session ended: the handling may change, but never back to a to-do
+    desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE task_id = %s", task)
+    refused = _put(writer, task, "todo")
+    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "started"}})
+    assert _put(writer, task, "orchestrator").status_code == 200
+    assert _stored(desk, task)[0] == "orchestrator"
+    # a captured task that never had an agent may go back to a to-do
+    _captured, body = _create(desk, captured=True)
+    assert _put(writer, body["task_id"], "session").status_code == 200
+    assert _put(writer, body["task_id"], "todo").status_code == 200
 
 
 def test_a_chosen_session_gets_its_role_model_and_a_chosen_model_stays(desk: Desk) -> None:
@@ -286,3 +312,16 @@ def test_with_the_feature_off_nothing_of_it_is_served(desk: Desk) -> None:
     assert _setting(desk, desk.scene.admin, TEAM).status_code == 404
     assert desk.prompt(desk.scene.writer, body["task_id"]).status_code == 200
     assert _stored(desk, body["task_id"]) == ("session", None)  # the first agent: one session, as before
+    # a row stored while the feature was on preselects nothing and gives no role model while it is off
+    desk.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, %s, %s, %s, 'orchestrator', %s, now())",
+        desk.org,
+        FABLE,
+        OPUS,
+        OPUS,
+        desk.scene.admin.id,
+    )
+    response, body = _create(desk)
+    assert response.status_code == 200, response.text
+    assert _stored(desk, body["task_id"]) == ("session", None)
