@@ -125,8 +125,16 @@ test('looks like Claude Code: the text protocol in the page frame and one docked
   expect(look.field.bottom).toBeLessThanOrEqual(look.viewport.height + 1);
   expect(await shown(page, 'chat.composer.prompt')).toBe(true);
   expect(look.field.height).toBeGreaterThanOrEqual(44);
-  const screenBox = (await page.getByTestId('task.screen').boundingBox())!;
-  expect(screenBox.y + screenBox.height).toBeLessThanOrEqual(look.viewport.height + 1);
+  // it ends at the bottom of the window, above the shell's bottom padding (the bottom navigation of a phone), also with
+  // only a few lines in the protocol
+  const end = await page.getByTestId('task.screen').evaluate((node) => {
+    const shell = document.querySelector<HTMLElement>('[data-testid="shell.layout"]')!;
+    return {
+      bottom: node.getBoundingClientRect().bottom + scrollY,
+      limit: innerHeight - parseFloat(getComputedStyle(shell).paddingBottom),
+    };
+  });
+  expect(Math.abs(end.bottom - end.limit)).toBeLessThanOrEqual(1);
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
   expect(await layoutProblems(page)).toEqual([]);
   // a prompt bar is positioned, so it is drawn over the touch target of a line button below it (`PromptBar`,

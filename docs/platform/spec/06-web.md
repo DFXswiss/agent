@@ -1265,7 +1265,10 @@ the look of Claude Code started locally.
   arrive (new events, a folded run opened, a size change; `useFollowEnd`). Scrolled away from the end (more than 24 px)
   it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
   lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
-  again. "Load more" keeps the visible lines where they are (`ScrollKeeper` of the windowed list). It follows a new main
+  again. "Load more" keeps the visible lines where they are: the browser's scroll anchoring holds them, and for a
+  browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view, not the
+  session's header above it, below which the older lines come in (KOR-35 point 3, changed by the same pull request;
+  lines just above the view that are drawn only later may still move such a browser by their height). It follows a new main
   session after a resume or failover and grows live with the events of the stream.
 - **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
   version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
