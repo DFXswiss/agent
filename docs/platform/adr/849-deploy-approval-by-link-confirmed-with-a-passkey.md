@@ -119,10 +119,12 @@ is used. What the platform does:
   SHA, artifact, issue time, expiry and nonce - next to the deployed commit and the compare; nothing is abbreviated.
 - **The commit must be on the environment's branch**, checked by the executor against GitHub before anything is shown
   (section 3) and again by the gate, which fetches that branch itself (T5). A compromised platform can therefore only
-  get a commit deployed that is on that branch of GitHub.
+  get a commit deployed that is on that branch of GitHub. The platform also acts with the owner's GitHub identity, so
+  this bound rests on the branch protection of the code repository (no direct push to the environment's branch).
 
 What this leaves open: a compromised platform that gets one gesture from each of two persons with approval passkeys
-(or two gestures of one person with two listed keys) has two approvals of two distinct keys for a request of its
+(or two gestures of one person with two listed keys, for example when the line of a replaced approval passkey was not
+removed) has two approvals of two distinct keys for a request of its
 choice, and the gate deploys it, although no approver device outside the platform ever showed it. The request can be
 for any commit on the environment's branch, including an older one: the gate takes a rollback as a new request (T8),
 and the page that would show it as one is the platform's. Each gesture still gives at most one signature.
@@ -142,9 +144,10 @@ not hold, and under the two-key rule:
 
 What remains against it, none of it a limit of the gate:
 
-- **The team's choice of keys.** Guidance, not enforced: list at least one key outside the platform for every target
-  and never two approval passkeys only, so that a compromised platform cannot reach two keys; the gate does not check
-  it.
+- **The team's choice of keys.** Guidance, not enforced by the gate: the residual is excluded only when a target lists
+  **at most one** key enrolled through the platform (approval passkey), so that a compromised platform cannot reach
+  two keys. With two or more listed approval passkeys the residual stands, whatever other keys the list holds: a list
+  of two approval passkeys and one device key still lets a platform holding the two passkeys approve alone.
 - **The fingerprint is compared outside the platform** (section 5), which catches a substitution only when the person
   reads the fingerprint on a device and at a time where the hub is not yet compromised; this narrows the window, it does
   not close it.
@@ -224,12 +227,13 @@ result names the `request_id`, so the session reads the request's state from the
 window ended; the session says so to its person, or asks another approver. Several approvers on one mailbox request
 are the normal case: each gets a request of their own.
 
-- **Access** (pre-check and again at execution, as ADR-110 §3): the session belongs to a task of the record's owner,
-  the person whose instruction started the turn is that owner (a continuation of the owner's own turn counts), the
-  record verifies and opens in the central executor, its **sealed** release names the session's workgroup and the
-  owner has explicit `read` or `write` access to it now. Main sessions only (`rights_denied` for a subagent, as
-  `human.approval`). The approver must have a registered approval passkey (`not_found`, naming the settings step of
-  section 5 and that the target's operators install its line).
+- **Access** (pre-check and again at execution, as ADR-110 §3 as amended by ADR-636): the session belongs to a task of
+  the record's owner, the record verifies and opens in the central executor, its **sealed** release names the session's
+  workgroup and the owner has explicit `read` or `write` access to it now. Who started the turn plays no part
+  ([E-72](../KONZEPT.md#e-72)): a prompt of any writer of the task, a typed turn and a continuation of the platform use
+  the owner's released record alike; the person of the turn is named in the audit only. Main sessions only
+  (`rights_denied` for a subagent, as `human.approval`). The approver must have a registered approval passkey
+  (`not_found`, naming the settings step of section 5 and that the target's operators install its line).
 - **Checks before anything is shown** (in this order, each with its text, E-05):
   1. The request: with `request`, the executor reads `requests/<environment>/<id>.txt` for the record's environment
      and parses it (above); missing is `not_found`. Its `repository`, `environment` and `target` must be those
@@ -260,7 +264,10 @@ are the normal case: each gets a request of their own.
   finds the file it already wrote and reuses its text, with the same nonce and times, instead of writing a second
   request. The mailbox is untrusted, so a reused text must pass the parser and the field checks of check 1 again and
   name exactly the operation's `commit_sha` and `artifact source`; anything else is `params_invalid` ("the request in
-  the mailbox was changed") and nothing is written or stored.
+  the mailbox was changed") and nothing is written or stored. The gate needs two approvals of one text (T7), so a
+  further approver of the same commit must sign the same request: the executor keeps the mailbox requests it wrote
+  (record, commit, `<id>`, `not-after`), and a `commit_sha` request for a record and commit with an unexpired request it
+  wrote reuses that request, with the same checks as a reused text, instead of writing another one.
 - **The request** is stored sealed under the workgroup key as an event of the task (`deploy.request`:
   `{request_id, operation_id, target, record_id, mailbox_request, text, namespace, commit_sha, deployed_sha, compare,
   status, blob_sha256, approver, note, expires}`), so the hub sees its metadata only
@@ -268,8 +275,9 @@ are the normal case: each gets a request of their own.
   `request_id`, `approver_id` and `expires` (as `person.request` carries its `assignee_id`). `expires` is the earlier of
   24 h and the text's `not-after`. `record_id` is the immutable ID of the record the label resolved to; everything
   after the request uses that ID and never the label again.
-- **The session's answer** ends the operation: `succeeded` with `{request_id, url, expires, deployed_sha}` once the
-  sealed request is stored. The session ends its turn; it does not poll.
+- **The session's answer** ends the operation: `succeeded` with `{request_id, mailbox_request, url, expires,
+  deployed_sha}` once the sealed request is stored; a further approver of the same deploy is asked with
+  `request: <mailbox_request>`. The session ends its turn; it does not poll.
 
 **Notification – an amendment of [ADR-076](076-situation-view-and-attention-categories.md) for this type.** The rules of
 ADR-076 match `human.approval` only, so this decision amends five of them for `deploy.approval_request`:
@@ -296,13 +304,14 @@ ADR-076 match `human.approval` only, so this decision amends five of them for `d
 
 **After the decision** the runner that serves the task's main session writes one content-free continuation prompt,
 through the same path as the wake of a working mode's driver ([18-working-modes.md](../spec/18-working-modes.md) §6):
-`credentials.acting.continuation` with a new cause `deploy`, added in step 6 to `CAUSES` and, by a new runner
-migration, to the database check `platform_prompt_cause_check` (as `20261210102738_wait_wake` did for `wait`). It
-writes it when it receives the `deploy.decision` the hub accepted. The continuation carries the acting user of the
-turn that requested the approval, while `still_acting` keeps that person, so `deploy.approval_deliver` has the owner
-as its actor and passes the access check. When that person no longer acts in the workgroup, no continuation is written, and the task shows the
-decision. The prompt names only the request ID and the decision, and says what to do next: `deploy.approval_deliver`
-after an approval, nothing after a decline (the reason is in the sealed decision).
+`credentials.acting.continuation` with a new cause `deploy`, added in step 6 to `CAUSES` and, by a new runner migration,
+to the database check `platform_prompt_cause_check` (as `20261210102738_wait_wake` did for `wait`). It writes it when it
+receives the `deploy.decision` the hub accepted. The continuation keeps the acting user of the turn that requested the
+approval for the audit only (`triggered_by`, while `still_acting` keeps that person); the access of
+`deploy.approval_deliver` follows the task (the Access rule above), never that person. When the task owner no longer
+writes in the workgroup (`_owner_writes`), the owner's record may not be used, so no continuation is written and the
+task shows the decision. The prompt names only the request ID and the decision, and says what to do next:
+`deploy.approval_deliver` after an approval, nothing after a decline (the reason is in the sealed decision).
 
 A continuation is no human prompt, so it does not end the turn bound of ADR-076 §2. The record leaves
 `needs_decision` through the amended rules of ADR-076 §2 alone: they keep it while the request is open, also across
@@ -371,7 +380,7 @@ requests it again.
 `deploy_gate_target` record) for every `deploy.approval_request` and `deploy.approval_deliver` that passed the access
 check: `{operation_id, kind: request|deliver, request_id, requester_id, approver_id, environment, commit_sha,
 deployed_sha, key_fingerprint, approvals_held, result}`. The hub writes `deploy.decision` `{request_id, approver_id,
-decision}` when it accepts a decision. Together they name who asked (the owner, whose instruction it was), who confirmed
+decision}` when it accepts a decision. Together they name who asked (the person of the turn), who confirmed
 or declined, which commit for which target (the record), the SHA-256 fingerprint of the approval key and the outcome.
 Never the signature, the request text or the repository name; the audit chain takes no free text, so neither the
 decline reason nor the note.
@@ -390,7 +399,9 @@ holds the same request and signature anyway.
 - A new record kind `deploy_gate_target` in the sealed records of ADR-110 §3, **one record per target** (several per
   user, each with its record ID, like `mailbox`), sealed under the owner's `CK`; the hub never sees its content. Body:
   `label` (the name sessions use), `repository` (`owner/name` of the code at GitHub), `environment` (`dev`, `stg` or
-  `prd`), `branch` (the branch of that environment), `target` (the target line of the request text), `artifact` (the
+  `prd`), `branch` (the branch of that environment), `target` (the value of the request's `target` line,
+  `^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`, at most 128 characters, no `..`; its `/` parts become directories
+  of the status path), `artifact` (the
   artifact form the target deploys: `source`, `image` or `npm`), `mailbox`
   (`owner/name` of the approval mailbox at GitHub), `status_key` (the target's public status key, one OpenSSH line),
   `max_lifetime_hours` (the gate's maximum lifetime of a request for this environment) and the release `use {wgs}`, as
@@ -461,7 +472,8 @@ repository, not as part of this decision:
 - **T2** for a signature of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, the gate reads the flags and the
   origin from the signature and requires user verification (`0x04`), an origin that belongs to the key's `application`
   (the RP ID of the platform environment that enrolled it; each environment of ADR-758 has its own) and no
-  `crossOrigin` true in the `clientDataJSON`; OpenSSH checks user presence itself.
+  `crossOrigin` true in the `clientDataJSON`; OpenSSH checks user presence itself. This decides whether one signature
+  of that type is valid; it is no rule about which keys count (T7).
 - **T3** dropped by the owner decision Q2 of 2026-12-12 (section 8): there is no cap on passkey approvals. The number
   stays free so that the other requirements keep theirs.
 - **T4** publishes after every run a status into the mailbox (`status/<environment>/<target>.status`), signed with a
@@ -526,24 +538,27 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    3a, the open request kept across prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every
    new refusal. Tests: `tests/platform/runner/deployapproval/test_request.py` (also: a `commit_sha` request whose
    compare fails writes nothing into the mailbox; a retry after the write reuses the written request; a written request
-   replaced in the mailbox by one for another commit is refused on the retry; `commit_sha` for
+   replaced in the mailbox by one for another commit is refused on the retry; a second approver asked with
+   `commit_sha` for the same record and commit gets the same mailbox request, and with `request: <mailbox_request>`
+   as well; `commit_sha` for
    a record whose artifact is not `source` refused), `tests/platform/runner/deployapproval/test_status.py`, a hub
    test of the attention derivation next to the existing ones (an open request stays `needs_decision/approval` across a
    later human prompt and a subagent wake, and leaves it at decision and at expiry; with approver A's notice unread, a
    request to approver B notifies B, and B's notice detail names the reason `approval`);
    `tests/platform/test_prerequisites.py` stays green.
-6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
-   the ceremony, decline, the view's actions of the amended ADR-076 §8 and the agent tool's `--approve`/`--decline` of
-   §7, `request_closed` with its enum entry and its row, the continuation cause `deploy` in `credentials.acting`
-   (`CAUSES`, `src/agent_runner/credentials/acting.py:178`) with a runner migration created with
-   `scripts/new_migration.py runner deploy_continuation --purpose …` (the `runner` series takes IDs) that widens
-   `platform_prompt_cause_check`, as `20261210102738_wait_wake` did for `wait`, the attention refresh at a decision
-   and the expiry job. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator,
-   `web/tests/core/deploy/page.test.ts`, a hub test of the event (only the approver, only once, `request_closed` after
-   a decision and after expiry, the record leaves `needs_decision` at both) next to the existing event tests, a runner
-   test of the continuation (written once with the requesting turn's acting user, none when that person no longer
-   acts), and an agent tool test next to `tests/platform/tool/` (`--approve` names the page and sends no prompt;
-   `--decline` writes one `deploy.decision` with the reason and is refused for a non-approver).
+6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check, the
+   ceremony, decline, the view's actions of the amended ADR-076 §8 and the agent tool's `--approve`/`--decline` of §7,
+   `request_closed` with its enum entry and its row, the continuation cause `deploy` in `credentials.acting` (`CAUSES`,
+   `src/agent_runner/credentials/acting.py:178`) with a runner migration created with `scripts/new_migration.py runner
+   deploy_continuation --purpose …` (the `runner` series takes IDs) that widens `platform_prompt_cause_check`, as
+   `20261210102738_wait_wake` did for `wait`, the attention refresh at a decision and the expiry job. Tests:
+   `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator, `web/tests/core/deploy/page.test.ts`, a
+   hub test of the event (only the approver, only once, `request_closed` after a decision and after expiry, the record
+   leaves `needs_decision` at both) next to the existing event tests, a runner test of the continuation (written once
+   with the requesting turn's acting user for the audit; written also when that person no longer acts; none when the
+   task owner no longer writes in the workgroup), and an agent tool test next to `tests/platform/tool/` (`--approve`
+   names the page and sends no prompt; `--decline` writes one `deploy.decision` with the reason and is refused for a
+   non-approver).
 7. **`deploy.approval_deliver`**: the checks, the signature file, the result and the audit items. Tests:
    `tests/platform/runner/deployapproval/test_delivery.py` against the fake mailbox of step 4 and a fake gate that
    applies T1, T2 and T5-T8 with `ssh-keygen -Y verify`: two platform passkey keys deploy, as do a passkey and a device
@@ -583,8 +598,9 @@ All three are decided (2026-12-12). Q1 and Q2 are recorded in the owner-decision
   can trick a person into one approval per gesture, or, by substituting the key at enrollment, make approvals under
   that person's principal. Under the owner's two-key rule two such approvals deploy: **a compromised platform holding
   two listed keys approves alone**, without any person, for any request on the environment's branch, a rollback
-  included. The owner accepted this residual (2026-12-12). The team's choice of keys (at least one outside the platform)
-  prevents it, but the gate does not enforce it; the out-of-band fingerprint comparison narrows the substitution case;
+  included. The owner accepted this residual (2026-12-12). Only a target that lists at most one approval passkey
+  excludes it - the team's choice, not enforced by the gate; with two or more listed approval passkeys it stands,
+  whatever other keys are listed. The out-of-band fingerprint comparison narrows the substitution case;
   the target's record (T4) reveals it after the fact.
 - A person whose principal has two keys in a target's list approves a deploy alone; whether a person gets a second key
   is the team's decision when it installs the lines.
