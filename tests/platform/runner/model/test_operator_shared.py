@@ -62,6 +62,21 @@ def platform(roles: set[tuple[str, str]], granted: dict[str, bool]) -> Any:
     return state
 
 
+def test_the_sealed_use_on_a_device_with_a_configured_pool_takes_the_environment_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`sealed_use_allows` on a device whose pool is configured (`OPERATOR_SUBSCRIPTION_DIR`,
+    `OPERATOR_SUBSCRIPTION_ORGS`): for an organization without an `org_operator_subscriptions` entry in the verified
+    platform log the environment list decides (ADR-079 section 3), as `Pool.allows` does."""
+    context = SimpleNamespace(
+        config=SimpleNamespace(operator_subscription_dir=tmp_path, operator_subscription_orgs=(ORG,))
+    )
+    monkeypatch.setattr(operator, "platform_of", lambda _context: lambda: platform({(ALICE, "operator")}, {}))
+    use = {"pool": True, "orgs": []}
+    assert operator.sealed_use_allows(context, ALICE, use, ORG)  # on the environment list
+    assert not operator.sealed_use_allows(context, ALICE, use, OTHER)  # not on it
+
+
 def test_a_shared_entry_serves_only_what_its_sealed_use_allows(tmp_path: Path) -> None:
     pool = shared_pool()
     add_shared(pool, "sub-a", orgs=(ORG,))

@@ -133,7 +133,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
-                "model.access_order,orchestrator.lookups,central.requests,central.measurement"
+                "model.access_order,orchestrator.lookups,model.relay,central.repo_overview,central.requests,"
+                "central.measurement"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -501,6 +502,29 @@ def test_a_device_without_its_login_program_announces_no_logins_until_it_is_inst
             await asyncio.wait_for(task, 10)
 
     run(body)
+
+
+def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_them() -> None:
+    """A capability report, not a choice: with `RELAY_URL` and `RELAY_LISTEN` (`relay.tasks.configured`) the runner
+    announces `central.relay` and `central.secrets` before the central features; without either setting it announces
+    neither, so the hub never names `relay` or `secrets` for an executor that cannot serve them."""
+
+    def announced(**relay: Any) -> tuple[str, ...]:
+        return ws_module.features(SimpleNamespace(config=SimpleNamespace(login_argv=None, **relay)))
+
+    assert ws_module.RELAY_FEATURES == ("central.relay", "central.secrets")
+    present = announced(relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
+    assert present[-4:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
+    for absent in (
+        {"relay_url": "https://relay.example/relay/v1"},
+        {"relay_listen": ("127.0.0.1", 8443)},
+        {"relay_url": None, "relay_listen": None},
+        {},
+    ):
+        found = announced(**absent)
+        assert not set(ws_module.RELAY_FEATURES) & set(found)
+        assert found[-2:] == ws_module.CENTRAL_FEATURES
+    assert not set(ws_module.RELAY_FEATURES) & set(ws_module.features(None))
 
 
 def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tmp_path: Path) -> None:
