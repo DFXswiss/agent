@@ -194,15 +194,21 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    the release branches (`staging`, `main`), the extra checks to read and an `attempt` the hub orders (below). A link
    that is no candidate gets no field, and the device reads nothing more than today - except a link whose **outcome
    is pending** (state `merging`: the hub ordered an attempt and has not taken its outcome): it stays assigned with
-   its field, also once its pull request has an outcome, its task is closed, nothing wants it any more, the switch is
-   off or the merge account is no longer valid, until the hub took the device's report of that attempt, so the hub's
-   own merge is never lost. Only a candidate's field carries the `attempt` as an order (and names the merge account
-   only while the workgroup holds nothing); for any other link it is null and the field names only the attempt's ID to
-   report (`pending_attempt`), so a device that has not begun the attempt never carries it out after auto-merge was
-   stopped: it reports the outcome it stored, or records an attempt it never began as `outdated`, which ends the
-   pending state (no link stays `merging` for ever; a later candidate gets a new attempt). Such a closed task is
-   never reopened or woken, and its report stores nothing but that outcome (no merge state, notice, session or audit
-   of the conflict watch).
+   its field, also once its pull request has an outcome, its task is closed, a person's setting restarted it, nothing
+   wants it any more, the switch is off or the merge account is no longer valid, until the hub took the device's report
+   of that attempt, so the hub's own merge is not lost while the device that carried it out still watches the link.
+   Only the field of a candidate that no person's setting restarted since the order carries the `attempt` as an order
+   (and names the merge account only while the workgroup holds nothing); for any other link it is null and the field
+   names only the attempt's ID to report (`pending_attempt`), so a device that has not begun the attempt never carries
+   it out after auto-merge was stopped or restarted: it reports the outcome it stored, or records an attempt it never
+   began as `outdated`, which ends the pending state (a later candidate gets a new attempt). A person's setting on a
+   link whose outcome is pending keeps the attempt for that report only: `merged` is taken, a refusal or an outdated
+   attempt starts the link afresh as the setting asks. One case waits: a row the device holds without an outcome (its
+   daemon stopped during the merge call) is settled from the pull request with the merge account, so while the field
+   names none it is reported once the merge account is valid again - the link stays `merging` until then, and nothing
+   merges meanwhile. The device keeps a task's attempt rows until the hub took their outcomes (its wipe of a closed task
+   waits for them). Such a closed task is never reopened or woken, and its report stores nothing but that outcome and
+   the link's place in the assignment order (no merge state, notice, session or audit of the conflict watch).
 3. **Facts (device, measured).** For an item with `auto_merge` the watching device reads the pull request's facts on
    its current head and reports them with the item (`auto_merge.facts`): open, draft, fork; the human draft hold as
    lifecycle reconciliation reads it; whether the base is listed in `auto_merge.bases` of the trusted

@@ -2067,8 +2067,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, the hub does not
   hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
   sessions is not in the outbox, the outbox still holds an item of the task (`outbox`: by its `task_tag`, also an
-  acknowledged one until the retention prunes it and one held for a newer key epoch), or a pull-request link or
-  involvement of it is not registered (`taskwipe.wipe.GATES`).
+  acknowledged one until the retention prunes it and one held for a newer key epoch), a pull-request link or
+  involvement of it is not registered, or an auto-merge attempt of it (`runner.auto_merge_attempt`) has an outcome the
+  hub has not taken, or none yet (`auto_merge`, ADR-695 §10: the watch reports it with the link's next report; an
+  attempt the hub no longer asks for holds the wipe until the hold makes it a failed attempt `held_auto_merge`)
+  (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
@@ -3146,12 +3149,16 @@ behind the others in the hub's order.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
-candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link nothing
-wants any more, with the workgroup switch off or without a valid merge account, ADR-695 §10 point 2): for such a link
-that is no candidate the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
+candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link a
+person's setting restarted, a link nothing wants any more, with the workgroup switch off or without a valid merge
+account, ADR-695 §10 point 2): for such a link that may not carry the attempt out (no candidate, or restarted by a
+person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
 while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
 ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
-being carried out) and reports that; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+being carried out) and reports that; an item without it is read and reported exactly as before. A row without an
+outcome (the daemon stopped during its merge call) is settled from the pull request with the merge account
+(`outcome_of`): while `identity_id` is null it is reported only once the account is valid again, and nothing merges
+meanwhile. The wipe of a closed task waits while one of its attempt rows is not reported (§6.8, gate `auto_merge`). Its report item carries `auto_merge {facts,
 attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it

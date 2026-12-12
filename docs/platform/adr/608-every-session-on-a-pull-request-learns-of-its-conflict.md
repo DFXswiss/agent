@@ -62,9 +62,10 @@ device, the next read assigns the link there. The hub stays blind: links are ope
 request is no longer assigned; the least recently reported links come first (`polled_at`, at most 500 per read).
 Amended by [ADR-695](695-auto-merge-per-task-and-pull-request.md) §10 point 2: a link whose auto-merge outcome is
 pending (state `merging`: the hub ordered an attempt and has not taken its outcome) stays assigned, also with an
-outcome, a merged report, a closed task, nothing that wants it, the switch off or no valid merge account, until the hub
-took the report of that attempt; it carries the attempt as an order only while it is a candidate, else only its ID to
-report, which a device that never began it reports `outdated` (§4 and §5 below hold with this exception).
+outcome, a merged report, a closed task, a person's setting, nothing that wants it, the switch off or no valid merge
+account, until the hub took the report of that attempt; it carries the attempt as an order only while it is a
+candidate no person's setting restarted since, else only its ID to report, which a device that never began it reports
+`outdated` (§4 and §5 below hold with this exception).
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
 has no link of its own: its device also watches every pull request the task brought its base into with
@@ -181,8 +182,8 @@ person stopped the session, no device free) waits for the next main session of t
 
 A closed task is never reopened by the watch: its links are not assigned, a report of one is `found: false` - except
 a link whose auto-merge outcome is pending (§1, ADR-695), which stays assigned and found only for that outcome: its
-report stores no merge state and keeps no notice, starts no session and audits no `pr.conflict`, so a reopened task's
-next report detects such a conflict as new. Its
+report renews only the link's place in the assignment order (`polled_at`) and stores no merge state, keeps no notice,
+starts no session and audits no `pr.conflict`, so a reopened task's next report detects such a conflict as new. Its
 conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
 the hub no longer calls current (older than 15 minutes) fresh through a device. A person who writes into the task reopens it as always; its next session
 is told by the watch.
