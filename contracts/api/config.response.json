@@ -154,10 +154,14 @@
     },
     "features": {
       "type": "object",
-      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the web client and the agent tool read them here and hold none of their own (the tool with its signed request, inside a session through the relay); absent from an older hub, which has none of these features",
+      "description": "the feature switches of the hub's environment (ADR-906 section 11, contracts/changes/WM-01.md): the web client and the agent tool read them here and hold none of their own (the tool with its signed request, inside a session through the relay); absent from an older hub, which has none of these features; a feature added later is absent from a hub before it",
       "properties": {
         "work_management": {
           "type": "boolean"
+        },
+        "repo_overview": {
+          "type": "boolean",
+          "description": "the central repository overview (ADR-1035); absent from a hub before it"
         },
         "device_retirement": {
           "type": "boolean",

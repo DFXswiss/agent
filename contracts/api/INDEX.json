@@ -5226,6 +5226,119 @@
       "owner": "ADR-904"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repo-watches",
+      "name": "repo-watches-list",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/repo-watches-list.request.json",
+      "response": "api/repo-watches-list.response.json",
+      "read_resource": "org.repo_watches",
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/repo-watches",
+      "name": "repo-watches-add",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/repo-watches-add.request.json",
+      "response": "api/repo-watches-add.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/repo-watches/{id}/remove",
+      "name": "repo-watches-remove",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/repo-watches-remove.request.json",
+      "response": "api/repo-watches-remove.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repo-overview",
+      "name": "repo-overview",
+      "section": "4.19",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/repo-overview.request.json",
+      "response": "api/repo-overview.response.json",
+      "read_resource": "org.repo_overview",
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/repo-overview",
+      "name": "device-repo-overview",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-repo-overview.request.json",
+      "response": "api/device-repo-overview.response.json",
+      "read_resource": "device.repo_overview",
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/repo-overview/{watch}",
+      "name": "device-repo-overview-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "watch": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-repo-overview-report.request.json",
+      "response": "api/device-repo-overview-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1035"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/host/request",
       "name": "device-host-request",

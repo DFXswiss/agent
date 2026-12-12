@@ -798,6 +798,21 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
+**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
+repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
+current by the platform from GitHub's webhooks. One call answers it within a second; you need no GitHub token and never
+ask GitHub per repository. Open pull requests are those from a feature branch into `develop` (the default branch where
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+A red CI on `develop` or `staging` (`blocked`) blocks every merge there. While the hub has the switch off, every `repo`
+command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+
+```sh
+agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
+agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
+agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
+agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no

@@ -27,6 +27,10 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
 - `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
   of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`).
 
+The reader of the repository overview (`central.repo_overview`, ADR-1035) is chosen among the valid central executors
+by `agent_hub.repos.store.reader_of`; it is no function of the flag (every runner announces the feature, the hub
+assigns it only to a valid central executor).
+
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
 central and nothing is routed. Without a valid central executor that announced a feature nothing changes for anybody.

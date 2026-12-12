@@ -62,6 +62,11 @@ BOUNDS: dict[str, str] = {
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
+    # ADR-1035: at most 50 watched repositories per organization (`repos.store.WATCH_MAX`), their open pull requests
+    # (one repository's with `pulls=1`, at most 500 per report) or at most 1000 changes (`CHANGES_MAX`, `more`)
+    "/v1/orgs/{org}/repo-watches": "capped:50",
+    "/v1/orgs/{org}/repo-overview": "capped:1000",
+    "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup

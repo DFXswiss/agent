@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/repo_watch.add.json",
+  "title": "audit detail repo_watch.add",
+  "description": "detail of audit rows with action repo_watch.add: an org admin (actor_id) added a watched repository (target, its name sealed under the workgroup key) to the organization's repository overview with POST /v1/orgs/{org}/repo-watches (ADR-1035). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "$ref": "../common.json#/$defs/empty"
+}

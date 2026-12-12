@@ -917,6 +917,66 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
+    # bodies only sealed under the workgroup key, states beside an opaque tag
+    "repo_watch": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("sealed", T),
+        ("added_by", U),
+        ("added_at", TS),
+        ("removed_by", U),
+        ("removed_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("read_by", U),
+    ],
+    "repo_snapshot": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("private", BOOL),
+        ("open_issues", INT),
+        ("ci_develop", T),
+        ("ci_staging", T),
+        ("ci_main", T),
+        ("superseded_at", TS),
+    ],
+    "repo_item": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("tag", T),
+        ("at", TS),
+        ("state", T),
+        ("class", T),
+        ("draft", BOOL),
+        ("release", BOOL),
+        ("counted", BOOL),
+        ("ci", T),
+        ("mergeable", T),
+        ("review", T),
+        ("epoch", INT),
+        ("sealed", T),
+        ("fp", T),
+        ("links", J),
+        ("superseded_at", TS),
+    ],
+    "repo_change": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("kind", T),
+        ("tag", T),
+        ("item_id", U),
+        ("ref", T),
+        ("from_value", T),
+        ("to_value", T),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -2296,7 +2356,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # change (ADR-695; a link's rows go with the link), and the laptop bridge's switch, releases and requests
             # (ADR-904 stage S4a): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
@@ -2318,6 +2378,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "vault_item",
             "vault_send",
             "mailbox_write",
+            "repo_watch",
+            "repo_snapshot",
+            "repo_item",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -2336,8 +2399,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
             # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
-            # 20261212090949_hold_subjects); a monitor, its runs, hits and wakes are kept when the mode goes off, its
-            # check versions and tellings are append-only (E-66; ADR-940, migration 20261211141501_monitor)
+            # 20261212090949_hold_subjects); a watched repository is removed by a mark, an older version of a pull
+            # request or a snapshot is marked superseded (ADR-1035, migration 20261212121117_repo_overview); a
+            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

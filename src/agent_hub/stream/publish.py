@@ -47,6 +47,7 @@ BROWSER_FRAMES = frozenset(
         "metrics",
         "community",
         "attention",
+        "repo_overview",
         "pr_watch",
         "resync",
     }
@@ -79,6 +80,7 @@ DEVICE_HINTS = frozenset(
         "decertified",
         "browser",
         "github_events",
+        "repo_overview",
     }
 )
 PUBLISHED_HINTS = DEVICE_HINTS - {"hello"}

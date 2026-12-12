@@ -43,6 +43,15 @@ export interface FeatureHandle {
 /** The `handle` of every route of work management. */
 export const WORK_ROUTE: FeatureHandle = { feature: WORK_MANAGEMENT };
 
+/** The central repository overview (ADR-1035): its pages and navigation entry exist only where the hub has it on. */
+export const REPO_OVERVIEW = 'repo_overview';
+
+/** `hidden` of the navigation entry of the repository overview. */
+export const repoOverviewOff = (state: StoreState): boolean => !featureOn(state.config.config, REPO_OVERVIEW);
+
+/** The `handle` of every route of the repository overview. */
+export const REPO_ROUTE: FeatureHandle = { feature: REPO_OVERVIEW };
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

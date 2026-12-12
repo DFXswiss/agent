@@ -432,6 +432,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
         "instead (`agent-platform device pause`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "repo_overview_off"): (
+        "The repository overview is switched off on this hub, or the hub does not have it yet; nothing was read or "
+        "changed. It is switched per environment by the platform, not by a setting of yours: read pull requests with "
+        "`agent-platform pr list --org <org_id>`, and run the command again once it is switched on."
+    ),
     ("hub_refused", "device_online"): (
         "The device is online: only an offline device can be retired; nothing was changed. A running device is ended "
         "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "

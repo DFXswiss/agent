@@ -24,6 +24,7 @@ SPEC_HINTS = (
     " ping decertified"
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
+    " repo_overview"  # ADR-1035: the watched list of the repository overview changed (its reader)
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
@@ -32,6 +33,7 @@ SPEC_SSE_FRAMES = (
     "hello event task session operation log wraps notification device_response metrics community resync"
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
+    " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
@@ -136,6 +138,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "LOKI-02",  # ADR-775 section 3: a device claims a start outside the permitted model access
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
+        "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}

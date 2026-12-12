@@ -42,6 +42,7 @@ from agent_platform import (
     profiles,
     prwho,
     pulls,
+    repos,
     rules,
     security,
     sessions,
@@ -125,4 +126,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     telegramprompt.register,
     telegrambot.register,
     starts.register,
+    repos.register,
 )

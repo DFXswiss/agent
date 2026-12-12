@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/repo-watches-remove.response.json",
+  "title": "POST /v1/orgs/{org}/repo-watches/{id}/remove response",
+  "description": "body of POST /v1/orgs/{org}/repo-watches/{id}/remove (03-api.md section 4.19, ADR-1035): ends a watched repository; its row and everything read for it stay (E-66)",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "removed": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "required": [
+    "id",
+    "removed"
+  ],
+  "additionalProperties": false
+}
