@@ -195,6 +195,19 @@ describe('the bars of several series', () => {
     expect(aligned({ ...two(), bars: undefined })).toEqual([TWO.x, TWO.series[0]!.values, TWO.series[1]!.values]);
   });
 
+  it('name the hub\'s total of the bar after its series (ADR-896 section 8), "–" where the hub sent none', () => {
+    plots.length = 0;
+    render(<UPlotChart {...two()} totals={{ label: 'Total', values: [1250, 5] }} />);
+    const [{ over, plot }] = plots as [(typeof plots)[number]];
+    const tooltip = over.querySelector('[role="tooltip"]') as HTMLDivElement;
+    act(() => (plot as { setCursor: (cursor: object) => void }).setCursor({ left: 300, top: 50 }));
+    expect(tooltip.textContent).toBe(
+      'hour 0\nDFX Workspace · Claude: 1000 tokens\nOther subscriptions (your use) · Claude: 250 tokens\nTotal: 1250 tokens',
+    );
+    act(() => (plot as { setCursor: (cursor: object) => void }).setCursor({ left: 1000, top: 50 }));
+    expect(tooltip.textContent!.split('\n').at(-1)).toBe('Total: –');
+  });
+
   it('are stacked in the sparkline of a phone on the scale of the highest bar', () => {
     render(<Sparkline {...two()} emptyLabel="–" />);
     const bars = screen.getByTestId('monitoring.chart.sparkline').querySelectorAll('[data-part="bars"]');

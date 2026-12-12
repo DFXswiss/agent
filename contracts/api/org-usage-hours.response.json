@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-usage-hours.response.json",
+  "title": "GET /v1/orgs/{org}/usage/hours response",
+  "description": "The token use per hour of a workspace (03-api.md section 4.8, ADR-896 section 8): per hour of the span the sum of the four token counts of every session of the organization, on any access (`hub.token_usage`). `hours[].tokens` the hour's total; `people` one line per person who used tokens in the span (`user_id`, never a name), the largest `total` first; `categories` one line per access kind that holds tokens, in the order pool, shared, own_subscription, own_key, platform, unknown; `total` the span's sum. Every line has one value per hour, in the order of `hours`, and adds up to its `total`; the lines of `people` and of `categories` each add up to the hours, the hours to `total`. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use. Numbers and user IDs only.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "minute": {
+      "type": "integer",
+      "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
+    },
+    "total": {
+      "$ref": "#/$defs/tokens"
+    },
+    "hours": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/hour"
+      },
+      "minItems": 1,
+      "maxItems": 2210
+    },
+    "people": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/person"
+      },
+      "maxItems": 10000
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/category"
+      },
+      "maxItems": 6
+    },
+    "people_rest": {
+      "$ref": "#/$defs/rest"
+    },
+    "categories_rest": {
+      "$ref": "#/$defs/rest"
+    }
+  },
+  "required": ["since", "until", "minute", "total", "hours", "people", "categories", "people_rest", "categories_rest"],
+  "additionalProperties": false,
+  "$defs": {
+    "tokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "values": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/tokens"
+      },
+      "minItems": 1,
+      "maxItems": 2210
+    },
+    "rest": {
+      "description": "a bar has at most four parts (the four series colours of the web theme): while a split has more than four lines, the hub's sum of every line after its first three - how many lines (`count`), their total and their tokens per hour; null while the split has at most four lines",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 10000
+            },
+            "total": {
+              "$ref": "#/$defs/tokens"
+            },
+            "tokens": {
+              "$ref": "#/$defs/values"
+            }
+          },
+          "required": ["count", "total", "tokens"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "hour": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "tokens": {
+          "$ref": "#/$defs/tokens"
+        }
+      },
+      "required": ["start", "tokens"],
+      "additionalProperties": false
+    },
+    "person": {
+      "type": "object",
+      "description": "the tokens of one person in the span (the person whose prompt caused them, else the session's owner) and per hour",
+      "properties": {
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "total": {
+          "$ref": "#/$defs/tokens"
+        },
+        "tokens": {
+          "$ref": "#/$defs/values"
+        }
+      },
+      "required": ["user_id", "total", "tokens"],
+      "additionalProperties": false
+    },
+    "category": {
+      "type": "object",
+      "description": "the tokens of one access kind in the span and per hour: pool (the operator's subscriptions and token files), shared (a member's subscription shared with the organization), own_subscription, own_key (an own API key), platform (the platform's model access), unknown (an older runner)",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["pool", "shared", "own_subscription", "own_key", "platform", "unknown"]
+        },
+        "total": {
+          "$ref": "#/$defs/tokens"
+        },
+        "tokens": {
+          "$ref": "#/$defs/values"
+        }
+      },
+      "required": ["category", "total", "tokens"],
+      "additionalProperties": false
+    }
+  }
+}

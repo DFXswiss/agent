@@ -1,0 +1,141 @@
+{
+  "since": "2026-12-12T09:00:00.000Z",
+  "until": "2026-12-12T11:30:00.000Z",
+  "minute": 0,
+  "total": 1500,
+  "hours": [
+    {
+      "start": "2026-12-12T09:00:00.000Z",
+      "tokens": 1500
+    },
+    {
+      "start": "2026-12-12T10:00:00.000Z",
+      "tokens": 0
+    },
+    {
+      "start": "2026-12-12T11:00:00.000Z",
+      "tokens": 0
+    }
+  ],
+  "people": [
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000001",
+      "total": 500,
+      "tokens": [
+        500,
+        0,
+        0
+      ]
+    },
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000002",
+      "total": 400,
+      "tokens": [
+        400,
+        0,
+        0
+      ]
+    },
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000003",
+      "total": 300,
+      "tokens": [
+        300,
+        0,
+        0
+      ]
+    },
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000004",
+      "total": 200,
+      "tokens": [
+        200,
+        0,
+        0
+      ]
+    },
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000005",
+      "total": 100,
+      "tokens": [
+        100,
+        0,
+        0
+      ]
+    }
+  ],
+  "categories": [
+    {
+      "category": "pool",
+      "total": 600,
+      "tokens": [
+        600,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "shared",
+      "total": 400,
+      "tokens": [
+        400,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "own_subscription",
+      "total": 200,
+      "tokens": [
+        200,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "own_key",
+      "total": 150,
+      "tokens": [
+        150,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "platform",
+      "total": 100,
+      "tokens": [
+        100,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "unknown",
+      "total": 50,
+      "tokens": [
+        50,
+        0,
+        0
+      ]
+    }
+  ],
+  "people_rest": {
+    "count": 1,
+    "total": 100,
+    "tokens": [
+      100,
+      0,
+      0
+    ]
+  },
+  "categories_rest": {
+    "count": 3,
+    "total": 300,
+    "tokens": [
+      300,
+      0,
+      0
+    ]
+  }
+}

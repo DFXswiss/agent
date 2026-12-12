@@ -641,6 +641,13 @@ class Estate:
                 (self.session,),
             ),
             (
+                # the tokens of the session per slot, person and access kind (ADR-896 section 8)
+                "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, model_id, requests,"
+                " input_tokens, cost_micro_usd) SELECT date_trunc('hour', %s::timestamptz), id, org_id, owner_id,"
+                " 'own_key', 'm-1', 2, 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
+            ),
+            (
                 "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
                 " cpu_seconds, cpu_core_seconds, cpu_peak, mem_seconds, mem_byte_seconds, mem_peak_bytes, first_at,"
                 " last_at, net_tx_last) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048,"

@@ -454,6 +454,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("cursor", "the next task number of an org"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
+        "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),

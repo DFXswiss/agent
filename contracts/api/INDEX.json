@@ -3888,6 +3888,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/usage/hours",
+      "name": "org-usage-hours",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-usage-hours.request.json",
+      "response": "api/org-usage-hours.response.json",
+      "read_resource": "org.usage.hours",
+      "streaming": false,
+      "owner": "WS-HOURS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/subscriptions/summary",
       "name": "subscriptions-summary",
       "section": "4.8",

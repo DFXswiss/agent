@@ -35,6 +35,13 @@ export const workManagementOn = (state: StoreState): boolean => featureOn(state.
 /** `hidden` of a navigation entry of work management: hidden while the hub has it switched off. */
 export const workManagementOff = (state: StoreState): boolean => !workManagementOn(state);
 
+/** The token use per hour of a whole workspace on "My subscriptions" (ADR-896 section 8): on, the bar chart "Token use
+ *  per hour" reads `GET /v1/orgs/{org}/usage/hours` of the active organization (`TokenUseChart`). */
+export const WORKSPACE_USAGE = 'workspace_usage';
+
+/** Whether this hub has the token use of a whole workspace switched on. */
+export const workspaceUsageOn = (state: StoreState): boolean => featureOn(state.config.config, WORKSPACE_USAGE);
+
 /** What a route of a feature carries as its `handle`. */
 export interface FeatureHandle {
   readonly feature: string;
