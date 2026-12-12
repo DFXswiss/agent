@@ -68,13 +68,36 @@ const MIGRATED = {
 };
 const OWNER = 'owner_decision_open';
 const ROWS = [row(CLAUDE), row(DFX), row(CODEX), row(AGY)];
-/** The hub's model list with the family of every model (ADR-1027): the Claude models, one OpenAI and one Google. */
+/** A model of a relayed family as the hub lists it (`org-models.response.json`, ADR-1027): a model of the hub's table
+ *  (`agent_hub.agents.programs.FAMILY_MODELS`), labelled with its ID, no output limit and no price, and the caller's own
+ *  API key record of the family as its only access - here a usable one. */
+const relayed = (family: string, model: string, window: number) => ({
+  provider_family: family,
+  model_id: model,
+  label: model,
+  retires: null,
+  context_window: window,
+  max_output: null,
+  price_per_mtok: null,
+  available: true,
+  state: 'available',
+  until: null,
+  selectable: true,
+  access: ['subscription', 'operator', 'api_key', 'platform'].map((kind) => ({
+    kind,
+    available: kind === 'api_key',
+    reason: kind === 'api_key' ? null : 'not_offered',
+    until: null,
+  })),
+});
+/** The hub's model list while `multi_agent` is on (ADR-1027): the catalog's models with their family, then one model of
+ *  each relayed family with its real ID. */
 const FAMILY_MODELS = {
   ...MODELS,
   models: [
     ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
-    { ...MODELS.models[0]!, model_id: 'gpt-5-codex', label: 'GPT-5 Codex', provider_family: 'openai' },
-    { ...MODELS.models[0]!, model_id: 'gemini-4-neon', label: 'Gemini 4 Neon', provider_family: 'google' },
+    relayed('openai', 'gpt-5.2-codex', 400000),
+    relayed('google', 'gemini-4-neon-medium', 524288),
   ],
 };
 const contract = (path: string): object =>
@@ -86,8 +109,13 @@ ajv.addSchema(contract('api/objects.json'));
 const validSessionRow = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/session_row')!;
 const validRow = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_combination_row')!;
 const validDefault = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_default')!;
+const validModels = ajv.compile(contract('api/org-models.response.json'));
 
 describe('the doubles of the hub', () => {
+  it('are a model list the contract allows', () => {
+    expect(validModels(FAMILY_MODELS), JSON.stringify(validModels.errors)).toBe(true);
+  });
+
   it('are rows and defaults the contract allows', () => {
     for (const item of [...ROWS, row(CODEX_SUB, OWNER), row(AGY_SUB, OWNER)])
       expect(validRow(item), JSON.stringify(validRow.errors)).toBe(true);
@@ -183,8 +211,8 @@ describe('the field "Agent" of a new task', () => {
     // the model of the default, only the models of its family
     const model = screen.getByTestId('composer.model');
     await waitFor(() => expect(model).toHaveValue('claude-fable-5-2'));
-    expect(texts(model)).not.toContain('GPT-5 Codex');
-    expect(texts(model)).not.toContain('Gemini 4 Neon');
+    expect(texts(model)).not.toContain('gpt-5.2-codex');
+    expect(texts(model)).not.toContain('gemini-4-neon-medium');
     const body = await send(t);
     expect(body).toMatchObject({ ...CLAUDE, model_id: 'claude-fable-5-2' });
     // a task of Claude Code opens on its terminal
@@ -193,7 +221,7 @@ describe('the field "Agent" of a new task', () => {
 
   it('sends another combination with a model of its family only, and opens the chat of its task', async () => {
     const { t, router } = await composer({
-      answer: (world, body) => created(world, body, { ...CODEX, model_id: 'gpt-5-codex' }),
+      answer: (world, body) => created(world, body, { ...CODEX, model_id: 'gpt-5.2-codex' }),
     });
     fireEvent.change(await screen.findByTestId('composer.agent'), {
       target: { value: 'codex-app-server/openai/api_key' },
@@ -201,10 +229,10 @@ describe('the field "Agent" of a new task', () => {
     const model = screen.getByTestId('composer.model');
     // a new agent starts on its family's default, and offers only its family's models
     expect(model).toHaveValue('');
-    expect(texts(model)).toEqual(['Default (settings)', 'GPT-5 Codex']);
-    fireEvent.change(model, { target: { value: 'gpt-5-codex' } });
+    expect(texts(model)).toEqual(['Default (settings)', 'gpt-5.2-codex']);
+    fireEvent.change(model, { target: { value: 'gpt-5.2-codex' } });
     const body = await send(t);
-    expect(body).toMatchObject({ ...CODEX, model_id: 'gpt-5-codex' });
+    expect(body).toMatchObject({ ...CODEX, model_id: 'gpt-5.2-codex' });
     await waitFor(() => expect(router.state.location.search).toBe('?tab=chat'));
   });
 
@@ -213,7 +241,7 @@ describe('the field "Agent" of a new task', () => {
     const select = await screen.findByTestId('composer.agent');
     await waitFor(() => expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2'));
     fireEvent.change(select, { target: { value: 'antigravity-cli/google/api_key' } });
-    expect(texts(screen.getByTestId('composer.model'))).toEqual(['Default (settings)', 'Gemini 4 Neon']);
+    expect(texts(screen.getByTestId('composer.model'))).toEqual(['Default (settings)', 'gemini-4-neon-medium']);
     fireEvent.change(select, { target: { value: 'claude-code/claude/subscription' } });
     expect(screen.getByTestId('composer.model')).toHaveValue('claude-fable-5-2');
     // a value the hub does not list changes nothing
@@ -462,7 +490,7 @@ describe('the agent on the task page', () => {
   }
 
   it('names program, family, access kind and model, and has no Claude Code terminal for another program', async () => {
-    await page({ combination: { ...CODEX, model_id: 'gpt-5-codex' } });
+    await page({ combination: { ...CODEX, model_id: 'gpt-5.2-codex' } });
     const line = screen.getByTestId('task.combination');
     // the model has its one place on the tab "Details" (E-61): not repeated in this line
     expect(line).toHaveTextContent(/^Agent: Codex – OpenAI, API key$/);
@@ -670,14 +698,14 @@ describe('the section "Default agent" of the workgroup settings', () => {
     await waitFor(() => expect(model).toHaveValue('claude-opus-5-5'));
     fireEvent.change(agent, { target: { value: 'codex-app-server/openai/api_key' } });
     expect(model).toHaveValue('');
-    expect(texts(model)).toEqual(['Default model of the provider', 'GPT-5 Codex']);
-    fireEvent.change(model, { target: { value: 'gpt-5-codex' } });
+    expect(texts(model)).toEqual(['Default model of the provider', 'gpt-5.2-codex']);
+    fireEvent.change(model, { target: { value: 'gpt-5.2-codex' } });
     fireEvent.click(screen.getByTestId('wg-settings.agent-default.save'));
     expect(await screen.findByTestId('wg-settings.agent-default.saved')).toHaveTextContent(
       'Saved. New tasks of this workgroup start with this agent.',
     );
-    expect(t.client.of(PUT(t)).map((call) => call.body)).toEqual([{ ...CODEX, model_id: 'gpt-5-codex' }]);
-    expect(view).toHaveTextContent('Codex – OpenAI, API key · Model: GPT-5 Codex');
+    expect(t.client.of(PUT(t)).map((call) => call.body)).toEqual([{ ...CODEX, model_id: 'gpt-5.2-codex' }]);
+    expect(view).toHaveTextContent('Codex – OpenAI, API key · Model: gpt-5.2-codex');
     // the family's default goes as null
     fireEvent.change(model, { target: { value: '' } });
     expect(screen.queryByTestId('wg-settings.agent-default.saved')).toBeNull();
@@ -688,12 +716,12 @@ describe('the section "Default agent" of the workgroup settings', () => {
   });
 
   it('shows the answer of the hub, not the request', async () => {
-    await section({ put: () => ({ agent_default: stored(AGY, 'gemini-4-neon'), agent_combinations: ROWS }) });
+    await section({ put: () => ({ agent_default: stored(AGY, 'gemini-4-neon-medium'), agent_combinations: ROWS }) });
     await screen.findByTestId('wg-settings.agent-default.agent');
     fireEvent.click(screen.getByTestId('wg-settings.agent-default.save'));
     await screen.findByTestId('wg-settings.agent-default.saved');
     expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent(
-      'Antigravity CLI (Gemini 4 Neon) – Google, API key · Model: Gemini 4 Neon',
+      'Antigravity CLI (Gemini 4 Neon) – Google, API key · Model: gemini-4-neon-medium',
     );
   });
 
@@ -731,7 +759,7 @@ describe('the section "Default agent" of the workgroup settings', () => {
     });
     const model = await screen.findByTestId('wg-settings.agent-default.model');
     expect(model).toHaveValue('gpt-old');
-    expect(texts(model)).toEqual(['Default model of the provider', 'gpt-old', 'GPT-5 Codex']);
+    expect(texts(model)).toEqual(['Default model of the provider', 'gpt-old', 'gpt-5.2-codex']);
     expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent('Model: gpt-old');
   });
 
@@ -814,9 +842,12 @@ describe('the model change of a task inside its pinned family', () => {
   }
 
   it('offers only the models of the pinned family while the switch is on', async () => {
-    expect(texts(await details(true, { ...CODEX, model_id: null }))).toEqual(['Default (settings)', 'GPT-5 Codex']);
+    expect(texts(await details(true, { ...CODEX, model_id: null }))).toEqual(['Default (settings)', 'gpt-5.2-codex']);
     cleanup();
-    expect(texts(await details(true, { ...AGY, model_id: null }))).toEqual(['Default (settings)', 'Gemini 4 Neon']);
+    expect(texts(await details(true, { ...AGY, model_id: null }))).toEqual([
+      'Default (settings)',
+      'gemini-4-neon-medium',
+    ]);
   });
 
   it('offers the whole list while the switch is off or the task names no combination', async () => {

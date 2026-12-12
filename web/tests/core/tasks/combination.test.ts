@@ -34,6 +34,7 @@ import {
 import { type OrgModels, parseOrgModels, setTaskModel } from '../../../src/core/tasks/models';
 import { prepareTask } from '../../../src/core/tasks/send';
 import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
+import FAMILIES from '../../../../contracts/fixtures/api/org-models.response/valid/families.json';
 import { MODELS } from './models-fixtures';
 import { taskRow, taskWorld } from './world';
 
@@ -278,9 +279,29 @@ describe('the models of a family', () => {
   it('offers only the models of the family the hub names', () => {
     const list = named();
     expect(familyModels(list, 'openai').models.map((item) => item.modelId)).toEqual(['claude-opus-5-5']);
+    expect(familyModels(list, 'openai').withheld).toEqual([]);
     expect(familyModels(list, 'claude').models).toHaveLength(list.models.length - 1);
     expect(familyModels(list, 'google').models).toEqual([]);
-    expect(familyModels(list, 'claude').withheld).toEqual([]);
+  });
+
+  it('reads the families of the contract: the catalog for the first program, the table for a relayed family', () => {
+    const list = parseOrgModels(FAMILIES);
+    expect(list.models.map((item) => [item.modelId, item.family])).toEqual([
+      ['claude-fable-5-2', 'claude'],
+      ['gpt-5.2-codex', 'openai'],
+      ['gemini-4-neon-medium', 'google'],
+    ]);
+    // the two families of the first program share the catalog, with its withheld models
+    for (const family of ['claude', 'openrouter']) {
+      expect(familyModels(list, family).models.map((item) => item.modelId)).toEqual(['claude-fable-5-2']);
+      expect(familyModels(list, family).withheld).toEqual(list.withheld);
+    }
+    expect(familyModels(list, 'openai').models.map((item) => item.modelId)).toEqual(['gpt-5.2-codex']);
+    const google = familyModels(list, 'google');
+    expect(google.models.map((item) => [item.modelId, item.selectable])).toEqual([['gemini-4-neon-medium', true]]);
+    expect(google.withheld).toEqual([]);
+    // a relayed model without its own access is not selectable: the hub says why
+    expect(list.models[1]!.state).toBe('no_access');
   });
 
   it('offers a list of an older hub unchanged for the families of that time, and nothing for a new family', () => {

@@ -52,6 +52,11 @@
   latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the token files and
   DFX access (`agent_hub.models.quotas`) and of `subscription_quota` for the shared subscriptions; nothing here is a
   list of its own.
+  While the feature `multi_agent` is on (ADR-1027) every model names its `provider_family` - a catalog model `claude`
+  when the catalog allows it for a Claude access, else `openrouter` -, and the models of the relayed families
+  (`agent_hub.agents.programs.FAMILY_MODELS`, the one table of them) follow the catalog's: per model only the access
+  `api_key` (the caller's own record of the family, sealed to the central executor), `available` while that record is
+  usable, else `no_access`; no output limit and no price (null). While it is off the answer is as before ADR-1027.
 """
 
 from __future__ import annotations
@@ -63,7 +68,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import pinning
+from agent_hub.agents import combinations, pinning, programs, relay
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -360,8 +365,61 @@ def _summary(found: list[dict[str, Any]]) -> tuple[str, str | None]:
     return NOT_OFFERED, None
 
 
+def _catalog_family(catalog: ModelCatalog, model: str) -> str:
+    """The provider family of a catalog model (ADR-1027): `claude` when the catalog allows it for a Claude access
+    (`subscription`, `api_key`), else `openrouter` (DFX access only)."""
+    claude = any(model in catalog.allowed.get(kind, ()) for kind in (combinations.SUBSCRIPTION, combinations.API_KEY))
+    return combinations.CLAUDE if claude else combinations.OPENROUTER
+
+
+def _relayed(family: str, item: programs.FamilyModel, *, usable: bool) -> dict[str, Any]:
+    """A model of a relayed family (`programs.FAMILY_MODELS`, ADR-1027) in the form of a catalog model: its only access
+    is the caller's own API key of the family (`api_key`, a record sealed to the central executor), the others are
+    `not_offered` (the subscription kinds wait for the owner's decision); the family's table names no output limit
+    and no price (null)."""
+    found = [
+        _entry(kind, available=usable, reason=NO_ACCESS)
+        if kind == "api_key"
+        else _entry(kind, available=False, reason=NOT_OFFERED)
+        for kind in ACCESSES
+    ]
+    state = AVAILABLE if usable else NO_ACCESS
+    return {
+        "provider_family": family,
+        "model_id": item.model_id,
+        "label": item.model_id,
+        "retires": None,
+        "context_window": item.context_window,
+        "max_output": None,
+        "price_per_mtok": None,
+        "available": usable,
+        "state": state,
+        "until": None,
+        "selectable": usable,
+        "access": found,
+    }
+
+
+def _family_models(connection: Connection, user: UUID, root_key: bytes) -> list[dict[str, Any]]:
+    """The models of every relayed family (`programs.FAMILY_MODELS`), in the order of the table, each available while
+    the caller holds a usable API key record of the family (`agent_hub.agents.relay.has_record`)."""
+    listed: list[dict[str, Any]] = []
+    for family, items in programs.FAMILY_MODELS.items():
+        pinned = next(row for row in combinations.ALLOWED if row.family == family and row.kind == combinations.API_KEY)
+        usable = relay.has_record(connection, user, pinned, root_key)
+        listed.extend(_relayed(family, item, usable=usable) for item in items)
+    return listed
+
+
 def _model(
-    connection: Connection, model: str, info: Any, *, catalog: ModelCatalog, accesses: dict[str, Any], now: datetime
+    connection: Connection,
+    model: str,
+    info: Any,
+    *,
+    catalog: ModelCatalog,
+    accesses: dict[str, Any],
+    now: datetime,
+    families: bool = False,
 ) -> dict[str, Any]:
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
@@ -376,7 +434,9 @@ def _model(
     walked = PREFERRED.get(accesses["preference"], PREFERRED["auto"])
     found = _crossing([_preferred(entry, walked) for entry in found], walked, accesses)
     state, until = _summary(found)
+    family = {"provider_family": _catalog_family(catalog, model)} if families else {}
     return {
+        **family,
         "model_id": model,
         "label": info.get("label", model),
         "retires": info.get("retires"),
@@ -400,8 +460,12 @@ def org_models(
     window: int,
     platform: PlatformState | None,
     catalog: ModelCatalog,
+    families: bool = False,
+    root_key: bytes = b"",
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`."""
+    """The answer of `GET /v1/orgs/{org}/models` (module docstring); the caller checks `org:member`. With `families`
+    (the feature `multi_agent` on) every model names its `provider_family` and the relayed families' models follow the
+    catalog's (`_family_models`, their records checked under `root_key`)."""
     settings = connection.execute(
         "SELECT COALESCE(model_access, 'auto'), model_id, COALESCE(fallback_own_to_dfx, false),"
         " COALESCE(fallback_operator_to_platform, true) FROM hub.user_settings WHERE user_id = %s",
@@ -427,8 +491,11 @@ def org_models(
             "model_id": None if settings is None else settings[1],
         },
         "models": [
-            _model(connection, model, info, catalog=catalog, accesses=accesses, now=now)
-            for model, info in catalog.models().items()
+            *(
+                _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
+                for model, info in catalog.models().items()
+            ),
+            *(_family_models(connection, user, root_key) if families else ()),
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}

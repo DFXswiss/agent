@@ -13,7 +13,8 @@
 // - `combinationBody`: the four fields of `POST /v1/tasks` for a chosen combination.
 // - `combinationKey` / `sameTriple`: one text per triple for a select, and the comparison of two triples.
 // - `familyModels`: the models of the organization's list that belong to a family, as the hub names it per model
-//   (`provider_family`); the model of a task changes only inside its family.
+//   (`provider_family`, also the relayed families' models from the hub's table); the model of a task changes only
+//   inside its family.
 // - `failureDetail`, `sendErrorDetail`, `sessionDetail`: the missing part of `combination_unavailable`
 //   (`device_runtime`, `credential`, `relay`, `feature_off`; `subagents`, `profile`, `restore` for a session the further
 //   programs do not run yet, ADR-1027 section 13) from a refused send (the error's `detail.reason`) or a session row
@@ -195,13 +196,18 @@ export function otherProgram(row: TaskRow): boolean {
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];
 
 /**
- * The models of `list` that belong to `family`, as the hub names them (`provider_family` of each model). A list in which
- * no model names a family comes from a hub before ADR-1027: it serves the families of that time only, so it is offered
- * unchanged for those and not at all for another family (the task then takes the family's default model).
+ * The models of `list` that belong to `family`, as the hub names them (`provider_family` of each model, sent while the
+ * feature `multi_agent` is on). The two families of the first program share the hub's catalog - a model the hub names
+ * `claude` may also run on DFX access, which its `access` and `state` say -, so either of them is offered the catalog's
+ * models as before ADR-1027 (with its withheld ones); a relayed family only its own models. A list in which no model
+ * names a family comes from a hub before ADR-1027 or with the feature off: it serves the families of that time only, so
+ * it is offered unchanged for those and not at all for another family (the task then takes the family's default model).
  */
 export function familyModels(list: OrgModels, family: string): OrgModels {
   const named = list.models.some((item) => item.family !== undefined);
-  if (!named) return LEGACY_FAMILIES.includes(family) ? list : { ...list, models: [], withheld: [] };
+  const first = LEGACY_FAMILIES.includes(family);
+  if (!named) return first ? list : { ...list, models: [], withheld: [] };
+  if (first) return { ...list, models: list.models.filter((item) => LEGACY_FAMILIES.includes(item.family ?? '')) };
   return { ...list, models: list.models.filter((item) => item.family === family), withheld: [] };
 }
 

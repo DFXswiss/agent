@@ -9,8 +9,10 @@
 //   (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred`: the person's access setting does not
 //   use that access, `dfx_setting`: the person's settings for DFX access bar it), the hub's result for a picker (`state`, `until`,
 //   `selectable`), and the models the provider withholds with their reason (`verified_organizations_only`,
-//   `retired`). A model may name its provider family (`provider_family`, ADR-1027), which the composer's agent field
-//   uses to offer only the models of the chosen family (`core/tasks/combination.ts`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
+//   `retired`). While the hub's feature `multi_agent` is on every model names its provider family (`provider_family`,
+//   ADR-1027) and the list also holds the models of the relayed families (`openai`, `google`, from the hub's table);
+//   the composer's agent field, the workgroup default and the task's model offer only the models of the chosen family
+//   (`core/tasks/combination.ts`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
 //   hub of an older release has no such route and answers `not_found`).
 // - `modelState` and `selectable`: what the pickers say of a model and whether it may be chosen, as the hub names them
 //   (KONZEPT E-58: the client computes none of it) - `available`; `quota_used_up` with the earliest release, which may
