@@ -91,6 +91,7 @@ FEATURES = (
     "model.access_order",
     "orchestrator.lookups",
     "model.relay",
+    "central.repo_overview",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -126,7 +127,9 @@ counts an order for this device as a placement and answers `child_access` to it;
 the hosted orchestrator by the profile name the hub sends and maps the browser tools that act in a page to the right
 `browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device; `model.relay`
 - it reports the guests' boot keys (`relay_key`) and provisions a session on a guest with a boot key with the sealed
-grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor."""
+grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor;
+`central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
+assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

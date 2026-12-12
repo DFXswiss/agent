@@ -1897,6 +1897,26 @@
   "src/agent_runner/relay/server.py": {
    "MAX_BODY": "size",
    "MAX_CONNECTIONS": "rate"
+  },
+  "src/agent_hub/repos/routes.py": {
+   "MAX_EPOCH": "integer",
+   "MAX_PULLS": "answer",
+   "PULL_SEALED_MAX": "size"
+  },
+  "src/agent_hub/repos/store.py": {
+   "CHANGES_MAX": "page",
+   "WATCH_MAX": "open"
+  },
+  "src/agent_runner/crypto/repos.py": {
+   "MAX_EPOCH": "integer",
+   "PULL_MAX": "size",
+   "TITLE_MAX": "size",
+   "_BRANCH_MAX": "size",
+   "_LOGIN_MAX": "external"
+  },
+  "src/agent_runner/github/overview.py": {
+   "PAGES_MAX": "page",
+   "REPORT_MAX": "answer"
   }
  },
  "slices": {
@@ -3565,6 +3585,31 @@
    "/properties/categories/maxItems": "answer",
    "/properties/hours/maxItems": "page",
    "/properties/people/maxItems": "answer"
+  },
+  "contracts/api/device-repo-overview-report.request.json": {
+   "/properties/pulls/items/properties/epoch/maximum": "integer",
+   "/properties/pulls/items/properties/links/items/properties/epoch/maximum": "integer",
+   "/properties/pulls/items/properties/links/maxItems": "answer",
+   "/properties/pulls/maxItems": "answer"
+  },
+  "contracts/api/device-repo-overview.response.json": {
+   "/properties/entries/items/properties/epoch/maximum": "integer",
+   "/properties/entries/items/properties/open/items/properties/epoch/maximum": "integer"
+  },
+  "contracts/api/repo-overview.response.json": {
+   "/oneOf/0/properties/repos/items/properties/epoch/maximum": "integer",
+   "/oneOf/0/properties/repos/items/properties/pulls/items/properties/epoch/maximum": "integer",
+   "/oneOf/0/properties/repos/items/properties/pulls/maxItems": "answer",
+   "/oneOf/0/properties/repos/maxItems": "answer",
+   "/oneOf/1/properties/changes/items/oneOf/1/properties/epoch/maximum": "integer",
+   "/oneOf/1/properties/changes/maxItems": "page"
+  },
+  "contracts/api/repo-watches-add.request.json": {
+   "/properties/epoch/maximum": "integer"
+  },
+  "contracts/api/repo-watches-list.response.json": {
+   "/properties/watches/items/properties/epoch/maximum": "integer",
+   "/properties/watches/maxItems": "page"
   }
  }
 }
