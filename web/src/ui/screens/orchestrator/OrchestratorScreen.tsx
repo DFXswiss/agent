@@ -10,12 +10,24 @@
 // now, still paused after the resume prompt, or a state that lasts longer than a start) shows the status and follows it
 // live (`HELD_POLL_MS`): once its phase changes, or it becomes resumable, the page goes on by itself, and "Continue now"
 // stands where a resume is possible; a prompt that already waits for the orchestrator is named and never sent again;
-// when the hub names another one meanwhile, the held start ends with `unavailable`. A refusal shows its message and
-// "Try again", which starts again: whatever an earlier try stored, the hub names the one (get or create, never two).
+// when the hub names another one meanwhile, the held start ends with the stop `changed`. A refusal shows its message and
+// "Try again", which starts again: whatever an earlier try stored, the hub names the one (get or create, never two). A
+// wait that ended without what it waited for (`stopOf`: the session's keys or claim did not come in time, the claim
+// failed, the hub names another one) says exactly that, never "the platform is not reachable". The tabs of this
+// browser start one at a time (`navigator.locks`): a second tab says that another tab starts the orchestrator.
 // The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { type Held, type HostedStatus, loadHosted, type Step, startHosted } from '../../../core/agents/hosted';
+import {
+  type Held,
+  type HostedLocks,
+  type HostedStatus,
+  loadHosted,
+  type Step,
+  type Stop,
+  startHosted,
+  stopOf,
+} from '../../../core/agents/hosted';
 import { formatClock, formatEventTime, localTimeZone } from '../../../core/i18n/format';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
@@ -24,6 +36,8 @@ import { errorCode } from '../../shell/errors';
 import '../../../core/i18n/lazy/hosted';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** The page's Web Locks (absent in a browser without them: each tab starts on its own). */
+const pageLocks = (): HostedLocks | undefined => (navigator as { locks?: HostedLocks }).locks;
 /** How often a held page reads the orchestrator's status again. */
 export const HELD_POLL_MS = 15_000;
 /** The pause reasons of a session that the error catalog (`core/i18n/errors.*.json`) has no words for; they have their
@@ -95,9 +109,11 @@ interface Start {
   readonly status: HostedStatus | null;
   readonly held: Held | null;
   readonly failed: string | null;
+  /** What a wait that ended without its result waited for (`stopOf`), with `failed`. */
+  readonly stopped: Stop | null;
 }
 
-const FIRST: Start = { target: null, step: 'find', status: null, held: null, failed: null };
+const FIRST: Start = { target: null, step: 'find', status: null, held: null, failed: null, stopped: null };
 
 export function OrchestratorScreen() {
   const { app } = useAppEnv();
@@ -124,9 +140,10 @@ export function OrchestratorScreen() {
       resume: t('hosted.task.resume'),
       title: t('hosted.task.title'),
       label: t('hosted.label'),
+      locks: pageLocks(),
     };
     startHosted(env, (step, task, status) => {
-      if (current()) setStart({ target: task, step, status, held: null, failed: null });
+      if (current()) setStart({ target: task, step, status, held: null, failed: null, stopped: null });
     }).then(
       (outcome) => {
         if (!current()) return;
@@ -137,7 +154,8 @@ export function OrchestratorScreen() {
         // the orchestrator's session runs: its task opens on "Claude Code" (the plain link opens "Details")
         navigate(`/o/${encodeURIComponent(outcome.orgId)}/t/${encodeURIComponent(outcome.taskId)}?tab=terminal`);
       },
-      (caught: unknown) => current() && setStart((last) => ({ ...last, failed: errorCode(caught) })),
+      (caught: unknown) =>
+        current() && setStart((last) => ({ ...last, failed: errorCode(caught), stopped: stopOf(caught) })),
     );
   }, [app, navigate, t]);
   // a further start ("Try again", "Continue now", a held start that goes on) begins from the first step
@@ -166,7 +184,7 @@ export function OrchestratorScreen() {
           if (!active) return;
           if (found === null || found.taskId !== target) {
             // the hub names no orchestrator or another one: nothing is left to follow
-            setStart((last) => ({ ...last, held: null, failed: 'unavailable' }));
+            setStart((last) => ({ ...last, held: null, failed: 'unavailable', stopped: 'changed' }));
             return;
           }
           if (goesOn(held, found.status)) begin();
@@ -212,9 +230,17 @@ export function OrchestratorScreen() {
           )}
         </div>
       ) : (
-        <div role="alert" className="flex flex-col gap-2" data-testid="hosted.error" data-code={start.failed}>
-          <p className="font-semibold">{error(start.failed).title}</p>
-          <p>{error(start.failed).body}</p>
+        <div
+          role={start.stopped === null ? 'alert' : 'status'}
+          className="flex flex-col gap-2"
+          data-testid="hosted.error"
+          data-code={start.failed}
+          data-stop={start.stopped ?? undefined}
+        >
+          <p className="font-semibold">
+            {start.stopped === null ? error(start.failed).title : t(`hosted.stop.${start.stopped}.title`)}
+          </p>
+          <p>{start.stopped === null ? error(start.failed).body : t(`hosted.stop.${start.stopped}.body`)}</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.retry">
               {t('hosted.retry')}

@@ -218,6 +218,8 @@ describe('OrchestratorScreen', () => {
         await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
       });
       expect(await screen.findByTestId('hosted.error')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.getByTestId('hosted.error')).toHaveAttribute('data-stop', 'changed');
+      expect(screen.getByTestId('hosted.error')).toHaveTextContent('Your orchestrator changed');
       expect(screen.queryByTestId('hosted.held')).toBeNull();
       expect(mocks.startHosted).toHaveBeenCalledTimes(1);
       // nothing follows it any more
@@ -317,8 +319,62 @@ describe('OrchestratorScreen', () => {
     await waitFor(() =>
       expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben'),
     );
-    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Die Sitzung des Orchestrators läuft');
+    // `connecting`: the session runs, its claim is not confirmed yet - reconnecting, never "runs"
+    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator wird wieder verbunden');
+    expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('läuft');
     expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('freigegeben');
+  });
+
+  it('says that the session or the claim did not come in time, with "Try again", never an unreachable platform', async () => {
+    for (const [stop, words] of [
+      ['keys', 'The session has not answered yet'],
+      ['claim', 'Still waiting for the orchestrator'],
+      ['claim_failed', 'The approval was not taken over'],
+      ['changed', 'Your orchestrator changed'],
+    ] as const) {
+      mocks.startHosted.mockReset();
+      mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+        progress('pairing', TASK, status({ phase: 'connecting' }));
+        throw new HubError('unavailable', 0, { stop });
+      });
+      mocks.startHosted.mockImplementation(() => new Promise(() => undefined));
+      const { view } = await show('en');
+      const shown = await screen.findByTestId('hosted.error');
+      expect(shown).toHaveAttribute('data-stop', stop);
+      expect(shown).toHaveAttribute('role', 'status');
+      expect(shown).toHaveTextContent(words);
+      expect(shown).not.toHaveTextContent('not reachable');
+      fireEvent.click(screen.getByTestId('hosted.retry'));
+      await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+      view.unmount();
+    }
+    // a request without an answer stays the platform that cannot be reached
+    mocks.startHosted.mockReset();
+    mocks.startHosted.mockRejectedValueOnce(new HubError('unavailable', 0));
+    await show('en');
+    const alert = await screen.findByTestId('hosted.error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).not.toHaveAttribute('data-stop');
+  });
+
+  it("starts under the page's Web Lock and says when another tab starts the orchestrator", async () => {
+    const locks = { request: vi.fn() };
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+    try {
+      let seen: unknown;
+      mocks.startHosted.mockImplementationOnce(async (env: { locks: unknown }, progress: Progress) => {
+        seen = env.locks;
+        progress('other', null, null);
+        return new Promise(() => undefined);
+      });
+      await show();
+      await waitFor(() =>
+        expect(screen.getByTestId('hosted.step')).toHaveTextContent('Ein anderer Tab dieses Browsers startet'),
+      );
+      expect(seen).toBe(locks);
+    } finally {
+      delete (navigator as { locks?: unknown }).locks;
+    }
   });
 
   it('says a pause reason the error catalog does not know with words of its own', async () => {
