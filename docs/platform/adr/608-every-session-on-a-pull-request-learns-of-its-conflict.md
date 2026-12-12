@@ -332,10 +332,12 @@ The decision is now:
    it when either changes - also a session told or another reason, which leave the kept state as it was - and the job
    sends it for every link it audits, so an open page shows the reason as the bound passes and drops it once the
    conflict is told; a client sets or clears both from the frame. The job scans every link first without the audit
-   lock; under the lock it holds the watch rows of the links past the bound `FOR SHARE`, reads just these links again
-   and decides on that fresh read, so a report that told a session between the scan and the lock is seen and no
-   `untold` follows its `told`. One query then finds the links audited already, and the lock stays until the commit,
-   so a concurrent pass still audits each reason once.
+   lock; under the lock it holds the watch rows of the links past the bound `FOR SHARE SKIP LOCKED`, reads just the
+   links it holds again and decides on that fresh read, so a report that told a session between the scan and the lock
+   is seen and no `untold` follows its `told`. The job never waits for a row (a report without a conflict item locks
+   its rows before it may want the audit lock, so waiting would deadlock): a link whose row a report holds at that
+   moment is left to the next pass. One query then finds the links audited already, and the lock stays until the
+   commit, so a concurrent pass still audits each reason once.
 5. **The task and its owner see it.** After its audits, the job derives the attention record of each task it names
    again (ADR-076). An idle task with a link in a stored `conflict` past the bound is `blocked/conflict_untold` (ref:
    its main session), before `needs_decision/merge`. That record names a merge conflict, so a link no report read past
@@ -360,7 +362,9 @@ The decision is now:
 
 The bound replaces the open end of "Worst-case delay". A conflict of a live session on an online device is told within
 about four minutes by the keeper, or within five to seven minutes by the watch on the hub's order. It is told in any
-case within 15 minutes, or it is `untold` with its reason and audited. A pull request from a fork is told like any other
+case within 15 minutes, or it is `untold` with its reason; the job audits it with its next pass (every 60 seconds), or
+with the pass after it when a device's report held the link's watch row at that moment (point 4), so at worst about
+two minutes after the bound. A pull request from a fork is told like any other
 conflict: the session reports that it cannot write the fork. A pull request a task continues without a link of its
 own is a link of the hub once the task ran `github.merge_base` on it (point 6) or the task that opened it was closed
 (point 1). Only while another open task holds its link is it also watched on the continuing task's device

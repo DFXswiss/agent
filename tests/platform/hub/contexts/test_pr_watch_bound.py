@@ -13,10 +13,12 @@ Red on the old state (each test names the cause it reproduces):
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.contexts import jobs
@@ -26,7 +28,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
-from tests.platform.hub.contexts.test_pr_links import TAG, sealed
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_watch import (
     KEY,
@@ -504,6 +506,62 @@ def test_a_report_between_the_jobs_scan_and_its_lock_wins(
     shown = [dict(entry.data)["untold"] for entry in published.items() if entry.frame == hub_watch.FRAME]
     assert shown == [None]  # only the report's frame, which cleared the reason
     assert untold(checkpoints) is None
+
+
+def test_the_job_never_waits_for_a_row_a_report_holds(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """Review 1 of the bound, round 4: the job held the watch rows of the links past the bound `FOR SHARE` after it
+    took the audit lock, while a report without a conflict item locks its watch rows in the device's order and may want
+    the audit lock after them - two links locked in reverse key order deadlocked. Now the job skips a row a report
+    holds (`FOR SHARE SKIP LOCKED`): it does not wait, it audits and frames only the links it holds, and the next pass
+    takes the skipped link. A transaction holds the watch row of the link a report in reverse key order locks first."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    online(checkpoints)
+    task, session = scene(checkpoints)
+    assert device_link(checkpoints, session, tag=OTHER, sealed=sealed(task, f"device:{session}", tag=OTHER))[0] == 200
+    assert report(checkpoints, item(reason="keeper"), item(tag=OTHER, reason="keeper"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    held, free = max(TAG, OTHER), min(TAG, OTHER)  # a report in reverse key order holds the higher key first
+    published.clear()
+
+    def untold_audits() -> list[str]:
+        return [row[2] for row in audit_rows(desk, "pr.conflict") if row[3]["event"] == "untold"]
+
+    def hold(tag: str) -> psycopg.Connection[Any]:
+        """A report's transaction that holds the link's watch row (it locked it, and goes on with other rows)."""
+        report_tx: psycopg.Connection[Any] = hub.pool.getconn()
+        report_tx.execute("SELECT 1 FROM hub.pr_link_watch WHERE tag = %s FOR UPDATE", (tag,)).fetchall()
+        return report_tx
+
+    def pass_while(*reports: psycopg.Connection[Any]) -> int:
+        """One pass of the job while the reports hold their rows; a pass that waits for a row fails the test after
+        15 seconds instead of hanging (the reports end then, so it goes on)."""
+        outcome: list[int] = []
+        job = threading.Thread(target=lambda: outcome.append(jobs.pr_watch_untold(context)))
+        job.start()
+        job.join(timeout=15)
+        waited = job.is_alive()
+        for report_tx in reports:
+            report_tx.rollback()
+            hub.pool.putconn(report_tx)
+        job.join()
+        assert not waited, "the job waited for a watch row a report holds"
+        return outcome[0]
+
+    def framed() -> list[str]:
+        return [dict(entry.data)["tag"] for entry in published.items() if entry.frame == hub_watch.FRAME]
+
+    assert pass_while(hold(held), hold(free)) == 0  # both held: nothing audited, nothing framed
+    assert (untold_audits(), framed()) == ([], [])
+    assert pass_while(hold(held)) == 1  # the link it holds, not the held one
+    assert untold_audits() == [free]
+    assert framed() == [free]
+    later(checkpoints, 60)
+    assert jobs.pr_watch_untold(context) == 1  # the next pass takes the skipped link
+    assert untold_audits() == [free, held]
+    assert jobs.pr_watch_untold(context) == 0  # each once per reason
 
 
 def test_a_closed_tasks_link_is_watched_for_the_open_task_that_works_on_it(checkpoints: Checkpoints) -> None:

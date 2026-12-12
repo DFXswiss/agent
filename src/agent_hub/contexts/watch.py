@@ -998,22 +998,44 @@ def _lock_audit(connection: Connection) -> None:
 _SCANNED = "SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[])"
 
 
+def _keys(links: list[tuple[UUID, int, str]], online: datetime) -> dict[str, Any]:
+    """The parameters of `_SCANNED` for the links `(wg, epoch, tag)`, with the online time of `_UNTOLD`."""
+    return {
+        "wgs": [key[0] for key in links],
+        "epochs": [key[1] for key in links],
+        "tags": [key[2] for key in links],
+        "online": online,
+    }
+
+
 def _reread(
     connection: Connection, scanned: list[tuple[UUID, int, str]], *, now: datetime, online: datetime
 ) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
     """The links the scan of `untold_pass` named, read again under the audit lock with their watch rows held
-    `FOR SHARE` (`untold_pass`): `(row, untold)` of those still past the bound, in the order of the links."""
-    keys = {
-        "wgs": [key[0] for key in scanned],
-        "epochs": [key[1] for key in scanned],
-        "tags": [key[2] for key in scanned],
-        "online": online,
+    `FOR SHARE SKIP LOCKED` (`untold_pass`): `(row, untold)` of those still past the bound, in the order of the links.
+    The pass never waits for a row: a report that holds a link's watch row (a report without a conflict item takes no
+    audit lock, locks its rows in the device's order and may want the audit lock after them) would otherwise deadlock
+    with it. Such a link is left out - neither audited nor framed now - and the next pass, a minute later, takes it; a
+    link without a watch row (never reported) has no row to hold and is read again as it is."""
+    keys = _keys(scanned, online)
+    locked = {
+        (row[0], row[1], row[2])
+        for row in connection.execute(
+            f"SELECT wg_id, epoch, tag FROM hub.pr_link_watch WHERE (wg_id, epoch, tag) IN ({_SCANNED})"
+            ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR SHARE SKIP LOCKED',
+            keys,
+        ).fetchall()
     }
-    connection.execute(
-        f"SELECT 1 FROM hub.pr_link_watch WHERE (wg_id, epoch, tag) IN ({_SCANNED})"
-        ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR SHARE',
-        keys,
-    ).fetchall()
+    present = {
+        (row[0], row[1], row[2])
+        for row in connection.execute(
+            f"SELECT wg_id, epoch, tag FROM hub.pr_link_watch WHERE (wg_id, epoch, tag) IN ({_SCANNED})", keys
+        ).fetchall()
+    }
+    taken = [key for key in scanned if key in locked or key not in present]
+    if not taken:
+        return []
+    keys = _keys(taken, online)
     scope = f"(l.wg_id, l.epoch, l.tag) IN ({_SCANNED})"
     rows = connection.execute(_UNTOLD.format(scope=scope), keys).fetchall()
     fresh = [(row, shown) for row in rows if (shown := _untold(row, now)) is not None]
@@ -1032,13 +1054,14 @@ def untold_pass(
     session itself: it cannot read the notice.
 
     The scan over every link runs before the audit lock and only names the links past the bound. Under the lock, their
-    watch rows are held `FOR SHARE` and the links are read again (`_UNTOLD` for just these keys, then their `watch`):
-    a report that told a session, or settled the link, between the scan and the lock has committed by then (a report
-    with a conflict item takes the audit lock first, every report locks the watch row it writes), so the pass never
-    audits `untold` after `told` and never sends a frame with a reason after the report's frame that cleared it; a
-    report that comes later waits for the commit, and its frame follows this one. One query (`_AUDITED`) then finds the
-    links audited already; the check stays exact because the lock is held from that query to the commit, so a
-    concurrent pass sees these audits."""
+    watch rows are held `FOR SHARE SKIP LOCKED` and the links the pass holds are read again (`_reread`: `_UNTOLD` for
+    just these keys, then their `watch`): a report that told a session, or settled the link, between the scan and the
+    lock has committed by then (a report with a conflict item takes the audit lock first), so the pass never audits
+    `untold` after `told` and never sends a frame with a reason after the report's frame that cleared it. The pass
+    never waits for a row: a link whose watch row a report holds right now is left to the next pass (one minute later),
+    and a report that comes later waits for the commit, so its frame follows this one. One query (`_AUDITED`) then
+    finds the links audited already; the check stays exact because the lock is held from that query to the commit, so
+    a concurrent pass sees these audits."""
     online = load.online_after(now, online_seconds)
     rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online})
     tasks = [
