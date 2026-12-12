@@ -404,6 +404,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/passkeys/register/begin` | register, passkey-add |
 | `POST /v1/passkeys/register/finish` | register, passkey-add, recover |
 | `DELETE /v1/passkeys/{credential}` | passkey-remove |
+| `POST /v1/platform/devices/{device}/retire` | platform-device-retire |
 | `GET /v1/platform/fleet` | platform-fleet |
 | `GET /v1/platform/invites` | platform-invites |
 | `POST /v1/platform/invites` | platform-invites |
