@@ -19,6 +19,8 @@
 //   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
 //   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
 //   chosen otherwise.
+// - Then, while the hub has milestones on and one is open, the line "Milestones: 1 overdue, 2 at risk, 3 open"
+//   (`MilestoneLine`, ADR-1049 section 9): a link to their one place, not a view.
 // - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
@@ -39,6 +41,7 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
+import { MilestoneLine } from './MilestoneLine';
 import { type GroupBy, Overview } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
@@ -202,6 +205,7 @@ export function HomeScreen() {
           <Composer org={org} wg={wg} suggestions={empty || chips} />
         )}
       </section>
+      <MilestoneLine org={org} />
       <Link
         className="flex min-h-11 items-center self-start text-sm underline"
         to="/subscriptions"

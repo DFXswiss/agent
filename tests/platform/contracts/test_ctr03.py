@@ -236,6 +236,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the names of workflows and resolutions (ADR-906 section 1): read by members, never pulled by a device
             "workflow.profile",
             "resolution.profile",
+            # ADR-1049 section 2: no device reads a milestone
+            "milestone.profile",
+            "milestone.item",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

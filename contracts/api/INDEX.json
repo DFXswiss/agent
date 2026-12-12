@@ -5330,6 +5330,248 @@
       "owner": "ADR-904"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones",
+      "name": "milestones-post",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestones-post.request.json",
+      "response": "api/milestones-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones",
+      "name": "milestones",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/milestones.request.json",
+      "response": "api/milestones.response.json",
+      "read_resource": "milestones",
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/milestones/{milestone}",
+      "name": "milestone",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/milestone.request.json",
+      "response": "api/milestone.response.json",
+      "read_resource": "milestone",
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/milestones/{milestone}",
+      "name": "milestone-put",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-put.request.json",
+      "response": "api/milestone-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/cancel",
+      "name": "milestone-cancel",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-cancel.request.json",
+      "response": "api/milestone-cancel.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/prs",
+      "name": "milestone-prs-post",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-prs-post.request.json",
+      "response": "api/milestone-prs-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/prs/{link}/end",
+      "name": "milestone-pr-end",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid",
+        "link": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-pr-end.request.json",
+      "response": "api/milestone-pr-end.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/tasks",
+      "name": "milestone-tasks-post",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-tasks-post.request.json",
+      "response": "api/milestone-tasks-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end",
+      "name": "milestone-task-end",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid",
+        "link": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-task-end.request.json",
+      "response": "api/milestone-task-end.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items",
+      "name": "milestone-items-post",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-items-post.request.json",
+      "response": "api/milestone-items-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items/{item}/done",
+      "name": "milestone-item-done-put",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid",
+        "item": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-item-done-put.request.json",
+      "response": "api/milestone-item-done-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/milestones/{milestone}/items/{item}/end",
+      "name": "milestone-item-end",
+      "section": "4.18",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "milestone": "uuid",
+        "item": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/milestone-item-end.request.json",
+      "response": "api/milestone-item-end.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1049"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/workflows",
       "name": "org-workflows",

@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.pr_link.json",
+  "title": "audit detail milestone.pr_link",
+  "description": "detail of audit rows with action milestone.pr_link: a pull request was added to a milestone (ADR-1049 section 6): the milestone's row (link), the link row (wg_id, epoch, tag), its task and the session that added it (null: a person). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "link": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "wg_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "link",
+    "wg_id",
+    "epoch",
+    "tag",
+    "task_id",
+    "session_id"
+  ],
+  "additionalProperties": false
+}

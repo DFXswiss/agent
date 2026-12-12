@@ -62,6 +62,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
+from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import identity, label_ci
@@ -137,6 +138,8 @@ class Decision:
     """`test.run` with `workspace_copy` (ADR-631 section 8): the device the hub handed the run to."""
     child_elsewhere: bool = False
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
+    milestone: dict[str, Any] | None = None
+    """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -274,6 +277,7 @@ async def build(
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
+        body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
 
@@ -305,6 +309,29 @@ async def person_request(
     return found
 
 
+MILESTONE_ANSWER = "milestone"
+"""The key of the hub's answer to an accepted `milestone.*` in the operation's `checked` (the pipeline stores it, the
+executor returns it)."""
+MILESTONE_QUERY = {"milestone.list": ("state",), "milestone.show": ("milestone_id",)}
+"""The milestone types the hub answers from `milestone_query`, with the parameters it carries (ADR-1049 section 8)."""
+
+
+def milestone_fields(op_type: str, params: Mapping[str, Any], *, workgroup_key: bytes, epoch: int) -> dict[str, Any]:
+    """The clear fields of a checked `milestone.*` (ADR-1049 section 8; empty for every other type): the list's state
+    or the milestone to show as `milestone_query`, the milestone to link to as `milestone_link` - for `link_pr` with
+    the epoch and tag of the task's link row of the pull request, `crypto.pr_link_tag` of repository and number under
+    the workgroup's current key, as this device registers a link (`contexts.prlinks`); both stay sealed in the
+    parameters."""
+    if op_type in MILESTONE_QUERY:
+        return {"milestone_query": {name: params[name] for name in MILESTONE_QUERY[op_type] if name in params}}
+    if op_type == "milestone.link_task":
+        return {"milestone_link": {"milestone_id": params["milestone_id"]}}
+    if op_type == "milestone.link_pr":
+        tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), params["repo"], params["number"])
+        return {"milestone_link": {"milestone_id": params["milestone_id"], "epoch": epoch, "tag": tag}}
+    return {}
+
+
 def _uuid(value: object) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
         raise ValueError("uuid")
@@ -325,6 +352,7 @@ DECISION_FIELDS = frozenset(
         "request_task_id",
         "handed_to",
         "child_elsewhere",
+        "milestone",
     }
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
@@ -347,6 +375,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
+        milestone = data.get("milestone")
+        if milestone is not None and not isinstance(milestone, Mapping):
+            raise ValueError("decision")
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
@@ -358,6 +389,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_model=parse_model(data["child_model"]) if "child_model" in data else None,
             handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
             child_elsewhere=elsewhere is not None,
+            milestone=None if milestone is None else dict(milestone),
         )
     if state == "duplicate":
         original = data.get("original")

@@ -1,0 +1,9 @@
+{
+  "nav": "Milestones",
+  "notification.at_risk": "Milestone {title} is at risk",
+  "notification.overdue": "Milestone {title} is overdue",
+  "notification.reached": "Milestone {title} is reached",
+  "notification.at_risk.unnamed": "A milestone is at risk",
+  "notification.overdue.unnamed": "A milestone is overdue",
+  "notification.reached.unnamed": "A milestone is reached"
+}

@@ -1,0 +1,151 @@
+// The milestone list in jsdom (ADR-1049 section 9, calm pages of ADR-796): the overview with the hub's counts and at
+// most ten open milestones, "Create" for whoever may create one, the way to every milestone; the full list with the
+// hub's state and workgroup as filters, its pages, the search over the opened titles and the order by title; loading,
+// failures and their retry.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { listAnswer, M1, M2, milestoneRow } from '../core/milestones/fixtures';
+import type { TaskWorld } from '../core/tasks/world';
+import { listPath, milestoneWorld, open } from './milestones-kit';
+
+/** The target of the newest read of the list. */
+const lastList = (t: TaskWorld): string =>
+  t.client.calls.filter((call) => call.target.startsWith(`${listPath(t)}?`)).at(-1)!.target;
+
+describe('the overview', () => {
+  it('shows the counts and the open milestones with title, state, target, figures and responsible person', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [
+      milestoneRow(t),
+      milestoneRow(t, { id: M2, state: 'at_risk', reasons: ['due_soon'], responsible_id: t.ada.id }),
+    ]);
+    t.client.on(`GET ${listPath(t)}`, () => ({ ...answer, counts: { open: 2, at_risk: 1, overdue: 3 } }));
+    open(t, `/o/${t.org}/milestones`);
+    expect(screen.getByTestId('milestones.loading')).toBeInTheDocument();
+    const rows = await screen.findAllByTestId('milestones.row');
+    expect(t.client.calls.find((call) => call.target.startsWith(listPath(t)))!.target).toBe(
+      `${listPath(t)}?state=open&limit=10`,
+    );
+    expect(rows.map((row) => row.dataset.state)).toEqual(['open', 'at_risk']);
+    const first = within(rows[0]!);
+    expect(first.getByTestId('milestones.row.link')).toHaveTextContent('Title e1');
+    expect(first.getByTestId('milestones.row.link')).toHaveAttribute('href', `/o/${t.org}/milestones/${M1}`);
+    expect(first.getByTestId('milestones.row.state')).toHaveTextContent('Open');
+    expect(first.getByTestId('milestones.row.figures')).toHaveTextContent(
+      '1 of 2 pull requests merged, 1 of 2 checklist items done',
+    );
+    expect(first.getByTestId('milestones.row.responsible')).toHaveTextContent('Responsible:');
+    expect(within(rows[1]!).getByTestId('milestones.row.state')).toHaveAttribute('data-tone', 'warn');
+    expect(screen.getByTestId('milestones.overview.figure.open')).toHaveTextContent('2');
+    expect(screen.getByTestId('milestones.overview.figure.at_risk')).toHaveTextContent('1');
+    expect(screen.getByTestId('milestones.overview.figure.overdue')).toHaveTextContent('3');
+    expect(screen.getByTestId('milestones.overview.remainder')).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
+    // an admin creates milestones of the organization
+    expect(screen.getByTestId('milestones.create')).toHaveAttribute('href', `/o/${t.org}/milestones/new`);
+  });
+
+  it('says when no milestone is open, without tones for zero', async () => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: null,
+    }));
+    open(t, `/o/${t.org}/milestones`);
+    expect(await screen.findByTestId('milestones.empty')).toHaveTextContent('No milestone is open.');
+    expect(screen.getByTestId('milestones.overview.figure.at_risk').querySelector('[data-tone]')).toHaveAttribute(
+      'data-tone',
+      'neutral',
+    );
+  });
+
+  it('shows a failed read with its code and reads again on request', async () => {
+    const t = await milestoneWorld();
+    let fail = true;
+    t.client.on(`GET ${listPath(t)}`, () => {
+      if (fail) throw new HubError('forbidden', 403);
+      return { items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null };
+    });
+    open(t, `/o/${t.org}/milestones`);
+    expect(await screen.findByTestId('milestones.error')).toHaveAttribute('data-code', 'forbidden');
+    fail = false;
+    fireEvent.click(screen.getByTestId('milestones.error.retry'));
+    expect(await screen.findByTestId('milestones.empty')).toBeInTheDocument();
+  });
+
+  it('offers no "Create" before the person and the log are known', async () => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${listPath(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null }));
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    open(t, `/o/${t.org}/milestones`);
+    expect(await screen.findByTestId('milestones.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('milestones.create')).toBeNull();
+  });
+});
+
+describe('every milestone', () => {
+  it('lists the open ones, searches the titles and orders by title', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t, { id: M2 }), milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    open(t, `/o/${t.org}/milestones/all`);
+    expect(screen.getByTestId('milestones.all.loading')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    expect(lastList(t)).toBe(`${listPath(t)}?state=open&limit=50`);
+    const titles = () => screen.getAllByTestId('milestones.row.link').map((link) => link.textContent);
+    expect(titles()).toEqual(['Title e2', 'Title e1']);
+    fireEvent.change(screen.getByTestId('milestones.all.sort'), { target: { value: 'title' } });
+    expect(titles()).toEqual(['Title e1', 'Title e2']);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'e2' } });
+    expect(titles()).toEqual(['Title e2']);
+  });
+
+  it('reads the ended ones and one workgroup from the hub when the filters ask for them', async () => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${listPath(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null }));
+    open(t, `/o/${t.org}/milestones/all?state=ended&wg=${t.wg}`);
+    expect(await screen.findByTestId('milestones.all.empty')).toHaveTextContent('No milestone is reached or cancelled');
+    expect(lastList(t)).toBe(`${listPath(t)}?state=ended&wg=${t.wg}&limit=50`);
+    const selects = screen.getAllByTestId('calm.filter.select');
+    expect(selects.map((select) => select.dataset.key)).toEqual(['state', 'wg']);
+    fireEvent.change(selects[0]!, { target: { value: '' } });
+    expect(await screen.findByText('No milestone is open.')).toBeInTheDocument();
+    expect(lastList(t)).toBe(`${listPath(t)}?state=open&wg=${t.wg}&limit=50`);
+  });
+
+  it('adds the hub\'s next page on request and keeps the rows when a further page fails', async () => {
+    const t = await milestoneWorld();
+    const first = await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' });
+    const second = await listAnswer(t, [milestoneRow(t, { id: M2 })], { next_cursor: 'c2' });
+    let more = 0;
+    t.client.on(`GET ${listPath(t)}`, (_body, target) => {
+      if (!target.includes('cursor=')) return first;
+      more += 1;
+      if (more === 2) throw new HubError('unavailable', 503);
+      return second;
+    });
+    open(t, `/o/${t.org}/milestones/all`);
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('milestones.all.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    expect(lastList(t)).toContain('cursor=c1');
+    fireEvent.click(screen.getByTestId('milestones.all.rows.load-more'));
+    expect(await screen.findByTestId('milestones.all.more-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
+  });
+
+  it('shows a failed first read with its retry', async () => {
+    const t = await milestoneWorld();
+    let fail = true;
+    t.client.on(`GET ${listPath(t)}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null };
+    });
+    open(t, `/o/${t.org}/milestones/all`);
+    expect(await screen.findByTestId('milestones.all.error')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('milestones.all.error.retry'));
+    expect(await screen.findByTestId('milestones.all.empty')).toHaveTextContent('No milestone is open.');
+  });
+});

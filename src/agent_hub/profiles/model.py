@@ -74,6 +74,11 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "mail.find": READ,
         "mail.label": WRITE,
         "mail.send": WRITE,
+        # ADR-1049 section 8
+        "milestone.link_pr": WRITE,
+        "milestone.link_task": WRITE,
+        "milestone.list": READ,
+        "milestone.show": READ,
         "person.request": ASK,
         "review.verdict": REVIEW,
         "security.report": SCAN,

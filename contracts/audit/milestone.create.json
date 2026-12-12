@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.create.json",
+  "title": "audit detail milestone.create",
+  "description": "detail of audit rows with action milestone.create: a person created a milestone (ADR-1049 sections 6, 7): its workgroup (null: of the organization), the responsible person and the target with the due time the hub computed. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "wg_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "responsible_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "target_day": {
+      "$ref": "../common.json#/$defs/milestone_day"
+    },
+    "target_time": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/milestone_time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target_zone": {
+      "$ref": "../common.json#/$defs/milestone_zone"
+    },
+    "due_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "wg_id",
+    "responsible_id",
+    "target_day",
+    "target_time",
+    "target_zone",
+    "due_at"
+  ],
+  "additionalProperties": false
+}

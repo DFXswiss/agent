@@ -133,6 +133,17 @@ KIND_RULES: tuple[KindRule, ...] = (
         KindRule(kind, "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"})
         for kind in ("workflow.profile", "resolution.profile")
     ),
+    # the title and goal of a milestone and the text of its checklist items (ADR-1049 section 2): the org scope for a
+    # milestone of the organization, its workgroup's scope otherwise; taken only through the milestone routes, which
+    # check the finer rights of a manager or a contributor (`agent_hub.events.routes.ROUTED_ONLY`)
+    *(
+        rule
+        for kind in ("milestone.profile", "milestone.item")
+        for rule in (
+            KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
+            KindRule(kind, "wg", (USER,), WG_WRITE, {"wg": "scope_id", "task": "empty", "ref": "set"}),
+        )
+    ),
     *(
         rule
         for kind in ("whiteboard.entry", "whiteboard.edit", "whiteboard.delete")

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestones-post.request.json",
+  "title": "POST /v1/orgs/{org}/milestones request",
+  "description": "Create a milestone with its sealed profile (ADR-1049 sections 1, 5, 7). org:admin for a milestone of the organization, wg:write for one of a workgroup (403 forbidden); the responsible person is an active user member (of a workgroup milestone with wg:write there; 400 request_invalid at /responsible_id); a local time that does not exist or an unknown zone is 400 request_invalid at /target/time or /target/zone; the same ID with the same content answers the stored milestone, other content 409 id_conflict; 500 open milestones of the organization are 413 quota_exceeded.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "chosen by the client: the ref of the sealed milestone.profile"
+    },
+    "wg_id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "absent: a milestone of the organization"
+    },
+    "responsible_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "$ref": "../common.json#/$defs/milestone_day"
+        },
+        "time": {
+          "$ref": "../common.json#/$defs/milestone_time"
+        },
+        "zone": {
+          "$ref": "../common.json#/$defs/milestone_zone"
+        }
+      },
+      "required": [
+        "day",
+        "zone"
+      ],
+      "additionalProperties": false
+    },
+    "event": {
+      "$ref": "../common.json#/$defs/event",
+      "description": "the sealed event, stored in the same transaction (04-crypto.md section 4.3)"
+    }
+  },
+  "required": [
+    "id",
+    "responsible_id",
+    "target",
+    "event"
+  ],
+  "additionalProperties": false
+}

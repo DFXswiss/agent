@@ -454,6 +454,20 @@ Operation types and parameter examples:
   the person and do not request it again. Give every send an `idempotency_key`, so a repetition never sends twice; a
   failure that says the message may have been sent is never repeated blindly - read the chat first:
   `{"type": "telegram.send", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "text": "Hello"}}`
+- `milestone.list` – the milestones of your task's organization that the task owner reads (a milestone is a dated goal
+  that pull requests and checklist items decide, with its tasks), at most 50, `state` `open` (default) or `ended`: by
+  ID, due time, target, state, reasons and figures, and `linked` when your task or one of its pull requests is in it;
+  titles and goals stay sealed, so take a milestone's ID from your instruction or pick it by date and figures:
+  `{"type": "milestone.list", "params": {"state": "open"}}`
+- `milestone.show` – one milestone with its pull requests (`own`: one of your task), its checklist items and the
+  numbers of what the task owner cannot read:
+  `{"type": "milestone.show", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+- `milestone.link_pr` – add a pull request of your own task to a milestone; the pull request must be linked to your
+  task (a pull request your session created is; otherwise `params_invalid` with the reason `pr_not_linked`):
+  `{"type": "milestone.link_pr", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1", "repo": "example-org/example-repo", "number": 42}}`
+- `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
+  of people:
+  `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no

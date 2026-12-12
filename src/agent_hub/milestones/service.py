@@ -1,0 +1,1218 @@
+"""Milestones at the hub: reads, writes, evaluation and transitions (ADR-1049 sections 1 and 3 to 7).
+
+Rights (section 5), checked here on top of the route's `org:member` on the organization:
+
+- read: `org:member` for a milestone of the organization, `wg:read` of its workgroup for one of a workgroup (an
+  admin reads every workgroup); a milestone the caller cannot read is `404 not_found`, like an unknown one;
+- manager (create; edit target, responsible person, title and goal; cancel): `org:admin` (and, except for create, the
+  responsible person) for a milestone of the organization, `wg:write` for one of a workgroup;
+- contributor (link and unlink pull requests and tasks; add, tick and remove items): `org:member`, or `wg:write`.
+
+The responsible person is an active user member of the organization, of a workgroup milestone one with `wg:write`
+there (`400 request_invalid` at `/responsible_id`). A reached or cancelled milestone takes no change of its target,
+responsible person, scope or items (`409 conflict`, `detail.reason` `milestone_ended`); its sealed title and goal may
+still be corrected. The bounds (`413 quota_exceeded`, `detail.quota {scope, limit, used}`): `PRS_MAX` live pull
+requests, `TASKS_MAX` live tasks, `ITEMS_MAX` live items per milestone, `OPEN_MAX` milestones neither reached nor
+cancelled per organization.
+
+Lock order of every write (the order of an operation's registration, `agent_hub.operations.register`): the sealed
+event of the request (`agent_hub.events.store.append_events`: org rows, scope heads, then the audit lock), the global
+audit lock, then the row of the milestone (`FOR UPDATE`), under which the rights and the state are checked again. The
+job takes the audit lock and the row the same way. So two evaluations of one milestone record at most one transition.
+
+Every write evaluates the milestone in its transaction (`record`, cause `write`); a transition is recorded when the
+computed state differs from the newest `hub.milestone_transition` row (a change of reasons alone is none), sets
+`reached_at` with a transition to `reached` and writes one notification for `at_risk`, `overdue` and `reached` to the
+responsible person while they are an active member of the organization (and read the workgroup of a workgroup
+milestone): kind `milestone.<state>`, `ref` `<milestone>:<seq>`, its ID in the transition's `notified`.
+
+What a reader cannot read is counted, never shown (section 5): the state and the figures count every live row; the
+pull requests and tasks of a workgroup the reader cannot read are answered as `hidden {prs, tasks}` only.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.contexts.store import tag_link
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.events.read import stored_json
+from agent_hub.events.store import append_events
+from agent_hub.milestones import state as rule
+from agent_hub.notifications.rules import Notification, milestone_rule, new_id, publish_rows
+from agent_hub.orgs import rights
+from agent_hub.tasks.days import zone_of
+
+Connection = psycopg.Connection[Any]
+PRS_MAX = 100
+TASKS_MAX = 100
+ITEMS_MAX = 50
+OPEN_MAX = 500
+PAGE_DEFAULT = 20
+PAGE_MAX = 50
+OPEN, ENDED = "open", "ended"
+PROFILE_KIND = "milestone.profile"
+ITEM_KIND = "milestone.item"
+WRITE, JOB = "write", "job"
+NOTIFIED = frozenset({rule.AT_RISK, rule.OVERDUE, rule.REACHED})
+"""The states whose transition notifies the responsible person (section 4)."""
+ENDED_REASON = {"reason": "milestone_ended"}
+_COLUMNS = (
+    "id, org_id, wg_id, responsible_id, target_day, target_time, target_zone, due_at, reached_at, cancelled_at,"
+    " cancelled_by, created_at, created_by, updated_at, updated_by"
+)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class Row:
+    """A `hub.milestone` row (`_COLUMNS`)."""
+
+    id: UUID
+    org_id: UUID
+    wg_id: UUID | None
+    responsible_id: UUID
+    target_day: date
+    target_time: time | None
+    target_zone: str
+    due_at: datetime
+    reached_at: datetime | None
+    cancelled_at: datetime | None
+    cancelled_by: UUID | None
+    created_at: datetime
+    created_by: UUID
+    updated_at: datetime
+    updated_by: UUID
+
+    @property
+    def ended(self) -> bool:
+        return self.reached_at is not None or self.cancelled_at is not None
+
+    @property
+    def scope(self) -> tuple[str, UUID]:
+        """The scope of its sealed events: the workgroup, else the organization."""
+        return ("org", self.org_id) if self.wg_id is None else ("wg", self.wg_id)
+
+
+@dataclass(frozen=True)
+class Target:
+    """A target as a request names it, checked: the day, the optional time and the zone, and the due time."""
+
+    day: date
+    time: time | None
+    zone: str
+    due_at: datetime
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who writes: a person (`user`), or a session acting for the task owner (`session`, its kind and the person it
+    acted for)."""
+
+    user: UUID
+    session: UUID | None = None
+    kind: str = "user"
+    on_behalf_of: UUID | None = None
+
+    def audit_actor(self) -> tuple[str, UUID]:
+        return (self.kind, self.user if self.session is None else self.session)
+
+
+@dataclass
+class Outcome:
+    """The answer of a write and the notification rows to publish after its commit."""
+
+    body: dict[str, Any]
+    notices: list[Notification] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """What the state of one milestone is computed from, read in one transaction."""
+
+    prs: list[tuple[rule.Pr, tuple[Any, ...]]]
+    items: list[tuple[rule.Item, tuple[Any, ...]]]
+    tasks: list[tuple[Any, ...]]
+
+
+# --- small helpers -----------------------------------------------------------------------------------------------
+
+
+def _ended() -> HubError:
+    return HubError("conflict", detail=ENDED_REASON)
+
+
+def _invalid(pointer: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [pointer]})
+
+
+def _text(value: UUID | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _time(value: datetime | None) -> str | None:
+    return None if value is None else format_time(value)
+
+
+def check_target(day: str, at: str | None, zone: str) -> Target:
+    """A target of a request (`/target/day`, `/target/time`, `/target/zone`): a day of the form `YYYY-MM-DD` between
+    1900 and 2999, an optional local time `HH:MM`, and a zone (`UTC` or a region's, ADR-906 section 6)."""
+    try:
+        found_day = date.fromisoformat(day)
+    except ValueError:
+        raise _invalid("/target/day") from None
+    if len(day) != 10 or not date(1900, 1, 1) <= found_day <= date(2999, 12, 31):
+        raise _invalid("/target/day")
+    found_time = None
+    if at is not None:
+        try:
+            found_time = time.fromisoformat(at)
+        except ValueError:
+            raise _invalid("/target/time") from None
+        if len(at) != 5:
+            raise _invalid("/target/time")
+    tz = zone_of(zone, "/target/zone")
+    return Target(found_day, found_time, zone, rule.due_at(found_day, found_time, tz))
+
+
+def _row(connection: Connection, milestone_id: UUID, *, lock: bool = False) -> Row | None:
+    found = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.milestone WHERE id = %s" + (" FOR UPDATE" if lock else ""), (milestone_id,)
+    ).fetchone()
+    return None if found is None else Row(*found)
+
+
+# --- rights --------------------------------------------------------------------------------------------------------
+
+
+def can_read(connection: Connection, user: UUID, row: Row) -> bool:
+    """Read right (module docstring)."""
+    if row.wg_id is None:
+        return rights.can(connection, user, rights.ORG_MEMBER, org_id=row.org_id)
+    return rights.can(connection, user, rights.WG_READ, wg_id=row.wg_id)
+
+
+def is_manager(connection: Connection, user: UUID, row: Row) -> bool:
+    """Manager right (module docstring): edit and cancel."""
+    if row.wg_id is None:
+        member = rights.can(connection, user, rights.ORG_MEMBER, org_id=row.org_id)
+        return rights.can(connection, user, rights.ORG_ADMIN, org_id=row.org_id) or (
+            member and user == row.responsible_id
+        )
+    return rights.can(connection, user, rights.WG_WRITE, wg_id=row.wg_id)
+
+
+def is_contributor(connection: Connection, user: UUID, row: Row) -> bool:
+    """Contributor right (module docstring): links and items."""
+    if row.wg_id is None:
+        return rights.can(connection, user, rights.ORG_MEMBER, org_id=row.org_id)
+    return rights.can(connection, user, rights.WG_WRITE, wg_id=row.wg_id)
+
+
+def may_create(connection: Connection, user: UUID, org_id: UUID, wg_id: UUID | None) -> bool:
+    """Create right (module docstring)."""
+    if wg_id is None:
+        return rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
+    return rights.can(connection, user, rights.WG_WRITE, wg_id=wg_id)
+
+
+def readable(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID) -> Row:
+    """The milestone of the organization if the user reads it (`404 not_found` otherwise, also for an unknown one)."""
+    row = _row(connection, milestone_id)
+    if row is None or row.org_id != org_id or not can_read(connection, user, row):
+        raise HubError("not_found")
+    return row
+
+
+def _check_responsible(connection: Connection, org_id: UUID, wg_id: UUID | None, person: UUID) -> None:
+    """The responsible person is an active user member of the organization, of a workgroup milestone one with
+    `wg:write` there (`400 request_invalid` at `/responsible_id` otherwise). `org:member` holds for users only: the
+    membership of a device has the role `device` (`hub.org_member`, `agent_hub.orgs.rights.org_role`)."""
+    member = rights.can(connection, person, rights.ORG_MEMBER, org_id=org_id)
+    if not member or (wg_id is not None and not rights.can(connection, person, rights.WG_WRITE, wg_id=wg_id)):
+        raise _invalid("/responsible_id")
+
+
+def _readable_wgs(connection: Connection, user: UUID, org_id: UUID) -> set[UUID]:
+    """The workgroups of the organization the user reads."""
+    rows = connection.execute("SELECT id FROM hub.wg WHERE org_id = %s", (org_id,)).fetchall()
+    return {wg for (wg,) in rows if rights.can(connection, user, rights.WG_READ, wg_id=wg)}
+
+
+# --- evaluation ----------------------------------------------------------------------------------------------------
+
+_PRS = (
+    "SELECT m.id, m.milestone_id, m.wg_id, m.epoch, m.tag, m.task_id, m.added_at, m.added_by, m.session_id,"
+    " l.wg_id IS NOT NULL, l.outcome, w.state"
+    " FROM hub.milestone_pr m"
+    " LEFT JOIN hub.pr_link l ON l.wg_id = m.wg_id AND l.epoch = m.epoch AND l.tag = m.tag"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag"
+    " WHERE m.milestone_id = ANY(%s) AND m.ended_at IS NULL"
+)
+_ITEMS = (
+    "SELECT id, milestone_id, position, done_at, done_by, created_at, created_by FROM hub.milestone_item"
+    " WHERE milestone_id = ANY(%s) AND ended_at IS NULL"
+)
+_TASKS = (
+    "SELECT m.id, m.milestone_id, m.task_id, m.added_at, m.added_by, m.session_id, t.wg_id"
+    " FROM hub.milestone_task m JOIN hub.task t ON t.id = m.task_id"
+    " WHERE m.milestone_id = ANY(%s) AND m.ended_at IS NULL"
+)
+
+
+def inputs(connection: Connection, ids: Sequence[UUID]) -> dict[UUID, Inputs]:
+    """The live pull requests, items and tasks of the milestones `ids`, three queries for all of them."""
+    found = {milestone: Inputs([], [], []) for milestone in ids}
+    listed = list(ids)
+    for pr in connection.execute(_PRS, (listed,)).fetchall():
+        state = rule.pr_state(exists=pr[9], outcome=pr[10], watch=pr[11])
+        found[pr[1]].prs.append((rule.Pr(str(pr[0]), state, pr[6]), pr))
+    for item in connection.execute(_ITEMS, (listed,)).fetchall():
+        found[item[1]].items.append((rule.Item(str(item[0]), item[2], item[3] is not None), item))
+    for task in connection.execute(_TASKS, (listed,)).fetchall():
+        found[task[1]].tasks.append(task)
+    return found
+
+
+def evaluate(row: Row, given: Inputs, now: datetime) -> rule.State:
+    """The state of a milestone from its inputs (`agent_hub.milestones.state.evaluate`)."""
+    milestone = rule.Milestone(row.due_at, row.reached_at, row.cancelled_at)
+    prs = [pr for pr, _ in given.prs]
+    items = [item for item, _ in given.items]
+    return rule.evaluate(milestone, prs, items, now, tasks=len(given.tasks))
+
+
+def last_state(connection: Connection, milestone_id: UUID) -> tuple[int, str] | None:
+    """`(seq, state)` of the newest recorded transition, None before the first."""
+    found = connection.execute(
+        "SELECT seq, state FROM hub.milestone_transition WHERE milestone_id = %s ORDER BY seq DESC LIMIT 1",
+        (milestone_id,),
+    ).fetchone()
+    return None if found is None else (found[0], found[1])
+
+
+def _recipient(connection: Connection, row: Row) -> UUID | None:
+    """The responsible person while they are an active member of the organization and, for a workgroup milestone,
+    read its workgroup (section 4); None otherwise."""
+    person = row.responsible_id
+    if not rights.can(connection, person, rights.ORG_MEMBER, org_id=row.org_id):
+        return None
+    if row.wg_id is not None and not rights.can(connection, person, rights.WG_READ, wg_id=row.wg_id):
+        return None
+    return person
+
+
+def record(connection: Connection, row: Row, now: datetime, cause: str) -> tuple[rule.State, list[Notification] | None]:
+    """Evaluate the milestone (its row locked by the caller) and record a transition when its state changed (module
+    docstring); the state and the notification rows written (None: no transition)."""
+    found = evaluate(row, inputs(connection, [row.id])[row.id], now)
+    last = last_state(connection, row.id)
+    if last is not None and last[1] == found.state:
+        return found, None
+    seq = 1 if last is None else last[0] + 1
+    if found.state == rule.REACHED and row.reached_at is None:
+        connection.execute(
+            "UPDATE hub.milestone SET reached_at = %s, updated_at = %s WHERE id = %s", (now, now, row.id)
+        )
+    notices: list[Notification] = []
+    recipient = _recipient(connection, row) if found.state in NOTIFIED else None
+    if recipient is not None:
+        notices = milestone_rule(
+            connection,
+            recipient,
+            f"milestone.{found.state}",
+            now,
+            org_id=row.org_id,
+            wg_id=row.wg_id,
+            ref=f"{row.id}:{seq}",
+        )
+    notified = notices[0].id if notices else None
+    connection.execute(
+        "INSERT INTO hub.milestone_transition (milestone_id, seq, state, reasons, at, cause, notified)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (row.id, seq, found.state, list(found.reasons), now, cause, notified),
+    )
+    detail: dict[str, DetailValue] = {
+        "seq": seq,
+        "from": None if last is None else last[1],
+        "to": found.state,
+        "reasons": ",".join(found.reasons),
+        "cause": cause,
+        "notified": _text(notified),
+    }
+    _audit(connection, row, "milestone.state", now, actor=None, detail=detail)
+    return found, notices
+
+
+def _audit(
+    connection: Connection,
+    row: Row,
+    action: str,
+    now: datetime,
+    *,
+    actor: Actor | None,
+    detail: dict[str, DetailValue],
+    task_id: UUID | None = None,
+) -> None:
+    """One audit row of a milestone (section 6): target the milestone, its organization and workgroup; `actor` None is
+    the hub."""
+    kind, actor_id = ("hub", None) if actor is None else actor.audit_actor()
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind=kind,
+            actor_id=actor_id,
+            action=action,
+            result="ok",
+            org_id=row.org_id,
+            wg_id=row.wg_id,
+            task_id=task_id,
+            session_id=None if actor is None else actor.session,
+            target_kind="milestone",
+            target_id=str(row.id),
+            detail=detail,
+            on_behalf_of=None if actor is None else actor.on_behalf_of,
+        ),
+    )
+
+
+# --- the API form --------------------------------------------------------------------------------------------------
+
+
+def milestone_json(row: Row, found: rule.State) -> dict[str, Any]:
+    """The `milestone` object of the API (`contracts/api/objects.json#/$defs/milestone`)."""
+    return {
+        "id": str(row.id),
+        "org_id": str(row.org_id),
+        "wg_id": _text(row.wg_id),
+        "responsible_id": str(row.responsible_id),
+        "target": {
+            "day": row.target_day.isoformat(),
+            "time": None if row.target_time is None else row.target_time.strftime("%H:%M"),
+            "zone": row.target_zone,
+        },
+        "due_at": format_time(row.due_at),
+        "state": found.state,
+        "reasons": list(found.reasons),
+        "figures": found.figures,
+        "reached_at": _time(row.reached_at),
+        "cancelled_at": _time(row.cancelled_at),
+        "cancelled_by": _text(row.cancelled_by),
+        "created_at": format_time(row.created_at),
+        "created_by": str(row.created_by),
+        "updated_at": format_time(row.updated_at),
+    }
+
+
+def pr_json(connection: Connection, pr: rule.Pr, values: tuple[Any, ...]) -> dict[str, Any]:
+    """The `milestone_pr` object: the milestone's row and the link row as `GET .../pr-links/{epoch}/{tag}` answers it
+    (null when `missing`)."""
+    link = None if pr.state == rule.MISSING else tag_link(connection, values[2], values[3], values[4])
+    return {
+        "id": str(values[0]),
+        "wg_id": str(values[2]),
+        "epoch": values[3],
+        "tag": values[4],
+        "task_id": str(values[5]),
+        "state": pr.state,
+        "added_at": format_time(values[6]),
+        "added_by": str(values[7]),
+        "session_id": _text(values[8]),
+        "link": link,
+    }
+
+
+def task_json(values: tuple[Any, ...]) -> dict[str, Any]:
+    """The `milestone_task` object."""
+    return {
+        "id": str(values[0]),
+        "task_id": str(values[2]),
+        "added_at": format_time(values[3]),
+        "added_by": str(values[4]),
+        "session_id": _text(values[5]),
+    }
+
+
+def item_json(values: tuple[Any, ...]) -> dict[str, Any]:
+    """The `milestone_item` object (`_ITEMS` columns)."""
+    return {
+        "id": str(values[0]),
+        "position": values[2],
+        "done": values[3] is not None,
+        "done_at": _time(values[3]),
+        "done_by": _text(values[4]),
+        "created_at": format_time(values[5]),
+        "created_by": str(values[6]),
+    }
+
+
+_NEWEST = (
+    "SELECT DISTINCT ON (ref) ref, scope_seq, received_at, header_text, ct, sig FROM hub.event"
+    " WHERE kind = %s AND ref = ANY(%s) AND scope_id = %s ORDER BY ref, scope_seq DESC"
+)
+
+
+def newest_events(connection: Connection, kind: str, scope_id: UUID, refs: Iterable[str]) -> dict[str, Any]:
+    """Per `ref` the newest stored event of `kind` in the scope, exactly as stored (`stored_json`); a ref without one
+    is absent. The hub never opens them."""
+    listed = sorted(set(refs))
+    if not listed:
+        return {}
+    rows = connection.execute(_NEWEST, (kind, listed, scope_id)).fetchall()
+    return {row[0]: stored_json(row[1:6]) for row in rows}
+
+
+def profiles(connection: Connection, rows: Sequence[Row]) -> dict[str, Any]:
+    """`profiles`: per milestone its newest `milestone.profile` event (null without one)."""
+    found: dict[str, Any] = {str(row.id): None for row in rows}
+    by_scope: dict[UUID, list[str]] = {}
+    for row in rows:
+        by_scope.setdefault(row.scope[1], []).append(str(row.id))
+    for scope_id, refs in by_scope.items():
+        found.update(newest_events(connection, PROFILE_KIND, scope_id, refs))
+    return found
+
+
+# --- reads ---------------------------------------------------------------------------------------------------------
+
+
+def _cursor(at: datetime, milestone_id: UUID) -> str:
+    return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "id": str(milestone_id)}))
+
+
+def decode_cursor(text: str) -> tuple[datetime, UUID]:
+    """`(time, id)` of a cursor `_cursor` made; anything else is `400 request_invalid` at `/cursor`."""
+    try:
+        data = json.loads(b64u_decode(text))
+        at, milestone = _EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"])
+        if _cursor(at, milestone) == text:
+            return at, milestone
+    except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError):
+        pass
+    raise _invalid("/cursor")
+
+
+@dataclass(frozen=True)
+class Query:
+    """The filters of `GET /v1/orgs/{org}/milestones`."""
+
+    state: str = OPEN
+    wg_id: UUID | None = None
+    task_id: UUID | None = None
+    limit: int = PAGE_DEFAULT
+    cursor: str | None = None
+
+
+def _scope_filter(connection: Connection, user: UUID, org_id: UUID, query: Query) -> tuple[str, list[object]]:
+    """The SQL condition of the milestones the user reads within the filters (a filter the user cannot read is
+    `404 not_found`)."""
+    wgs = _readable_wgs(connection, user, org_id)
+    where, params = "m.org_id = %s AND (m.wg_id IS NULL OR m.wg_id = ANY(%s))", [org_id, list(wgs)]
+    if query.wg_id is not None:
+        if query.wg_id not in wgs:
+            raise HubError("not_found")
+        where, params = where + " AND m.wg_id = %s", [*params, query.wg_id]
+    if query.task_id is not None:
+        task = connection.execute("SELECT org_id, wg_id FROM hub.task WHERE id = %s", (query.task_id,)).fetchone()
+        if task is None or task[0] != org_id or not rights.can(connection, user, rights.TASK_READ, wg_id=task[1]):
+            raise HubError("not_found")
+        where += (
+            " AND (EXISTS (SELECT 1 FROM hub.milestone_task t WHERE t.milestone_id = m.id AND t.task_id = %s"
+            " AND t.ended_at IS NULL) OR EXISTS (SELECT 1 FROM hub.milestone_pr p WHERE p.milestone_id = m.id"
+            " AND p.task_id = %s AND p.ended_at IS NULL))"
+        )
+        params += [query.task_id, query.task_id]
+    return where, params
+
+
+_OPEN = "m.reached_at IS NULL AND m.cancelled_at IS NULL"
+_ENDED = "(m.reached_at IS NOT NULL OR m.cancelled_at IS NOT NULL)"
+_M_COLUMNS = ", ".join(f"m.{name}" for name in _COLUMNS.split(", "))
+
+
+def states_of(connection: Connection, rows: Sequence[Row], now: datetime) -> dict[UUID, rule.State]:
+    """The state of each milestone of `rows` at `now`."""
+    found = inputs(connection, [row.id for row in rows])
+    return {row.id: evaluate(row, found[row.id], now) for row in rows}
+
+
+def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Query, now: datetime) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/milestones` (ADR-1049 section 7): one page of the milestones the user reads, the counts of
+    the open ones by state and the newest profile of each listed one."""
+    where, params = _scope_filter(connection, user, org_id, query)
+    open_rows = [
+        Row(*found)
+        for found in connection.execute(f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {where} AND {_OPEN}", params)
+    ]
+    open_states = states_of(connection, open_rows, now)
+    counts = {name: sum(1 for found in open_states.values() if found.state == name) for name in ("open", "at_risk")}
+    counts["overdue"] = sum(1 for found in open_states.values() if found.state == rule.OVERDUE)
+    if query.state == OPEN:
+        page_where, order = f"{where} AND {_OPEN}", "m.due_at, m.id"
+        if query.cursor is not None:
+            at, after = decode_cursor(query.cursor)
+            page_where, params = page_where + " AND (m.due_at, m.id) > (%s, %s)", [*params, at, after]
+    else:
+        page_where, order = f"{where} AND {_ENDED}", "m.updated_at DESC, m.id DESC"
+        if query.cursor is not None:
+            at, after = decode_cursor(query.cursor)
+            page_where, params = page_where + " AND (m.updated_at, m.id) < (%s, %s)", [*params, at, after]
+    found_rows = [
+        Row(*found)
+        for found in connection.execute(
+            f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {page_where} ORDER BY {order} LIMIT %s",
+            (*params, query.limit + 1),
+        )
+    ]
+    page = found_rows[: query.limit]
+    page_states = states_of(connection, page, now)
+    last = page[-1] if len(found_rows) > query.limit else None
+    next_cursor = None
+    if last is not None:
+        next_cursor = _cursor(last.due_at if query.state == OPEN else last.updated_at, last.id)
+    return {
+        "items": [milestone_json(row, page_states[row.id]) for row in page],
+        "counts": counts,
+        "next_cursor": next_cursor,
+        "profiles": profiles(connection, page),
+    }
+
+
+@dataclass(frozen=True)
+class Detail:
+    """A milestone with everything the reader may see of its scope."""
+
+    row: Row
+    state: rule.State
+    prs: list[tuple[rule.Pr, tuple[Any, ...]]]
+    tasks: list[tuple[Any, ...]]
+    items: list[tuple[rule.Item, tuple[Any, ...]]]
+    hidden: dict[str, int]
+
+
+def detail(connection: Connection, user: UUID, row: Row, now: datetime) -> Detail:
+    """The milestone with its visible pull requests and tasks in list order (section 7), its items by position, and the
+    numbers of what the reader cannot read."""
+    given = inputs(connection, [row.id])[row.id]
+    found = evaluate(row, given, now)
+    wgs = _readable_wgs(connection, user, row.org_id)
+    rank = {pr.id: index for index, pr in enumerate(rule.ordered_prs([pr for pr, _ in given.prs]))}
+    prs = sorted((pr for pr in given.prs if pr[1][2] in wgs), key=lambda pr: rank[pr[0].id])
+    tasks = sorted((task for task in given.tasks if task[6] in wgs), key=lambda task: (task[3], task[0]))
+    items = sorted(given.items, key=lambda item: (item[0].position, item[0].id))
+    hidden = {"prs": len(given.prs) - len(prs), "tasks": len(given.tasks) - len(tasks)}
+    return Detail(row, found, prs, tasks, items, hidden)
+
+
+def show(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, now: datetime) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/milestones/{milestone}` (ADR-1049 section 7)."""
+    row = readable(connection, user, org_id, milestone_id)
+    found = detail(connection, user, row, now)
+    visible = {pr.id for pr, _ in found.prs}
+    scope_id = row.scope[1]
+    return {
+        "milestone": milestone_json(row, found.state),
+        "prs": [pr_json(connection, pr, values) for pr, values in found.prs],
+        "tasks": [task_json(values) for values in found.tasks],
+        "items": [item_json(values) for _, values in found.items],
+        "hidden": found.hidden,
+        "missing": {
+            "prs": [pr for pr in found.state.missing["prs"] if pr in visible],
+            "items": found.state.missing["items"],
+        },
+        "profiles": profiles(connection, [row]),
+        "item_texts": newest_events(connection, ITEM_KIND, scope_id, [item.id for item, _ in found.items]),
+    }
+
+
+# --- writes --------------------------------------------------------------------------------------------------------
+
+
+def _check_event(event: dict[str, Any], row_scope: tuple[str, UUID], kind: str, ref: UUID, pointer: str) -> None:
+    """The sealed event of a request names the kind, the scope of the milestone and the object (`400 request_invalid`
+    at `pointer` otherwise); the crypto layer checks the rest when it is stored."""
+    header = event.get("header")
+    if not isinstance(header, dict):
+        raise _invalid(pointer)
+    expected = {"kind": kind, "scope": row_scope[0], "scope_id": str(row_scope[1]), "ref": str(ref)}
+    if any(header.get(name) != value for name, value in expected.items()):
+        raise _invalid(pointer)
+
+
+def _store_event(connection: Connection, event: dict[str, Any], author: str, now: datetime, root_key: bytes) -> None:
+    append_events(connection, [event], author, now=now, root_key=root_key)
+
+
+def _lock(connection: Connection, milestone_id: UUID) -> Row:
+    """The audit lock, then the milestone's row (module docstring, lock order)."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    return cast(Row, _row(connection, milestone_id, lock=True))
+
+
+def _touch(connection: Connection, row: Row, actor: Actor, now: datetime) -> None:
+    connection.execute(
+        "UPDATE hub.milestone SET updated_at = %s, updated_by = %s WHERE id = %s", (now, actor.user, row.id)
+    )
+
+
+def _finish(connection: Connection, milestone_id: UUID, now: datetime, body: dict[str, Any]) -> Outcome:
+    """Evaluate after a write (cause `write`) and answer the milestone with the body."""
+    row = cast(Row, _row(connection, milestone_id))
+    found, notices = record(connection, row, now, WRITE)
+    current = cast(Row, _row(connection, milestone_id))
+    return Outcome({**body, "milestone": milestone_json(current, found)}, notices or [])
+
+
+def _count(connection: Connection, query: str, params: tuple[object, ...]) -> int:
+    return cast(tuple[int], connection.execute(query, params).fetchone())[0]
+
+
+def _room(used: int, limit: int, scope: str) -> None:
+    if used >= limit:
+        raise HubError("quota_exceeded", detail={"quota": {"scope": scope, "limit": limit, "used": used}})
+
+
+@dataclass(frozen=True)
+class Creation:
+    """`POST /v1/orgs/{org}/milestones`, checked by the route."""
+
+    id: UUID
+    wg_id: UUID | None
+    responsible_id: UUID
+    target: Target
+    event: dict[str, Any]
+
+
+def create(
+    connection: Connection, user: UUID, author: str, org_id: UUID, given: Creation, *, now: datetime, root_key: bytes
+) -> Outcome:
+    """Create a milestone with its sealed profile (module docstring); a repetition with the same ID and content
+    answers the stored milestone, other content under the ID is `409 id_conflict`."""
+    if given.wg_id is not None and rights.wg_org(connection, given.wg_id) != org_id:
+        raise _invalid("/wg_id")
+    if not may_create(connection, user, org_id, given.wg_id):
+        raise HubError("forbidden")
+    _check_responsible(connection, org_id, given.wg_id, given.responsible_id)
+    stored = _row(connection, given.id)
+    if stored is not None:
+        same = (stored.org_id, stored.wg_id, stored.responsible_id, stored.target_day, stored.target_time) == (
+            org_id,
+            given.wg_id,
+            given.responsible_id,
+            given.target.day,
+            given.target.time,
+        )
+        if not same or stored.target_zone != given.target.zone:
+            raise HubError("id_conflict")
+        unchanged()
+        found = states_of(connection, [stored], now)[stored.id]
+        return Outcome({"milestone": milestone_json(stored, found)})
+    scope = ("org", org_id) if given.wg_id is None else ("wg", given.wg_id)
+    _check_event(given.event, scope, PROFILE_KIND, given.id, "/event")
+    _store_event(connection, given.event, author, now, root_key)
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    used = _count(
+        connection,
+        "SELECT count(*) FROM hub.milestone WHERE org_id = %s AND reached_at IS NULL AND cancelled_at IS NULL",
+        (org_id,),
+    )
+    _room(used, OPEN_MAX, "org")
+    inserted = connection.execute(
+        f"INSERT INTO hub.milestone ({_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, NULL, %s, %s, %s,"
+        " %s) ON CONFLICT (id) DO NOTHING RETURNING id",
+        (
+            given.id,
+            org_id,
+            given.wg_id,
+            given.responsible_id,
+            given.target.day,
+            given.target.time,
+            given.target.zone,
+            given.target.due_at,
+            now,
+            user,
+            now,
+            user,
+        ),
+    ).fetchone()
+    if inserted is None:  # a concurrent create of the same ID committed after the read above
+        raise HubError("id_conflict")
+    row = cast(Row, _row(connection, given.id))
+    _audit(
+        connection,
+        row,
+        "milestone.create",
+        now,
+        actor=Actor(user),
+        detail={
+            "wg_id": _text(row.wg_id),
+            "responsible_id": str(row.responsible_id),
+            "target_day": row.target_day.isoformat(),
+            "target_time": None if row.target_time is None else row.target_time.strftime("%H:%M"),
+            "target_zone": row.target_zone,
+            "due_at": format_time(row.due_at),
+        },
+    )
+    return _finish(connection, row.id, now, {})
+
+
+@dataclass(frozen=True)
+class Edit:
+    """`PUT /v1/orgs/{org}/milestones/{milestone}`, checked by the route: at least one of the three."""
+
+    target: Target | None = None
+    responsible_id: UUID | None = None
+    event: dict[str, Any] | None = None
+
+
+def _changes(row: Row, given: Edit) -> dict[str, DetailValue]:
+    """The flat `milestone.edit` detail: `<field>_from` and `<field>_to` of every changed field (section 6)."""
+    before: dict[str, str | None] = {
+        "target_day": row.target_day.isoformat(),
+        "target_time": None if row.target_time is None else row.target_time.strftime("%H:%M"),
+        "target_zone": row.target_zone,
+        "due_at": format_time(row.due_at),
+        "responsible_id": str(row.responsible_id),
+    }
+    after = dict(before)
+    if given.target is not None:
+        after["target_day"] = given.target.day.isoformat()
+        after["target_time"] = None if given.target.time is None else given.target.time.strftime("%H:%M")
+        after["target_zone"] = given.target.zone
+        after["due_at"] = format_time(given.target.due_at)
+    if given.responsible_id is not None:
+        after["responsible_id"] = str(given.responsible_id)
+    changed: dict[str, DetailValue] = {}
+    for name, value in before.items():
+        if after[name] != value:
+            changed[f"{name}_from"] = value
+            changed[f"{name}_to"] = after[name]
+    return changed
+
+
+def edit(
+    connection: Connection,
+    user: UUID,
+    org_id: UUID,
+    milestone_id: UUID,
+    *,
+    author: str,
+    given: Edit,
+    now: datetime,
+    root_key: bytes,
+) -> Outcome:
+    """Change the target, the responsible person or the sealed profile (module docstring)."""
+    row = readable(connection, user, org_id, milestone_id)
+    if not is_manager(connection, user, row):
+        raise HubError("forbidden")
+    if row.ended and (given.target is not None or given.responsible_id is not None):
+        raise _ended()
+    if given.responsible_id is not None:
+        _check_responsible(connection, row.org_id, row.wg_id, given.responsible_id)
+    if given.event is not None:
+        _check_event(given.event, row.scope, PROFILE_KIND, row.id, "/event")
+        _store_event(connection, given.event, author, now, root_key)
+    row = _lock(connection, milestone_id)
+    if not is_manager(connection, user, row):  # checked again under the lock
+        raise HubError("forbidden")
+    if row.ended and (given.target is not None or given.responsible_id is not None):
+        raise _ended()
+    changed = _changes(row, given)
+    if not changed:
+        if given.event is None:
+            unchanged()
+        found = states_of(connection, [row], now)[row.id]
+        return Outcome({"milestone": milestone_json(row, found)})
+    target = given.target
+    connection.execute(
+        "UPDATE hub.milestone SET target_day = %s, target_time = %s, target_zone = %s, due_at = %s,"
+        " responsible_id = %s, updated_at = %s, updated_by = %s WHERE id = %s",
+        (
+            row.target_day if target is None else target.day,
+            row.target_time if target is None else target.time,
+            row.target_zone if target is None else target.zone,
+            row.due_at if target is None else target.due_at,
+            row.responsible_id if given.responsible_id is None else given.responsible_id,
+            now,
+            user,
+            row.id,
+        ),
+    )
+    _audit(connection, row, "milestone.edit", now, actor=Actor(user), detail=changed)
+    return _finish(connection, row.id, now, {})
+
+
+def cancel(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, *, now: datetime) -> Outcome:
+    """Cancel a milestone that is neither reached nor cancelled (module docstring)."""
+    row = readable(connection, user, org_id, milestone_id)
+    if not is_manager(connection, user, row):
+        raise HubError("forbidden")
+    row = _lock(connection, milestone_id)
+    if row.ended:
+        raise _ended()
+    before = evaluate(row, inputs(connection, [row.id])[row.id], now).state
+    connection.execute(
+        "UPDATE hub.milestone SET cancelled_at = %s, cancelled_by = %s, updated_at = %s, updated_by = %s WHERE id = %s",
+        (now, user, now, user, row.id),
+    )
+    _audit(connection, row, "milestone.cancel", now, actor=Actor(user), detail={"state_before": before})
+    return _finish(connection, row.id, now, {})
+
+
+def _writable(connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID) -> Row:
+    """The milestone, locked, for a contributor's change of its scope or items (module docstring)."""
+    row = readable(connection, actor.user, org_id, milestone_id)
+    if not is_contributor(connection, actor.user, row):
+        raise HubError("forbidden")
+    row = _lock(connection, milestone_id)
+    if row.ended:
+        raise _ended()
+    return row
+
+
+_LIVE_PR = (
+    "SELECT id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by, session_id FROM hub.milestone_pr"
+    " WHERE milestone_id = %s AND wg_id = %s AND epoch = %s AND tag = %s AND ended_at IS NULL"
+)
+
+
+def _pr_answer(connection: Connection, values: tuple[Any, ...]) -> dict[str, Any]:
+    """A `milestone_pr` object of one row of `_LIVE_PR` (or an ended one: its state as of now)."""
+    link = tag_link(connection, values[2], values[3], values[4])
+    watch = connection.execute(
+        "SELECT state FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (values[2], values[3], values[4]),
+    ).fetchone()
+    state = rule.pr_state(
+        exists=link is not None,
+        outcome=None if link is None else link["outcome"],
+        watch=None if watch is None else watch[0],
+    )
+    found = rule.Pr(str(values[0]), state, values[6])
+    return pr_json(connection, found, (*values[:9], None, None, None))
+
+
+@dataclass(frozen=True)
+class PrLink:
+    """A link row of `hub.pr_link` (`{wg_id, epoch, tag}`)."""
+
+    wg_id: UUID
+    epoch: int
+    tag: str
+
+
+def link_pr(
+    connection: Connection,
+    actor: Actor,
+    org_id: UUID,
+    milestone_id: UUID,
+    link: PrLink,
+    *,
+    now: datetime,
+    own_task: UUID | None = None,
+) -> Outcome:
+    """Add a pull request to the milestone (module docstring): its link row exists, the actor reads its workgroup, a
+    workgroup milestone takes only link rows of its workgroup; `own_task` (a session): only link rows of that task. The
+    same live link again answers it with `created: false`."""
+    row = _writable(connection, actor, org_id, milestone_id)
+    found = connection.execute(
+        "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (link.wg_id, link.epoch, link.tag),
+    ).fetchone()
+    if found is None or rights.wg_org(connection, link.wg_id) != row.org_id:
+        raise HubError("not_found")
+    if not rights.can(connection, actor.user, rights.WG_READ, wg_id=link.wg_id):
+        raise HubError("not_found")
+    if row.wg_id is not None and link.wg_id != row.wg_id:
+        raise _invalid("/wg_id")
+    if own_task is not None and found[0] != own_task:
+        raise HubError("forbidden")
+    live = connection.execute(_LIVE_PR, (row.id, link.wg_id, link.epoch, link.tag)).fetchone()
+    if live is not None:
+        unchanged()
+        current = states_of(connection, [row], now)[row.id]
+        return Outcome(
+            {"pr": _pr_answer(connection, live), "created": False, "milestone": milestone_json(row, current)}
+        )
+    used = _count(
+        connection, "SELECT count(*) FROM hub.milestone_pr WHERE milestone_id = %s AND ended_at IS NULL", (row.id,)
+    )
+    _room(used, PRS_MAX, "object")
+    link_id = new_id(now)
+    connection.execute(
+        "INSERT INTO hub.milestone_pr (id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by, session_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (link_id, row.id, link.wg_id, link.epoch, link.tag, found[0], now, actor.user, actor.session),
+    )
+    _touch(connection, row, actor, now)
+    detail: dict[str, DetailValue] = {
+        "link": str(link_id),
+        "wg_id": str(link.wg_id),
+        "epoch": link.epoch,
+        "tag": link.tag,
+        "task_id": str(found[0]),
+        "session_id": _text(actor.session),
+    }
+    _audit(connection, row, "milestone.pr_link", now, actor=actor, detail=detail, task_id=found[0])
+    stored = cast(tuple[Any, ...], connection.execute(_LIVE_PR, (row.id, link.wg_id, link.epoch, link.tag)).fetchone())
+    return _finish(connection, row.id, now, {"pr": _pr_answer(connection, stored), "created": True})
+
+
+def unlink_pr(
+    connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID, link_id: UUID, *, now: datetime
+) -> Outcome:
+    """End a live pull request of the milestone (`404 not_found` for one that is not live in it)."""
+    row = _writable(connection, actor, org_id, milestone_id)
+    values = connection.execute(
+        "SELECT id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by, session_id FROM hub.milestone_pr"
+        " WHERE id = %s AND milestone_id = %s AND ended_at IS NULL",
+        (link_id, row.id),
+    ).fetchone()
+    if values is None or not rights.can(connection, actor.user, rights.WG_READ, wg_id=values[2]):
+        raise HubError("not_found")
+    connection.execute(
+        "UPDATE hub.milestone_pr SET ended_at = %s, ended_by = %s WHERE id = %s", (now, actor.user, link_id)
+    )
+    _touch(connection, row, actor, now)
+    detail: dict[str, DetailValue] = {
+        "link": str(link_id),
+        "wg_id": str(values[2]),
+        "epoch": values[3],
+        "tag": values[4],
+        "task_id": str(values[5]),
+        "session_id": _text(values[8]),
+    }
+    _audit(connection, row, "milestone.pr_unlink", now, actor=actor, detail=detail, task_id=values[5])
+    return _finish(connection, row.id, now, {"pr": _pr_answer(connection, values)})
+
+
+_LIVE_TASK = (
+    "SELECT id, milestone_id, task_id, added_at, added_by, session_id FROM hub.milestone_task"
+    " WHERE milestone_id = %s AND task_id = %s AND ended_at IS NULL"
+)
+
+
+def link_task(
+    connection: Connection,
+    actor: Actor,
+    org_id: UUID,
+    milestone_id: UUID,
+    task_id: UUID,
+    *,
+    now: datetime,
+    own_task: UUID | None = None,
+) -> Outcome:
+    """Add a task to the milestone (module docstring): the actor reads it (`task:read`), a workgroup milestone takes
+    only tasks of its workgroup; `own_task` (a session): only that task. The same live link answers `created: false`."""
+    row = _writable(connection, actor, org_id, milestone_id)
+    task = connection.execute("SELECT org_id, wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    if task is None or task[0] != row.org_id or not rights.can(connection, actor.user, rights.TASK_READ, wg_id=task[1]):
+        raise HubError("not_found")
+    if row.wg_id is not None and task[1] != row.wg_id:
+        raise _invalid("/task_id")
+    if own_task is not None and task_id != own_task:
+        raise HubError("forbidden")
+    live = connection.execute(_LIVE_TASK, (row.id, task_id)).fetchone()
+    if live is not None:
+        unchanged()
+        current = states_of(connection, [row], now)[row.id]
+        return Outcome({"task": task_json(live), "created": False, "milestone": milestone_json(row, current)})
+    used = _count(
+        connection, "SELECT count(*) FROM hub.milestone_task WHERE milestone_id = %s AND ended_at IS NULL", (row.id,)
+    )
+    _room(used, TASKS_MAX, "object")
+    link_id = new_id(now)
+    connection.execute(
+        "INSERT INTO hub.milestone_task (id, milestone_id, task_id, added_at, added_by, session_id)"
+        " VALUES (%s, %s, %s, %s, %s, %s)",
+        (link_id, row.id, task_id, now, actor.user, actor.session),
+    )
+    _touch(connection, row, actor, now)
+    detail: dict[str, DetailValue] = {"link": str(link_id), "task_id": str(task_id), "session_id": _text(actor.session)}
+    _audit(connection, row, "milestone.task_link", now, actor=actor, detail=detail, task_id=task_id)
+    stored = cast(tuple[Any, ...], connection.execute(_LIVE_TASK, (row.id, task_id)).fetchone())
+    return _finish(connection, row.id, now, {"task": task_json(stored), "created": True})
+
+
+def unlink_task(
+    connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID, link_id: UUID, *, now: datetime
+) -> Outcome:
+    """End a live task of the milestone (`404 not_found` for one that is not live in it or not readable)."""
+    row = _writable(connection, actor, org_id, milestone_id)
+    values = connection.execute(
+        "SELECT m.id, m.milestone_id, m.task_id, m.added_at, m.added_by, m.session_id, t.wg_id"
+        " FROM hub.milestone_task m JOIN hub.task t ON t.id = m.task_id"
+        " WHERE m.id = %s AND m.milestone_id = %s AND m.ended_at IS NULL",
+        (link_id, row.id),
+    ).fetchone()
+    if values is None or not rights.can(connection, actor.user, rights.TASK_READ, wg_id=values[6]):
+        raise HubError("not_found")
+    connection.execute(
+        "UPDATE hub.milestone_task SET ended_at = %s, ended_by = %s WHERE id = %s", (now, actor.user, link_id)
+    )
+    _touch(connection, row, actor, now)
+    detail: dict[str, DetailValue] = {"link": str(link_id), "task_id": str(values[2]), "session_id": _text(values[5])}
+    _audit(connection, row, "milestone.task_unlink", now, actor=actor, detail=detail, task_id=values[2])
+    return _finish(connection, row.id, now, {"task": task_json(values)})
+
+
+_ITEM = (
+    "SELECT id, milestone_id, position, done_at, done_by, created_at, created_by, ended_at FROM hub.milestone_item"
+    " WHERE id = %s"
+)
+
+
+def add_item(
+    connection: Connection,
+    actor: Actor,
+    org_id: UUID,
+    milestone_id: UUID,
+    *,
+    author: str,
+    item_id: UUID,
+    event: dict[str, Any],
+    now: datetime,
+    root_key: bytes,
+) -> Outcome:
+    """Add a checklist item with its sealed text (module docstring); a repetition of the ID in the same milestone
+    answers the item, in another one is `409 id_conflict`."""
+    row = readable(connection, actor.user, org_id, milestone_id)
+    if not is_contributor(connection, actor.user, row):
+        raise HubError("forbidden")
+    stored = stored_item(connection, item_id)
+    if stored is not None:
+        if stored[1] != row.id:
+            raise HubError("id_conflict")
+        unchanged()
+        current = states_of(connection, [row], now)[row.id]
+        return Outcome({"item": item_json(stored), "milestone": milestone_json(row, current)})
+    if row.ended:
+        raise _ended()
+    _check_event(event, row.scope, ITEM_KIND, item_id, "/event")
+    _store_event(connection, event, author, now, root_key)
+    row = _writable(connection, actor, org_id, milestone_id)
+    used = _count(
+        connection, "SELECT count(*) FROM hub.milestone_item WHERE milestone_id = %s AND ended_at IS NULL", (row.id,)
+    )
+    _room(used, ITEMS_MAX, "object")
+    position = (
+        _count(
+            connection, "SELECT COALESCE(max(position), 0) FROM hub.milestone_item WHERE milestone_id = %s", (row.id,)
+        )
+        + 1
+    )
+    inserted = connection.execute(
+        "INSERT INTO hub.milestone_item (id, milestone_id, org_id, position, created_at, created_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
+        (item_id, row.id, row.org_id, position, now, actor.user),
+    ).fetchone()
+    if inserted is None:  # a concurrent add of the same ID committed after the read above
+        raise HubError("id_conflict")
+    _touch(connection, row, actor, now)
+    _audit(connection, row, "milestone.item_add", now, actor=actor, detail={"item": str(item_id), "position": position})
+    return _finish(
+        connection, row.id, now, {"item": item_json(cast(tuple[Any, ...], stored_item(connection, item_id)))}
+    )
+
+
+def stored_item(connection: Connection, item_id: UUID) -> tuple[Any, ...] | None:
+    """The row of an item (`_ITEM` columns), None for an unknown ID."""
+    return cast(tuple[Any, ...] | None, connection.execute(_ITEM, (item_id,)).fetchone())
+
+
+def _live_item(connection: Connection, row: Row, item_id: UUID) -> tuple[Any, ...]:
+    found = stored_item(connection, item_id)
+    if found is None or found[1] != row.id or found[7] is not None:
+        raise HubError("not_found")
+    return found
+
+
+def tick_item(
+    connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID, item_id: UUID, *, done: bool, now: datetime
+) -> Outcome:
+    """Tick an item or take the tick back; the same state again changes nothing."""
+    row = _writable(connection, actor, org_id, milestone_id)
+    found = _live_item(connection, row, item_id)
+    if (found[3] is not None) == done:
+        unchanged()
+        current = states_of(connection, [row], now)[row.id]
+        return Outcome({"item": item_json(found), "milestone": milestone_json(row, current)})
+    connection.execute(
+        "UPDATE hub.milestone_item SET done_at = %s, done_by = %s WHERE id = %s",
+        (now if done else None, actor.user if done else None, item_id),
+    )
+    _touch(connection, row, actor, now)
+    action = "milestone.item_done" if done else "milestone.item_undone"
+    _audit(connection, row, action, now, actor=actor, detail={"item": str(item_id)})
+    return _finish(
+        connection, row.id, now, {"item": item_json(cast(tuple[Any, ...], stored_item(connection, item_id)))}
+    )
+
+
+def remove_item(
+    connection: Connection, actor: Actor, org_id: UUID, milestone_id: UUID, item_id: UUID, *, now: datetime
+) -> Outcome:
+    """Remove an item: its row is ended, never deleted."""
+    row = _writable(connection, actor, org_id, milestone_id)
+    found = _live_item(connection, row, item_id)
+    connection.execute(
+        "UPDATE hub.milestone_item SET ended_at = %s, ended_by = %s WHERE id = %s", (now, actor.user, item_id)
+    )
+    _touch(connection, row, actor, now)
+    detail: dict[str, DetailValue] = {"item": str(item_id), "position": found[2]}
+    _audit(connection, row, "milestone.item_remove", now, actor=actor, detail=detail)
+    return _finish(connection, row.id, now, {"item": item_json(found)})
+
+
+# --- the job -------------------------------------------------------------------------------------------------------
+
+JOB_PAGE = 200
+
+
+def evaluate_open(pool: Any, now: Callable[[], datetime]) -> int:
+    """One pass of `milestones.evaluate` (section 4): every milestone neither reached nor cancelled, in pages of
+    `JOB_PAGE` by due time, one transaction per milestone that changed its state; the number of transitions."""
+    recorded = 0
+    after: tuple[datetime, UUID] | None = None
+    while True:
+        with pool.connection() as connection:
+            where, params = _OPEN, []
+            if after is not None:
+                where, params = where + " AND (m.due_at, m.id) > (%s, %s)", [after[0], after[1]]
+            rows = [
+                Row(*found)
+                for found in connection.execute(
+                    f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {where} ORDER BY m.due_at, m.id LIMIT %s",
+                    (*params, JOB_PAGE),
+                )
+            ]
+            at = now()
+            computed = states_of(connection, rows, at)
+            changed = [
+                row.id for row in rows if (last_state(connection, row.id) or (0, ""))[1] != computed[row.id].state
+            ]
+        for milestone_id in changed:
+            with transaction(pool) as connection:
+                row = _lock(connection, milestone_id)
+                if row.ended:  # ended between the page and the lock: its write recorded it
+                    continue
+                _, notices = record(connection, row, now(), JOB)
+            if notices is not None:
+                recorded += 1
+                publish_rows(notices, pool)
+        if len(rows) < JOB_PAGE:
+            return recorded
+        after = (rows[-1].due_at, rows[-1].id)

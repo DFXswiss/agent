@@ -1,0 +1,7 @@
+{
+  "state": "accepted",
+  "milestone": {
+    "error": "params_invalid",
+    "reason": "pr_not_linked"
+  }
+}

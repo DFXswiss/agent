@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestones.response.json",
+  "title": "GET /v1/orgs/{org}/milestones response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/milestones.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone"
+      },
+      "maxItems": 50
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "open": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "at_risk": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "overdue": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "open",
+        "at_risk",
+        "overdue"
+      ],
+      "additionalProperties": false
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "profiles": {
+      "$ref": "objects.json#/$defs/milestone_events"
+    }
+  },
+  "required": [
+    "items",
+    "counts",
+    "next_cursor",
+    "profiles"
+  ],
+  "additionalProperties": false
+}

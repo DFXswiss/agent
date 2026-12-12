@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.cancel.json",
+  "title": "audit detail milestone.cancel",
+  "description": "detail of audit rows with action milestone.cancel: a manager cancelled a milestone; state_before is its state at that time (ADR-1049 section 6). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "state_before": {
+      "type": "string",
+      "enum": [
+        "open",
+        "at_risk",
+        "overdue"
+      ]
+    }
+  },
+  "required": [
+    "state_before"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,311 @@
+{
+  "description": "Shared vectors of the state of a milestone (ADR-1049 section 3, agent_hub.milestones.state.evaluate, the one place the state is computed). Each case gives the milestone's due_at, reached_at and cancelled_at, the hub clock now, its live pull requests (the link row exists or not, pr_link.outcome and pr_link_watch.state, as the reads of pr list keep them; the pull request's state follows from them) with the time each was added, its live checklist items and the number of its live tasks, and the expected state, reasons in their order and, where given, figures and the missing IDs. Every comparison of the rule has a case on each side of its boundary (now at due_at - 72 h - 1 ms, due_at - 72 h, due_at - 1 ms and due_at) and every reason a case where it alone differs, so a changed operator, constant or order of the rules fails a case. Hand-maintained data, consumed by tests/platform/hub/milestones/test_state.py.",
+  "risk_hours": 72,
+  "cases": [
+    {
+      "name": "one open pull request and one open item, one millisecond before the risk window",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-16T23:59:59.999Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": "clean", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "tasks": 2,
+      "state": "open",
+      "reasons": ["prs_open", "items_open"],
+      "figures": {
+        "prs": {"total": 1, "merged": 0, "open": 1, "closed": 0, "missing": 0},
+        "items": {"total": 1, "done": 0},
+        "tasks": {"total": 2}
+      },
+      "missing": {"prs": ["p1"], "items": ["i1"]}
+    },
+    {
+      "name": "exactly 72 hours before the due time: at risk",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-17T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": "clean", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "at_risk",
+      "reasons": ["due_soon", "prs_open", "items_open"]
+    },
+    {
+      "name": "one millisecond before the due time: still at risk",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-19T23:59:59.999Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": "conflict", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "at_risk",
+      "reasons": ["due_soon", "prs_open", "items_open"]
+    },
+    {
+      "name": "at the due time: overdue",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-20T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "overdue",
+      "reasons": ["due_soon", "prs_open", "items_open"]
+    },
+    {
+      "name": "merged by the reported outcome and every item done: reached",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": true}],
+      "state": "reached",
+      "reasons": [],
+      "figures": {
+        "prs": {"total": 1, "merged": 1, "open": 0, "closed": 0, "missing": 0},
+        "items": {"total": 1, "done": 1},
+        "tasks": {"total": 0}
+      },
+      "missing": {"prs": [], "items": []}
+    },
+    {
+      "name": "merged by the watch alone: reached",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": "merged", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "reached",
+      "reasons": []
+    },
+    {
+      "name": "a merged outcome wins over a closed watch",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": "closed", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "reached",
+      "reasons": []
+    },
+    {
+      "name": "a merged watch wins over a closed outcome",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "closed", "watch": "merged", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "reached",
+      "reasons": []
+    },
+    {
+      "name": "closed without a merge by the outcome: at risk at once",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "closed", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "at_risk",
+      "reasons": ["pr_closed"]
+    },
+    {
+      "name": "closed without a merge by the watch: at risk at once",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": "closed", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "at_risk",
+      "reasons": ["pr_closed"]
+    },
+    {
+      "name": "closed and then reopened: the outcome is cleared and the watch checks again, open",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": null, "watch": "checking", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "open",
+      "reasons": ["prs_open"]
+    },
+    {
+      "name": "a link row a person removed: missing, at risk",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": false, "outcome": null, "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "at_risk",
+      "reasons": ["pr_missing"],
+      "figures": {
+        "prs": {"total": 1, "merged": 0, "open": 0, "closed": 0, "missing": 1},
+        "items": {"total": 0, "done": 0},
+        "tasks": {"total": 0}
+      }
+    },
+    {
+      "name": "an empty milestone is never reached: at risk",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [],
+      "items": [],
+      "tasks": 3,
+      "state": "at_risk",
+      "reasons": ["empty"]
+    },
+    {
+      "name": "an empty milestone past its due time: overdue",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-21T00:00:00.000Z",
+      "prs": [],
+      "items": [],
+      "state": "overdue",
+      "reasons": ["due_soon", "empty"]
+    },
+    {
+      "name": "every item done but one pull request open: open",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [
+        {"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"},
+        {"id": "p2", "exists": true, "outcome": null, "watch": "clean", "added_at": "2026-12-02T10:00:00.000Z"}
+      ],
+      "items": [{"id": "i1", "position": 1, "done": true}],
+      "state": "open",
+      "reasons": ["prs_open"]
+    },
+    {
+      "name": "every pull request merged but one item open: open",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [
+        {"id": "i1", "position": 1, "done": true},
+        {"id": "i2", "position": 2, "done": false}
+      ],
+      "state": "open",
+      "reasons": ["items_open"],
+      "missing": {"prs": [], "items": ["i2"]}
+    },
+    {
+      "name": "items only, every one done: reached",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [],
+      "items": [{"id": "i1", "position": 1, "done": true}],
+      "state": "reached",
+      "reasons": []
+    },
+    {
+      "name": "items only, one open, one millisecond before the risk window: open",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-16T23:59:59.999Z",
+      "prs": [],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "open",
+      "reasons": ["items_open"]
+    },
+    {
+      "name": "everything merged and done after the due time: reached, not overdue",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-25T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": "merged", "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": true}],
+      "state": "reached",
+      "reasons": []
+    },
+    {
+      "name": "latched: reached_at set and an item taken back afterwards stays reached",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-25T00:00:00.000Z",
+      "reached_at": "2026-12-12T09:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "reached",
+      "reasons": [],
+      "missing": {"prs": [], "items": ["i1"]}
+    },
+    {
+      "name": "cancelled over overdue",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-25T00:00:00.000Z",
+      "cancelled_at": "2026-12-21T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": false, "outcome": null, "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "cancelled",
+      "reasons": []
+    },
+    {
+      "name": "cancelled over everything merged",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "cancelled_at": "2026-12-09T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "cancelled",
+      "reasons": []
+    },
+    {
+      "name": "cancelled over a reached time: rule 1 before rule 2 (the table's check keeps both from being stored)",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "reached_at": "2026-12-08T00:00:00.000Z",
+      "cancelled_at": "2026-12-09T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "cancelled",
+      "reasons": []
+    },
+    {
+      "name": "cancelled when empty",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "cancelled_at": "2026-12-09T00:00:00.000Z",
+      "prs": [],
+      "items": [],
+      "state": "cancelled",
+      "reasons": []
+    },
+    {
+      "name": "every state mixed before the risk window: at risk, the reasons in their order, the missing in list order",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "prs": [
+        {"id": "p-open", "exists": true, "outcome": null, "watch": "clean", "added_at": "2026-12-01T10:00:00.000Z"},
+        {"id": "p-merged", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T09:00:00.000Z"},
+        {"id": "p-missing", "exists": false, "outcome": null, "watch": null, "added_at": "2026-12-03T10:00:00.000Z"},
+        {"id": "p-closed-late", "exists": true, "outcome": "closed", "watch": null, "added_at": "2026-12-04T10:00:00.000Z"},
+        {"id": "p-closed-early", "exists": true, "outcome": null, "watch": "closed", "added_at": "2026-12-02T10:00:00.000Z"}
+      ],
+      "items": [
+        {"id": "i-third", "position": 3, "done": false},
+        {"id": "i-first", "position": 1, "done": false},
+        {"id": "i-second", "position": 2, "done": true}
+      ],
+      "tasks": 4,
+      "state": "at_risk",
+      "reasons": ["pr_closed", "pr_missing", "prs_open", "items_open"],
+      "figures": {
+        "prs": {"total": 5, "merged": 1, "open": 1, "closed": 2, "missing": 1},
+        "items": {"total": 3, "done": 1},
+        "tasks": {"total": 4}
+      },
+      "missing": {"prs": ["p-closed-early", "p-closed-late", "p-missing", "p-open"], "items": ["i-first", "i-third"]}
+    },
+    {
+      "name": "a closed pull request past the due time: overdue",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-20T00:00:00.001Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "closed", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "overdue",
+      "reasons": ["due_soon", "pr_closed"]
+    },
+    {
+      "name": "a missing link alone in the risk window",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-18T00:00:00.000Z",
+      "prs": [
+        {"id": "p1", "exists": false, "outcome": null, "watch": null, "added_at": "2026-12-01T10:00:00.000Z"},
+        {"id": "p2", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T11:00:00.000Z"}
+      ],
+      "items": [],
+      "state": "at_risk",
+      "reasons": ["due_soon", "pr_missing"]
+    },
+    {
+      "name": "a merged pull request and an open item in the risk window",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-18T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "at_risk",
+      "reasons": ["due_soon", "items_open"]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestones-post.response.json",
+  "title": "POST /v1/orgs/{org}/milestones response",
+  "description": "Body of a successful response to POST /v1/orgs/{org}/milestones.",
+  "type": "object",
+  "properties": {
+    "milestone": {
+      "$ref": "objects.json#/$defs/milestone"
+    }
+  },
+  "required": [
+    "milestone"
+  ],
+  "additionalProperties": false
+}

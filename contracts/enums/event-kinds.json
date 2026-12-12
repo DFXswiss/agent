@@ -168,6 +168,58 @@
       }
     },
     {
+      "kind": "milestone.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "milestone.profile",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "milestone.item",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "milestone.item",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "whiteboard.entry",
       "scope": "org",
       "authors": [

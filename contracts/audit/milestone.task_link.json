@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.task_link.json",
+  "title": "audit detail milestone.task_link",
+  "description": "detail of audit rows with action milestone.task_link: a task was added to a milestone (ADR-1049 section 6): the milestone's row (link), the task and the session that added it (null: a person). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "link": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "link",
+    "task_id",
+    "session_id"
+  ],
+  "additionalProperties": false
+}

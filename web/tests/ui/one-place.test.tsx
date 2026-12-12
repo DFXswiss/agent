@@ -290,6 +290,11 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
+  // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
+  // (`milestonePath`, which the task's tab "Details" uses for its links)
+  '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
+  // the notifications of a milestone lead to its page (ADR-1049 section 4)
+  '/o/:org/milestones/:milestone': ['src/ui/screens/notifications/useOpen.ts'],
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -331,6 +336,23 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
+  '/o/:org/milestones/all': {
+    landing: '/o/:org/milestones',
+    module: 'src/ui/screens/milestones/MilestonesScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/prs': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/tasks': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/items': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
   },
 };
 

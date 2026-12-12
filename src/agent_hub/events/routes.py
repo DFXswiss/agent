@@ -33,12 +33,15 @@ MAX_EVENTS = 100
 MAX_SEQ = 10**16 - 1
 """The largest `after` of the contract (`q_seq`: up to 16 digits)."""
 KINDS = frozenset(rule.kind for rule in KIND_RULES)
-ROUTED_ONLY = "session.input"
-"""A kind of the log no route takes any more (ADR-484): readable where it is stored, never appended."""
-_KINDS_RE = re.compile(r"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,63}")
-"""`kinds` of a scope read: at most 64 kinds - every kind of the matrix fits in one read, which the web client's pull
-after `resync` names (all kinds but the bulk ones, `web/src/core/store/focus.ts` `OTHER_KINDS`); the text is at most
-1024 characters (the contract's `maxLength`)."""
+ROUTED_ONLY = frozenset({"session.input", "milestone.profile", "milestone.item"})
+"""Kinds this route never takes: `session.input`, which no route takes any more (ADR-484; readable where it is
+stored, never appended), and the sealed kinds of milestones, which only the milestone routes take - they check the
+manager's or contributor's right of ADR-1049 section 5, which the kind matrix cannot express."""
+KINDS_MAX = 64
+"""The most kinds one read names: every kind of the matrix fits in one read, which the web client's pull after
+`resync` names (all kinds but the bulk ones, `web/src/core/store/focus.ts` `OTHER_KINDS`, with milestones ADR-1049);
+the text is at most 1024 characters (the contract's `maxLength`)."""
+_KINDS_RE = re.compile(rf"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){{0,{KINDS_MAX - 1}}}")
 
 
 class EventItem(BaseModel):
@@ -62,7 +65,7 @@ def _append(context: HubContext, author: str, body: EventsRequest) -> list[Store
     stored events stay readable."""
     for index, item in enumerate(body.events):
         header = item.event.get("header")
-        if isinstance(header, dict) and header.get("kind") == ROUTED_ONLY:
+        if isinstance(header, dict) and isinstance(header.get("kind"), str) and header["kind"] in ROUTED_ONLY:
             raise HubError("request_invalid", detail={"pointers": [f"/events/{index}/event/header/kind"]})
     with context.pool.connection() as connection, connection.transaction():
         stored = append_events(

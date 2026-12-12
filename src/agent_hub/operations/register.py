@@ -111,13 +111,23 @@ from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIM
 from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
 from agent_hub.handover import runs
+from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
+from agent_hub.notifications.rules import Notification
 from agent_hub.operations import children, dedupe, labels, limits, remote
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
-from agent_hub.operations.types import MAIN_ONLY, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
+from agent_hub.operations.types import (
+    FEATURE_TYPES,
+    MAIN_ONLY,
+    OPERATION_TYPES,
+    PERSON_REQUEST,
+    SUBAGENT_REQUEST,
+    window,
+)
 from agent_hub.orgs import rights
 from agent_hub.outbox.base import moment
 from agent_hub.outbox.bodies import OperationErrorCode, Time
@@ -177,6 +187,10 @@ class RegistrationRequest(Strict):
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
     person_request: requests.PersonRequest | None = None
+    milestone_query: milestone_ops.MilestoneQuery | None = None
+    """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
+    milestone_link: milestone_ops.MilestoneLink | None = None
+    """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
     workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
@@ -198,6 +212,8 @@ class Outcome:
 
     body: dict[str, Any]
     effects: Effects = field(default_factory=Effects)
+    notices: list[Notification] = field(default_factory=list)
+    """Notification rows the registration wrote (a milestone's transition, ADR-1049), published after the commit."""
 
 
 @dataclass(frozen=True)
@@ -316,8 +332,11 @@ def _text(value: UUID | None) -> str | None:
     return None if value is None else str(value)
 
 
-def _replay(connection: Connection, request: RegistrationRequest, params_event_id: str) -> Outcome:
-    """The original decision of a repeated registration, or `409 id_conflict` for other content."""
+def _replay(
+    connection: Connection, request: RegistrationRequest, params_event_id: str, session: _Session, now: datetime
+) -> Outcome:
+    """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
+    `milestone.*` answers its work again (a read as of now, a link that is live already with `created` false)."""
     operation = UUID(request.operation_id)
     row = _one(
         connection,
@@ -385,8 +404,15 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     handed = runs.handed_to(connection, operation)
     if handed is not None:
         body["handed_to"] = str(handed)
+    notices: list[Notification] = []
+    if decision[0] == "accepted" and request.type in milestone_ops.TYPES:
+        task = cast(TaskRow, lock_task(connection, session.task_id))
+        person = on_behalf_of(connection, task.org_id, row[10])
+        body["milestone"], notices = _milestone_work(
+            connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
+        )
     unchanged()
-    return Outcome({**body, "replayed": True})
+    return Outcome({**body, "replayed": True}, notices=notices)
 
 
 def _limits(
@@ -443,9 +469,12 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     return child is not None and profile_model.within(child, profile)
 
 
-def _type_refusal(request: RegistrationRequest) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type`, `label_forbidden`, None when both pass."""
+def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
+    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden`,
+    None when both pass."""
     if request.type not in OPERATION_TYPES:
+        return "unknown_type"
+    if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
     if labels.refused(request.type, request.label_ci):
         return labels.CODE
@@ -461,6 +490,7 @@ def _refusal(
     parent: Parent,
     now: datetime,
     subagent_limits: SubagentLimits,
+    features: Switches,
 ) -> tuple[str, str | None] | None:
     """The refusal of checks H1-H4 (module docstring, step 4), None when they pass."""
     if session_state in FINAL or task.state == CLOSED:
@@ -471,7 +501,7 @@ def _refusal(
         return "denied", "rights_denied"
     if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
-    refused_type = _type_refusal(request)
+    refused_type = _type_refusal(request, features)
     if refused_type is not None:
         return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
@@ -479,11 +509,58 @@ def _refusal(
 
 
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
-    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351)."""
+    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
+    `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
+    (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`)."""
+    refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
+    if refused_milestone is not None:
+        return "rejected", refused_milestone
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
     return None if refused is None else ("rejected", refused)
+
+
+def _answer_milestone(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    accepted: bool,
+    parent: Parent,
+    person: UUID | None,
+    now: datetime,
+) -> None:
+    """An accepted `milestone.*` answers its work (`milestone`) and publishes its notifications after the commit."""
+    if accepted and request.type in milestone_ops.TYPES:
+        outcome.body["milestone"], outcome.notices = _milestone_work(
+            connection, request, task, session=(parent.id, parent.depth), person=person, now=now
+        )
+
+
+def _milestone_work(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    session: tuple[UUID, int],
+    person: UUID | None,
+    now: datetime,
+) -> tuple[dict[str, Any], list[Notification]]:
+    """The work of an accepted `milestone.*` (ADR-1049 section 8, `agent_hub.milestones.operations`): as the task
+    owner, audited with the requesting session (`session`: its ID and depth) as actor on behalf of `person`."""
+    found = milestone_ops.Session(
+        org_id=task.org_id,
+        task_id=task.id,
+        owner_id=_asker(task),
+        session_id=session[0],
+        actor_kind=agent_kind(session[1]),
+        on_behalf_of=person,
+    )
+    return milestone_ops.perform(
+        connection, request.type, found, query=request.milestone_query, link=request.milestone_link, now=now
+    )
 
 
 def _asker(task: TaskRow) -> UUID:
@@ -501,6 +578,7 @@ def _decide(
     parent: Parent,
     now: datetime,
     subagent_limits: SubagentLimits,
+    features: Switches,
 ) -> tuple[str, str | None, dedupe.Held | None]:
     """The decision of checks H1-H6 (module docstring, step 4)."""
     refused = _refusal(
@@ -511,6 +589,7 @@ def _decide(
         parent=parent,
         now=now,
         subagent_limits=subagent_limits,
+        features=features,
     )
     if refused is None:
         refused = _person_refusal(connection, request, task)
@@ -583,13 +662,14 @@ def register(
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
     handover: runs.Gate = runs.OFF,
+    features: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
     start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
     presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
-    (`agent_hub.handover.runs`)."""
+    (`agent_hub.handover.runs`); `features` the hub's switches (the types of a feature that is off are unknown, H3)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
@@ -640,7 +720,7 @@ def register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id)
+        return _replay(connection, request, stored.id, session, now)
     if copy is not None:
         # only a new operation checks its copy: a repeated registration finds it released once the run was decided
         # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
@@ -662,6 +742,7 @@ def register(
         parent=parent,
         now=now,
         subagent_limits=subagent_limits,
+        features=features,
     )
     duplicate_of = None if held is None else held.operation_id
     executor = _write_decision(
@@ -753,6 +834,9 @@ def register(
             effects=outcome.effects,
         )
         outcome.body["request_task_id"] = str(captured)
+    _answer_milestone(
+        connection, outcome, request, task, accepted=state == "accepted", parent=parent, person=person, now=now
+    )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)
     return outcome

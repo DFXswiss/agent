@@ -105,6 +105,11 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-904 stage S2b
     "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
     "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),
+    # ADR-1049 section 8
+    "milestone.list": (set(), {"state"}),
+    "milestone.show": ({"milestone_id"}, set()),
+    "milestone.link_pr": ({"milestone_id", "repo", "number"}, set()),
+    "milestone.link_task": ({"milestone_id"}, set()),
 }
 MANDATORY = [
     "agent.dfx.swiss",

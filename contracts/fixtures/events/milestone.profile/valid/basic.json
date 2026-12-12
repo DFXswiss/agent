@@ -1,0 +1,4 @@
+{
+  "title": "YubiKey-only staff login on production",
+  "goal": "Every staff login needs a YubiKey."
+}

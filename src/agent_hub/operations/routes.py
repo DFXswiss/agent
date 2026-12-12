@@ -26,6 +26,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.handover import runs
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.notifications.rules import publish_rows_async
 from agent_hub.operations import read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
 from agent_hub.orgs import rights
@@ -51,6 +52,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 online_seconds=context.config.device_online_seconds,
                 capacity_move=context.config.capacity_move,
                 handover=runs.gate(context.config),
+                features=context.config.features,
             )
 
     def run() -> Outcome:
@@ -61,6 +63,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
 
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.effects.flush)
+    await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
     return outcome.body
 
 

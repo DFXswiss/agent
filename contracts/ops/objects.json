@@ -1938,6 +1938,18 @@
           "$ref": "#/$defs/result_person_request"
         },
         {
+          "$ref": "#/$defs/result_milestone_list"
+        },
+        {
+          "$ref": "#/$defs/result_milestone_show"
+        },
+        {
+          "$ref": "#/$defs/result_milestone_link_pr"
+        },
+        {
+          "$ref": "#/$defs/result_milestone_link_task"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -2903,6 +2915,270 @@
       "required": [
         "mode",
         "on"
+      ],
+      "additionalProperties": false
+    },
+    "params_milestone_list": {
+      "type": "object",
+      "description": "milestone.list (ADR-1049 section 8): the milestones of the task's organization the task owner reads, at most 50",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "ended"
+          ],
+          "description": "open (default) or ended"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "params_milestone_show": {
+      "type": "object",
+      "description": "milestone.show (ADR-1049 section 8): one milestone the task owner reads",
+      "properties": {
+        "milestone_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "milestone_id"
+      ],
+      "additionalProperties": false
+    },
+    "params_milestone_link_pr": {
+      "type": "object",
+      "description": "milestone.link_pr (ADR-1049 section 8): add a pull request of the session's own task to a milestone; the device computes the tag of the task's link row under the workgroup's current key, repository and number stay sealed",
+      "properties": {
+        "milestone_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        }
+      },
+      "required": [
+        "milestone_id",
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "params_milestone_link_task": {
+      "type": "object",
+      "description": "milestone.link_task (ADR-1049 section 8): add the session's own task to a milestone",
+      "properties": {
+        "milestone_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "milestone_id"
+      ],
+      "additionalProperties": false
+    },
+    "result_milestone_list": {
+      "type": "object",
+      "description": "the milestones by due time (open) or by their last change (ended); titles and goals stay sealed",
+      "properties": {
+        "milestones": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "due_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "target": {
+                "$ref": "../api/objects.json#/$defs/milestone_target"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/milestone_state"
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/milestone_reason"
+                },
+                "maxItems": 6
+              },
+              "figures": {
+                "$ref": "../api/objects.json#/$defs/milestone_figures"
+              },
+              "linked": {
+                "type": "boolean",
+                "description": "the session's task or one of its link rows is in it"
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "due_at",
+              "target",
+              "state",
+              "reasons",
+              "figures",
+              "linked"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "milestones"
+      ],
+      "additionalProperties": false
+    },
+    "result_milestone_show": {
+      "type": "object",
+      "description": "the milestone, its pull requests the task owner reads (not merged first), its items by position and the numbers of what the owner cannot read",
+      "properties": {
+        "milestone": {
+          "$ref": "../api/objects.json#/$defs/milestone"
+        },
+        "prs": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "state": {
+                "$ref": "../common.json#/$defs/milestone_pr_state"
+              },
+              "own": {
+                "type": "boolean",
+                "description": "a link row of the session's task"
+              }
+            },
+            "required": [
+              "id",
+              "task_id",
+              "state",
+              "own"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "position": {
+                "$ref": "../common.json#/$defs/positive"
+              },
+              "done": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "position",
+              "done"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "hidden": {
+          "type": "object",
+          "properties": {
+            "prs": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "tasks": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "prs",
+            "tasks"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "milestone",
+        "prs",
+        "items",
+        "hidden"
+      ],
+      "additionalProperties": false
+    },
+    "result_milestone_link_pr": {
+      "type": "object",
+      "description": "the milestone's link row (link_id), whether this operation created it (false: it was live already) and the milestone's state after the link",
+      "properties": {
+        "milestone_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "link_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/milestone_state"
+        }
+      },
+      "required": [
+        "milestone_id",
+        "link_id",
+        "created",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "result_milestone_link_task": {
+      "type": "object",
+      "description": "the milestone's link row (link_id), whether this operation created it (false: it was live already) and the milestone's state after the link",
+      "properties": {
+        "milestone_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "link_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/milestone_state"
+        }
+      },
+      "required": [
+        "milestone_id",
+        "link_id",
+        "created",
+        "state"
       ],
       "additionalProperties": false
     },

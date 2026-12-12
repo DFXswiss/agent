@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-pr-end.response.json",
+  "title": "POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end response",
+  "description": "Body of a successful response to POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end.",
+  "type": "object",
+  "properties": {
+    "pr": {
+      "$ref": "objects.json#/$defs/milestone_pr"
+    },
+    "milestone": {
+      "$ref": "objects.json#/$defs/milestone"
+    }
+  },
+  "required": [
+    "pr",
+    "milestone"
+  ],
+  "additionalProperties": false
+}

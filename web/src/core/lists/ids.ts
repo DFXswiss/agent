@@ -58,6 +58,12 @@ export const LIST_IDS = [
   'subscriptions.shared',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // every milestone of an organization (paged by the hub), and the pull requests, tasks and checklist items of one
+  // milestone (at most 100, 100 and 50, ADR-1049 section 1)
+  'milestones',
+  'milestone.prs',
+  'milestone.tasks',
+  'milestone.items',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

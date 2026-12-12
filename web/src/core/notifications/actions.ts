@@ -9,15 +9,19 @@
 // - `pullNames`: the profile events of each named org (shared with the task screens) and the title of each named task
 //   (`task.meta`), so the texts can name them; `device.profile` events when a device accepted an invitation. Only for
 //   orgs whose log is verified (the reader needs it) and workgroups the user reads (others are `not_found`); the
-//   user's agents (their names from the sealed labels) once when an account-level row names an agent.
+//   user's agents (their names from the sealed labels) once when an account-level row names an agent; the title of
+//   the milestone of a `milestone.*` row (its `milestone.profile`, ADR-1049 section 4) while the hub serves the kind.
 import { loadAgents } from '../agents/list';
 import { formatTime } from '../encoding/time';
 import { WG } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { kindServed, MILESTONE_PROFILE } from '../work/kinds';
 import {
   ACCOUNT_KIND,
+  detailText,
   hubCount,
+  MILESTONE_KINDS,
   isNotificationRow,
   markAllRead,
   markRead,
@@ -99,6 +103,14 @@ export async function pullNames(context: TasksContext, rows: readonly Notificati
     }
     if (row.task_id !== null && row.wg_id !== null && log.state.canRead(userId, WG, row.wg_id)) {
       quiet(pullOnce(context, row.org_id, row.wg_id, { kinds: ['task.meta'], task: row.task_id }));
+    }
+    // the title of a milestone (ADR-1049 section 4): its newest profile in its scope, while the hub serves the kind
+    const milestone = detailText(row, 'milestone');
+    if (MILESTONE_KINDS.includes(row.kind) && milestone !== '' && kindServed(state.config.config, MILESTONE_PROFILE)) {
+      const scope = row.wg_id ?? row.org_id;
+      if (row.wg_id === null || log.state.canRead(userId, WG, row.wg_id)) {
+        quiet(pullOnce(context, row.org_id, scope, { kinds: [MILESTONE_PROFILE], ref: milestone }));
+      }
     }
   }
   await Promise.all(pulls);
