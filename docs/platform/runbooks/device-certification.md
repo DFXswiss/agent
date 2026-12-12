@@ -14,16 +14,20 @@ Prerequisite on the device: the runner is installed ([runner-installation.md](ru
    `agent-hub platform invite-device --key-file <key> --hub https://<hub> [--expires-hours 24]` → prints the code.
    Hand it to the person installing the device through a confidential channel.
 2. **Runner device**, as the runner account: `agent-runner enroll --platform --hub https://<hub> --code <code>`.
-   Output `runner.enroll state=pending_certification kind=platform device_id=<id>`; the code is never printed. The
+   Output `runner.enroll state=pending_certification kind=platform device_id=<id>`; the code is never printed.
+   The
    device generates its identity (`device.json`, `keys/device.key` 0600 under `AGENT_RUNNER_HOME`), pins the hub key
    from `/v1/config` and verifies the platform log against its configured root key.
-3. Start the daemon (`agent-runner service install --profile platform`, or `agent-runner run` in the foreground). Until
+3. Start the daemon (`agent-runner service install --profile platform`, or `agent-runner run` in the foreground).
+Until
    certified it only polls `GET /v1/device/state` every 30 s.
 4. **Operator:** `agent-hub platform certify-pending --key-file <key> --hub https://<hub>` certifies every pending
-   enrollment whose invitation signature verifies; `--device <id>` (repeatable) limits it to named devices. Compare the
+   enrollment whose invitation signature verifies; `--device <id>` (repeatable) limits it to named devices.
+   Compare the
    `device_id` with the one the installer reported in step 2 before certifying.
 5. **Check:** on the device `agent-runner doctor` reports
-   `hub ok active`. Private organizations get the device assigned automatically when it is the best candidate; other
+   `hub ok active`.
+   Private organizations get the device assigned automatically when it is the best candidate; other
    organizations need platform access (`grant-org-access --org <id>`, ADR-026) and an admin who assigns it to a
    workgroup in the web UI (Devices).
 
@@ -31,24 +35,34 @@ Prerequisite on the device: the runner is installed ([runner-installation.md](ru
 
 1. **Org admin**, in the web UI: Devices → invite a device → copy the one-time code (the browser builds the
    invitation package; the hub sees only the derived `invite_id`).
-2. **Runner device:** `agent-runner enroll --hub https://<hub> --code <code>` (without `--platform`). The device opens the
-   package, verifies the membership log, pins the hub key from the package and appends its `accept`. A failure leaves
+2. **Runner device:** `agent-runner enroll --hub https://<hub> --code <code>` (without `--platform`).
+The device opens the
+   package, verifies the membership log, pins the hub key from the package and appends its `accept`.
+   A failure leaves
    no partial identity.
 3. Start the daemon with `agent-runner service install --profile org` (mailbox login automation off).
 4. **Org admin:** assign the device to workgroups (Devices); the browser wraps the workgroup and org keys for it.
 
 ## 3. Decertification and removal
 
-| Case | Action | Effect |
-|---|---|---|
-| Platform device retired or suspected compromised | `agent-hub platform decertify --key-file <key> --hub https://<hub> --device <id>` | appends `device_decertify`; the hub refuses the device at once; the runner, once the refusal is confirmed for 60 s, stops all sessions, deletes its workgroup VMs and all scope keys and records `device_revoked` (doctor `sync device_revoked`) |
-| Org device removed by an org | org admin unassigns or removes the device (Devices); browsers then send the rotation batch automatically ([06 §11](../spec/06-web.md#11-background-jobs-corejobs) job 4) | the device loses its workgroups; it deletes the VMs and the scope keys of that org |
-| Device (platform or org) that is offline and will never return | a platform operator: `agent-platform device retire --device <id> --reason "<why>"`, or "Retire device" on the device's page of the platform overview ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); feature `device_retirement`) | the hub refuses the device at once, ends its sessions, marks its VMs deleted and lists it nowhere; still owed: for a platform device the root's `decertify` (above) and `agent-hub platform key`, for an org device the removal by an admin of its organization (Devices, "Remove from the organization") |
-| Device taken out of service | after decertification/removal, on the device: `agent-runner uninstall` | removes the service, every VM the runner created, the store and (without `--keep-identity`) the identity |
+- Case: Platform device retired or suspected compromised
+  - Action: `agent-hub platform decertify --key-file <key> --hub https://<hub> --device <id>`
+  - Effect: appends `device_decertify`; the hub refuses the device at once; the runner, once the refusal is confirmed for 60 s, stops all sessions, deletes its workgroup VMs and all scope keys and records `device_revoked` (doctor `sync device_revoked`)
+- Case: Org device removed by an org
+  - Action: org admin unassigns or removes the device (Devices); browsers then send the rotation batch automatically ([06 §11](../spec/06-web.md#11-background-jobs-corejobs) job 4)
+  - Effect: the device loses its workgroups; it deletes the VMs and the scope keys of that org
+- Case: Device (platform or org) that is offline and will never return
+  - Action: a platform operator: `agent-platform device retire --device <id> --reason "<why>"`, or "Retire device" on the device's page of the platform overview ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); feature `device_retirement`)
+  - Effect: the hub refuses the device at once, ends its sessions, marks its VMs deleted and lists it nowhere; still owed: for a platform device the root's `decertify` (above) and `agent-hub platform key`, for an org device the removal by an admin of its organization (Devices, "Remove from the organization")
+- Case: Device taken out of service
+  - Action: after decertification/removal, on the device: `agent-runner uninstall`
+  - Effect: removes the service, every VM the runner created, the store and (without `--keep-identity`) the identity
 
 After a decertification every organization that had the device assigned must rotate the keys the device held
-(`rotation_pending`); admins' browsers do it at the next sign-in. Content the device already read stays known to it
-(04 §9). Do not re-certify a decertified identity: uninstall and enroll the device anew with a new invitation.
+(`rotation_pending`); admins' browsers do it at the next sign-in.
+Content the device already read stays known to it
+(04 §9).
+Do not re-certify a decertified identity: uninstall and enroll the device anew with a new invitation.
 
 Closing a device only for new sessions, without decertifying it or touching keys: section 5.
 
@@ -65,7 +79,8 @@ Closing a device only for new sessions, without decertifying it or touching keys
 ## 5. Closing a device for new sessions
 
 For maintenance, a suspected fault or a device that should run out: the device keeps its certification, its
-assignments and its keys and takes no new session (ADR-075 addendum 11). A **platform operator** (a user with
+assignments and its keys and takes no new session (ADR-075 addendum 11).
+A **platform operator** (a user with
 the platform role `operator`, granted with `agent-hub platform grant-role operator --user <id>`; `inviter` is not
 enough) runs, from a computer paired with `agent-platform`:
 
@@ -76,26 +91,35 @@ agent-platform platform fleet                                        # `pause`: 
 ```
 
 Both commands are idempotent (`changed: false` when nothing changed; a device closed already keeps its first time,
-operator and reason - to change the reason, resume and pause again). Each change writes an audit row (`device.pause`,
+operator and reason - to change the reason, resume and pause again).
+Each change writes an audit row (`device.pause`,
 `device.resume {since}`, actor: the operator).
 
-**What changes.** The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
+**What changes.**
+The scheduler reads the switch on every placement (every hub, also after a restart) and counts the
 device exactly as an offline device: no new task, no follow-up after a stop, no next attempt after a refusal, no
-waiting session re-placed onto it, no move of a failed device's tasks onto it. A task whose chosen device is the closed device goes to
+waiting session re-placed onto it, no move of a failed device's tasks onto it.
+A task whose chosen device is the closed device goes to
 another device (a chosen device is a preference, changed by rule E-78 point 6, pull request #960); a workgroup default is
-never applied; choosing the closed device anew is refused (`placement_invalid`). When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
+never applied; choosing the closed device anew is refused (`placement_invalid`).
+When every device of a workgroup is closed, its new tasks wait with `device_offline`, as when
 every device is offline.
 
-**What does not change.** Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts
+**What does not change.**
+Sessions that run there go on, take prompts and resume on their own VM; a new subagent starts
 on its parent's device, also on the closed one, while the hub switch `AGENT_HUB_CAPACITY_MOVE` is off (with it on, a
 closed parent device counts as offline and so has no room: the subagent goes to another device with room, and with
-none it still starts on its parent's device, ADR-631 §7); work VMs, test runs and browsers of running sessions stay. The switch
+none it still starts on its parent's device, ADR-631 §7); work VMs, test runs and browsers of running sessions stay.
+The switch
 is no drain and stops nothing.
 
-**Evacuating the device.** Wait until its sessions end by themselves, or move them: stop the runner's service on the
-device (the service manager of its installation, [runner-installation.md](runner-installation.md)). After
+**Evacuating the device.**
+Wait until its sessions end by themselves, or move them: stop the runner's service on the
+device (the service manager of its installation, [runner-installation.md](runner-installation.md)).
+After
 `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300 s) the hub moves every task whose main session was live there to
-another device and repeats an interrupted instruction (ADR-087 §3); the closed device is never a target. Start the
+another device and repeats an interrupted instruction (ADR-087 §3); the closed device is never a target.
+Start the
 service again after the maintenance: the device reconciles and stops what was moved.
 
 **Undo.**
@@ -105,5 +129,6 @@ agent-platform device resume --device <device_id>
 ```
 
 The device takes new sessions from the next placement on; waiting tasks are placed by the next scheduler run (at the
-latest the 15 s sweep). A device that stays closed for long is not reported by itself yet (follow-up: an alert for a
+latest the 15 s sweep).
+A device that stays closed for long is not reported by itself yet (follow-up: an alert for a
 pause older than a limit).

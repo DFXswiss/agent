@@ -5,7 +5,8 @@
   `test_parts.py`, `test_secrets.py`, `test_provision.py`; `tests/platform/runner/model/test_selection_platform.py`.
 - Real PostgreSQL store, real sync runtime (outbox, sealer, pusher) and verified logs and keys of the RUN-03 rig;
   every outbox item is pushed to the rig's hub, which validates it against `contracts/outbox/` and verifies every
-  event with the device key; guest requests are validated against `contracts/guest/`. Guestlink and VMs are injected
+  event with the device key; guest requests are validated against `contracts/guest/`.
+  Guestlink and VMs are injected
   (`kit.py`: fake guest with a journal, fake VMs); `test_paths.py` uses the real `VmManager` of VM-02 over fake Lima
   instances that run real guest control processes (GST-01).
 - Covered:
@@ -46,11 +47,13 @@ scheduling, the journal loop and the outbox push to the rig's hub.
 | 2 | pool | 10 ms | 14 ms | 15 ms | 55 ms | 56 ms | 289 ms | 420 ms |
 | 3 | pool | 10 ms | 15 ms | 15 ms | 61 ms | 61 ms | 299 ms | 433 ms |
 
-Times are host-monotonic from the start of step 1 (the hub round trips of a real task are not included). Every run:
+Times are host-monotonic from the start of step 1 (the hub round trips of a real task are not included).
+Every run:
 transitions `vm_assigning`, `vm_ready`, `sandbox_ready`, `agent_starting`, `prompt_delivering`, `working` accepted by
 the hub's contract checks; one `usage` item and two or three events (`session.hook`, `session.output`, …) pushed; all
 budgets of 05 §6.1 met (pool 0.1 s, sandbox 0.3 s, TUI up ≤ 2 s after `agent_starting`, prompt accepted ≤ 0.5 s
-after that); warm-pool total far below the 3 s target. All VMs of the run prefix were deleted afterwards.
+after that); warm-pool total far below the 3 s target.
+All VMs of the run prefix were deleted afterwards.
 
 After the rebase onto GST-06 (prompt delivery, Stop hook → `idle`) one more run with a golden of the merged guest:
 `working` at 441 ms (pool path), followed by `idle` from the Stop hook (transitions `vm_assigning` … `working`,

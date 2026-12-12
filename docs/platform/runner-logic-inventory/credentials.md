@@ -126,7 +126,8 @@
 
 ### CR-01  The acting user of a turn is worked out and kept on the device
 - where: `src/agent_runner/credentials/acting.py` `prompt_accepted` (162), `instruction_accepted` (267), `turn_ended` (284), `stamp` (288), `continuation` (185); `src/agent_runner/credentials/session_state.py` `observe` (20)
-- names: `agent_runner.credentials.acting:prompt_accepted`, `agent_runner.credentials.acting:instruction_accepted`, `agent_runner.credentials.acting:turn_ended`, `agent_runner.credentials.acting:stamp`, `agent_runner.credentials.acting:turn_actor`, `agent_runner.credentials.acting:continuation`, `agent_runner.credentials.acting:TURN_ACTOR`, `agent_runner.credentials.acting:CAUSES`, `agent_runner.credentials.session_state:observe`
+- names: `agent_runner.credentials.acting:prompt_accepted`, `agent_runner.credentials.acting:instruction_accepted`, `agent_runner.credentials.acting:turn_ended`, `agent_runner.credentials.acting:stamp`, `agent_runner.credentials.acting:turn_actor`, `agent_runner.credentials.acting:continuation`, `agent_runner.credentials.acting:TURN_ACTOR`, `agent_runner.credentials.acting:CAUSES`,
+  `agent_runner.credentials.session_state:observe`
 - kind: local-state, policy-check
 - decides: which person an operation, a runtime item or a platform-written continuation acts for; a second prompt by another author in an open turn makes it nobody.
 - inputs: the guest's `session.state` records (`prompt_accepted`, `idle`), `runner.prompt_event.author_id`, `runner.prompt_delivery.state`, `runner.subagent_instruction`, `runner.platform_prompt`, `runner.session.turn_actor/turn_open`.
@@ -659,7 +660,8 @@
 
 ### CR-42  Waiting, windows and bounds of `mail.find`
 - where: `src/agent_runner/mail/executors.py` `find` (139), `query` (51), `answer` (96); `src/agent_runner/mail/reader.py` `_look` (288), `_folders` (268)
-- names: `agent_runner.mail.executors:find`, `agent_runner.mail.executors:query`, `agent_runner.mail.executors:POLL_SECONDS`, `agent_runner.mail.executors:RECENT_SECONDS`, `agent_runner.mail.executors:DEFAULT_LIMIT`, `agent_runner.mail.executors:MAX_ANSWER_BYTES`, `agent_runner.mail.reader:MAX_SCAN`, `agent_runner.mail.reader:MAX_BODY_BYTES`, `agent_runner.mail.reader:MAX_TEXT`, `agent_runner.mail.reader:MAX_LINKS`
+- names: `agent_runner.mail.executors:find`, `agent_runner.mail.executors:query`, `agent_runner.mail.executors:POLL_SECONDS`, `agent_runner.mail.executors:RECENT_SECONDS`, `agent_runner.mail.executors:DEFAULT_LIMIT`, `agent_runner.mail.executors:MAX_ANSWER_BYTES`, `agent_runner.mail.reader:MAX_SCAN`, `agent_runner.mail.reader:MAX_BODY_BYTES`, `agent_runner.mail.reader:MAX_TEXT`,
+  `agent_runner.mail.reader:MAX_LINKS`
 - kind: schedule, threshold, fallback, measure-decide
 - decides: a look every 5 s; without `since` only mails of the last 120 s before the request count; default limit 5; which failures are retryable; text and link bounds.
 - inputs: the parameters, the device's wall clock, the mail server's dates.
@@ -698,7 +700,8 @@
 
 ### CR-45  Retryability, waits and the smoke test of a deployment
 - where: `src/agent_runner/cfpages/executors.py` `failure` (111), `lost` (158), `unexpected` (171), `_unsettled` (297); `src/agent_runner/cfpages/client.py` `Api.settled` (278), `Api._assets` (208), `smoke` (395), `_read` (350)
-- names: `agent_runner.cfpages.executors:failure`, `agent_runner.cfpages.executors:lost`, `agent_runner.cfpages.executors:unexpected`, `agent_runner.cfpages.executors:CONNECT_FAILURES`, `agent_runner.cfpages.client:STATUS_ATTEMPTS`, `agent_runner.cfpages.client:STATUS_PAUSE`, `agent_runner.cfpages.client:SMOKE_ATTEMPTS`, `agent_runner.cfpages.client:SMOKE_PAUSE`, `agent_runner.cfpages.client:SMOKE_DEADLINE`, `agent_runner.cfpages.client:MAX_REDIRECTS`, `agent_runner.cfpages.client:JWT_MARGIN`
+- names: `agent_runner.cfpages.executors:failure`, `agent_runner.cfpages.executors:lost`, `agent_runner.cfpages.executors:unexpected`, `agent_runner.cfpages.executors:CONNECT_FAILURES`, `agent_runner.cfpages.client:STATUS_ATTEMPTS`, `agent_runner.cfpages.client:STATUS_PAUSE`, `agent_runner.cfpages.client:SMOKE_ATTEMPTS`, `agent_runner.cfpages.client:SMOKE_PAUSE`,
+  `agent_runner.cfpages.client:SMOKE_DEADLINE`, `agent_runner.cfpages.client:MAX_REDIRECTS`, `agent_runner.cfpages.client:JWT_MARGIN`
 - kind: retry-policy, threshold
 - decides: a failure is retryable only before the create or rollback request left the device; 60 status reads 2 s apart; 12 smoke tries 5 s apart; one repeat with a new upload JWT after 401/403; redirects only to `https` on the same host.
 - inputs: Cloudflare's answers, transport errors.
@@ -757,7 +760,8 @@
 - hub knows today: the hub decides the same rights with its copy (`agent_hub/log/state.py`); the scheduler chooses the device.
 - two devices differ: a device behind on the log accepts a prompt of a person who lost write access, or still treats an org as private.
 - verdict: stays
-- why: `author_may_write`, `assigned_at` and `pull_scopes` are reader verification that protects the device from the hub (zero trust). The business rules `private_refusal` and `user_member` were split off as RV-03 by Review 2.
+- why: `author_may_write`, `assigned_at` and `pull_scopes` are reader verification that protects the device from the hub (zero trust).
+  The business rules `private_refusal` and `user_member` were split off as RV-03 by Review 2.
 - adr538: P7
 - risk: high
 
@@ -828,7 +832,8 @@
 
 ### CR-55  The rights rule set of the membership and platform logs
 - where: `src/agent_runner/crypto/log/state.py` `OrgState` (153); `src/agent_runner/crypto/log/verify.py` `apply` (644), `_apply_type` (638), `platform_join` (537); `src/agent_runner/crypto/log/platform.py` `PlatformState` (94), `apply_platform` (367); `src/agent_runner/crypto/log/rotation.py` `required_set` (30)
-- names: `agent_runner.crypto.log.state:OrgState.explicit_access`, `agent_runner.crypto.log.state:OrgState.wg_access`, `agent_runner.crypto.log.state:OrgState.can_write_wg`, `agent_runner.crypto.log.state:OrgState.can_read`, `agent_runner.crypto.log.state:OrgState.assigned`, `agent_runner.crypto.log.state:OrgState.support_writes`, `agent_runner.crypto.log.verify:apply`, `agent_runner.crypto.log.verify:platform_join`, `agent_runner.crypto.log.platform:PlatformState.platform_access`, `agent_runner.crypto.log.platform:PlatformState.excluded`, `agent_runner.crypto.log.platform:PlatformState.operator_subscribed`, `agent_runner.crypto.log.platform:PlatformState.policy`, `agent_runner.crypto.log.platform:PlatformState.support_roster`
+- names: `agent_runner.crypto.log.state:OrgState.explicit_access`, `agent_runner.crypto.log.state:OrgState.wg_access`, `agent_runner.crypto.log.state:OrgState.can_write_wg`, `agent_runner.crypto.log.state:OrgState.can_read`, `agent_runner.crypto.log.state:OrgState.assigned`, `agent_runner.crypto.log.state:OrgState.support_writes`, `agent_runner.crypto.log.verify:apply`,
+  `agent_runner.crypto.log.verify:platform_join`, `agent_runner.crypto.log.platform:PlatformState.platform_access`, `agent_runner.crypto.log.platform:PlatformState.excluded`, `agent_runner.crypto.log.platform:PlatformState.operator_subscribed`, `agent_runner.crypto.log.platform:PlatformState.policy`, `agent_runner.crypto.log.platform:PlatformState.support_roster`
 - kind: policy-check
 - decides: who is an admin, who reads and writes which workgroup, which device is assigned, which org has platform access or the operator's subscriptions, who is support - as a state machine over signed entries.
 - inputs: the signed log entries only.
@@ -854,7 +859,8 @@
 
 ### CR-57  Who is entitled to which key, and which wraps a holder creates
 - where: `src/agent_runner/crypto/log/wraps.py` `cred_readers` (114), `revoked_agents` (74), `anchored` (89), `may_wrap` (144), `may_wrap_cred` (161), `check_wrap` (209); `src/agent_runner/crypto/log/catchup.py` `missing_wraps` (26), `missing_cred_wraps` (77), `catch_up_epochs` (70)
-- names: `agent_runner.crypto.log.wraps:cred_readers`, `agent_runner.crypto.log.wraps:revoked_agents`, `agent_runner.crypto.log.wraps:anchored`, `agent_runner.crypto.log.wraps:unconfirmed`, `agent_runner.crypto.log.wraps:may_wrap`, `agent_runner.crypto.log.wraps:may_wrap_cred`, `agent_runner.crypto.log.wraps:check_wrap`, `agent_runner.crypto.log.wraps:check_cred_wrap`, `agent_runner.crypto.log.catchup:missing_wraps`, `agent_runner.crypto.log.catchup:missing_cred_wraps`, `agent_runner.crypto.log.catchup:catch_up_epochs`, `agent_runner.crypto.log.catchup:agent_slots`, `agent_runner.crypto.log.catchup:support_slots`
+- names: `agent_runner.crypto.log.wraps:cred_readers`, `agent_runner.crypto.log.wraps:revoked_agents`, `agent_runner.crypto.log.wraps:anchored`, `agent_runner.crypto.log.wraps:unconfirmed`, `agent_runner.crypto.log.wraps:may_wrap`, `agent_runner.crypto.log.wraps:may_wrap_cred`, `agent_runner.crypto.log.wraps:check_wrap`, `agent_runner.crypto.log.wraps:check_cred_wrap`,
+  `agent_runner.crypto.log.catchup:missing_wraps`, `agent_runner.crypto.log.catchup:missing_cred_wraps`, `agent_runner.crypto.log.catchup:catch_up_epochs`, `agent_runner.crypto.log.catchup:agent_slots`, `agent_runner.crypto.log.catchup:support_slots`
 - kind: policy-check, choose, elect
 - decides: the readers of every scope key and of a user's credential key (consent, revoked agents, explicit access), and the list of wraps "any key holder" creates for those who lack one.
 - inputs: the verified logs, the wraps that exist.
@@ -893,14 +899,39 @@
 
 ## Notes
 
-- **Test vectors.** The five `vectors.py` files under `src/agent_runner/crypto/` (about 8 000 lines) are confirmed test-vector generators: each is headed "Copied from src/agent_hub/.../vectors.py", builds deterministic vectors with fixed keys and nonces, and has no importer in `src/agent_runner` outside the vectors modules themselves. Their heads and their complete function lists were read, not every line of vector data.
-- **Gap in ADR-538.** `cfpages` runs `cloudflare.pages_deploy` and `cloudflare.pages_rollback` on the runner with a person's sealed token, but ADR-538 never mentions Cloudflare (a search of the file for "cloudflare" and "pages_deploy" finds nothing). Its sections 2 and 4 name only `github.*`, `mail.find` and `dfx.debug`. CR-43 to CR-46 therefore have no package; they belong next to `dfx.debug` in P4 and in the removal list of its section 6. Whether the kinds `kas` and `personal_rules` in `crypto.credential.KINDS` have executors in other groups was not checked.
-- **Not covered by ADR-538 at all** (it is about credentials and content): CR-01, CR-02 (acting user), CR-36 (runtime attribution), CR-37, CR-38 (credit pause and continuation), CR-47 to CR-49, CR-54, CR-59. CR-37 and CR-38 are the clearest case of the rule "a device only does what the hub tells it": the hub computes "exhausted" and the device decides everything that follows.
-- **"Central" has two meanings here.** The hub is blind by design (ADR-003), so a decision that needs plaintext or keys (CR-03, CR-05, CR-08, CR-13, CR-55 to CR-58) cannot go to the hub application; it goes to the central executor or stays as a zero-trust check. Decisions on metadata the hub already holds (CR-36, CR-37, CR-38, CR-33, the bounds of CR-28) can go to the hub itself. A work package should say which of the two it means.
-- **Implement together.** CR-01, CR-02 and CR-03 are one mechanism (stamp, re-check, use), and CR-36 and CR-38 consume the stamp. CR-13 is the base of CR-32, CR-43 and, as the same rule written a second time, CR-40. CR-27 to CR-31 are one unit (the issuer). CR-14 to CR-25 move as one unit with P2. CR-06, CR-12 and CR-50 share the question "which epoch to seal under".
-- **Limits meant as global but counted per device.** The `dfx.debug` rate (CR-33), the issuer's daily room and key counts (CR-28, CR-29), the mailbox rollback memory (CR-40), the mailbox turn lock (CR-20), the platform-key upload memory (CR-52). Each silently multiplies or resets with the number of devices or with a failover.
-- **Device clock used for a decision.** CR-24 (sign-in mail window), CR-29 (UTC day), CR-36 (billed interval), CR-42 (default `since`), CR-51 and CR-54 (timestamps of signed entries, low).
-- **Local inputs that switch behaviour across devices.** The device kind (`org` or `platform`, CR-54) and the settings `AGENT_RUNNER_LOGIN_AUTOMATION`, `AGENT_RUNNER_LOGIN_SANDBOX`, `AGENT_RUNNER_GUEST_OPERATOR_ROOT`, `AGENT_RUNNER_DFX_KEY_MAX_*`. `GUEST_OPERATOR_ROOT` survives the ADR-538 strip and is the one the hub cannot see today (CR-26).
-- **Copied rule code.** All of `agent_runner/crypto/` except `storage.py` and `prnotice.py` is a copy of `agent_hub/crypto` and `agent_hub/log`. For CR-55 to CR-57 the verdict "stays" or "removed" does not remove the skew risk while the copy exists; whether a test compares the two trees byte for byte was not checked.
-- **CR-49 holds two verdicts in one item.** Its verdict field says `stays` for the reader verification; `private_refusal` and `user_member` inside it should move (see its `why`). A work package may split it.
-- **Limits of this reading.** Hub files are named from a search of `src/agent_hub` by file name and symbol; the hub modules were not read. The package (P1 to P7) of each item is a reading of ADR-538 sections 2, 6 and 7. Callers in other groups (`quota.further`, `github.*`, `orchestrator.work`, `model.hosted`, `operations.pipeline`) are named but were not read.
+- **Test vectors.**
+  The five `vectors.py` files under `src/agent_runner/crypto/` (about 8 000 lines) are confirmed test-vector generators: each is headed "Copied from src/agent_hub/.../vectors.py", builds deterministic vectors with fixed keys and nonces, and has no importer in `src/agent_runner` outside the vectors modules themselves.
+  Their heads and their complete function lists were read, not every line of vector data.
+- **Gap in ADR-538.**
+  `cfpages` runs `cloudflare.pages_deploy` and `cloudflare.pages_rollback` on the runner with a person's sealed token, but ADR-538 never mentions Cloudflare (a search of the file for "cloudflare" and "pages_deploy" finds nothing).
+  Its sections 2 and 4 name only `github.*`, `mail.find` and `dfx.debug`.
+  CR-43 to CR-46 therefore have no package; they belong next to `dfx.debug` in P4 and in the removal list of its section 6. Whether the kinds `kas` and `personal_rules` in `crypto.credential.KINDS` have executors in other groups was not checked.
+- **Not covered by ADR-538 at all** (it is about credentials and content): CR-01, CR-02 (acting user), CR-36 (runtime attribution), CR-37, CR-38 (credit pause and continuation), CR-47 to CR-49, CR-54, CR-59.
+  CR-37 and CR-38 are the clearest case of the rule "a device only does what the hub tells it": the hub computes "exhausted" and the device decides everything that follows.
+- **"Central" has two meanings here.**
+  The hub is blind by design (ADR-003), so a decision that needs plaintext or keys (CR-03, CR-05, CR-08, CR-13, CR-55 to CR-58) cannot go to the hub application; it goes to the central executor or stays as a zero-trust check.
+  Decisions on metadata the hub already holds (CR-36, CR-37, CR-38, CR-33, the bounds of CR-28) can go to the hub itself.
+  A work package should say which of the two it means.
+- **Implement together.**
+  CR-01, CR-02 and CR-03 are one mechanism (stamp, re-check, use), and CR-36 and CR-38 consume the stamp.
+  CR-13 is the base of CR-32, CR-43 and, as the same rule written a second time, CR-40.
+  CR-27 to CR-31 are one unit (the issuer).
+  CR-14 to CR-25 move as one unit with P2.
+  CR-06, CR-12 and CR-50 share the question "which epoch to seal under".
+- **Limits meant as global but counted per device.**
+  The `dfx.debug` rate (CR-33), the issuer's daily room and key counts (CR-28, CR-29), the mailbox rollback memory (CR-40), the mailbox turn lock (CR-20), the platform-key upload memory (CR-52).
+  Each silently multiplies or resets with the number of devices or with a failover.
+- **Device clock used for a decision.**
+  CR-24 (sign-in mail window), CR-29 (UTC day), CR-36 (billed interval), CR-42 (default `since`), CR-51 and CR-54 (timestamps of signed entries, low).
+- **Local inputs that switch behaviour across devices.**
+  The device kind (`org` or `platform`, CR-54) and the settings `AGENT_RUNNER_LOGIN_AUTOMATION`, `AGENT_RUNNER_LOGIN_SANDBOX`, `AGENT_RUNNER_GUEST_OPERATOR_ROOT`, `AGENT_RUNNER_DFX_KEY_MAX_*`.
+  `GUEST_OPERATOR_ROOT` survives the ADR-538 strip and is the one the hub cannot see today (CR-26).
+- **Copied rule code.**
+  All of `agent_runner/crypto/` except `storage.py` and `prnotice.py` is a copy of `agent_hub/crypto` and `agent_hub/log`.
+  For CR-55 to CR-57 the verdict "stays" or "removed" does not remove the skew risk while the copy exists; whether a test compares the two trees byte for byte was not checked.
+- **CR-49 holds two verdicts in one item.**
+  Its verdict field says `stays` for the reader verification; `private_refusal` and `user_member` inside it should move (see its `why`).
+  A work package may split it.
+- **Limits of this reading.**
+  Hub files are named from a search of `src/agent_hub` by file name and symbol; the hub modules were not read.
+  The package (P1 to P7) of each item is a reading of ADR-538 sections 2, 6 and 7. Callers in other groups (`quota.further`, `github.*`, `orchestrator.work`, `model.hosted`, `operations.pipeline`) are named but were not read.

@@ -4,10 +4,12 @@
 - `tests/platform/runner/credentials/` (kit `kit.py`), `tests/platform/runner/requests/`,
   `tests/platform/runner/github/` (GitHub double fixtures in `conftest.py`).
 - Real PostgreSQL store, the real sync runtime (signed hub client, outbox) and org logs verified by the real reconcile
-  steps. The hub double extends the RUN-03 platform hub with `GET /v1/device/requests/{id}`,
+  steps.
+  The hub double extends the RUN-03 platform hub with `GET /v1/device/requests/{id}`,
   `POST /v1/device/requests/{id}/responses` (gapless `seq`, identical retries, closed after `final`),
   `GET|PUT /v1/device/credentials/{owner}/{kind}` (device signature, `expected_version`, `CK` epoch, active request of
-  the owner) and validates every request and answer against `contracts/api/`. Requests and records are sealed, and
+  the owner) and validates every request and answer against `contracts/api/`.
+  Requests and records are sealed, and
   responses opened, with the crypto reference functions and the vector identities.
 - GitHub: the GitHub double (DBL-02) as a real HTTP server on a loopback port of the package range, with its journal
   for the exact REST sequence and its fault injection; mock transports only for answers the double cannot give

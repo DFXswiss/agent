@@ -1,8 +1,10 @@
 # Runbook: monitoring patch handover
 
 Scope: bringing the platform's dashboards and alert rules into the existing DFX monitoring stack
-([08](../spec/08-monitoring.md), ADR-018, ADR-042). The assets live in the agent repository under
-`deploy/monitoring/` (details: `deploy/monitoring/README.md` and `deploy/monitoring/patch/README.md`). The
+([08](../spec/08-monitoring.md), ADR-018, ADR-042).
+The assets live in the agent repository under
+`deploy/monitoring/` (details: `deploy/monitoring/README.md` and `deploy/monitoring/patch/README.md`).
+The
 infrastructure repository is **never** pushed to from this work: the patch is rendered here and applied and reviewed
 there by its operators.
 
@@ -24,7 +26,8 @@ PYTHONPATH=deploy/monitoring .venv/bin/python -m agent_monitoring.patch \
 ```
 
 The renderer only reads the checkout (two `git clone --no-local` copies in a temporary directory) and proves
-`git apply --check` on a fresh copy. It prints the required **hand edits** on stderr and as `Hand edit:` lines in the
+`git apply --check` on a fresh copy.
+It prints the required **hand edits** on stderr and as `Hand edit:` lines in the
 patch header (watched hosts of the fleet absence rule and its regression test, the inventory tile's description).
 
 ## 3. Contents
@@ -52,4 +55,5 @@ patch header (watched hosts of the fleet absence rule and its regression test, t
 `deploy/monitoring/test-stack/up.sh --prefix <prefix> --textfile-dir <dir> --check` starts a Lima VM with the
 pinned Prometheus, node_exporter and Grafana versions of the existing stack, provisions the dashboards and rules and
 runs `promtool check/test rules`, `promtool check metrics` and the Grafana API checks; `down.sh --prefix <prefix>`
-removes it. E2E-17 runs the same against a real runner's textfile.
+removes it.
+E2E-17 runs the same against a real runner's textfile.

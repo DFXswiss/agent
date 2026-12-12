@@ -1,15 +1,19 @@
 # Key model
 
 Status: binding description of the state on `develop` (KOR-54, 2026-11-24), with the gaps that the cryptography
-packages close. It answers [concept §5 point 5](KONZEPT.md#k-5-b5) ("key derivation, release and device distribution
+packages close.
+It answers [concept §5 point 5](KONZEPT.md#k-5-b5) ("key derivation, release and device distribution
 are still to be defined technically"), [§13 point 1](KONZEPT.md#k-13-1), the open question of
 [idea 30](KONZEPT.md#k-idee-30) ("inheritance of rights, key distribution and revocation need a concept") and the
 "key model" of [§16 point 7](KONZEPT.md#k-16-b7) in one place.
 
-**What this document is.** The formats, labels, flows and verification rules are in
-[04-crypto.md](spec/04-crypto.md) and the ADRs it names; this document does not repeat them. It says, closed over
+**What this document is.**
+The formats, labels, flows and verification rules are in
+[04-crypto.md](spec/04-crypto.md) and the ADRs it names; this document does not repeat them.
+It says, closed over
 every principal: who holds which key, which scope a principal receives when, how each case of revocation and rotation
-works, what stays with a principal that has read something, where plaintext lies, and what the hub sees. Each rule has
+works, what stays with a principal that has read something, where plaintext lies, and what the hub sees.
+Each rule has
 an ID `KM-NN` and names the shared test vectors (or, for a rule that only one component enforces, the tests) that pin
 it in [§9](#9-rules-and-their-evidence). [§10](#10-concordance-with-the-concept) maps every place of the concept and
 every rule of the client to this document; [§11](#11-gaps-and-the-requirements-on-the-follow-up-packages) gives the
@@ -19,7 +23,8 @@ gaps with the exact requirement on the package that closes them and the decision
 `contracts/vectors/` by file and name, a test by file and test name, or a gap with its package), every concept anchor of
 [KONZEPT.md](KONZEPT.md) – every section, idea, rule and interpretation and the key-bearing points of §1, §3, §5, §8,
 §13 and §16 – appears in the concordance, every concordance row points to a section or rule of this document and its
-status agrees with the rules it cites, and every gap package has its requirement section. A rule that is added later
+status agrees with the rules it cites, and every gap package has its requirement section.
+A rule that is added later
 must bring its evidence (rule E-19 of the client: a gap is closed with a check that keeps it closed).
 
 Terms: *scope key* = a 32-byte key with an epoch (`OK_e`, `WK_e`, `CK_e`; [04 §2](spec/04-crypto.md#2-key-inventory));
@@ -28,86 +33,228 @@ whoever can open it; *entitled* = the verified log makes a principal a reader of
 
 ## 1. Principals
 
-| Principal | Identified by | Own long-term keys | Acts through | Built |
-|---|---|---|---|---|
-| **Human user** (optionally with the root-signed platform role `inviter`) | user ID (UUIDv7), registered identity `pub{kem,sig}`, passkeys | user identity (X25519 + Ed25519) in the identity bundle | browser sessions, its agent | yes |
-| **Browser session** of a user | P-256 session key in a 12 h session certificate signed by a passkey assertion | the session key; it holds the user's unlocked identity in memory while the tab is open; a **remembered browser** also keeps it at rest under a non-extractable IndexedDB key (`persist/device-key`, [06 §3.3](spec/06-web.md#33-prf-required-prf_missing-guidance)) | the user's identity | yes |
-| **Execution device** – org device (enrolled by an org invitation) or platform device (certified by the platform root) | device ID, `pub{kem,sig}` in the membership log (org device) or the platform log (platform device) | device identity (X25519 + Ed25519), runner storage key derived from it | the runner; the sessions it runs | yes |
-| **Sign-in method** of a user ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); specified, AUTH-02 … AUTH-07) | method ID, kind `passkey`, `password` or `key` | a passkey (PRF, or without PRF a passphrase), a password, or an access key (X25519 + Ed25519); each has its own slot of the one identity | browser sessions of any method; an access key may sign requests itself (`key.<hex>`) | no (passkey only) |
-| **Agent of the user** (main orchestrator, [idea 34](KONZEPT.md#k-idee-34), [ADR-056](adr/056-delegated-agent-access.md)) | agent ID (key ID `agent.<hex>` at the hub), a sub-principal of kind `agent` with its user as parent in every log of the user ([ADR-082](adr/082-agent-own-identity.md)); any number per user, each with its own keys and certificate, added `alongside` ([ADR-432](adr/432-any-number-of-orchestrators.md)) | agent key pair = its identity (X25519 opens its wraps, Ed25519 signs requests, entries, events, wraps, records); a delegation certificate by the user's identity; the registering agent of an account without a person holds the account's identity ([E-27](KONZEPT.md#e-27)) | its own identity with its user's rights | yes (local); on DFX hardware: in the session VM under the account `agent-orch` (KM-41) |
-| **Platform session** (a Claude Code session, its subagents) | session ID, bearer session token inside the VM | **none** | the device that runs it (device-signed events, operations and reads) | yes |
-| **Work, test and browser VM** ([E-08](KONZEPT.md#e-08), ideas [27](KONZEPT.md#k-idee-27), [28](KONZEPT.md#k-idee-28)) | VM ID | none (no scope key, no platform credential; the one exception: the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); an SSH key so released never enters it, a job gets only an agent connection to the device that holds it, ADR-101 section S1d) | platform operations of its session | work VM yes; test/browser VM: KOR-43, KOR-44 |
-| **Platform root** (operator) | compiled public key | Ed25519 platform root, offline | root-signed platform-log entries and operator requests | yes |
-| **Hub** | its response key | Ed25519 response key (signs responses only) | – | yes |
-| **Invitation holder** (transient) | `invite_id` | none: the 16-byte code derives `package_key` and `sk_inv` | proof of the code at the lookup of an org invitation, registration, accept or enrollment | yes |
-| **Support person** ([idea 29](KONZEPT.md#k-idee-29), [ADR-096](adr/096-support-release.md)) | user ID with the root-signed platform role `support`, bound to the root certification of its identity keys (`user_certify`) | its user identity (passkey, PRF) | its own identity, in person only (its agent is no support principal) | yes |
-| **Community member** ([E-20](KONZEPT.md#e-20)) | the user | the user identity; community key `CMK_e` | the user's identity | designed in KOR-26 (not on `develop`) |
+- Principal: **Human user** (optionally with the root-signed platform role `inviter`)
+  - Identified by: user ID (UUIDv7), registered identity `pub{kem,sig}`, passkeys
+  - Own long-term keys: user identity (X25519 + Ed25519) in the identity bundle
+  - Acts through: browser sessions, its agent
+  - Built: yes
+- Principal: **Browser session** of a user
+  - Identified by: P-256 session key in a 12 h session certificate signed by a passkey assertion
+  - Own long-term keys: the session key; it holds the user's unlocked identity in memory while the tab is open; a **remembered browser** also keeps it at rest under a non-extractable IndexedDB key (`persist/device-key`, [06 §3.3](spec/06-web.md#33-prf-required-prf_missing-guidance))
+  - Acts through: the user's identity
+  - Built: yes
+- Principal: **Execution device** – org device (enrolled by an org invitation) or platform device (certified by the platform root)
+  - Identified by: device ID, `pub{kem,sig}` in the membership log (org device) or the platform log (platform device)
+  - Own long-term keys: device identity (X25519 + Ed25519), runner storage key derived from it
+  - Acts through: the runner; the sessions it runs
+  - Built: yes
+- Principal: **Sign-in method** of a user ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); specified, AUTH-02 … AUTH-07)
+  - Identified by: method ID, kind `passkey`, `password` or `key`
+  - Own long-term keys: a passkey (PRF, or without PRF a passphrase), a password, or an access key (X25519 + Ed25519); each has its own slot of the one identity
+  - Acts through: browser sessions of any method; an access key may sign requests itself (`key.<hex>`)
+  - Built: no (passkey only)
+- Principal: **Agent of the user** (main orchestrator, [idea 34](KONZEPT.md#k-idee-34), [ADR-056](adr/056-delegated-agent-access.md))
+  - Identified by: agent ID (key ID `agent.<hex>` at the hub), a sub-principal of kind `agent` with its user as parent in every log of the user ([ADR-082](adr/082-agent-own-identity.md)); any number per user, each with its own keys and certificate, added `alongside` ([ADR-432](adr/432-any-number-of-orchestrators.md))
+  - Own long-term keys: agent key pair = its identity (X25519 opens its wraps, Ed25519 signs requests, entries, events, wraps, records); a delegation certificate by the user's identity; the registering agent of an account without a person holds the account's identity ([E-27](KONZEPT.md#e-27))
+  - Acts through: its own identity with its user's rights
+  - Built: yes (local); on DFX hardware: in the session VM under the account `agent-orch` (KM-41)
+- Principal: **Platform session** (a Claude Code session, its subagents)
+  - Identified by: session ID, bearer session token inside the VM
+  - Own long-term keys: **none**
+  - Acts through: the device that runs it (device-signed events, operations and reads)
+  - Built: yes
+- Principal: **Work, test and browser VM** ([E-08](KONZEPT.md#e-08), ideas [27](KONZEPT.md#k-idee-27), [28](KONZEPT.md#k-idee-28))
+  - Identified by: VM ID
+  - Own long-term keys: none (no scope key, no platform credential; the one exception: the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); an SSH key so released never enters it, a job gets only an agent connection to the device that holds it, ADR-101 section S1d)
+  - Acts through: platform operations of its session
+  - Built: work VM yes; test/browser VM: KOR-43, KOR-44
+- Principal: **Platform root** (operator)
+  - Identified by: compiled public key
+  - Own long-term keys: Ed25519 platform root, offline
+  - Acts through: root-signed platform-log entries and operator requests
+  - Built: yes
+- Principal: **Hub**
+  - Identified by: its response key
+  - Own long-term keys: Ed25519 response key (signs responses only)
+  - Acts through: –
+  - Built: yes
+- Principal: **Invitation holder** (transient)
+  - Identified by: `invite_id`
+  - Own long-term keys: none: the 16-byte code derives `package_key` and `sk_inv`
+  - Acts through: proof of the code at the lookup of an org invitation, registration, accept or enrollment
+  - Built: yes
+- Principal: **Support person** ([idea 29](KONZEPT.md#k-idee-29), [ADR-096](adr/096-support-release.md))
+  - Identified by: user ID with the root-signed platform role `support`, bound to the root certification of its identity keys (`user_certify`)
+  - Own long-term keys: its user identity (passkey, PRF)
+  - Acts through: its own identity, in person only (its agent is no support principal)
+  - Built: yes
+- Principal: **Community member** ([E-20](KONZEPT.md#e-20))
+  - Identified by: the user
+  - Own long-term keys: the user identity; community key `CMK_e`
+  - Acts through: the user's identity
+  - Built: designed in KOR-26 (not on `develop`)
 
 **One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-02 … AUTH-07).**
-The rows "Human user" and "Agent of the user" describe the built state. ADR-563 supersedes the distinction they draw:
+The rows "Human user" and "Agent of the user" describe the built state.
+ADR-563 supersedes the distinction they draw:
 the principal is the **user** (an account), whoever or whatever operates it, with any of its sign-in methods; "the
 registering agent of an account without a person" becomes the holder of an access key of that account (KM-46, KM-50),
 and "Agent of the user" means only the delegated agent.
 
 A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (with
 `AGENT_HUB_CAPACITY_MOVE`, a device with room when the parent's device is short of room,
-[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7), same rights, no keys. A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
+[ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7), same rights, no keys.
+A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
 ([§8](#8-reading-across-workgroups)).
 
 ## 2. Keys per principal
 
-| Key | Holder | At rest | Never at |
-|---|---|---|---|
-| PRF output `prf_i`, `KEK_i` | browser, per passkey and login; bound to the relying-party ID (a domain change loses every passkey slot, [ADR-004](adr/004-invitation-identity-without-keys-file.md)) | memory only | hub, device, agent |
-| Recovery code, `KEK_rec` | the user (written down); browser at use | – | hub (only `recovery_id`) |
-| User identity (private) | browser memory after unlock; the agent of an account without a person (it is the account's holder; with ADR-563: the client of any sign-in method after unlock, the access-key holder included) | hub: only sealed bundle slots (passkey, recovery); **a remembered browser**: IndexedDB under a non-extractable key; **the agent tool of an account without a person**: its state holds the sealed identity and the handover secret next to the agent key | device, VM, the agent of a person (since ADR-082; agents paired before are converted and delete their copy) |
-| Browser session key | browser | IndexedDB, non-extractable | anywhere else |
-| Support person's wraps of a released `WK_e` ([ADR-096](adr/096-support-release.md)) | the person (its own identity) | wraps at the hub, sealed to the key of its root certification | `OK`, any `CK`, an unreleased workgroup |
-| Device identity, storage key | the runner of that device | `keys/device.key` 0600; storage key derived, memory only | hub (public keys only), VM |
-| Agent key | the agent tool on the user's computer | login keychain or 0600 file | hub (public keys only) |
-| `OK_e` | org members; devices assigned to any workgroup of the org ([ADR-007](adr/007-devices-receive-org-key.md)) | wraps at the hub; runner storage-key encrypted | hub in clear, VM |
-| `WK_e` | members of the workgroup; **every org admin** (inherited read, [ADR-058](adr/058-admins-read-every-workgroup.md)); devices assigned to the workgroup; **every support person while the workgroup is released to support** (every epoch, [ADR-096](adr/096-support-release.md)) | as above | hub in clear, VM |
-| `CK_e` (per user) | the user; devices assigned to a workgroup in which the user has **explicit** access, in orgs the user joined by its own entry ([ADR-060](adr/060-direct-admission-of-existing-accounts.md)) | as above | hub in clear, VM; admins of other users |
-| Derived keys `k_event`, `k_cred`, `dk_e` (and, with KOR-33, `k_ctx`, `pk_e`) | whoever holds the scope key | transient | hub |
-| Platform root (private) | operator, offline | operator file | hub, devices, browsers (public key compiled in) |
-| Hub response key | hub | hub environment | – |
-| Model and GitHub credentials (values) | execution device while in use; guest memory of a running session (model credential only). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (E-62): the central executor while in use; from P3 the guest holds a session grant, no model credential | `CK`-encrypted records at the hub; never on disk in clear | hub, VM disk |
-| Operator subscriptions and operator GitHub token ([ADR-052](adr/052-operator-subscriptions.md), [ADR-053](adr/053-operator-github-account.md)) | platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: records sealed to the central platform key, used by the central executor only; the files end with the strip, P6) | 0600 files of the runner account; this row describes the state built today | hub, org devices, browsers |
+- Key: PRF output `prf_i`, `KEK_i`
+  - Holder: browser, per passkey and login; bound to the relying-party ID (a domain change loses every passkey slot, [ADR-004](adr/004-invitation-identity-without-keys-file.md))
+  - At rest: memory only
+  - Never at: hub, device, agent
+- Key: Recovery code, `KEK_rec`
+  - Holder: the user (written down); browser at use
+  - At rest: –
+  - Never at: hub (only `recovery_id`)
+- Key: User identity (private)
+  - Holder: browser memory after unlock; the agent of an account without a person (it is the account's holder; with ADR-563: the client of any sign-in method after unlock, the access-key holder included)
+  - At rest: hub: only sealed bundle slots (passkey, recovery); **a remembered browser**: IndexedDB under a non-extractable key; **the agent tool of an account without a person**: its state holds the sealed identity and the handover secret next to the agent key
+  - Never at: device, VM, the agent of a person (since ADR-082; agents paired before are converted and delete their copy)
+- Key: Browser session key
+  - Holder: browser
+  - At rest: IndexedDB, non-extractable
+  - Never at: anywhere else
+- Key: Support person's wraps of a released `WK_e` ([ADR-096](adr/096-support-release.md))
+  - Holder: the person (its own identity)
+  - At rest: wraps at the hub, sealed to the key of its root certification
+  - Never at: `OK`, any `CK`, an unreleased workgroup
+- Key: Device identity, storage key
+  - Holder: the runner of that device
+  - At rest: `keys/device.key` 0600; storage key derived, memory only
+  - Never at: hub (public keys only), VM
+- Key: Agent key
+  - Holder: the agent tool on the user's computer
+  - At rest: login keychain or 0600 file
+  - Never at: hub (public keys only)
+- Key: `OK_e`
+  - Holder: org members; devices assigned to any workgroup of the org ([ADR-007](adr/007-devices-receive-org-key.md))
+  - At rest: wraps at the hub; runner storage-key encrypted
+  - Never at: hub in clear, VM
+- Key: `WK_e`
+  - Holder: members of the workgroup; **every org admin** (inherited read, [ADR-058](adr/058-admins-read-every-workgroup.md)); devices assigned to the workgroup; **every support person while the workgroup is released to support** (every epoch, [ADR-096](adr/096-support-release.md))
+  - At rest: as above
+  - Never at: hub in clear, VM
+- Key: `CK_e` (per user)
+  - Holder: the user; devices assigned to a workgroup in which the user has **explicit** access, in orgs the user joined by its own entry ([ADR-060](adr/060-direct-admission-of-existing-accounts.md))
+  - At rest: as above
+  - Never at: hub in clear, VM; admins of other users
+- Key: Derived keys `k_event`, `k_cred`, `dk_e` (and, with KOR-33, `k_ctx`, `pk_e`)
+  - Holder: whoever holds the scope key
+  - At rest: transient
+  - Never at: hub
+- Key: Platform root (private)
+  - Holder: operator, offline
+  - At rest: operator file
+  - Never at: hub, devices, browsers (public key compiled in)
+- Key: Hub response key
+  - Holder: hub
+  - At rest: hub environment
+  - Never at: –
+- Key: Model and GitHub credentials (values)
+  - Holder: execution device while in use; guest memory of a running session (model credential only).
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (E-62): the central executor while in use; from P3 the guest holds a session grant, no model credential
+  - At rest: `CK`-encrypted records at the hub; never on disk in clear
+  - Never at: hub, VM disk
+- Key: Operator subscriptions and operator GitHub token ([ADR-052](adr/052-operator-subscriptions.md), [ADR-053](adr/053-operator-github-account.md))
+  - Holder: platform device only (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: records sealed to the central platform key, used by the central executor only; the files end with the strip, P6)
+  - At rest: 0600 files of the runner account; this row describes the state built today
+  - Never at: hub, org devices, browsers
 
 ## 3. Scopes
 
-| Scope | Key | Protects | Readers (entitlement) | Writers |
-|---|---|---|---|---|
-| Organization | `OK_e` | org profile, workgroup names, member and device profiles, org whiteboard | members; devices assigned to ≥ 1 workgroup | admins (member: its own profile) |
-| Workgroup | `WK_e` | prompts, session output, tool and file events, terminal, task titles, workgroup and task whiteboards, operation parameters and results, workgroup settings, platform reads, the names a support person needs (`support.info`) | explicit read/write members, members on the default workgroup, every admin (read), assigned devices, the support roster while released (ADR-096) | explicit `write` members; assigned devices for device kinds; support persons under a `write` release for prompts and the workgroup whiteboard |
-| Credentials | `CK_e` of one user | that user's credential records (GitHub, API key, Claude subscription, mailbox) | the owner; devices assigned to a workgroup with the owner's explicit access, in consented orgs | the owner; an eligible device acting on the owner's device request |
-| Dedupe | `dk_e` from `WK_e` | operation fingerprints (opaque tags) | `WK_e` holders | assigned devices |
-| Context objects (KOR-33, not on `develop`) | `k_ctx` from `WK_e`, per object | session context checkpoints, PR → task tags | `WK_e` holders (a restoring device must be assigned to the workgroup) | the authoring device |
-| Community (KOR-26, not on `develop`) | `CMK_e` | community messages and display names | every user, by anonymous key request | every user |
+- Scope: Organization
+  - Key: `OK_e`
+  - Protects: org profile, workgroup names, member and device profiles, org whiteboard
+  - Readers (entitlement): members; devices assigned to ≥ 1 workgroup
+  - Writers: admins (member: its own profile)
+- Scope: Workgroup
+  - Key: `WK_e`
+  - Protects: prompts, session output, tool and file events, terminal, task titles, workgroup and task whiteboards, operation parameters and results, workgroup settings, platform reads, the names a support person needs (`support.info`)
+  - Readers (entitlement): explicit read/write members, members on the default workgroup, every admin (read), assigned devices, the support roster while released (ADR-096)
+  - Writers: explicit `write` members; assigned devices for device kinds; support persons under a `write` release for prompts and the workgroup whiteboard
+- Scope: Credentials
+  - Key: `CK_e` of one user
+  - Protects: that user's credential records (GitHub, API key, Claude subscription, mailbox)
+  - Readers (entitlement): the owner; devices assigned to a workgroup with the owner's explicit access, in consented orgs
+  - Writers: the owner; an eligible device acting on the owner's device request
+- Scope: Dedupe
+  - Key: `dk_e` from `WK_e`
+  - Protects: operation fingerprints (opaque tags)
+  - Readers (entitlement): `WK_e` holders
+  - Writers: assigned devices
+- Scope: Context objects (KOR-33, not on `develop`)
+  - Key: `k_ctx` from `WK_e`, per object
+  - Protects: session context checkpoints, PR → task tags
+  - Readers (entitlement): `WK_e` holders (a restoring device must be assigned to the workgroup)
+  - Writers: the authoring device
+- Scope: Community (KOR-26, not on `develop`)
+  - Key: `CMK_e`
+  - Protects: community messages and display names
+  - Readers (entitlement): every user, by anonymous key request
+  - Writers: every user
 
 There is no key per task or per session: a task's content is workgroup content (the hierarchy is only organization →
 workgroup → task, [Grundprinzip](KONZEPT.md#k-gp)).
 
 ## 4. Who receives which scope, when
 
-| Trigger (log entry or action) | Receives | Delivered by |
-|---|---|---|
-| Registration ([04 §5.1](spec/04-crypto.md)) | the user: `CK_1` (created once per user, here) | self-wrap in `register/finish` |
-| Private org genesis | founder: `OK_1`, `WK_1` of the default workgroup | self-wraps in the genesis batch |
-| `accept` of a user invitation | invitee: current `OK`, `WK` of the invited and the default workgroup; the org's eligible devices become due for the invitee's `CK` | sealed package (AES-GCM under the code's `package_key`, not a wrap); later epochs by catch-up; own self-wraps; `CK` by catch-up from the invitee's clients |
-| `accept` of an admin invitation | as above (the package carries no inherited keys) | the other workgroups by catch-up after the visible accept ([ADR-058](adr/058-admins-read-every-workgroup.md)) |
-| `admit` (direct admission, [E-18](KONZEPT.md#e-18)) | subject: current `OK`, default `WK`, listed `WK`; **no** device of this org becomes due for the subject's `CK` | admitting batch (must wrap `OK` and default `WK`); rest by catch-up |
-| `grant` | subject: current `WK` (older on request); with the first explicit access in a workgroup with devices, those devices become due for the subject's `CK` | granting batch or catch-up |
-| `role` → admin | new admin: every epoch of every workgroup it reads by inheritance (never `CK` of others) | appointing batch, then catch-up of all epochs |
-| `wg_create` | creator, every admin, granted members: `WK_1` | the creating batch (refused without these wraps) |
-| `device_assign` (and `accept` of a device invitation) | device: `WK` of the workgroup, `OK`; the `CK` of every user with explicit access there in an org that user joined by its own entry – the assigning user's own `CK` only under that condition | assigning batch / package; other `CK` by catch-up from the owners' clients or from devices already eligible for them |
-| Pairing of the user's agent (`agent_add` in every log of the user, [ADR-082](adr/082-agent-own-identity.md)) | agent: every epoch of every scope its user reads and the user's `CK` (KM-40) | the confirming batches (wraps of every epoch the browser holds), later epochs by catch-up from any holder |
-| Passkey added / recovery | the new passkey slot of the same identity | browser upload after a PRF login |
-| "Remember this browser" | the browser profile: a local copy of the identity | IndexedDB, never sent |
-| Platform session started | nothing: the device decrypts and gives the VM plaintext of its own workgroup only | runner |
-| Community (KOR-26) | every user: `CMK_e` | anonymous key request served by any holder |
-| `support_grant {wg, access}` ([ADR-096](adr/096-support-release.md)) | every person of the support roster: every epoch of that `WK` (never `OK`, never `CK`); a person who joins support later gets the existing releases | the releasing batch (wraps of every epoch the releasing client holds), then catch-up from any holder (browsers, devices, agents) |
+- Trigger (log entry or action): Registration ([04 §5.1](spec/04-crypto.md))
+  - Receives: the user: `CK_1` (created once per user, here)
+  - Delivered by: self-wrap in `register/finish`
+- Trigger (log entry or action): Private org genesis
+  - Receives: founder: `OK_1`, `WK_1` of the default workgroup
+  - Delivered by: self-wraps in the genesis batch
+- Trigger (log entry or action): `accept` of a user invitation
+  - Receives: invitee: current `OK`, `WK` of the invited and the default workgroup; the org's eligible devices become due for the invitee's `CK`
+  - Delivered by: sealed package (AES-GCM under the code's `package_key`, not a wrap); later epochs by catch-up; own self-wraps; `CK` by catch-up from the invitee's clients
+- Trigger (log entry or action): `accept` of an admin invitation
+  - Receives: as above (the package carries no inherited keys)
+  - Delivered by: the other workgroups by catch-up after the visible accept ([ADR-058](adr/058-admins-read-every-workgroup.md))
+- Trigger (log entry or action): `admit` (direct admission, [E-18](KONZEPT.md#e-18))
+  - Receives: subject: current `OK`, default `WK`, listed `WK`; **no** device of this org becomes due for the subject's `CK`
+  - Delivered by: admitting batch (must wrap `OK` and default `WK`); rest by catch-up
+- Trigger (log entry or action): `grant`
+  - Receives: subject: current `WK` (older on request); with the first explicit access in a workgroup with devices, those devices become due for the subject's `CK`
+  - Delivered by: granting batch or catch-up
+- Trigger (log entry or action): `role` → admin
+  - Receives: new admin: every epoch of every workgroup it reads by inheritance (never `CK` of others)
+  - Delivered by: appointing batch, then catch-up of all epochs
+- Trigger (log entry or action): `wg_create`
+  - Receives: creator, every admin, granted members: `WK_1`
+  - Delivered by: the creating batch (refused without these wraps)
+- Trigger (log entry or action): `device_assign` (and `accept` of a device invitation)
+  - Receives: device: `WK` of the workgroup, `OK`; the `CK` of every user with explicit access there in an org that user joined by its own entry – the assigning user's own `CK` only under that condition
+  - Delivered by: assigning batch / package; other `CK` by catch-up from the owners' clients or from devices already eligible for them
+- Trigger (log entry or action): Pairing of the user's agent (`agent_add` in every log of the user, [ADR-082](adr/082-agent-own-identity.md))
+  - Receives: agent: every epoch of every scope its user reads and the user's `CK` (KM-40)
+  - Delivered by: the confirming batches (wraps of every epoch the browser holds), later epochs by catch-up from any holder
+- Trigger (log entry or action): Passkey added / recovery
+  - Receives: the new passkey slot of the same identity
+  - Delivered by: browser upload after a PRF login
+- Trigger (log entry or action): "Remember this browser"
+  - Receives: the browser profile: a local copy of the identity
+  - Delivered by: IndexedDB, never sent
+- Trigger (log entry or action): Platform session started
+  - Receives: nothing: the device decrypts and gives the VM plaintext of its own workgroup only
+  - Delivered by: runner
+- Trigger (log entry or action): Community (KOR-26)
+  - Receives: every user: `CMK_e`
+  - Delivered by: anonymous key request served by any holder
+- Trigger (log entry or action): `support_grant {wg, access}` ([ADR-096](adr/096-support-release.md))
+  - Receives: every person of the support roster: every epoch of that `WK` (never `OK`, never `CK`); a person who joins support later gets the existing releases
+  - Delivered by: the releasing batch (wraps of every epoch the releasing client holds), then catch-up from any holder (browsers, devices, agents)
 
 **Catch-up** ([04 §5.11](spec/04-crypto.md#511-catch-up-wrapping)) is what makes all of this work without anybody
 online: every holder (browser on sync, device on reconcile) wraps for every entitled recipient that has no wrap yet,
@@ -118,67 +265,160 @@ as far as rules W1/W2 allow; the hub stores only what W3 allows in its own log s
 The general rule: losing the right to **read** a scope puts that scope into the rotation set
 `R(before, after, subject)` ([04 §4.7](spec/04-crypto.md#47-membership-log)); the triggering entry, one `rotate` per
 element of R and the wraps of the new epochs for every remaining reader go to the hub in **one** batch, which the hub
-refuses otherwise. Losing only the right to write rotates nothing (the reader rule E5 refuses the writes). Rotation
+refuses otherwise.
+Losing only the right to write rotates nothing (the reader rule E5 refuses the writes).
+Rotation
 protects what is written **after** it; what a principal read before stays with it ([idea 30](KONZEPT.md#k-idee-30),
 last sentence) – the client says so where it matters.
 
-| Case | Rotates | Who | What the revoked principal keeps |
-|---|---|---|---|
-| Member removed | `OK`; every `WK` it could read (incl. by inheritance) | the removing admin, same batch | everything read and every old epoch it held |
-| Member leaves | same, as `pending` | remaining admins/writers in the background | same |
-| `ungrant` | that `WK` (not if the member still reads it as admin) | admin, same batch | same, for that workgroup |
-| Admin demoted (`role` → member) | every `WK` it read only by inheritance | the demoting admin; self-demotion: `pending` | same |
-| Device unassigned from one of several workgroups | that `WK` | admin, same batch | that workgroup's plaintext and keys already on the device |
-| Device unassigned from its last workgroup / removed | that `WK` and `OK` | admin, same batch | plaintext and keys already on the device |
-| Device loses eligibility for a user's `CK` | `CK` of that user (never in R, **not atomic**: until the owner's browser is online the old `CK` stays current) | the owner's browser (re-encrypts the records) | old credential values |
-| Platform device decertified | as unassignment in every org that uses it | next admin browser (`rotation_pending`); the hub refuses the device at once | as unassignment |
-| `org_platform_access` withdrawn ([ADR-026](adr/026-platform-device-entitlement.md)) | nothing: existing platform-device assignments stay until an admin unassigns them (then as unassignment) | admin | until unassigned: everything it is assigned to |
-| `user_decertify` | nothing: it ends the identity anchor for **new** admissions; memberships stay | operator | – |
-| `wg_archive` | nothing: readers keep reading the archived workgroup | – | – |
-| Invitation revoked | nothing | – | **if the code leaked and its package was looked up before the revocation**: the package epochs (`OK`, `WK` of the invited and default workgroup) until the next rotation of those scopes – [decision D2](#decisions-for-the-orchestrator) |
-| Agent revoked or replaced | every scope it read (= its user's), in the removing or replacing batch of every log; afterwards the user's `CK` | the user's client (browser or active agent), the agent itself as `pending`, an admin | everything read and every old epoch it held; an agent paired before ADR-082 also a copy of the user's identity it may have made (no rekey); under equal rights it may have replaced the recovery code or registered a passkey through recovery (the user checks the passkey list) |
-| Remembered browser forgotten | nothing: "Forget" deletes the local key; it works only on that browser | the user, on that browser | a lost or stolen remembered browser keeps the identity: as a leaked identity (next row) |
-| Leaked user identity (lost unlocked device, remembered browser, a passkey or recovery code used by somebody else, the agent's copy) | **nothing exists today**: identities do not rotate | – | everything the identity can open and sign, now and later – [gap KOR-57](#kor-57--own-identity-of-the-agent-real-revocation-orchestrator-on-dfx-hardware) point 5 |
-| Passkey removed | nothing: the slot is deleted; the identity stays | the user | – (if the passkey was compromised before: as a leaked identity) |
-| Recovery code replaced | nothing: the slot is resealed | the user | – (if the code was used by somebody else: as a leaked identity) |
-| All passkeys and the code lost | the identity is lost; an admin removes and re-invites (rotation as removal) | admin | – |
-| Admitted without consent ([ADR-060](adr/060-direct-admission-of-existing-accounts.md)) | – (no device of that org was due for the user's `CK`) | – | – |
-| Platform root lost or compromised | no rotation path: a new root needs a new build and new certifications ([ADR-023](adr/023-platform-root-key.md), runbook `platform-root-key.md`) | operator | a compromised root can certify devices and identities until the new build is everywhere |
-| Hub response key replaced | org devices take it from the next invitation package; platform devices pinned it on first use from `/v1/config` | operator | – ([gap KOR-55](#kor-55--trust-anchor-of-the-runner) point 4) |
-| Support release revoked (`support_revoke`, [ADR-096](adr/096-support-release.md)) | that `WK` (always, computed from the org log alone) | the revoking admin or writer, same batch | everything read and every epoch it held |
-| Person leaves support (`role_revoke support`, `user_decertify`) | every released `WK` whose current epoch was wrapped to the person (`rotation_pending`, derived by the hub from its stored wraps) | the next admin or writer client in the background; the hub refuses the person at once | as above; a hub that withholds the role end and still serves the person is the residual of ADR-096 §3 (as for decertified devices) |
+- Case: Member removed
+  - Rotates: `OK`; every `WK` it could read (incl. by inheritance)
+  - Who: the removing admin, same batch
+  - What the revoked principal keeps: everything read and every old epoch it held
+- Case: Member leaves
+  - Rotates: same, as `pending`
+  - Who: remaining admins/writers in the background
+  - What the revoked principal keeps: same
+- Case: `ungrant`
+  - Rotates: that `WK` (not if the member still reads it as admin)
+  - Who: admin, same batch
+  - What the revoked principal keeps: same, for that workgroup
+- Case: Admin demoted (`role` → member)
+  - Rotates: every `WK` it read only by inheritance
+  - Who: the demoting admin; self-demotion: `pending`
+  - What the revoked principal keeps: same
+- Case: Device unassigned from one of several workgroups
+  - Rotates: that `WK`
+  - Who: admin, same batch
+  - What the revoked principal keeps: that workgroup's plaintext and keys already on the device
+- Case: Device unassigned from its last workgroup / removed
+  - Rotates: that `WK` and `OK`
+  - Who: admin, same batch
+  - What the revoked principal keeps: plaintext and keys already on the device
+- Case: Device loses eligibility for a user's `CK`
+  - Rotates: `CK` of that user (never in R, **not atomic**: until the owner's browser is online the old `CK` stays current)
+  - Who: the owner's browser (re-encrypts the records)
+  - What the revoked principal keeps: old credential values
+- Case: Platform device decertified
+  - Rotates: as unassignment in every org that uses it
+  - Who: next admin browser (`rotation_pending`); the hub refuses the device at once
+  - What the revoked principal keeps: as unassignment
+- Case: `org_platform_access` withdrawn ([ADR-026](adr/026-platform-device-entitlement.md))
+  - Rotates: nothing: existing platform-device assignments stay until an admin unassigns them (then as unassignment)
+  - Who: admin
+  - What the revoked principal keeps: until unassigned: everything it is assigned to
+- Case: `user_decertify`
+  - Rotates: nothing: it ends the identity anchor for **new** admissions; memberships stay
+  - Who: operator
+  - What the revoked principal keeps: –
+- Case: `wg_archive`
+  - Rotates: nothing: readers keep reading the archived workgroup
+  - Who: –
+  - What the revoked principal keeps: –
+- Case: Invitation revoked
+  - Rotates: nothing
+  - Who: –
+  - What the revoked principal keeps: **if the code leaked and its package was looked up before the revocation**: the package epochs (`OK`, `WK` of the invited and default workgroup) until the next rotation of those scopes – [decision D2](#decisions-for-the-orchestrator)
+- Case: Agent revoked or replaced
+  - Rotates: every scope it read (= its user's), in the removing or replacing batch of every log; afterwards the user's `CK`
+  - Who: the user's client (browser or active agent), the agent itself as `pending`, an admin
+  - What the revoked principal keeps: everything read and every old epoch it held; an agent paired before ADR-082 also a copy of the user's identity it may have made (no rekey); under equal rights it may have replaced the recovery code or registered a passkey through recovery (the user checks the passkey list)
+- Case: Remembered browser forgotten
+  - Rotates: nothing: "Forget" deletes the local key; it works only on that browser
+  - Who: the user, on that browser
+  - What the revoked principal keeps: a lost or stolen remembered browser keeps the identity: as a leaked identity (next row)
+- Case: Leaked user identity (lost unlocked device, remembered browser, a passkey or recovery code used by somebody else, the agent's copy)
+  - Rotates: **nothing exists today**: identities do not rotate
+  - Who: –
+  - What the revoked principal keeps: everything the identity can open and sign, now and later – [gap KOR-57](#kor-57--own-identity-of-the-agent-real-revocation-orchestrator-on-dfx-hardware) point 5
+- Case: Passkey removed
+  - Rotates: nothing: the slot is deleted; the identity stays
+  - Who: the user
+  - What the revoked principal keeps: – (if the passkey was compromised before: as a leaked identity)
+- Case: Recovery code replaced
+  - Rotates: nothing: the slot is resealed
+  - Who: the user
+  - What the revoked principal keeps: – (if the code was used by somebody else: as a leaked identity)
+- Case: All passkeys and the code lost
+  - Rotates: the identity is lost; an admin removes and re-invites (rotation as removal)
+  - Who: admin
+  - What the revoked principal keeps: –
+- Case: Admitted without consent ([ADR-060](adr/060-direct-admission-of-existing-accounts.md))
+  - Rotates: – (no device of that org was due for the user's `CK`)
+  - Who: –
+  - What the revoked principal keeps: –
+- Case: Platform root lost or compromised
+  - Rotates: no rotation path: a new root needs a new build and new certifications ([ADR-023](adr/023-platform-root-key.md), runbook `platform-root-key.md`)
+  - Who: operator
+  - What the revoked principal keeps: a compromised root can certify devices and identities until the new build is everywhere
+- Case: Hub response key replaced
+  - Rotates: org devices take it from the next invitation package; platform devices pinned it on first use from `/v1/config`
+  - Who: operator
+  - What the revoked principal keeps: – ([gap KOR-55](#kor-55--trust-anchor-of-the-runner) point 4)
+- Case: Support release revoked (`support_revoke`, [ADR-096](adr/096-support-release.md))
+  - Rotates: that `WK` (always, computed from the org log alone)
+  - Who: the revoking admin or writer, same batch
+  - What the revoked principal keeps: everything read and every epoch it held
+- Case: Person leaves support (`role_revoke support`, `user_decertify`)
+  - Rotates: every released `WK` whose current epoch was wrapped to the person (`rotation_pending`, derived by the hub from its stored wraps)
+  - Who: the next admin or writer client in the background; the hub refuses the person at once
+  - What the revoked principal keeps: as above; a hub that withholds the role end and still serves the person is the residual of ADR-096 §3 (as for decertified devices)
 
 Old epochs are never deleted and never re-encrypted: a removed principal with a copy of the hub's ciphertexts can
 open what it could open before, never what is written after the rotation.
 
 ## 6. Where plaintext lies
 
-| Place | Plaintext of | Why |
-|---|---|---|
-| Browser (open tab) | everything the user can read, after unlock; a remembered browser keeps the identity at rest | the user reads it |
-| The user's computer with the agent tool | everything the user can read (the agent receives every scope of its user, KM-40) | [E-04](KONZEPT.md#e-04), [A3](KONZEPT.md#a-3) |
-| Execution device (runner) | every scope of every workgroup assigned to it, the org scope, the credentials of eligible users, the operator's tokens on platform devices; at rest under the storage key, in memory in clear (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: a runner device of the platform holds no credential and no operator token from P6 and no organization or workgroup scope from P7 - the central executor holds them; this row describes the state built today) | the device executes ([§5 point 4](KONZEPT.md#k-5-b4), [A7](KONZEPT.md#a-7)) |
-| Session VM (guest) | its own workgroup's content that the runner hands over, the model credential of running sessions in memory (target of ADR-538, E-62: from P3 a session grant and the boot key instead of the model credential, from P7 the content sealed under the session keys of its own sessions, which the runner cannot read); no content of other workgroups (since [E-72](KONZEPT.md#e-72) point 2C a session reads only its own workgroup and the organization level, [§8](#8-reading-across-workgroups)); with KOR-57 on DFX hardware the orchestrator session's own agent key and everything its user can read | the session works on it |
-| Work, test and browser VM | what the session copies into it (no keys, no platform credentials; the one exception: the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); an SSH key so released stays on the device, the job gets only its agent connection, ADR-101 section S1d) | [E-08](KONZEPT.md#e-08), [E-09](KONZEPT.md#e-09) |
-| Model provider, GitHub | prompts and code the session sends | inherent, the user's choice of access |
-| Telegram (the user's own bot of the hosted orchestrator) | the texts of the orchestrator's conversation in the chats the user linked, both ways, and the voice messages the linked accounts send ([ADR-835](adr/835-telegram-voice-messages-and-files.md)); the bot token stays in the `CK`-sealed `telegram_bot` record and the executing device's memory, which also handles the chat texts in plaintext and downloads a linked account's voice messages with the token (`getFile` and the download), carrying the audio in memory, for the one hand-over only, to the orchestrator's guest, which transcribes it offline; the transcript becomes the prompt (ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts are session content under ADR-538 §4a / P7, D-538-3; open deviation, ADR-706) | the user's choice after the notice that bot chats are not end-to-end encrypted ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md)); no new key, no new key holder |
-| Hub | nothing confidential ([§7](#7-what-the-hub-sees)) | [§5 point 2](KONZEPT.md#k-5-b2) |
+- Place: Browser (open tab)
+  - Plaintext of: everything the user can read, after unlock; a remembered browser keeps the identity at rest
+  - Why: the user reads it
+- Place: The user's computer with the agent tool
+  - Plaintext of: everything the user can read (the agent receives every scope of its user, KM-40)
+  - Why: [E-04](KONZEPT.md#e-04), [A3](KONZEPT.md#a-3)
+- Place: Execution device (runner)
+  - Plaintext of: every scope of every workgroup assigned to it, the org scope, the credentials of eligible users, the operator's tokens on platform devices;
+    at rest under the storage key, in memory in clear (target of [ADR-538](adr/538-a-runner-is-only-hardware.md), E-62: a runner device of the platform holds no credential and no operator token from P6 and no organization or workgroup scope from P7 - the central executor holds them; this row describes the state built today)
+  - Why: the device executes ([§5 point 4](KONZEPT.md#k-5-b4), [A7](KONZEPT.md#a-7))
+- Place: Session VM (guest)
+  - Plaintext of: its own workgroup's content that the runner hands over, the model credential of running sessions in memory (target of ADR-538, E-62: from P3 a session grant and the boot key instead of the model credential, from P7 the content sealed under the session keys of its own sessions, which the runner cannot read);
+    no content of other workgroups (since [E-72](KONZEPT.md#e-72) point 2C a session reads only its own workgroup and the organization level, [§8](#8-reading-across-workgroups)); with KOR-57 on DFX hardware the orchestrator session's own agent key and everything its user can read
+  - Why: the session works on it
+- Place: Work, test and browser VM
+  - Plaintext of: what the session copies into it (no keys, no platform credentials; the one exception: the vault items the owner released for that task (ADR-904 decision 3, ADR-101 section S1c: one task, at most 8 hours, in a tmpfs for the job that names them, masked in its output); an SSH key so released stays on the device, the job gets only its agent connection, ADR-101 section S1d)
+  - Why: [E-08](KONZEPT.md#e-08), [E-09](KONZEPT.md#e-09)
+- Place: Model provider, GitHub
+  - Plaintext of: prompts and code the session sends
+  - Why: inherent, the user's choice of access
+- Place: Telegram (the user's own bot of the hosted orchestrator)
+  - Plaintext of: the texts of the orchestrator's conversation in the chats the user linked, both ways, and the voice messages the linked accounts send ([ADR-835](adr/835-telegram-voice-messages-and-files.md));
+    the bot token stays in the `CK`-sealed `telegram_bot` record and the executing device's memory, which also handles the chat texts in plaintext and downloads a linked account's voice messages with the token (`getFile` and the download), carrying the audio in memory, for the one hand-over only, to the orchestrator's guest, which transcribes it offline;
+    the transcript becomes the prompt (ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+    the chat texts are session content under ADR-538 §4a / P7, D-538-3; open deviation, ADR-706)
+  - Why: the user's choice after the notice that bot chats are not end-to-end encrypted ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md)); no new key, no new key holder
+- Place: Hub
+  - Plaintext of: nothing confidential ([§7](#7-what-the-hub-sees))
+  - Why: [§5 point 2](KONZEPT.md#k-5-b2)
 
 Assigning a device to a workgroup (or, with KOR-41, to the whole organization) therefore gives **that device** the
 keys: the assignment decides where people's tasks run, but where a task runs, its content lies in clear
-([A7](KONZEPT.md#a-7)). The security page says so; the assignment dialog does not yet
-([KOR-41](#kor-41--organization-wide-device-assignment)). How this reads against [idea 35](KONZEPT.md#k-idee-35)
+([A7](KONZEPT.md#a-7)).
+The security page says so; the assignment dialog does not yet
+([KOR-41](#kor-41--organization-wide-device-assignment)).
+How this reads against [idea 35](KONZEPT.md#k-idee-35)
 ("the assignment steers computing capacity, not data access") is [decision D1](#decisions-for-the-orchestrator).
 
 ## 7. What the hub sees
 
-The exhaustive list is [04 §7](spec/04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive). For keys it means: the
+The exhaustive list is [04 §7](spec/04-crypto.md#7-what-the-hub-sees-in-plaintext-exhaustive).
+For keys it means: the
 hub stores public keys, the two logs, wraps and signatures, the sealed bundle slots and the agent's sealed handover;
 it never holds or derives a scope key, a private key, a PRF output, a code or a credential value (enforced by the
 zero-knowledge canary scan, KM-36); its own operator settings aside, the one credential it holds is its read login
 at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)), and for a
-`loki.query` it sees the query text and relays the result in memory only. It sees the metadata of rights and key distribution (who is entitled to which
-epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4). The read log of
+`loki.query` it sees the query text and relays the result in memory only.
+It sees the metadata of rights and key distribution (who is entitled to which
+epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
+The read log of
 sessions is metadata too (IDs only): which session read which workgroup or task when and on whose instruction
 ([ADR-089](adr/089-sessions-read-like-their-human.md) §4).
 
@@ -192,41 +432,55 @@ present an invented organization to a platform device ([gap KOR-55](#kor-55--tru
 ## 8. Reading across workgroups
 
 Until KOR-45 ([ADR-024](adr/024-session-read-scope.md)) a session read with the rights of its task owner
-**intersected with its own workgroup**; other workgroups were visible by name only. The device holds exactly the keys
-of its assigned workgroups (KM-14), so this is also what it *can* read. KOR-45 lifted the intersection with the
+**intersected with its own workgroup**; other workgroups were visible by name only.
+The device holds exactly the keys
+of its assigned workgroups (KM-14), so this is also what it *can* read.
+KOR-45 lifted the intersection with the
 workgroup ([ADR-089](adr/089-sessions-read-like-their-human.md): points 1, 2 and 4-6 below are built, way B of point 3
-is not). The key model requires of it:
+is not).
+The key model requires of it:
 
 1. **Rights:** since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) ([E-72](KONZEPT.md#e-72)
    point 2C, which replaces "owner ∩ instructing human") a session reads its own workgroup and the organization level
    only, whoever instructs it, evaluated at call time on the verified log (the task owner must still read the
-   workgroup). Every other workgroup is `forbidden` alike, so no writer of a task learns through the agent what only
-   the owner may read. The points 2-4 below describe the way A/B choice for cross-workgroup reads that ADR-089 built;
+   workgroup).
+   Every other workgroup is `forbidden` alike, so no writer of a task learns through the agent what only
+   the owner may read.
+   The points 2-4 below describe the way A/B choice for cross-workgroup reads that ADR-089 built;
    with 2C no session reads another workgroup.
 2. **Keys – way A, existing entitlement (default, no change of the verifiers):** the device reads another workgroup
    with a `WK` it already holds because it is **assigned** to that workgroup (directly, or through the
-   organization-wide assignment of KOR-41). KOR-45 may not add a wrap rule, a new scope or a wrap from a human to a
+   organization-wide assignment of KOR-41).
+   KOR-45 may not add a wrap rule, a new scope or a wrap from a human to a
    device that the log does not entitle – its own scope boundary says the log verifiers are only used through existing
-   wraps, and a wrap outside the log is refused by every verifier (KM-05, KM-06). A workgroup whose key the device does
+   wraps, and a wrap outside the log is refused by every verifier (KM-05, KM-06).
+   A workgroup whose key the device does
    not hold is answered as unreadable with the reason and the triggered action (E-05: the admin is asked to assign the
-   device, or to give it to the organization), never silently empty. Because the key is technically required, this is
-   the exception of [E-11](KONZEPT.md#e-11), not a release the user must give in advance. Target of
+   device, or to give it to the organization), never silently empty.
+   Because the key is technically required, this is
+   the exception of [E-11](KONZEPT.md#e-11), not a release the user must give in advance.
+   Target of
    [ADR-538](adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](KONZEPT.md#e-62), last steps of P7): the central
    executor, which holds the workgroup keys, evaluates and answers the read and seals the answer under the session
    key; a runner device of the platform holds no `WK`, and the assignment condition stays as a rule of which device
    serves which workgroup.
 3. **Keys – way B, a read release per task (only as a cryptography package):** KOR-45's text also names "a release the
-   human gives when creating the task, without an extra step". In the key model that is a **new entitlement**: a
+   human gives when creating the task, without an extra step".
+   In the key model that is a **new entitlement**: a
    signed membership-log entry by the owner (and, for an instruction of another human, by that human) "device D may
    read workgroup B for task T", visible in the log, ended by the task's end or a revocation, with B's `WK` in R at
-   the end; W2, catch-up, R and the batch rule must know it in all three verifiers, with vectors. That is Spur-K work
+   the end; W2, catch-up, R and the batch rule must know it in all three verifiers, with vectors.
+   That is Spur-K work
    outside KOR-45's boundary; whether it is wanted is [decision D3](#decisions-for-the-orchestrator).
 4. **What lies where:** content of another workgroup that a session read is plaintext in that session's VM, in what it
    writes into its own workgroup (chat, whiteboard, results) and in its context checkpoints (KOR-33), which are sealed
-   under the **session's** workgroup key. Reading across workgroups therefore copies content into the reading
-   workgroup's scope, the way a human copying a text does ([idea 30](KONZEPT.md#k-idee-30), last sentence). Required:
+   under the **session's** workgroup key.
+   Reading across workgroups therefore copies content into the reading
+   workgroup's scope, the way a human copying a text does ([idea 30](KONZEPT.md#k-idee-30), last sentence).
+   Required:
    the harness tells the session that every reader of its workgroup can see what it writes there; the security page
-   says it; every such read is in the read log (point 5). A stricter mode – hand the session only what every current
+   says it; every such read is in the read log (point 5).
+   A stricter mode – hand the session only what every current
    reader of its workgroup may read – may be offered as a voluntary workgroup setting (E-11: restrictions are
    optional), never as the default.
 5. **Audit:** every read names the owner, the person whose instruction the turn follows (for the audit only) and the
@@ -239,8 +493,10 @@ is not). The key model requires of it:
 
 Evidence: `file.json#name` is a vector of `contracts/vectors/` (a negative vector by its `name`, a positive case by its
 `name`, or a top-level entry); every implementation – the hub reference `agent_hub`, the runner copy
-`agent_runner.crypto` and the web core `web/src/core` – runs every vector of the log and crypto files. `test:` names a
-test of a rule that only one component enforces, as `path::test name`. `gap <package>` (for example `gap KOR-55` or `gap AUTH-05`) marks a rule that is not built yet.
+`agent_runner.crypto` and the web core `web/src/core` – runs every vector of the log and crypto files.
+`test:` names a
+test of a rule that only one component enforces, as `path::test name`.
+`gap <package>` (for example `gap KOR-55` or `gap AUTH-05`) marks a rule that is not built yet.
 
 | Rule | Statement | Enforced by | Evidence |
 |---|---|---|---|
@@ -298,7 +554,8 @@ test of a rule that only one component enforces, as `path::test name`. `gap <pac
 ## 10. Concordance with the concept
 
 Every section and idea of [part A](KONZEPT.md#teil-a--das-konzept), every rule of part B and every interpretation of
-part C, with its bearing on the key model. Status: **carried** (the key model supports it as built), **carried
+part C, with its bearing on the key model.
+Status: **carried** (the key model supports it as built), **carried
 (pending KOR-NN)** (designed in a package not yet on `develop`), **gap → KOR-NN** (the named package must close it, §11),
 **decision needed** (a tension this comparison cannot resolve, [§11](#decisions-for-the-orchestrator)), **none** (no
 bearing on keys).
@@ -472,7 +729,8 @@ vectors (in all three verifiers) or tests and sets the concordance row to "carri
    - private org: the genesis founder `(by, pub)` is an **identity anchor** of [04 §4.8](spec/04-crypto.md#48-platform-log-new)
      – a `user_certify` of exactly these keys, or the `user_invite` whose invited user ID is the founder **together with
      an `id_sig` of (founder, pub) under that invitation's `pk_inv`** (carried by the org, e.g. in the genesis or in a
-     first log entry). An invited user ID alone is not enough: a hub could reuse it with keys of its own;
+     first log entry).
+     An invited user ID alone is not enough: a hub could reuse it with keys of its own;
    - team org: an `org_platform_access` entry granting it (or the root-signed switches and lists of KOR-49).
    `genesis.private`, which only the hub binds to an invitation, no longer suffices; KM-09 then covers private orgs
    too.
@@ -481,14 +739,19 @@ vectors (in all three verifiers) or tests and sets the concordance row to "carri
    team org accepted; an old head on a platform device refused; a session whose task owner the hub binds to a principal
    that is not a writer of the workgroup refused (the "foreign owner binding" of KOR-55).
 3. **Default workgroup reducible** (KM-32): a log entry (or an extended `grant` on the default workgroup) sets a member
-   to `read` there. R stays **empty** (the member keeps reading; `R` is about losing read); E5 at `lh` and at receipt
-   refuses its writes. The default for new members stays `write`. Vectors for the entry and E5.
-4. **Hub key pinning**: platform devices pin the hub response key from `/v1/config` on first use. Either anchor it in
+   to `read` there.
+   R stays **empty** (the member keeps reading; `R` is about losing read); E5 at `lh` and at receipt
+   refuses its writes.
+   The default for new members stays `write`.
+   Vectors for the entry and E5.
+4. **Hub key pinning**: platform devices pin the hub response key from `/v1/config` on first use.
+Either anchor it in
    the platform log or state the residual risk in [04 §9](spec/04-crypto.md#9-threat-model).
 
 ### KOR-56 – Support as a principal
 
-**Status (KOR-56, [ADR-096](adr/096-support-release.md)):** built – points 1–6 with KM-33. Decisions where this
+**Status (KOR-56, [ADR-096](adr/096-support-release.md)):** built – points 1–6 with KM-33.
+Decisions where this
 section left a choice: releases by an admin or a writer of the workgroup; names through a `support.info` event under
 `WK` (no `OK`); support writes prompts and the workgroup whiteboard only; a person's role end owes the rotation of the
 released workgroups whose current epoch it held (derived by the hub, residual stated in ADR-096 §3).
@@ -498,17 +761,20 @@ released workgroups whose current epoch it held (derived by the hub, residual st
    `support` in the platform log (not a hub table: the runner and every browser must verify it).
 2. **Release to the team, keys per person:** the workgroup is released to "DFX support" ([idea 29](KONZEPT.md#k-idee-29)),
    not to a named person: a membership-log entry `support_grant {wg, access read|write}` by an admin or a writer of the
-   workgroup (decide in the ADR) and `support_revoke {wg}`. Entitlement = valid support role ∧ active release, so the
+   workgroup (decide in the ADR) and `support_revoke {wg}`.
+   Entitlement = valid support role ∧ active release, so the
    wraps go **to each support person** (W2 and catch-up know the rule): a person who gets the role later receives the
    keys of existing releases by catch-up, and no shared support key exists that would have to be replaced for
    everybody when one person leaves.
 3. **What support gets:** the released workgroup's `WK` only – never `OK` (it carries every workgroup name, all member
-   profiles and the org whiteboard) and never `CK`. The support view therefore needs what it shows in the release
+   profiles and the org whiteboard) and never `CK`.
+   The support view therefore needs what it shows in the release
    itself (workgroup name, the display names of the workgroup's members, sealed under that `WK` by the releasing
    client) or shows authors by their short ID mark – decide in the ADR.
 4. **Revocation:** `support_revoke`, and the end of a person's role (`role_revoke`), put that `WK` into R for the
    affected person(s), in the same atomic batch; a role revocation marks the affected orgs `rotation_pending` like a
-   decertification. Personnel change rotates only the workgroups that person could read.
+   decertification.
+   Personnel change rotates only the workgroups that person could read.
 5. **Audit:** every read and write of support is in the read log and the audit with actor "support <name>" (§8 point 6);
    the org sees it.
 6. **Vectors:** grant and revoke entries, the forged entry by the hub, a grant without a valid role at the reader,
@@ -525,24 +791,30 @@ decision of the owner ([E-25](KONZEPT.md#e-25)); point 6 built with the orchestr
 1. **Sub-principal** (KM-30): the agent gets its own identity as a sub-principal of its user in every org log the user
    is in, appended with the user's signature (passkey gesture at pairing); it is entitled to exactly what its user is
    entitled to (`OK`, `WK` incl. inheritance, and the user's `CK`) and to nothing else – in particular not to a support
-   release of its user (support is a separate principal). The rule "the active agent of U receives what U receives"
+   release of its user (support is a separate principal).
+   The rule "the active agent of U receives what U receives"
    must be one function in all three verifiers, used by W2, catch-up, R and the batch rule "every remaining reader has
    a wrap".
 2. **"Exactly one"** in the logs: at most one active sub-principal per user per org; a new one replaces the old one in
-   one batch, which carries R for the old one. (Superseded by [ADR-432](adr/432-any-number-of-orchestrators.md) /
+   one batch, which carries R for the old one.
+   (Superseded by [ADR-432](adr/432-any-number-of-orchestrators.md) /
    [E-63](KONZEPT.md#e-63): any number, each added `alongside`; KM-39.)
 3. **Revocation:** removal of the sub-principal puts every org and workgroup scope it could read into R (atomic
-   batch). `CK` stays outside R (KM-20 holds): the user's browser rotates `CK` in the same flow as a separate step. The
+   batch).
+   `CK` stays outside R (KM-20 holds): the user's browser rotates `CK` in the same flow as a separate step.
+   The
    vector `principal_outside_log_is_no_recipient` keeps holding; add "a revoked agent is no recipient".
 4. **Agents paired so far held the user's identity** (§5): rotating scopes does not shut them out, because new epochs
-   are wrapped to that same identity. For every migrated agent the **rekey of the user's identity (point 5) is
+   are wrapped to that same identity.
+   For every migrated agent the **rekey of the user's identity (point 5) is
    mandatory**; until then the migration must say that the old agent copy keeps its reach.
 5. **Identity rotation of the user** (`rekey`: new `pub` signed by the old and the new key, R = every scope of the
    user, the bundle slots resealed, a passkey gesture): required, not optional – it is also the only answer to a lost
    unlocked device, a lost remembered browser, a used recovery code and the agent copies of point 4 (§5 "leaked user
    identity").
 6. **On DFX hardware**: the key pair is drawn in the session VM ([11 §11](spec/11-agent-access.md)); KM-37 gets the
-   stated exception "the orchestrator session's own agent key". Such a session opens every scope of its user, so its
+   stated exception "the orchestrator session's own agent key".
+   Such a session opens every scope of its user, so its
    VM holds plaintext of all of the user's organizations; its context checkpoints (KOR-33) must therefore **not** be
    sealed under the workgroup key of the workgroup the session runs in (every reader of that workgroup could open
    them) but under a key only the user (and its agent) holds, or not be written.
@@ -552,19 +824,23 @@ decision of the owner ([E-25](KONZEPT.md#e-25)); point 6 built with the orchestr
 ### KOR-45 – Reading across workgroups
 
 The requirements of [§8](#8-reading-across-workgroups) points 1, 2 and 4–6 (KM-34); point 3 only after
-[decision D3](#decisions-for-the-orchestrator). Built by KOR-45 with way A ([ADR-089](adr/089-sessions-read-like-their-human.md));
+[decision D3](#decisions-for-the-orchestrator).
+Built by KOR-45 with way A ([ADR-089](adr/089-sessions-read-like-their-human.md));
 since [ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md) (E-72 point 2C) no session reads another
-workgroup. The read decision is evaluated only by the runner (the hub never evaluates a session read), so its cases
+workgroup.
+The read decision is evaluated only by the runner (the hub never evaluates a session read), so its cases
 are a runner test, not a shared vector.
 
 ### KOR-47 – Credentials of the organization
 
 1. **Scope** (KM-35): a company credential (an account of the organization, also the operator account of E-06) cannot
    be sealed under `OK` (every member holds `OK`, so every member's browser could read the token) and not under one
-   user's `CK` (it must survive that user). As KOR-47 says ("only the execution device opens them"): an org credential
+   user's `CK` (it must survive that user).
+   As KOR-47 says ("only the execution device opens them"): an org credential
    scope whose **readers are devices only** – the devices assigned to any workgroup of the owning org and, for the
    operator account used for other organizations' tasks, the platform devices that the root-signed list of KOR-49
-   allows; admins write a new version by sealing it to these devices and cannot read it back. Rotation when a device
+   allows; admins write a new version by sealing it to these devices and cannot read it back.
+   Rotation when a device
    stops being a reader.
 2. **Vectors** for readers, W2, R and the record format.
 
@@ -574,27 +850,35 @@ organizations' tasks is used only by devices that are readers of the operator's 
 stays KOR-49's).
 
 Since [ADR-681](adr/681-github-app-company-identity.md) the company credential of a team organization is not a
-person's user token but the private key of a GitHub App owned by the organization's GitHub organization. It lives in
+person's user token but the private key of a GitHub App owned by the organization's GitHub organization.
+It lives in
 the same scope with the same readers and writers (KM-35 unchanged); the hub learns only the App's public `app_id` and
-`slug`. Installation tokens minted from the key live for at most one hour in the runner's memory and are never sealed,
-stored or logged. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): for
+`slug`.
+Installation tokens minted from the key live for at most one hour in the runner's memory and are never sealed,
+stored or logged.
+Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): for
 sessions on platform devices the central executor holds the key and mints the tokens (P4), the runner devices of the
 platform stop being readers of the scope, and the scope is rotated at the strip (P6); devices of an organization:
-ADR-538 §6, D-538-1. This paragraph describes the state built today.
+ADR-538 §6, D-538-1.
+This paragraph describes the state built today.
 
 ### KOR-41 – Organization-wide device assignment
 
 An org-wide device is a reader of every `WK` incl. later workgroups and of the `CK` of every member with explicit
 access somewhere (consented orgs only); `wg_create` wraps `WK_1` for it; removing the org-wide assignment puts every
-`WK` it read and `OK` into R. Vectors for these four points. The design on the branch meets them. The assignment
+`WK` it read and `OK` into R. Vectors for these four points.
+The design on the branch meets them.
+The assignment
 dialog must say that the device can then read every workgroup (today it says only "The device can then run tasks of
 this workgroup").
 
 ### KOR-58 – Resume after a device failure
 
-A restoring device must hold the session's `WK` (context checkpoints of KOR-33 are sealed under a key from it). A
+A restoring device must hold the session's `WK` (context checkpoints of KOR-33 are sealed under a key from it).
+A
 second device that should take over must be assigned to the workgroup **before** the failure, or the session waits
-for catch-up from another online holder (the failed device may have been the only one). KOR-58 states which; the
+for catch-up from another online holder (the failed device may have been the only one).
+KOR-58 states which; the
 scheduler never places a resumed session on a device without the key, and the waiting state says why (E-05).
 
 ### Further notes
@@ -635,26 +919,43 @@ account and is refused for the agent key alone.
 
 ### Decisions for the orchestrator
 
-- **D1 – Idea 35 and the device's keys.** "Die Zuweisung steuert Rechenkapazität, nicht Datenzugriff" cannot hold for
-  the device itself: whatever runs on it is plaintext there (A7, technically required). Proposed interpretation for
+- **D1 – Idea 35 and the device's keys.**
+  "Die Zuweisung steuert Rechenkapazität, nicht Datenzugriff" cannot hold for
+  the device itself: whatever runs on it is plaintext there (A7, technically required).
+  Proposed interpretation for
   part C: the assignment gives no **person** access to data; the assigned device holds the keys of what it serves, and
   the assignment dialog says so.
-- **D2 – Revoking an invitation whose package was looked up.** The package carries the current `OK` and `WK` of the
-  invited and default workgroups. The hub knows whether a lookup happened. Options: (a) accept as residual risk (code
+- **D2 – Revoking an invitation whose package was looked up.**
+  The package carries the current `OK` and `WK` of the
+  invited and default workgroups.
+  The hub knows whether a lookup happened.
+  Options: (a) accept as residual risk (code
   leaks are rare; the accept is visible), (b) a revocation after a lookup triggers the rotation of those scopes in the
-  same batch. Recommended: (b) as a small Spur-K item.
-- **D3 – Read release per task for KOR-45 (way B of §8 point 3).** Wanted, or is way A (assignment) enough?
+  same batch.
+  Recommended: (b) as a small Spur-K item.
+- **D3 – Read release per task for KOR-45 (way B of §8 point 3).**
+  Wanted, or is way A (assignment) enough?
   Recommended: way A now; way B only if a real case needs a session to read a workgroup its device must not serve.
 
 ## 12. Order of the cryptography packages
 
 Current dependencies → proposed:
 
-| Package | Current dependencies | Proposed |
-|---|---|---|
-| KOR-55 | KOR-54, KOR-49, KOR-41, KOR-42 | unchanged |
-| KOR-57 | KOR-55, KOR-42, KOR-33 | unchanged; the rekey (point 5) becomes part of the package, not optional |
-| KOR-56 | KOR-57, KOR-26 | unchanged |
-| KOR-45 | KOR-46, KOR-49, KOR-39, KOR-41, KOR-35, KOR-54, KOR-60 | unchanged; its acceptance test "session in WG A reads WG B" needs a device assigned to both (KOR-41) under way A |
-| KOR-47 | KOR-25, KOR-42 | **add KOR-54 and KOR-55**: the org credential scope is Spur-K work in the same verifier files; or split the scope into its own Spur-K item before KOR-47 |
-| KOR-58 | KOR-46, KOR-41, KOR-43 | unchanged; note the key requirement above |
+- Package: KOR-55
+  - Current dependencies: KOR-54, KOR-49, KOR-41, KOR-42
+  - Proposed: unchanged
+- Package: KOR-57
+  - Current dependencies: KOR-55, KOR-42, KOR-33
+  - Proposed: unchanged; the rekey (point 5) becomes part of the package, not optional
+- Package: KOR-56
+  - Current dependencies: KOR-57, KOR-26
+  - Proposed: unchanged
+- Package: KOR-45
+  - Current dependencies: KOR-46, KOR-49, KOR-39, KOR-41, KOR-35, KOR-54, KOR-60
+  - Proposed: unchanged; its acceptance test "session in WG A reads WG B" needs a device assigned to both (KOR-41) under way A
+- Package: KOR-47
+  - Current dependencies: KOR-25, KOR-42
+  - Proposed: **add KOR-54 and KOR-55**: the org credential scope is Spur-K work in the same verifier files; or split the scope into its own Spur-K item before KOR-47
+- Package: KOR-58
+  - Current dependencies: KOR-46, KOR-41, KOR-43
+  - Proposed: unchanged; note the key requirement above

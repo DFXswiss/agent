@@ -2,39 +2,47 @@
 
 The two guest services of a session VM - `agent-guest-control` (root: sockets, journal, sessions, text capture) and
 `agent-guest-api` (port 7700: hooks, MCP, model gateway) - can be restarted one at a time while the VM's sessions keep
-running. Both restarts are designed for and tested:
+running.
+Both restarts are designed for and tested:
 
 - `agent-guest-control`: the session units and their tmux server live in units and scopes of their own, so they keep
   running; the restarted process attaches its transcript and workspace capture again (KOR-02, AUD-02 NB-14,
   `tests/platform/guest_linux/test_units_linux.py::test_a_real_restart_of_the_control_unit_keeps_the_running_session`).
 - `agent-guest-api`: it loses the sessions' model credentials, which live only in its memory; the next model request
   of a session reports `guest.error credential_missing`, waits up to 22 s and the runner provisions the credential
-  again (KOR-09, golden scenario `kor-09-api-restart`). That the runner provisions a credential is the legacy path of
+  again (KOR-09, golden scenario `kor-09-api-restart`).
+  That the runner provisions a credential is the legacy path of
   rule [E-62](../KONZEPT.md#e-62) until [ADR-538](../adr/538-a-runner-is-only-hardware.md) P3: from then, for sessions on platform
   devices whose guest has a boot key, no provider credential reaches the VM, and the runner provisions a relay grant
   of the central executor instead, which it carries sealed and cannot open; devices of an organization (D-538-1), VMs
-  of an older golden and running sessions until their next renewal keep the path described here. How the restarted service gets a grant it can open is part of P3 (a grant is sealed
+  of an older golden and running sessions until their next renewal keep the path described here.
+  How the restarted service gets a grant it can open is part of P3 (a grant is sealed
   to the gateway's key of the current boot, ADR-538 §3); this runbook is updated with that package.
 
 When to use it: a VM whose services have grown (alert `agent-runner-guest-memory-high` or
-`agent-runner-guest-memory-growing`, metric `agent_runner_vm_guest_service_memory_bytes`). From guest 0.26.0
+`agent-runner-guest-memory-growing`, metric `agent_runner_vm_guest_service_memory_bytes`).
+From guest 0.26.0
 on, the services stay bounded by themselves (HOT-55); the restart is for VMs that still run an older guest until the
 runner replaces them with the new golden image.
 
 ## The one rule: never during a running turn
 
 A hook that fails or answers within one second of Claude Code's 15 s hook timeout ends its session `failed` with
-`hook_unavailable` (ADR-064 section 2, `agent_guest/hooks.py:_hook_failed`). During a restart:
+`hook_unavailable` (ADR-064 section 2, `agent_guest/hooks.py:_hook_failed`).
+During a restart:
 
 - `agent-guest-control` is unreachable for a few seconds (stop with its capture threads, `RestartSec=1s`, start-up
-  hooks). A call over `api.sock` that comes in that gap waits for the restarted process (at most 10 s and never
+  hooks).
+  A call over `api.sock` that comes in that gap waits for the restarted process (at most 10 s and never
   longer than its own limit, `apisock.RECONNECT_SECONDS`), so a short gap fails no hook and no MCP call; a gap longer
   than a decision hook's 8 s still denies the `PreToolUse` and blocks the `UserPromptSubmit`, and a hook that waited
   on the stopping process can be answered late, and the restarted process then ends the session.
 - `agent-guest-api` is unreachable for a second or two; a hook in flight gets no answer at all.
 
-Sessions in the state `working` (a turn runs) make hook calls every few seconds. Restart only while **no session of
-the VM is `working`** (`idle`, `suspended` and ended sessions make no hook calls). The same rule ends sessions of a VM
+Sessions in the state `working` (a turn runs) make hook calls every few seconds.
+Restart only while **no session of
+the VM is `working`** (`idle`, `suspended` and ended sessions make no hook calls).
+The same rule ends sessions of a VM
 that answers hooks late for lack of memory: failed hook calls, then `hook_unavailable` (as on 2026-12-01, 20:53 UTC,
 when six sessions of one VM were stopped after failed hook calls).
 
@@ -48,7 +56,8 @@ when six sessions of one VM were stopped after failed hook calls).
      | python3 -c 'import json,sys; d=json.load(sys.stdin); print([s["state"] for s in d["sessions"]], d.get("services"))'
    ```
 
-   Continue only when no state is `working`. Prefer a quiet moment: a prompt can start a turn at any time.
+   Continue only when no state is `working`.
+   Prefer a quiet moment: a prompt can start a turn at any time.
 2. Restart the control process and wait until it answers again:
 
    ```sh
@@ -66,6 +75,7 @@ when six sessions of one VM were stopped after failed hook calls).
 4. Check step 1 once more: the sessions are listed with their states as before and `services` shows both processes at
    their start size (about 25 MB each).
 
-If a session turns `working` between the steps, wait until its turn ended. Do not restart both services in one
+If a session turns `working` between the steps, wait until its turn ended.
+Do not restart both services in one
 command and do not restart a VM that is short of memory right now (PSI, OOM kills): give it room first (stop idle
 sessions or let the runner move them), because a slow guest answers hooks late even without a restart.

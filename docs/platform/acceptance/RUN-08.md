@@ -5,10 +5,12 @@
   `test_projection.py`, `test_wiring.py` (kit `kit.py`).
 - Real PostgreSQL store, the real inbox (pull, verification E1–E6, consumers), the real sync runtime (outbox, sealer,
   signed hub client), RUN-07's pipeline and RUN-11's `platform.query` dispatcher; a read goes the real way from the
-  guest journal record to the answer of the fake guest. The fixture org is built from real signed log entries: two
+  guest journal record to the answer of the fake guest.
+  The fixture org is built from real signed log entries: two
   workgroups the device serves and one it does not, an admin, two members with `read`/`write` access, an org device;
   events are sealed with the reference crypto and served by the contract-checking hub double, which also answers the
-  device task endpoints. Every tool result is validated against `contracts/mcp/tools/<tool>.output.json`, every
+  device task endpoints.
+  Every tool result is validated against `contracts/mcp/tools/<tool>.output.json`, every
   error against `mcp/tool-error.json`, every pushed outbox item by the hub double, audit details against
   `contracts/audit/read.session.<tool>.json` and `platform.read` bodies against `events/platform.read.json`.
 - Covered:

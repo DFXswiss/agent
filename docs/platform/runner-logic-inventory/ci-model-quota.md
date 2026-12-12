@@ -370,7 +370,8 @@
 
 ### MQ-25  Which subscription of the pool a session is bound to (load estimate)
 - where: `src/agent_runner/model/operator.py` `Pool.choose` (450), `Pool.load` (500), `Pool.base` (494), `Pool.measure` (517), `pick` (760), `peek` (780), `bind` (678)
-- names: `agent_runner.model.operator:Pool.choose`, `agent_runner.model.operator:Pool.load`, `agent_runner.model.operator:Pool.base`, `agent_runner.model.operator:START_SHARE`, `agent_runner.model.operator:LIVE_SHARE`, `agent_runner.model.operator:Pool.measure`, `agent_runner.model.operator:pick`, `agent_runner.model.operator:peek`, `agent_runner.model.operator:bind`, `agent_runner.model.operator:Pool.bindings`
+- names: `agent_runner.model.operator:Pool.choose`, `agent_runner.model.operator:Pool.load`, `agent_runner.model.operator:Pool.base`, `agent_runner.model.operator:START_SHARE`, `agent_runner.model.operator:LIVE_SHARE`, `agent_runner.model.operator:Pool.measure`, `agent_runner.model.operator:pick`, `agent_runner.model.operator:peek`, `agent_runner.model.operator:bind`,
+  `agent_runner.model.operator:Pool.bindings`
 - kind: choose, rank, estimate, local-state
 - decides: the usable entry with the lowest estimated load: last `used_percent` plus 10 points per session bound since the reading and 2 per older one, then fewest bindings, longest unused, name.
 - inputs: this device's readings (`quota.operator`), this device's bindings (`runner.operator_binding`) and monotonic clock.
@@ -396,7 +397,8 @@
 
 ### MQ-27  Reading token files and refreshing stale shared entries
 - where: `src/agent_runner/model/operator.py` `Pool.scan` (365), `Pool._entry` (409), `_stale` (908), `_fetch` (918), `_shared_entry` (943), `_expired` (987), `refresh_shared` (996), `ensure` (880); `src/agent_runner/model/access.py` `upstream_anthropic` (182)
-- names: `agent_runner.model.operator:Pool.scan`, `agent_runner.model.operator:_stale`, `agent_runner.model.operator:_fetch`, `agent_runner.model.operator:FETCH_RETRY_S`, `agent_runner.model.operator:EXPIRY_MARGIN_S`, `agent_runner.model.operator:refresh_shared`, `agent_runner.model.operator:ensure`, `agent_runner.model.access:upstream_anthropic`, `agent_runner.model.access:DEFAULT_UPSTREAM_ANTHROPIC`
+- names: `agent_runner.model.operator:Pool.scan`, `agent_runner.model.operator:_stale`, `agent_runner.model.operator:_fetch`, `agent_runner.model.operator:FETCH_RETRY_S`, `agent_runner.model.operator:EXPIRY_MARGIN_S`, `agent_runner.model.operator:refresh_shared`, `agent_runner.model.operator:ensure`, `agent_runner.model.access:upstream_anthropic`,
+  `agent_runner.model.access:DEFAULT_UPSTREAM_ANTHROPIC`
 - kind: local-state, threshold, retry-policy, fallback
 - decides: which files are tokens, when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default).
 - inputs: the operator directory, the record cache, device settings.
@@ -409,7 +411,8 @@
 
 ### MQ-28  Deciding that an access is used up
 - where: `src/agent_runner/model/exhaustion.py` `observe` (96), `confirm` (157), `due` (194), `recheck` (201), `mark_dfx_key` (219); `src/agent_runner/model/limits.py` `apply` (303), `full_until` (259); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.answer` (225, 242)
-- names: `agent_runner.model.exhaustion:observe`, `agent_runner.model.exhaustion:confirm`, `agent_runner.model.exhaustion:due`, `agent_runner.model.exhaustion:recheck`, `agent_runner.model.exhaustion:mark_dfx_key`, `agent_runner.model.limits:apply`, `agent_runner.model.limits:full_until`, `agent_runner.model.limits:STREAK`, `agent_runner.model.limits:STREAK_S`, `agent_runner.model.limits:PROBE_S`, `agent_runner.model.limits:CHECK_S`, `agent_runner.model.limits:DFX_KEY_S`, `agent_runner.model.limits:WHOLE`
+- names: `agent_runner.model.exhaustion:observe`, `agent_runner.model.exhaustion:confirm`, `agent_runner.model.exhaustion:due`, `agent_runner.model.exhaustion:recheck`, `agent_runner.model.exhaustion:mark_dfx_key`, `agent_runner.model.limits:apply`, `agent_runner.model.limits:full_until`, `agent_runner.model.limits:STREAK`, `agent_runner.model.limits:STREAK_S`, `agent_runner.model.limits:PROBE_S`,
+  `agent_runner.model.limits:CHECK_S`, `agent_runner.model.limits:DFX_KEY_S`, `agent_runner.model.limits:WHOLE`
 - kind: measure-decide, threshold, local-state
 - decides: an access is exhausted until the provider's reset when a whole window reads 100 %, or for 900 s after three `429` within 300 s, or 120 s after a `402` of the DFX key; and when it is released.
 - inputs: `usage` statuses of this device's sessions, usage-endpoint reads with the token, `runner.access_limit`, wall clock.
@@ -528,9 +531,11 @@
 - where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
 - names: `agent_runner.model.retry:observe`, `agent_runner.model.retry:run_once`, `agent_runner.model.retry:RETRYABLE`, `agent_runner.model.retry:BACKOFF_S`, `agent_runner.model.retry:MAX_ATTEMPTS`
 - kind: retry-policy, schedule, local-state
-- decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times; dropped when a person's prompt waits.
+- decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
+  dropped when a person's prompt waits.
 - inputs: the guest's `session.state` records, the provider's `Retry-After` of the turn's last refusal (the guest's `usage.retry_after`, forgotten at a later answered request, kept as `runner.turn_retry.not_before`), `runner.turn_retry`, the wall clock.
-- hub knows today: since 2026-12-11 the time of each scheduled continuation (`session_wait` with the cause `model_retry`, `hub.session.retry_wait_until`), only to show it in the task (`working/model_retry`); it decides nothing of the schedule. With the `access_observation` of a `429` it also receives the provider's `Retry-After` (`retry_after`) and marks the access used up when that wait is longer than its streak window (a decision of the hub, not of the device).
+- hub knows today: since 2026-12-11 the time of each scheduled continuation (`session_wait` with the cause `model_retry`, `hub.session.retry_wait_until`), only to show it in the task (`working/model_retry`); it decides nothing of the schedule.
+  With the `access_observation` of a `429` it also receives the provider's `Retry-After` (`retry_after`) and marks the access used up when that wait is longer than its streak window (a decision of the hub, not of the device).
 - two devices differ: only by version; the row is lost when the session moves to another device.
 - verdict: moves
 - why: the hub already owns retries of sessions (`src/agent_hub/sessions/retry.py`, `model_retry.py`) and should own this one.
@@ -734,9 +739,14 @@
 
 ## Notes
 
-- **"Central" has two targets.** ADR-538 moves most of the model and quota logic to the central executor and its model relay, not into the hub process, because the hub must stay blind. For the owner's rule both are central. Decisions that need only metadata (placement, settings, budgets, retries, CI job placement) can go to the hub; decisions that need a token or plaintext go to the central executor. The later work package must say which for each item.
+- **"Central" has two targets.**
+  ADR-538 moves most of the model and quota logic to the central executor and its model relay, not into the hub process, because the hub must stay blind.
+  For the owner's rule both are central.
+  Decisions that need only metadata (placement, settings, budgets, retries, CI job placement) can go to the hub; decisions that need a token or plaintext go to the central executor.
+  The later work package must say which for each item.
 - **Pull request #818 (the hub chooses the subscription of a session):** MQ-21, MQ-22, MQ-23, MQ-24, MQ-25, MQ-33, MQ-42, MQ-44 directly; MQ-26, MQ-28, MQ-29, MQ-32 are its inputs (a central chooser needs central limits); MQ-46 follows from it.
-- **Pull request #819 (one load score per device):** MQ-08 and MQ-16. CI VMs are admitted by the device's own admission behind the hub's back, so a load score that ignores the CI queue places sessions on a device about to be filled by CI.
+- **Pull request #819 (one load score per device):** MQ-08 and MQ-16.
+  CI VMs are admitted by the device's own admission behind the hub's back, so a load score that ignores the CI queue places sessions on a device about to be filled by CI.
 - **Rules that already exist twice** (runner and hub), so they can drift today:
   - the access walk and the crossing rule: `agent_runner.model.access._steps` and `src/agent_hub/models/choice.py` (`PREFERRED`, `_crossing`);
   - the "used up" rule and the model families: `agent_runner.model.limits` (`full_until`, `FAMILIES`) and `src/agent_hub/models/quotas.py` (`subscription_state`, `FAMILIES`);
@@ -744,11 +754,13 @@
   Moving the runner side removes the duplicate; the hub's display code then becomes the single rule.
 - **Implement together:**
   - MQ-21 to MQ-29 with MQ-38: one change, "the choice and the limits are central; the device gets an access as a parameter".
-  - MQ-34 to MQ-37: one change, "pause, continue and retry are ordered by the hub". They depend on the first group.
+  - MQ-34 to MQ-37: one change, "pause, continue and retry are ordered by the hub".
+    They depend on the first group.
   - MQ-47 to MQ-52: the content of ADR-538 P2.
   - MQ-01 to MQ-14: the content of ADR-538 P4, plus three things P4 does not name: MQ-02 (repository list and release rules as central settings), MQ-08/MQ-16 (placement), MQ-15 (merge-gate setting).
 - **Not covered by any ADR-538 package:** MQ-02, MQ-08, MQ-09, MQ-15, MQ-16, MQ-18, MQ-37, MQ-44, and the pause logic of MQ-34.
-- **Local tables that hold decision state** and need a central home or a hand-over on a move: `runner.access_limit`, `runner.operator_binding`, `runner.operator_origin`, `runner.model_pause`, `runner.turn_retry`, `runner.subscription_renewal`, `runner.usage_pending`, `runner.dfx_key`, `runner.session.model_label`/`model_key`. Memory-only state lost at every restart: the pool's readings and deferrals, the model refusals, the revocation marks, `Provisions`, all quota schedules, the whole CI controller and CI area.
+- **Local tables that hold decision state** and need a central home or a hand-over on a move: `runner.access_limit`, `runner.operator_binding`, `runner.operator_origin`, `runner.model_pause`, `runner.turn_retry`, `runner.subscription_renewal`, `runner.usage_pending`, `runner.dfx_key`, `runner.session.model_label`/`model_key`.
+  Memory-only state lost at every restart: the pool's readings and deferrals, the model refusals, the revocation marks, `Provisions`, all quota schedules, the whole CI controller and CI area.
 - **Device settings met in this group** that change behaviour per device:
   - runner settings: `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`, `_OPERATOR_SUBSCRIPTION_ORGS`, `_MODEL_CATALOG`, `_MODEL_UPSTREAM_ANTHROPIC`, `_MODEL_UPSTREAM_OPENROUTER`, `_OPENROUTER_KEY_FILE`, `_ANTHROPIC_USAGE_URL`, `_CLAUDE_TOKEN_URL`, `_CLAUDE_OAUTH_CLIENT_ID`;
   - the files `<home>/ci/area.json` and the controller's configuration.
@@ -761,5 +773,7 @@
   - `quota/operator.py` `snapshot`/`report` (`REPORT_S`, `MAX_FILES`, `MAX_WINDOWS`): reporting bounds;
   - `quota/parsers.py`: the window mapping is parsing.
 - **Credential functions without a decision item** (they move with ADR-538 as credentials, not as decisions): the App JWT and the installation-token cache of `ci/github.py` (P4), the profile read of `quota/account.py` (P2), `model/provision.py` `read_platform_key` (P3/P6).
-- **Not verified:** `src/agent_hub` was not searched exhaustively for a CI hold, a merge-gate setting or a migration notice. Where an item says the hub knows "nothing", it means nothing in the hub files that were opened: `models/choice.py`, `models/quotas.py`, `usage/polling.py`, `sessions/model_retry.py`, and the matches for the device-state sections.
-- **Outside this group but called by its decisions:** `agent_runner.admission`/`workvm.manager.WorkVms.can_start` and `obtain` (CI admission), `agent_runner.github.migration_numbers.settle`, `agent_runner.github.merge` (the gate itself), `agent_runner.billing.state.origin`, `agent_runner.billing.pause`, `agent_runner.credentials.acting`, `agent_runner.login.unattended`, `agent_runner.workvm.full_suite.reviewed`, `agent_runner.prompts.deliver.Deliverer._new_model`.
+- **Not verified:** `src/agent_hub` was not searched exhaustively for a CI hold, a merge-gate setting or a migration notice.
+  Where an item says the hub knows "nothing", it means nothing in the hub files that were opened: `models/choice.py`, `models/quotas.py`, `usage/polling.py`, `sessions/model_retry.py`, and the matches for the device-state sections.
+- **Outside this group but called by its decisions:** `agent_runner.admission`/`workvm.manager.WorkVms.can_start` and `obtain` (CI admission), `agent_runner.github.migration_numbers.settle`, `agent_runner.github.merge` (the gate itself), `agent_runner.billing.state.origin`, `agent_runner.billing.pause`, `agent_runner.credentials.acting`, `agent_runner.login.unattended`,
+  `agent_runner.workvm.full_suite.reviewed`, `agent_runner.prompts.deliver.Deliverer._new_model`.

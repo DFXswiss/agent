@@ -1,19 +1,24 @@
 # Parity matrix: web client ↔ agent tool (KOR-24, KOR-42, ADR-056 §4, `11-agent-access.md` §8.4)
 
-Decision of the owner (2026-11-23): an AI agent may do everything a person with a passkey may do. Every user action
+Decision of the owner (2026-11-23): an AI agent may do everything a person with a passkey may do.
+Every user action
 and every view of the web client (`web/src/ui/`) has its own command of `agent-platform` that has the same effect and
-runs the same client-side checks, including the client's crypto. `agent-platform api <METHOD> <path>` (the generic
+runs the same client-side checks, including the client's crypto.
+`agent-platform api <METHOD> <path>` (the generic
 signed call) stays as a fallback, but it is the only way for no action.
 
 Rule [E-49](KONZEPT.md#e-49) (2026-12-01) widens this from functions to standing: an agent acting for a user has the
 same rights, checks and attribution (audit, consumption, GitHub) as that user, also under an own identity of the agent
-(ADR-082). A difference is allowed only where a written exception names the case and the reason – the `n/a` rows
+(ADR-082).
+A difference is allowed only where a written exception names the case and the reason – the `n/a` rows
 below and the `person` row of [Without a person](#without-a-person) are such exceptions; any other difference is a
-defect. The known open ones are listed in [KONZEPT part D](KONZEPT.md#d-offen).
+defect.
+The known open ones are listed in [KONZEPT part D](KONZEPT.md#d-offen).
 
 The two tables are data for one test, `tests/platform/test_agent_parity.py`, which reads the three sources of this
 checkout: the web client (`web/src`), the hub's registered routes (`agent_hub`, with their authentication class) and
-the argparse tree of the tool. It requires: every directory under `web/src/ui/screens/` is named as
+the argparse tree of the tool.
+It requires: every directory under `web/src/ui/screens/` is named as
 `screens/<directory>` and every directory under `web/src/ui/settings/sections/` as `settings/<directory>` in the
 Screen column (the screen `settings` only hosts the sections); the Routes table lists every hub route the web client
 calls – every route of a `request(METHOD, path)` or `anon(METHOD, path)` call and every `/v1/` path the client builds
@@ -21,7 +26,8 @@ calls – every route of a `request(METHOD, path)` or `anon(METHOD, path)` call 
 with the action rows that cover it; every route the client calls is registered at the hub; the table names no route
 that neither the client nor the hub has; every route of the table that a person's browser calls at the hub has a
 `done` row (its own command) or only `n/a`/`pending` rows with their reason; every command of a `done` row exists in
-the tool with the options it names; and the agent guide (`src/agent_platform/guide.md`, served as `/agents.md`) has an example of every command of the tool. A
+the tool with the options it names; and the agent guide (`src/agent_platform/guide.md`, served as `/agents.md`) has an example of every command of the tool.
+A
 new screen, section or route of the web client therefore fails the test until it has a row and a command; a new
 button inside an existing screen that calls no new route needs a new row by review.
 
@@ -31,7 +37,8 @@ for an agent (the row gives the reason, for example a passkey ceremony or the si
 Alternatives in a command are written `a\|b` (an escaped bar, as a table cell needs).
 
 **One account model ([E-55](KONZEPT.md#e-55), [ADR-563](adr/563-one-account-model.md); built by AUTH-04 … AUTH-08).**
-The rows below describe the built state. ADR-563 supersedes every row that tells an account of an agent alone from an
+The rows below describe the built state.
+ADR-563 supersedes every row that tells an account of an agent alone from an
 account of a person (the rows register-own, recover, agents-confirm, login-unlock and the rows of
 [Without a person](#without-a-person) that name an account without a passkey or the person's passkey approval): every
 sign-in method – passkey, email and password, access key – gets its rows for registration, sign-in, method management
@@ -480,36 +487,55 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 ## The hosted orchestrator
 
 The hosted orchestrator's agent (ADR-320 §3, the owner's decision of 2026-12-01: it captures tasks and manages other
-sessions, nothing else) is the one agent narrower than its person by a written exception. The hub recognizes it by
-its task's built-in profile `orchestrator`, which only the creation of a hosted orchestrator gives a task. It runs only the commands of
+sessions, nothing else) is the one agent narrower than its person by a written exception.
+The hub recognizes it by
+its task's built-in profile `orchestrator`, which only the creation of a hosted orchestrator gives a task.
+It runs only the commands of
 `agent_platform.relay.SESSION_ALLOWED`; the hub (`agent_hub.agents.scope.ORCHESTRATION_WRITES`) and the runner
-(`agent_runner.orchestrator.scope`) admit only their writes. Rule E-49 holds inside that frame: what belongs to
+(`agent_runner.orchestrator.scope`) admit only their writes.
+Rule E-49 holds inside that frame: what belongs to
 capturing a task and managing other sessions it does as its person does in the web.
 
-| Actions | Hosted orchestrator | Reason |
-|---|---|---|
-| task-create, task-capture, task-start, task-prompt, task-queue, task-prompt-withdraw, task-view, task-modes-view, session-view, session-follow, session-control, task-close | allowed | ADR-320 §3 table |
-| task-modes-choose | allowed (`task create --mode`) for the modes its own task passes on; any other `403 mode_needs_instruction` | as task-mode-on below |
-| modes-catalogue | allowed (`modes list`) | a read; ADR-320 §3 leaves every read open (since KOR-75 refused by an omission of the command list, a defect by E-49) |
-| task-mode-off | allowed (`task mode off`, `set_task_mode`) | a field of a task it manages; the hub lets every session agent switch off (ADR-098 §3) |
-| task-mode-on | allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction` | ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49) |
-| every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`) | refused (`not_in_session`, hub `403 forbidden`) | ADR-320 §3 |
+- Actions: task-create, task-capture, task-start, task-prompt, task-queue, task-prompt-withdraw, task-view, task-modes-view, session-view, session-follow, session-control, task-close
+  - Hosted orchestrator: allowed
+  - Reason: ADR-320 §3 table
+- Actions: task-modes-choose
+  - Hosted orchestrator: allowed (`task create --mode`) for the modes its own task passes on; any other `403 mode_needs_instruction`
+  - Reason: as task-mode-on below
+- Actions: modes-catalogue
+  - Hosted orchestrator: allowed (`modes list`)
+  - Reason: a read; ADR-320 §3 leaves every read open (since KOR-75 refused by an omission of the command list, a defect by E-49)
+- Actions: task-mode-off
+  - Hosted orchestrator: allowed (`task mode off`, `set_task_mode`)
+  - Reason: a field of a task it manages; the hub lets every session agent switch off (ADR-098 §3)
+- Actions: task-mode-on
+  - Hosted orchestrator: allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction`
+  - Reason: ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49)
+- Actions: every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`)
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
+  - Reason: ADR-320 §3
 
 ## Without a person
 
 Superseded by [ADR-563](adr/563-one-account-model.md) §10 (rule [E-55](KONZEPT.md#e-55); built by AUTH-07): there is no
 account "without a person" any more and no step that concerns "only accounts of persons"; the kind `person` below
-becomes the fresh proof of a sign-in method of the account, which an access-key holder gives with its key. The table
+becomes the fresh proof of a sign-in method of the account, which an access-key holder gives with its key.
+The table
 stays the built state until AUTH-07.
 
-Rule E-27 (KOR-62): an AI agent can use the platform completely without a person. Every step of the agent tool that
+Rule E-27 (KOR-62): an AI agent can use the platform completely without a person.
+Every step of the agent tool that
 needs a person – a fixed `next` text of the tool (`agent_platform.errors`, `diagnose.REASONS`, the `NEXT_*` texts of
 `remote` and `alone`) that names the user, a person, a browser, a passkey or a login that a person approves, and every
-action row above whose command opens the user's browser or needs the user's passkey – has a row here. Kind `built`:
-the way without a person, naming its commands. Kind `outside`: the step lies outside the platform (a login at a third
+action row above whose command opens the user's browser or needs the user's passkey – has a row here.
+Kind `built`:
+the way without a person, naming its commands.
+Kind `outside`: the step lies outside the platform (a login at a third
 party: model subscription, GitHub); the way names what works without a person (taking over the computer's existing
-login, handing over a token). Kind `person`: the one step that stays with a person – it concerns only accounts of
-persons. `tests/platform/test_without_person.py` keeps the table complete and every command of it existing.
+login, handing over a token).
+Kind `person`: the one step that stays with a person – it concerns only accounts of
+persons.
+`tests/platform/test_without_person.py` keeps the table complete and every command of it existing.
 
 | Step | Way without a person | Kind |
 |---|---|---|

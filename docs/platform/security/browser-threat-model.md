@@ -21,28 +21,80 @@ about the VM boundary holds for a browser VM, which is a work VM of scope `brows
 - **A4 – a network observer** between device, hub and browser.
 
 ## Threats and controls
-| # | Threat | Control | Verified by |
-|---|---|---|---|
-| B1 | A1 reaches the device, the site network or other VMs from the browser VM | The browser VM is a work VM: slot account, host filter, egress only through the Cloudflare tunnel, fail-closed; known limit 13-work-vm.md §6.6 (accepted 2026-11-24) | WVM-01…10 (ATK), E2E-66 probes from the browser (host loopback, the host's address, a private address) |
-| B2 | A1 attacks the runner through crafted helper answers (huge answers, wrong schema, endless frames) | Every answer bounded (header 4 KiB, call answer 4 MiB, frame 512 KiB), closed schema, answers become text and files for the session only; a frame is opaque bytes for the runner (sealed, never decoded); the byte budget bounds the frame rate | runner tests `test_browser_helper.py` |
-| B3 | A1 plants files in the workspace through downloads or screenshots | The runner writes exactly one regular file at the session's chosen workspace path through the guest import (no links, no specials, no `..`, protected names refused, size limit) | runner tests, guest import tests |
-| B4 | A1 injects instructions into the session through page content | Same class as any untrusted content the session reads (ATK-34/40); the sandbox stays closed; the browser holds no platform credential | existing ATK cases |
-| B5 | A1 learns platform credentials | None placed in the browser VM (as the work VM, whose one exception - vault items the owner released for a task's job, ADR-904 decision 3 - never reaches a browser VM); the browser profile starts empty and is deleted with the VM | WVM-06 |
-| B6 | A2 reads pictures, URLs, typed text or page text of the record | `browser.action` and `browser.state` are events: AES-256-GCM under `k_event` of the workgroup key, signed by the device; the hub stores ciphertext. Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest builds the `browser.action` and `browser.state` records, and the party open decision D-538-3 names for the session's events seals and signs them | zero-knowledge scan of E2E-66, crypto vectors |
-| B7 | A2 reads live frames | A frame is sealed under `k_frame` (workgroup key, own label, random salt, AAD binding browser, session, workgroup, epoch, seq, time); the hub keeps only the latest ciphertext per session, unlogged, and drops it with the watch. Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest hands each frame sealed to the central executor, which seals it under `k_frame`; the runner no longer reads the frames | `browserframe.json` vectors, zero-knowledge scan |
-| B8 | A2 swaps or forges frames (a picture of another session, an old picture, a made-up picture) | Without `WK_e` no valid frame can be made; the AAD binds session and workgroup (a frame of another session or workgroup does not open); the viewer shows a frame only with a `seq` above the last one and shows its age, so a replayed old frame is not shown as new | web tests `browserframe.test.ts` |
-| B9 | A2 learns metadata | It sees that a browser session exists (operation record, `browser.state` sizes), when actions happen (event times and sizes), frame sizes and rates while watched, and who watches. Accepted: the same metadata class as terminal output and events (04-crypto.md §7) | — |
-| B10 | A3 watches a session's browser or reads its record | `browser=` needs `task:read` of the session (else `404`, like `terminal=`); `browser_action` and `browser_live` frames reach only streams watching that session; the record is read with the events route of the workgroup (`wg:read`); audit `read.stream.browser` | hub tests of the stream, E2E-66 foreign task |
-| B11 | A3 makes a device stream (bandwidth abuse) | Watching needs `task:read`; a lease is per watched session and bounded to 3 per stream; the device caps the rate (`BROWSER_LIVE_MAX_KBPS`, 5 frames per second) | hub and runner tests |
-| B12 | A device posts frames of a session it does not run, or into another workgroup | The live route takes only sessions running on the calling device in a workgroup it is assigned to, and `frame.session`/`frame.wg` must name the path's session and its workgroup | hub tests |
-| B13 | A4 reads frames in transit | TLS to the hub plus end-to-end encryption of every frame and event | — |
-| B14 | The record shows a password typed into a sign-in form to every reader of the browser view | The runner replaces the typed text of a password field by `••••` in `browser.action`; the picture shows the field masked as the page does. Not a protection against readers of the workgroup in general: the session's `session.tool` record holds the tool input like every input of the session (its own content, ADR-016). Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest, which builds the record then, replaces the typed text | runner tests, E2E-66 |
-| B15 | Bandwidth without a viewer | The device starts the screencast only on the hint of a lease; a process deletes its lease when its last watching stream ends; the device posts at least every 10 s and stops on `409 not_watched`, so at most 10 s after the last viewer left | runner and hub tests, E2E-66 (no frame without a viewer) |
-| B16 | A slow viewer is flooded (or makes other viewers resync) | Frames do not queue at the hub: one slot per stream and watched session, outside the stream buffer, sent within the stream's own `browser_kbps`; `browser.action` is not replayed on reconnect | hub tests |
+- #: B1
+  - Threat: A1 reaches the device, the site network or other VMs from the browser VM
+  - Control: The browser VM is a work VM: slot account, host filter, egress only through the Cloudflare tunnel, fail-closed; known limit 13-work-vm.md §6.6 (accepted 2026-11-24)
+  - Verified by: WVM-01…10 (ATK), E2E-66 probes from the browser (host loopback, the host's address, a private address)
+- #: B2
+  - Threat: A1 attacks the runner through crafted helper answers (huge answers, wrong schema, endless frames)
+  - Control: Every answer bounded (header 4 KiB, call answer 4 MiB, frame 512 KiB), closed schema, answers become text and files for the session only; a frame is opaque bytes for the runner (sealed, never decoded); the byte budget bounds the frame rate
+  - Verified by: runner tests `test_browser_helper.py`
+- #: B3
+  - Threat: A1 plants files in the workspace through downloads or screenshots
+  - Control: The runner writes exactly one regular file at the session's chosen workspace path through the guest import (no links, no specials, no `..`, protected names refused, size limit)
+  - Verified by: runner tests, guest import tests
+- #: B4
+  - Threat: A1 injects instructions into the session through page content
+  - Control: Same class as any untrusted content the session reads (ATK-34/40); the sandbox stays closed; the browser holds no platform credential
+  - Verified by: existing ATK cases
+- #: B5
+  - Threat: A1 learns platform credentials
+  - Control: None placed in the browser VM (as the work VM, whose one exception - vault items the owner released for a task's job, ADR-904 decision 3 - never reaches a browser VM); the browser profile starts empty and is deleted with the VM
+  - Verified by: WVM-06
+- #: B6
+  - Threat: A2 reads pictures, URLs, typed text or page text of the record
+  - Control: `browser.action` and `browser.state` are events: AES-256-GCM under `k_event` of the workgroup key, signed by the device; the hub stores ciphertext.
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest builds the `browser.action` and `browser.state` records, and the party open decision D-538-3 names for the session's events seals and signs them
+  - Verified by: zero-knowledge scan of E2E-66, crypto vectors
+- #: B7
+  - Threat: A2 reads live frames
+  - Control: A frame is sealed under `k_frame` (workgroup key, own label, random salt, AAD binding browser, session, workgroup, epoch, seq, time); the hub keeps only the latest ciphertext per session, unlogged, and drops it with the watch.
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest hands each frame sealed to the central executor, which seals it under `k_frame`; the runner no longer reads the frames
+  - Verified by: `browserframe.json` vectors, zero-knowledge scan
+- #: B8
+  - Threat: A2 swaps or forges frames (a picture of another session, an old picture, a made-up picture)
+  - Control: Without `WK_e` no valid frame can be made; the AAD binds session and workgroup (a frame of another session or workgroup does not open); the viewer shows a frame only with a `seq` above the last one and shows its age, so a replayed old frame is not shown as new
+  - Verified by: web tests `browserframe.test.ts`
+- #: B9
+  - Threat: A2 learns metadata
+  - Control: It sees that a browser session exists (operation record, `browser.state` sizes), when actions happen (event times and sizes), frame sizes and rates while watched, and who watches.
+    Accepted: the same metadata class as terminal output and events (04-crypto.md §7)
+  - Verified by: —
+- #: B10
+  - Threat: A3 watches a session's browser or reads its record
+  - Control: `browser=` needs `task:read` of the session (else `404`, like `terminal=`); `browser_action` and `browser_live` frames reach only streams watching that session; the record is read with the events route of the workgroup (`wg:read`); audit `read.stream.browser`
+  - Verified by: hub tests of the stream, E2E-66 foreign task
+- #: B11
+  - Threat: A3 makes a device stream (bandwidth abuse)
+  - Control: Watching needs `task:read`; a lease is per watched session and bounded to 3 per stream; the device caps the rate (`BROWSER_LIVE_MAX_KBPS`, 5 frames per second)
+  - Verified by: hub and runner tests
+- #: B12
+  - Threat: A device posts frames of a session it does not run, or into another workgroup
+  - Control: The live route takes only sessions running on the calling device in a workgroup it is assigned to, and `frame.session`/`frame.wg` must name the path's session and its workgroup
+  - Verified by: hub tests
+- #: B13
+  - Threat: A4 reads frames in transit
+  - Control: TLS to the hub plus end-to-end encryption of every frame and event
+  - Verified by: —
+- #: B14
+  - Threat: The record shows a password typed into a sign-in form to every reader of the browser view
+  - Control: The runner replaces the typed text of a password field by `••••` in `browser.action`; the picture shows the field masked as the page does.
+    Not a protection against readers of the workgroup in general: the session's `session.tool` record holds the tool input like every input of the session (its own content, ADR-016).
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest, which builds the record then, replaces the typed text
+  - Verified by: runner tests, E2E-66
+- #: B15
+  - Threat: Bandwidth without a viewer
+  - Control: The device starts the screencast only on the hint of a lease; a process deletes its lease when its last watching stream ends; the device posts at least every 10 s and stops on `409 not_watched`, so at most 10 s after the last viewer left
+  - Verified by: runner and hub tests, E2E-66 (no frame without a viewer)
+- #: B16
+  - Threat: A slow viewer is flooded (or makes other viewers resync)
+  - Control: Frames do not queue at the hub: one slot per stream and watched session, outside the stream buffer, sent within the stream's own `browser_kbps`; `browser.action` is not replayed on reconnect
+  - Verified by: hub tests
 
 ## Not covered (accepted)
 - A viewer with `task:read` sees the pictures of sites the session signed in to, including what those sites show
-  (account pages). That is the purpose of the live view (idea 28).
+  (account pages).
+  That is the purpose of the live view (idea 28).
 - The browser VM shares the known limit of the per-account host filter (13-work-vm.md §6.6).
 - A holder of the workgroup key (a member or device of the workgroup) working together with the hub could make a live
   frame (frames are not signed, ADR-085 §6); the stored record is signed by the device.

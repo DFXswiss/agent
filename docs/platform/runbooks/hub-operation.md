@@ -1,27 +1,35 @@
 # Runbook: hub operation (process, database, limits, audit)
 
 Scope: running `agent_hub` on the hub device ([03 §1–§2](../spec/03-api.md#2-configuration-of-the-hub-agent_hub_-fail-closed-like-agent_coreconfig),
-[02 §6](../spec/02-data-model.md#6-migrations), ADR-002, ADR-003, ADR-019). The legacy hub (`python -m agent_core`, port
+[02 §6](../spec/02-data-model.md#6-migrations), ADR-002, ADR-003, ADR-019).
+The legacy hub (`python -m agent_core`, port
 8787) is independent and stays untouched ([00 §7](../spec/00-overview.md#7-coexistence-with-the-legacy-code)).
 Deployment behind the production name is part of the cutover plan ([CUTOVER.md](../CUTOVER.md)), not of this runbook.
 
 ## 1. Operating rules
 
-- **Exactly one hub process per database.** Rate limits, the recovery-attempt limit, the live streams (SSE to
-  browsers, WebSocket to devices), reminders and the `metrics` frames are held in the process. A second process on
-  the same database splits every limit and sends reminders and frames twice (AUD-01 D-03). Run `agent-hub serve`
+- **Exactly one hub process per database.**
+  Rate limits, the recovery-attempt limit, the live streams (SSE to
+  browsers, WebSocket to devices), reminders and the `metrics` frames are held in the process.
+  A second process on
+  the same database splits every limit and sends reminders and frames twice (AUD-01 D-03).
+  Run `agent-hub serve`
   (one uvicorn worker, the default) under a supervisor that restarts it; never start workers or replicas.
 - The hub holds no secret content (zero knowledge, ADR-003), except the query text and, in memory only, the result of
-  a `loki.query` (ADR-775). Its own secrets are the signing seed `AGENT_HUB_SIGNING_KEY`, the database credentials
+  a `loki.query` (ADR-775).
+  Its own secrets are the signing seed `AGENT_HUB_SIGNING_KEY`, the database credentials
   and, when production logs are set up, the read login at the log store (`AGENT_HUB_LOKI_PASSWORD`, with
   `AGENT_HUB_LOKI_URL` and `AGENT_HUB_LOKI_USER`) and, when the log store sits behind Cloudflare Access, its service
   token (`AGENT_HUB_LOKI_ACCESS_CLIENT_ID` and `AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET`, both or neither, ADR-775 §2);
-  keep them in the service's environment, never in files of the repository. The Loki password and the service token
+  keep them in the service's environment, never in files of the repository.
+  The Loki password and the service token
   have no vault copy: the password is generated on the hub's host, and Cloudflare shows the token's secret only when
   it is created.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
-- **Update the hub before the runners.** A release may relax a limit the runners rely on; the hub of a release
-  admits the runners of the release before it, not always the other way round. Example (ADR-048): runners that push
+- **Update the hub before the runners.**
+  A release may relax a limit the runners rely on; the hub of a release
+  admits the runners of the release before it, not always the other way round.
+  Example (ADR-048): runners that push
   every 100 ms meet `429` at a hub that still admits one push per 250 ms. Roll out the hub first, then the runners.
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md
   §4.1, `contracts/changes/LOOKUP-PROOF.md`), runners and `agent-platform` tools from before that change must be
@@ -37,27 +45,40 @@ ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from;
 argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
 never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
 the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
-`OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process. Any other `AGENT_HUB_*` name is refused; the
+`OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process.
+Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
 
-**One set per environment** ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md) section 4). There
+**One set per environment** ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md) section 4).
+There
 are three hubs - DEV (`https://dev-agent.dfx.swiss`, branch `develop`), STG (`https://stg-agent.dfx.swiss`, branch
 `staging`) and production (`https://agent.dfx.swiss`, branch `main`) -, each with its own database and its own
-values; DEV and STG never get a secret, a key or data of production. An operator registers for a new environment:
+values; DEV and STG never get a secret, a key or data of production.
+An operator registers for a new environment:
 
-| What | Per environment |
-|---|---|
-| `PUBLIC_URL` | the environment's origin; its host is the WebAuthn RP ID, so accounts and passkeys exist per environment |
-| `SIGNING_KEY`, `HUB_KEY_ID` | a new Ed25519 seed and a key ID that names the environment; never the seed of another hub |
-| `PLATFORM_ROOT_KEY` | a root key generated for the environment; the operator CLI is enrolled per environment |
-| `DATABASE`, `OWNER_DATABASE` | a database with its own two roles and passwords; no dump, restore point or export of production is loaded |
-| `TRUSTED_PROXIES`, `FORWARDED_HEADER` | the environment's own reverse proxy (§4), with a certificate for its host |
-| web build (`STATIC_DIR`) | built with the environment's root key (`VITE_PLATFORM_ROOT_KEY`): the key is compiled in, so the hub image of one environment never serves another |
-| DNS and certificate | the environment's host; no further name is needed |
-| GitHub | a GitHub App and an OAuth App of its own for the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`; the device flow has no callback address), and a CI app under its own name (`agent-ci setup --name`) with `task_url` of the CI configuration set to the environment's origin |
-| model access | model provider keys, management key and operator subscriptions of its own; never those of production |
-| runner devices | paired with this hub only (`AGENT_RUNNER_HUB_URL`, `AGENT_RUNNER_PLATFORM_ROOT_KEY` of the environment); a device serves one environment |
-| operator CLI and sessions | `--hub` names the environment's origin; the passkeys, accounts and enrollments of another environment do not exist here |
+- What: `PUBLIC_URL`
+  - Per environment: the environment's origin; its host is the WebAuthn RP ID, so accounts and passkeys exist per environment
+- What: `SIGNING_KEY`, `HUB_KEY_ID`
+  - Per environment: a new Ed25519 seed and a key ID that names the environment; never the seed of another hub
+- What: `PLATFORM_ROOT_KEY`
+  - Per environment: a root key generated for the environment; the operator CLI is enrolled per environment
+- What: `DATABASE`, `OWNER_DATABASE`
+  - Per environment: a database with its own two roles and passwords; no dump, restore point or export of production is loaded
+- What: `TRUSTED_PROXIES`, `FORWARDED_HEADER`
+  - Per environment: the environment's own reverse proxy (§4), with a certificate for its host
+- What: web build (`STATIC_DIR`)
+  - Per environment: built with the environment's root key (`VITE_PLATFORM_ROOT_KEY`): the key is compiled in, so the hub image of one environment never serves another
+- What: DNS and certificate
+  - Per environment: the environment's host; no further name is needed
+- What: GitHub
+  - Per environment: a GitHub App and an OAuth App of its own for the device flow (client IDs and app slug in the runner's settings `AGENT_RUNNER_GITHUB_CLIENT_ID`, `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID`, `AGENT_RUNNER_GITHUB_APP_SLUG`;
+    the device flow has no callback address), and a CI app under its own name (`agent-ci setup --name`) with `task_url` of the CI configuration set to the environment's origin
+- What: model access
+  - Per environment: model provider keys, management key and operator subscriptions of its own; never those of production
+- What: runner devices
+  - Per environment: paired with this hub only (`AGENT_RUNNER_HUB_URL`, `AGENT_RUNNER_PLATFORM_ROOT_KEY` of the environment); a device serves one environment
+- What: operator CLI and sessions
+  - Per environment: `--hub` names the environment's origin; the passkeys, accounts and enrollments of another environment do not exist here
 
 Nothing is registered for push (the hub creates its VAPID key in its own database) or for passkeys (bound to the
 host of `PUBLIC_URL`).
@@ -67,14 +88,17 @@ host of `PUBLIC_URL`).
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
    append-only tables are protected by grants and triggers).
 2. `AGENT_HUB_OWNER_DATABASE=<owner DSN> AGENT_HUB_DATABASE=<writer DSN> agent-hub migrate` – applies new migrations,
-   refuses a changed checksum, prints `unchanged` when nothing is new. Run before every start of a new release
+   refuses a changed checksum, prints `unchanged` when nothing is new.
+   Run before every start of a new release
    ([platform-release.md](platform-release.md)); when it has a pending migration, right after a restore point of the
    database (ADR-618 §1): the way back from a release with a migration restores that point and starts the older
-   release. Before it,
+   release.
+   Before it,
    `agent-hub migrate --plan --list` (same variables, read-only) prints `plan <applied> <pending>` and the pending
    versions, a late one marked `late`; the release checks that every applied version is in the image and that the
    image's versions are the applied plus the pending ones (sets, not counts; ADR-504 §9).
-3. `agent-hub serve` (or `python -m agent_hub`). Health: `GET /v1/health` (`{"ok":true,"version":…,"commit":…}`).
+3. `agent-hub serve` (or `python -m agent_hub`).
+Health: `GET /v1/health` (`{"ok":true,"version":…,"commit":…}`).
    The web client is served from `STATIC_DIR` (`index.html` no-cache, hashed assets immutable).
 4. After a release, check that `commit` of `GET /v1/health` is the release commit ([platform-release.md
    §0.1](platform-release.md#01-which-commit-runs)), and compare the build hash on `/security` with the published one.
@@ -91,39 +115,54 @@ Limits per minute ([03 §1](../spec/03-api.md#1-conventions)), token buckets wit
 | device | 6000 | device key |
 | platform root (operator CLI) | 600 | root key |
 
-**Source address.** Without further settings the source is the TCP peer. The hub serves plain HTTP and WebAuthn
+**Source address.**
+Without further settings the source is the TCP peer.
+The hub serves plain HTTP and WebAuthn
 needs HTTPS, so production always has a TLS reverse proxy in front: set `AGENT_HUB_TRUSTED_PROXIES` to the proxy's
 address or network and, if the proxy writes `Forwarded` instead of `X-Forwarded-For`, `AGENT_HUB_FORWARDED_HEADER=forwarded`.
 The hub then takes the rightmost untrusted address of that one header (KOR-06; prefix length 0, networks with host
-bits and IPv4-mapped networks are refused at start). **Without these settings behind a proxy, all users share one
-anonymous bucket.** The per-source limits (anonymous, failed signature checks and the 5 recovery begins per hour)
+bits and IPv4-mapped networks are refused at start).
+**Without these settings behind a proxy, all users share one
+anonymous bucket.**
+The per-source limits (anonymous, failed signature checks and the 5 recovery begins per hour)
 count an IPv4 source by its address and an IPv6 source by its /64 network, like the per-source limit of pairings.
 Each class keeps its own bucket store, so many new sources never displace the bucket of a key.
 
-**Idle connections behind a proxy.** `agent-hub serve` keeps an idle HTTP connection for 120 s (uvicorn's default
-would be 5 s). On every hop the client must close an idle connection before the server does, otherwise a request sent
-at that moment is lost (KOR-18). So the reverse proxy must reuse its upstream connections to the hub for **less than
+**Idle connections behind a proxy.**
+`agent-hub serve` keeps an idle HTTP connection for 120 s (uvicorn's default
+would be 5 s).
+On every hop the client must close an idle connection before the server does, otherwise a request sent
+at that moment is lost (KOR-18).
+So the reverse proxy must reuse its upstream connections to the hub for **less than
 120 s** (cloudflared `originRequest.keepAliveTimeout`, default 90 s; nginx `keepalive_timeout` of an upstream block,
 default 60 s), and its own idle limit towards the clients must stay above the runner's 2 s (edges keep idle
-connections for minutes). **Symptom of a wrong order:** runners log `push_failed reason=hub_unreachable reused=yes`
+connections for minutes).
+**Symptom of a wrong order:** runners log `push_failed reason=hub_unreachable reused=yes`
 in bursts, or the proxy reports upstream connections reset by the hub.
 
 **Effect behind NAT:** many users behind one public address (office NAT) still share the anonymous and the
-failed-signature bucket of that address. **Symptom:** `429 rate_limited` with `Retry-After` on sign-in, invitation
-acceptance, registration or recovery while signed-in use keeps working. **Configuration:** the limits themselves are
+failed-signature bucket of that address.
+**Symptom:** `429 rate_limited` with `Retry-After` on sign-in, invitation
+acceptance, registration or recovery while signed-in use keeps working.
+**Configuration:** the limits themselves are
 constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in one room may wait up to a minute.
 
 ## 5. Audit and integrity
 
 - `agent-hub audit verify` checks the global audit chain and the newest checkpoint of the hub key (exit 0 ok, 1 broken,
-  2 configuration error, 3 database unavailable). Run it daily and after every incident or restore.
-- **Operator commands run in a container of their own, never in the hub.** `agent-hub audit verify` and
-  `agent-hub export` read the whole audit chain or a whole organization. Run them in a container of their own (a
+  2 configuration error, 3 database unavailable).
+  Run it daily and after every incident or restore.
+- **Operator commands run in a container of their own, never in the hub.**
+  `agent-hub audit verify` and
+  `agent-hub export` read the whole audit chain or a whole organization.
+  Run them in a container of their own (a
   one-off container of the hub image with the hub's environment and its own memory limit, at least 512 MiB), never
   with `exec` inside the hub's container and never in the memory of the hub process: there they share the hub's memory
-  limit, and an out-of-memory kill ends the live hub. `audit verify` runs beside the running hub; the exports of all
+  limit, and an out-of-memory kill ends the live hub.
+  `audit verify` runs beside the running hub; the exports of all
   organizations run while the hub is stopped, so that their files show one state of the hub and restore together
-  ([export-restore.md](export-restore.md) §2). Both commands stream in blocks bounded by bytes, so their memory does
+  ([export-restore.md](export-restore.md) §2).
+  Both commands stream in blocks bounded by bytes, so their memory does
   not grow with the database.
 - A broken chain is an incident: stop the hub, keep the database for analysis, restore from the last verified export
   ([export-restore.md](export-restore.md)).

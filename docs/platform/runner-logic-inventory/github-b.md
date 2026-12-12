@@ -52,7 +52,8 @@
 
 ### GB-02  Merge preparation and workspace digest kept only on the device
 - where: `src/agent_runner/github/merge_prep.py` `save`, `latest`, `committed`, `pushed`, `end`, `remember`, `remembered`, `matches`, `digest` (64-191)
-- names: `agent_runner.github.merge_prep:save`, `agent_runner.github.merge_prep:latest`, `agent_runner.github.merge_prep:committed`, `agent_runner.github.merge_prep:pushed`, `agent_runner.github.merge_prep:end`, `agent_runner.github.merge_prep:remember`, `agent_runner.github.merge_prep:remembered`, `agent_runner.github.merge_prep:matches`, `agent_runner.github.merge_prep:digest`, `agent_runner.github.merge_prep:PENDING`, `agent_runner.github.merge_prep:COMMITTED`, `agent_runner.github.merge_prep:PUSHED`
+- names: `agent_runner.github.merge_prep:save`, `agent_runner.github.merge_prep:latest`, `agent_runner.github.merge_prep:committed`, `agent_runner.github.merge_prep:pushed`, `agent_runner.github.merge_prep:end`, `agent_runner.github.merge_prep:remember`, `agent_runner.github.merge_prep:remembered`, `agent_runner.github.merge_prep:matches`, `agent_runner.github.merge_prep:digest`,
+  `agent_runner.github.merge_prep:PENDING`, `agent_runner.github.merge_prep:COMMITTED`, `agent_runner.github.merge_prep:PUSHED`
 - kind: local-state, policy-check
 - decides: whether a normal commit is refused (`merge_pending`), whether a merge commit has a preparation to verify against, and whether a workspace counts as dirty for `github.merge_base`.
 - inputs: rows `runner.merge_prep` and `runner.workspace_state` of this device; which build artefacts are ignored (`artefacts.artefact`).
@@ -78,11 +79,14 @@
 
 ### GB-04  Migration number and ID assessment
 - where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872); `src/agent_runner/github/pull_status.py` `_migrations` (274-303)
-- names: `agent_runner.github.migration_numbers:assess`, `agent_runner.github.migration_numbers:settle`, `agent_runner.github.migration_numbers:_numbered`, `agent_runner.github.migration_numbers:_with_ids`, `agent_runner.github.migration_numbers:_repairs`, `agent_runner.github.migration_numbers:_clean`, `agent_runner.github.migration_numbers:overlaps`, `agent_runner.github.migration_numbers:describe`, `agent_runner.github.migration_numbers:parse_released`, `agent_runner.github.migration_numbers:Released.trusted`, `agent_runner.github.migration_numbers:Reader.inputs`, `agent_runner.github.migration_numbers:MAX_SERIES`, `agent_runner.github.migration_numbers:MAX_FILE_PAGES`, `agent_runner.github.migration_numbers:MAX_LISTED`, `agent_runner.github.pull_status:_migrations`
+- names: `agent_runner.github.migration_numbers:assess`, `agent_runner.github.migration_numbers:settle`, `agent_runner.github.migration_numbers:_numbered`, `agent_runner.github.migration_numbers:_with_ids`, `agent_runner.github.migration_numbers:_repairs`, `agent_runner.github.migration_numbers:_clean`, `agent_runner.github.migration_numbers:overlaps`,
+  `agent_runner.github.migration_numbers:describe`, `agent_runner.github.migration_numbers:parse_released`, `agent_runner.github.migration_numbers:Released.trusted`, `agent_runner.github.migration_numbers:Reader.inputs`, `agent_runner.github.migration_numbers:MAX_SERIES`, `agent_runner.github.migration_numbers:MAX_FILE_PAGES`, `agent_runner.github.migration_numbers:MAX_LISTED`,
+  `agent_runner.github.pull_status:_migrations`
 - kind: policy-check, rank, choose
 - decides: whether a pull request is blocked for its migrations, which number or ID each file must take (`free`), which pull request keeps a shared ID (lowest number), and whether a rename is an allowed repair.
 - inputs: `.agent/migrations.json`, `.agent/migration-ids.json`, `released.txt` and directory listings of the base, the pull request's files, the other open pull requests the caller happens to pass.
-- hub knows today: nothing of the assessment; GitHub carries the commit status `agent/migrations` (written by `agent_runner.ci.migrations`). No hub counterpart found in `src/agent_hub`.
+- hub knows today: nothing of the assessment; GitHub carries the commit status `agent/migrations` (written by `agent_runner.ci.migrations`).
+  No hub counterpart found in `src/agent_hub`.
 - two devices differ: versions give different findings or a different number to take; `pull_status` settles only among the pull requests of one request while the status settles among all, so the view and the status can disagree; sessions on two devices are told different numbers.
 - verdict: moves
 - why: one assessment per base by the central executor (it already takes `github.pull_status`, the keeper's reads and the CI controller's GitHub calls), sent as result to view, keeper notice and status.
@@ -91,20 +95,24 @@
 
 ### GB-05  Moved-target check: detection of the excuse
 - where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
-- names: `agent_runner.github.moved_target:reason`, `agent_runner.github.moved_target:CAUSES`, `agent_runner.github.moved_target:HOLD`, `agent_runner.github.moved_target:STILL`, `agent_runner.github.moved_target:FINAL`, `agent_runner.github.moved_target:NEGATED`, `agent_runner.github.moved_target:DONE`, `agent_runner.github.moved_target:OUTSIDER`, `agent_runner.github.moved_target:LEGITIMATE`, `agent_runner.github.moved_target:legitimate`, `agent_runner.github.moved_target:ASKED`, `agent_runner.github.moved_target:REFUSED`, `agent_runner.github.moved_target:WORKING`, `agent_runner.github.moved_target:state_of`, `agent_runner.github.moved_target:conflicted`, `agent_runner.github.moved_target:lasting`, `agent_runner.github.moved_target:FINAL_REFUSALS`, `agent_runner.github.moved_target:_github`, `agent_runner.github.moved_target:check`, `agent_runner.github.moved_target:_new_case`
+- names: `agent_runner.github.moved_target:reason`, `agent_runner.github.moved_target:CAUSES`, `agent_runner.github.moved_target:HOLD`, `agent_runner.github.moved_target:STILL`, `agent_runner.github.moved_target:FINAL`, `agent_runner.github.moved_target:NEGATED`, `agent_runner.github.moved_target:DONE`, `agent_runner.github.moved_target:OUTSIDER`, `agent_runner.github.moved_target:LEGITIMATE`,
+  `agent_runner.github.moved_target:legitimate`, `agent_runner.github.moved_target:ASKED`, `agent_runner.github.moved_target:REFUSED`, `agent_runner.github.moved_target:WORKING`, `agent_runner.github.moved_target:state_of`, `agent_runner.github.moved_target:conflicted`, `agent_runner.github.moved_target:lasting`, `agent_runner.github.moved_target:FINAL_REFUSALS`,
+  `agent_runner.github.moved_target:_github`, `agent_runner.github.moved_target:check`, `agent_runner.github.moved_target:_new_case`
 - kind: policy-check, measure-decide, fallback
 - decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
 - inputs: the session's final text and drafts (plaintext on the device), the device's operation journal and child sessions, GitHub's `mergeable` / draft state of the task's pull requests, the account's quota (`client.low()` gives `unknown`, asked again next tick).
 - hub knows today: the outcome as audit `runner.alert` `target_moved_idle` with the count; not the inputs.
 - two devices differ: versions with other patterns catch or miss the same sentence; a session is woken on one device and left idle on another.
 - verdict: moves
-- why: a platform rule about session behaviour; the party that reads the turn end and GitHub centrally should judge it and order the answer. The device only hands over a prompt it is given.
+- why: a platform rule about session behaviour; the party that reads the turn end and GitHub centrally should judge it and order the answer.
+  The device only hands over a prompt it is given.
 - adr538: P4 for the GitHub reads ("the moved-target check"); the reading of the final text is session content (P7); the judgement itself is named by no package
 - risk: medium
 
 ### GB-06  Moved-target check: answer limit and per-device memory
 - where: `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626)
-- names: `agent_runner.github.moved_target:MAX_ANSWERS`, `agent_runner.github.moved_target:store`, `agent_runner.github.moved_target:stored`, `agent_runner.github.moved_target:settled`, `agent_runner.github.moved_target:turn_start`, `agent_runner.github.moved_target:TURN_START`, `agent_runner.github.moved_target:answer_id`, `agent_runner.github.moved_target:Counts`, `agent_runner.github.moved_target:QUOTE_MAX`
+- names: `agent_runner.github.moved_target:MAX_ANSWERS`, `agent_runner.github.moved_target:store`, `agent_runner.github.moved_target:stored`, `agent_runner.github.moved_target:settled`, `agent_runner.github.moved_target:turn_start`, `agent_runner.github.moved_target:TURN_START`, `agent_runner.github.moved_target:answer_id`, `agent_runner.github.moved_target:Counts`,
+  `agent_runner.github.moved_target:QUOTE_MAX`
 - kind: threshold, local-state, retry-policy
 - decides: that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick.
 - inputs: row `runner.moved_target` of this device; counters since daemon start.
@@ -208,7 +216,8 @@
 
 ### GB-14  Scope of a company App's token
 - where: `src/agent_runner/github/ops.py` `app_client`, `on_repo`, `widened_client`, `app_installation_lists`, `quota_owner` (72-198)
-- names: `agent_runner.github.ops:app_client`, `agent_runner.github.ops:jwt_client`, `agent_runner.github.ops:on_repo`, `agent_runner.github.ops:OnRepo`, `agent_runner.github.ops:widened_client`, `agent_runner.github.ops:app_installation_lists`, `agent_runner.github.ops:READ_PULL_STATUS`, `agent_runner.github.ops:READ_PULLS`, `agent_runner.github.ops:READ_CONTENTS`, `agent_runner.github.ops:quota_owner`
+- names: `agent_runner.github.ops:app_client`, `agent_runner.github.ops:jwt_client`, `agent_runner.github.ops:on_repo`, `agent_runner.github.ops:OnRepo`, `agent_runner.github.ops:widened_client`, `agent_runner.github.ops:app_installation_lists`, `agent_runner.github.ops:READ_PULL_STATUS`, `agent_runner.github.ops:READ_PULLS`, `agent_runner.github.ops:READ_CONTENTS`,
+  `agent_runner.github.ops:quota_owner`
 - kind: choose, fallback
 - decides: which repository and permissions an installation token is minted for, when it is widened, that a `401` drops the cached token, and which rate gate (account, installation, App) a client counts against.
 - inputs: the operation type and repository, the record's body, the device's token cache.
@@ -239,7 +248,8 @@
 - decides: that an answer outside the result contract is `upstream_error` instead of being passed on.
 - inputs: GitHub's answer.
 - hub knows today: the contracts (`contracts/ops/objects.json`) are shared; the hub does not see the content.
-- two devices differ: a contract change accepted by one version fails on another. Listed for completeness; mostly parsing.
+- two devices differ: a contract change accepted by one version fails on another.
+  Listed for completeness; mostly parsing.
 - verdict: moves
 - why: validation of what the executor returns goes with the executor.
 - adr538: P4
@@ -247,7 +257,8 @@
 
 ### GB-17  Result cuts, list defaults and counts
 - where: `src/agent_runner/github/pages.py` `fit`, `next_page` (39-54); `src/agent_runner/github/pulls.py` `fit`, `get_pull_request` (163-218); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
-- names: `agent_runner.github.pages:RESULT_BUDGET`, `agent_runner.github.pages:MAX_PAGE`, `agent_runner.github.pages:fit`, `agent_runner.github.pulls:RESULT_BUDGET`, `agent_runner.github.pulls:PATCH_LIMIT`, `agent_runner.github.pulls:MAX_TITLE`, `agent_runner.github.pulls:MAX_TEXT`, `agent_runner.github.pulls:MAX_FILES`, `agent_runner.github.pulls:MAX_COMMENTS`, `agent_runner.github.pulls:fit`, `agent_runner.github.pull_list:MAX_PULLS`, `agent_runner.github.pull_list:list_pull_requests`, `agent_runner.github.repos:MAX_REPOSITORIES`, `agent_runner.github.push:MAX_BROUGHT`, `agent_runner.github.push:MAX_PULL_COMMITS`
+- names: `agent_runner.github.pages:RESULT_BUDGET`, `agent_runner.github.pages:MAX_PAGE`, `agent_runner.github.pages:fit`, `agent_runner.github.pulls:RESULT_BUDGET`, `agent_runner.github.pulls:PATCH_LIMIT`, `agent_runner.github.pulls:MAX_TITLE`, `agent_runner.github.pulls:MAX_TEXT`, `agent_runner.github.pulls:MAX_FILES`, `agent_runner.github.pulls:MAX_COMMENTS`, `agent_runner.github.pulls:fit`,
+  `agent_runner.github.pull_list:MAX_PULLS`, `agent_runner.github.pull_list:list_pull_requests`, `agent_runner.github.repos:MAX_REPOSITORIES`, `agent_runner.github.push:MAX_BROUGHT`, `agent_runner.github.push:MAX_PULL_COMMITS`
 - kind: threshold, rank, fallback
 - decides: what is dropped first when a result is too large (newest comments, then body, files, title; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
 - inputs: GitHub's answer; the 256 KiB event size is physics, the order of dropping and the 200 KiB budget are policy.
@@ -390,7 +401,8 @@
 
 ### GB-28  Budget scheduler of a GitHub account's quota
 - where: `src/agent_runner/github/quota.py` `Budget.hold`, `Budget.low`, `Budget.fair`, `Budget.behind`, `Budget.spend`, `lane_of` (160-168, 202-276)
-- names: `agent_runner.github.quota:Budget.hold`, `agent_runner.github.quota:Budget.low`, `agent_runner.github.quota:Budget.fair`, `agent_runner.github.quota:Budget.behind`, `agent_runner.github.quota:Budget.spend`, `agent_runner.github.quota:Budget.share`, `agent_runner.github.quota:lane_of`, `agent_runner.github.quota:RESERVE_SHARE`, `agent_runner.github.quota:FLOOR_READ`, `agent_runner.github.quota:FAIR_FROM`, `agent_runner.github.quota:WINDOW_S`, `agent_runner.github.quota:BACKGROUND_KINDS`, `agent_runner.github.quota:WRITES`, `agent_runner.github.quota:CALLER`
+- names: `agent_runner.github.quota:Budget.hold`, `agent_runner.github.quota:Budget.low`, `agent_runner.github.quota:Budget.fair`, `agent_runner.github.quota:Budget.behind`, `agent_runner.github.quota:Budget.spend`, `agent_runner.github.quota:Budget.share`, `agent_runner.github.quota:lane_of`, `agent_runner.github.quota:RESERVE_SHARE`, `agent_runner.github.quota:FLOOR_READ`,
+  `agent_runner.github.quota:FAIR_FROM`, `agent_runner.github.quota:WINDOW_S`, `agent_runner.github.quota:BACKGROUND_KINDS`, `agent_runner.github.quota:WRITES`, `agent_runner.github.quota:CALLER`
 - kind: admit, schedule, rank, measure-decide, threshold, local-state
 - decides: which request goes now and which waits: writes always, background work not below 30 %, reads not below 5 %, and below 50 % a session over its even share waits.
 - inputs: GitHub's rate headers as this daemon last saw them, the requests this daemon's sessions spent in the window, the device's clock.
@@ -429,7 +441,8 @@
 
 ### GB-31  The one next step of an access refusal
 - where: `src/agent_runner/github/reach.py` `next_step`, `_missing`, `_token_step`, `_approval_url`, `check_write`, `_installed`, `fine_grained_url`, `classic_url` (104-216)
-- names: `agent_runner.github.reach:next_step`, `agent_runner.github.reach:_missing`, `agent_runner.github.reach:_token_step`, `agent_runner.github.reach:_approval_url`, `agent_runner.github.reach:install_step`, `agent_runner.github.reach:check_write`, `agent_runner.github.reach:_installed`, `agent_runner.github.reach:refusal`, `agent_runner.github.reach:FINE_GRAINED_PERMISSIONS`, `agent_runner.github.reach:CLASSIC_SCOPES`, `agent_runner.github.reach:TOKEN_DAYS`, `agent_runner.github.reach:PUSH_TYPES`, `agent_runner.github.reach:MESSAGES`
+- names: `agent_runner.github.reach:next_step`, `agent_runner.github.reach:_missing`, `agent_runner.github.reach:_token_step`, `agent_runner.github.reach:_approval_url`, `agent_runner.github.reach:install_step`, `agent_runner.github.reach:check_write`, `agent_runner.github.reach:_installed`, `agent_runner.github.reach:refusal`, `agent_runner.github.reach:FINE_GRAINED_PERMISSIONS`,
+  `agent_runner.github.reach:CLASSIC_SCOPES`, `agent_runner.github.reach:TOKEN_DAYS`, `agent_runner.github.reach:PUSH_TYPES`, `agent_runner.github.reach:MESSAGES`
 - kind: choose, local-state, admit
 - decides: which step the person is told (connect, install the App, approve the OAuth App, authorise SSO, new token, check access), with which pre-filled permissions and lifetime, and whether a write is refused because no installation covers the repository.
 - inputs: GitHub's refusal, the token's kind, the device settings `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `GITHUB_WEB_URL`.
@@ -483,7 +496,8 @@
 - where: `src/agent_runner/github/selection.py` `store`, `enabled`, `choices`, `_task_choice`, `_child_choice`, `defaults` (97-197); `src/agent_runner/github/reconcile.py` `selection_step` (24-28, 31)
 - names: `agent_runner.github.selection:store`, `agent_runner.github.selection:enabled`, `agent_runner.github.selection:choices`, `agent_runner.github.selection:_task_choice`, `agent_runner.github.selection:_child_choice`, `agent_runner.github.selection:defaults`, `agent_runner.github.selection:parse_enablement`, `agent_runner.github.reconcile:selection_step`
 - kind: local-state, fallback, choose
-- decides: which identity a session acts with when the hub's last answer does not say: the stored answer stays without a desired state; an unlisted main session takes the task's identity from another session; an unlisted subagent takes the identity of its `subagent.request` or its parent's, else waits; a company record counts as enabled for every workgroup while the hub never sent the enablement list.
+- decides: which identity a session acts with when the hub's last answer does not say: the stored answer stays without a desired state; an unlisted main session takes the task's identity from another session; an unlisted subagent takes the identity of its `subagent.request` or its parent's, else waits;
+  a company record counts as enabled for every workgroup while the hub never sent the enablement list.
 - inputs: the hub's desired state (`sessions[].github_identity`, `task_github_identity`, `github_defaults`, `github_enablement`), the device's operation journal.
 - hub knows today: the hub decides the choices, defaults and enablement (`src/agent_hub/github/identities.py`, `src/agent_hub/github/device_state.py`, `src/agent_hub/device/state.py`); the device fills the gaps and makes the final pick in `identity.resolve` (group A).
 - two devices differ: a device with an older stored answer acts with another GitHub account than a device that reached the hub; the "enabled while unknown" default lets a company account act in a workgroup it was not enabled for.
@@ -507,14 +521,16 @@
 
 ### GB-37  Limits and checks of the workspace export
 - where: `src/agent_runner/github/snapshot.py` `take`, `read_export`, `_manifest`, `_file`, `trim`, `guest_code` (180-330)
-- names: `agent_runner.github.snapshot:take`, `agent_runner.github.snapshot:read_export`, `agent_runner.github.snapshot:_manifest`, `agent_runner.github.snapshot:MAX_EXPORT_BYTES`, `agent_runner.github.snapshot:MAX_FILE_BYTES`, `agent_runner.github.snapshot:MAX_FILES`, `agent_runner.github.snapshot:MAX_MANIFEST_BYTES`, `agent_runner.github.snapshot:SKIP_REASONS`, `agent_runner.github.snapshot:guest_code`, `agent_runner.github.snapshot:GUEST_CODES`
+- names: `agent_runner.github.snapshot:take`, `agent_runner.github.snapshot:read_export`, `agent_runner.github.snapshot:_manifest`, `agent_runner.github.snapshot:MAX_EXPORT_BYTES`, `agent_runner.github.snapshot:MAX_FILE_BYTES`, `agent_runner.github.snapshot:MAX_FILES`, `agent_runner.github.snapshot:MAX_MANIFEST_BYTES`, `agent_runner.github.snapshot:SKIP_REASONS`,
+  `agent_runner.github.snapshot:guest_code`, `agent_runner.github.snapshot:GUEST_CODES`
 - kind: policy-check, threshold, retry-policy
 - decides: how large a commit's export may be (1 GiB stream, 512 MiB per file, 100 000 files), that it must match its manifest exactly, and which guest failure is retryable.
 - inputs: the guest's export stream and manifest.
 - hub knows today: the outcome.
 - two devices differ: a workspace one version commits is `size_exceeded` or invalid on another.
 - verdict: moves
-- why: from P4 the guest seals the snapshot to the central executor, which verifies it against the manifest; the runner carries ciphertext and cannot check it. Only a byte bound of the carried stream stays on the device (transport).
+- why: from P4 the guest seals the snapshot to the central executor, which verifies it against the manifest; the runner carries ciphertext and cannot check it.
+  Only a byte bound of the carried stream stays on the device (transport).
 - adr538: P4
 - risk: medium
 
@@ -527,7 +543,8 @@
 - hub knows today: nothing.
 - two devices differ: none beyond the device's own disk; the 2 h are tied to the pipeline's waiting times (10 min, 30 min), so a longer hold decided elsewhere must not exceed it.
 - verdict: stays
-- why: creating and removing the scratch of an operation it executes is mechanics of the device's own disk. The age-based sweep was split off as RV-06 by Review 2.
+- why: creating and removing the scratch of an operation it executes is mechanics of the device's own disk.
+  The age-based sweep was split off as RV-06 by Review 2.
 - adr538: none (the scratch of the GitHub executors leaves with P4)
 - risk: low
 
@@ -540,7 +557,8 @@
 - hub knows today: nothing.
 - two devices differ: a device with an older list hands a session an instruction file another device withholds (prompt injection through the repository), and the digest of GB-02 and the merge plan of GB-01 treat the path differently.
 - verdict: moves
-- why: the central executor repacks the archive before it seals it to the guest; the list exists once. The path, link, sparse and header checks stay with whoever reads an untrusted archive (safety interlock).
+- why: the central executor repacks the archive before it seals it to the guest; the list exists once.
+  The path, link, sparse and header checks stay with whoever reads an untrusted archive (safety interlock).
 - adr538: P4
 - risk: high
 
@@ -572,7 +590,8 @@
 
 ### GB-42  The comment rules themselves
 - where: `src/agent_runner/github/text_rules.py` `summary`, `sections`, `shape`, `pull_shape`, `repo_rule`, `kind`, `visible`, `sentences`, `reports_review`, `titled` (229-722)
-- names: `agent_runner.github.text_rules:summary`, `agent_runner.github.text_rules:sections`, `agent_runner.github.text_rules:shape`, `agent_runner.github.text_rules:pull_shape`, `agent_runner.github.text_rules:repo_rule`, `agent_runner.github.text_rules:kind`, `agent_runner.github.text_rules:exempt`, `agent_runner.github.text_rules:visible`, `agent_runner.github.text_rules:sentences`, `agent_runner.github.text_rules:reports_review`, `agent_runner.github.text_rules:TEAM`, `agent_runner.github.text_rules:REPORT_RULE`, `agent_runner.github.text_rules:SECTION_LIMIT`, `agent_runner.github.text_rules:LABEL_LIMIT`, `agent_runner.github.text_rules:CODES`, `agent_runner.github.text_rules:MESSAGE_LIMIT`
+- names: `agent_runner.github.text_rules:summary`, `agent_runner.github.text_rules:sections`, `agent_runner.github.text_rules:shape`, `agent_runner.github.text_rules:pull_shape`, `agent_runner.github.text_rules:repo_rule`, `agent_runner.github.text_rules:kind`, `agent_runner.github.text_rules:exempt`, `agent_runner.github.text_rules:visible`, `agent_runner.github.text_rules:sentences`,
+  `agent_runner.github.text_rules:reports_review`, `agent_runner.github.text_rules:TEAM`, `agent_runner.github.text_rules:REPORT_RULE`, `agent_runner.github.text_rules:SECTION_LIMIT`, `agent_runner.github.text_rules:LABEL_LIMIT`, `agent_runner.github.text_rules:CODES`, `agent_runner.github.text_rules:MESSAGE_LIMIT`
 - kind: policy-check, threshold
 - decides: what counts as visible, as a sentence, as an allowed section, as a review comment, a review record's title (KONZEPT E-80) or a local CI report, and the limits (one English sentence, six lines per section, label up to 60 characters).
 - inputs: the text only.
@@ -585,7 +604,8 @@
 
 ### GB-43  No vendor or model names on GitHub
 - where: `src/agent_runner/github/vendor_names.py` `findings`, `normalised`, `first_refusal`, `outgoing` (177-351); `src/agent_runner/github/text_gate.py` `vendor_free`, `issue_checked`, `TEXT_FIELDS` (50-82)
-- names: `agent_runner.github.vendor_names:findings`, `agent_runner.github.vendor_names:normalised`, `agent_runner.github.vendor_names:first_refusal`, `agent_runner.github.vendor_names:outgoing`, `agent_runner.github.vendor_names:PREFIX_TERMS`, `agent_runner.github.vendor_names:WORD_TERMS`, `agent_runner.github.vendor_names:TERMS`, `agent_runner.github.vendor_names:AI_DOMAINS`, `agent_runner.github.vendor_names:OUTGOING`, `agent_runner.github.vendor_names:FREE_TEXT_IDS`, `agent_runner.github.text_gate:vendor_free`, `agent_runner.github.text_gate:issue_checked`, `agent_runner.github.text_gate:TEXT_FIELDS`
+- names: `agent_runner.github.vendor_names:findings`, `agent_runner.github.vendor_names:normalised`, `agent_runner.github.vendor_names:first_refusal`, `agent_runner.github.vendor_names:outgoing`, `agent_runner.github.vendor_names:PREFIX_TERMS`, `agent_runner.github.vendor_names:WORD_TERMS`, `agent_runner.github.vendor_names:TERMS`, `agent_runner.github.vendor_names:AI_DOMAINS`,
+  `agent_runner.github.vendor_names:OUTGOING`, `agent_runner.github.vendor_names:FREE_TEXT_IDS`, `agent_runner.github.text_gate:vendor_free`, `agent_runner.github.text_gate:issue_checked`, `agent_runner.github.text_gate:TEXT_FIELDS`
 - kind: policy-check
 - decides: which words, footers and trailers make a text refused, in which parameters and in which outgoing GitHub requests.
 - inputs: the text and the request path.
@@ -644,7 +664,8 @@
 - hub knows today: `told_session_id` and the sealed notice of an ended session; the hub decides the start of a new session (`src/agent_hub/contexts/watch.py`).
 - two devices differ: versions differ in when a session is woken or interrupted for a conflict and when a VM is resumed for it.
 - verdict: moves
-- why: the hub orders "hand this notice to this session now"; the device only reports whether the agent took it. Checking that the session's VM runs and delivering stay on the device.
+- why: the hub orders "hand this notice to this session now"; the device only reports whether the agent took it.
+  Checking that the session's VM runs and delivering stay on the device.
 - adr538: none (ADR-538 leaves the timing on the runner)
 - risk: medium
 
@@ -676,22 +697,33 @@
 
 ## Notes
 
-- **ADR-538 P4 already moves the execution of almost everything here** (`github.*`, `github.pull_status`, revocation, keeper reads, moved-target check, outcome reads). What it does **not** move are the decisions around it:
+- **ADR-538 P4 already moves the execution of almost everything here** (`github.*`, `github.pull_status`, revocation, keeper reads, moved-target check, outcome reads).
+  What it does **not** move are the decisions around it:
   - the tick and the timing (GB-40, GB-47, GB-08) - ADR-538 sections 2 and 6 keep "the timing of the round" on the runner by name;
   - which sessions and pull requests are looked at from the device's own journal (GB-07, GB-44);
   - the per-device memory of what was told (GB-06, GB-46);
   - the identity gap rules (GB-35).
   These need a package of their own or an amendment of P4.
-- **Per-device state that breaks when a session moves devices** (implement together, as one "GitHub working state of a session" at the central side): `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.moved_target` (GB-06), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24), `moved_target.CANDIDATES` (GB-07) and `watch.LOCAL` (GB-44).
-- **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.** Budgets, meter, cache and flights are per daemon; they are only correct once one executor makes every request of an account. Until then two devices with one account each assume the full budget. Callers that read the quota for a decision: `moved_target._github` (GB-05), `watch._link_round` (GB-45), the keeper (group A), `operations/pipeline.py` (hold `github_quota`, `QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S` - other group).
+- **Per-device state that breaks when a session moves devices** (implement together, as one "GitHub working state of a session" at the central side):
+  `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.moved_target` (GB-06), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24), `moved_target.CANDIDATES` (GB-07) and `watch.LOCAL` (GB-44).
+- **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.**
+  Budgets, meter, cache and flights are per daemon; they are only correct once one executor makes every request of an account.
+  Until then two devices with one account each assume the full budget.
+  Callers that read the quota for a decision: `moved_target._github` (GB-05), `watch._link_round` (GB-45), the keeper (group A), `operations/pipeline.py` (hold `github_quota`, `QUOTA_MARGIN_S`, `QUOTA_MIN_WAIT_S` - other group).
 - **Hub code that already decides the same or the neighbouring thing**:
-  - `src/agent_hub/contexts/watch.py`: assignment of links, kept state, `told_key`, relayed notices, start of a new session. GB-44 to GB-47 extend what this module already owns.
+  - `src/agent_hub/contexts/watch.py`: assignment of links, kept state, `told_key`, relayed notices, start of a new session.
+    GB-44 to GB-47 extend what this module already owns.
   - `src/agent_hub/github/identities.py`, `src/agent_hub/github/device_state.py`, `src/agent_hub/device/state.py`: choices, defaults and enablement that GB-35 only caches.
   - For the text rules, vendor names and migration numbers no hub counterpart was found; this rests on one search of `src/agent_hub` for the module names, not on a full read of the hub.
-- **One version of each content rule.** GB-01, GB-04, GB-39, GB-41, GB-42 and GB-43 are pure rule code that gives different answers per runner version during a rollout. They should move as a unit with the write path, and `vendor_names.outgoing` must stay in the client that actually sends (the backstop is only as good as the one place every write passes).
-- **Operator account (GB-09 to GB-12, GB-18)** disappears as one step: the operator's identity record replaces the token file, the user list, its audit, `foreign_copy` and `people.operator_account_id`. `revoke._operator_token` (GB-34) depends on the same file.
+- **One version of each content rule.**
+  GB-01, GB-04, GB-39, GB-41, GB-42 and GB-43 are pure rule code that gives different answers per runner version during a rollout.
+  They should move as a unit with the write path, and `vendor_names.outgoing` must stay in the client that actually sends (the backstop is only as good as the one place every write passes).
+- **Operator account (GB-09 to GB-12, GB-18)** disappears as one step: the operator's identity record replaces the token file, the user list, its audit, `foreign_copy` and `people.operator_account_id`.
+  `revoke._operator_token` (GB-34) depends on the same file.
 - **Device clock used for a decision**: `rebase.check` `when` (committer time, GB-32), `pulls._own` `OWN_SKEW_S` (GB-24), `quota.Budget` windows (GB-28, GB-29), `watch._clean_since` and `_lost` (GB-46, GB-47), `snapshot.sweep` (GB-38, harmless).
 - **Stays on the device after everything moved**: carrying ciphertext with a byte bound, delivering a prompt it was ordered to hand and reporting whether the agent took it, the checks of an untrusted archive where the device still reads one, and its own scratch disk (GB-38).
-- **No item, by the rules of the inventory**: in `quota.py` the size bounds of `ResponseCache` (memory bound), `Flights` (transport mechanic), `Meter` and `endpoint_of` (measuring); in `tarsafe.py` the path, link, sparse and header checks of an untrusted archive (safety interlock); `op_prechecks.py` only maps each `github.*` type to its pre-check (the checks themselves are GB-19, GB-20, GB-41, GB-43 and group A); `requests.py` only registers `github.connect` and `github.pull_status` (routing is the hub's, P1/P4); `pull_update.py` sends title, body, labels and draft as given (its result cut is GB-17).
-- **Dependencies on group A files** (not read here, named where they carry the decision): `identity.resolve` / `usable` / `waiting_helps`, `fork.route` / `pull_route` / `ensure`, `keeper._client_data` / `compute` / `notice_of` / `recall` / `owner_writes` / `TICK_S` / `ACTIVE`, `commit.finish` (the 500 files / 10 MiB / 50 MiB limits), `commit.commit_identity`, `merge.checks_of`, `client.RateGate` / `low()` / `DEFAULT_RETRY_AFTER_S`, `app.AppTokens`.
+- **No item, by the rules of the inventory**: in `quota.py` the size bounds of `ResponseCache` (memory bound), `Flights` (transport mechanic), `Meter` and `endpoint_of` (measuring); in `tarsafe.py` the path, link, sparse and header checks of an untrusted archive (safety interlock);
+  `op_prechecks.py` only maps each `github.*` type to its pre-check (the checks themselves are GB-19, GB-20, GB-41, GB-43 and group A); `requests.py` only registers `github.connect` and `github.pull_status` (routing is the hub's, P1/P4); `pull_update.py` sends title, body, labels and draft as given (its result cut is GB-17).
+- **Dependencies on group A files** (not read here, named where they carry the decision): `identity.resolve` / `usable` / `waiting_helps`, `fork.route` / `pull_route` / `ensure`, `keeper._client_data` / `compute` / `notice_of` / `recall` / `owner_writes` / `TICK_S` / `ACTIVE`, `commit.finish` (the 500 files / 10 MiB / 50 MiB limits), `commit.commit_identity`, `merge.checks_of`,
+  `client.RateGate` / `low()` / `DEFAULT_RETRY_AFTER_S`, `app.AppTokens`.
 - Line numbers refer to commit `c8fe59380480b3318b192d85976796de60c4e705`.

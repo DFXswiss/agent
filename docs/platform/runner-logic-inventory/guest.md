@@ -147,7 +147,8 @@
 
 ### GU-01  The tool set of a session is baked into the golden, in four copies
 - where: `src/agent_guest/policy.py` `Policy.evaluate` (353); `src/agent_guest/driver.py` `ClaudeCodeDriver.argv` (97); `src/agent_guest/sandbox/settings.py` `build_settings` (179); `src/agent_guest/harness.py` `TOOLS` (104)
-- names: `agent_guest.policy:PLATFORM_TOOLS`, `agent_guest.policy:ORCHESTRATOR_TOOLS`, `agent_guest.policy:FILE_TOOLS`, `agent_guest.policy:Policy.evaluate`, `agent_guest.driver:TOOLS`, `agent_guest.driver:DISALLOWED_TOOLS`, `agent_guest.driver:ClaudeCodeDriver.argv`, `agent_guest.sandbox.settings:MCP_TOOLS`, `agent_guest.sandbox.settings:FILE_TOOLS`, `agent_guest.sandbox.settings:ALLOWED_TOOLS`, `agent_guest.sandbox.settings:DENIED_TOOLS`, `agent_guest.harness:TOOLS`
+- names: `agent_guest.policy:PLATFORM_TOOLS`, `agent_guest.policy:ORCHESTRATOR_TOOLS`, `agent_guest.policy:FILE_TOOLS`, `agent_guest.policy:Policy.evaluate`, `agent_guest.driver:TOOLS`, `agent_guest.driver:DISALLOWED_TOOLS`, `agent_guest.driver:ClaudeCodeDriver.argv`, `agent_guest.sandbox.settings:MCP_TOOLS`, `agent_guest.sandbox.settings:FILE_TOOLS`, `agent_guest.sandbox.settings:ALLOWED_TOOLS`,
+  `agent_guest.sandbox.settings:DENIED_TOOLS`, `agent_guest.harness:TOOLS`
 - kind: policy-check, local-state
 - decides: which tools a session is offered and which calls the PreToolUse hook allows (rules 1 and 2).
 - inputs: constants of the guest version in the VM's golden; the tool name.
@@ -173,12 +174,15 @@
 
 ### GU-03  Rights by profile name
 - where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
-- names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:ORCHESTRATOR_LOOKUPS`, `agent_guest.profiles:ORCHESTRATOR_TOOLS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:BROWSER_INPUT`, `agent_guest.profiles:_typed`, `agent_guest.profiles:FILE_WRITE_TOOLS`, `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
+- names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:ORCHESTRATOR_LOOKUPS`, `agent_guest.profiles:ORCHESTRATOR_TOOLS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:BROWSER_INPUT`, `agent_guest.profiles:_typed`, `agent_guest.profiles:FILE_WRITE_TOOLS`,
+  `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
 - kind: policy-check, local-state
-- decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator` since ADR-912: no file tool that writes, no question tool, of the platform tools without a type only its five reads of tasks and its three operation tools), which tool name or prefix stands for which operation type or right (the contract's `tools` map, with the right `browser.input` for the browser tools that act in a page, ADR-912), and which extra block the harness file gets.
+- decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator` since ADR-912: no file tool that writes, no question tool, of the platform tools without a type only its five reads of tasks and its three operation tools), which tool name or prefix stands for which operation type or right (the contract's `tools` map,
+  with the right `browser.input` for the browser tools that act in a page, ADR-912), and which extra block the harness file gets.
 - inputs: `profile.name` and `profile.operations` of the session start; `depth`.
 - hub knows today: the inputs (the profile); the module text says the guest is "the third of three checks (hub, runner, guest)", the hub's copy of the name-based rules was not located in this group.
-- two devices differ: a rights difference: the same profile hides different tools on two goldens (since ADR-912 an older golden withholds the orchestrator's lookups, file reads, web search and browser, a newer one offers them, and an older golden offers the browser input tools to a profile with `browser.open` but without `browser.input`); a new profile name the hub knows has no rule in an older guest and gets every tool.
+- two devices differ: a rights difference: the same profile hides different tools on two goldens (since ADR-912 an older golden withholds the orchestrator's lookups, file reads, web search and browser, a newer one offers them, and an older golden offers the browser input tools to a profile with `browser.open` but without `browser.input`);
+  a new profile name the hub knows has no rule in an older guest and gets every tool.
 - verdict: moves
 - why: the hub should send the explicit lists (withheld tools, writes allowed, harness block) with the profile; the guest then has no rule keyed on a profile name.
 - adr538: none
@@ -186,14 +190,16 @@
 
 ### GU-04  Path rules and protected names
 - where: `src/agent_guest/policy.py` `Policy._paths` (373), `Policy._check_write` (405); `src/agent_guest/files.py` `path_ok` (165); `src/agent_guest/sandbox/settings.py` `EDIT_DENIED_PATHS` (105)
-- names: `agent_guest.policy:Policy._paths`, `agent_guest.policy:Policy._check`, `agent_guest.policy:Policy._check_write`, `agent_guest.policy:resolve`, `agent_guest.policy:PROTECTED_DIRS`, `agent_guest.policy:PROTECTED_FILES`, `agent_guest.policy:MAX_SYMLINKS`, `agent_guest.files:PROTECTED`, `agent_guest.files:path_ok`, `agent_guest.sandbox.settings:EDIT_DENIED_PATHS`, `agent_guest.sandbox.settings:READ_DENIED_PATHS`
+- names: `agent_guest.policy:Policy._paths`, `agent_guest.policy:Policy._check`, `agent_guest.policy:Policy._check_write`, `agent_guest.policy:resolve`, `agent_guest.policy:PROTECTED_DIRS`, `agent_guest.policy:PROTECTED_FILES`, `agent_guest.policy:MAX_SYMLINKS`, `agent_guest.files:PROTECTED`, `agent_guest.files:path_ok`, `agent_guest.sandbox.settings:EDIT_DENIED_PATHS`,
+  `agent_guest.sandbox.settings:READ_DENIED_PATHS`
 - kind: policy-check
 - decides: whether a file tool call stays inside the workspace, and which names (the agent program's instruction and configuration files, `.git`, `.gitconfig`) are never written, imported or exported.
 - inputs: the tool input, the real file system of the session (symlinks, hard links).
 - hub knows today: the outcome (deny rule number, never the path).
 - two devices differ: another protected-name list changes what an import leaves out and what a session may write; recoverable.
 - verdict: stays
-- why: only the guest, as root inside the VM, can resolve the session's symlinks; this is layer 1 of the sandbox. The name list is a contract value (`ops/rules.json`) and should be read from the contract, not kept as a second constant.
+- why: only the guest, as root inside the VM, can resolve the session's symlinks; this is layer 1 of the sandbox.
+  The name list is a contract value (`ops/rules.json`) and should be read from the contract, not kept as a second constant.
 - adr538: none
 - risk: low
 
@@ -219,7 +225,8 @@
 - hub knows today: the outcome (a rejected operation is registered); the hub's own limits per type are in `src/agent_hub/operations/limits.py`.
 - two devices differ: an operation type or parameter the hub added is `unknown_type` or `params_invalid` in a VM from an older golden; the same request works on another device.
 - verdict: moves
-- why: the hub's contract should be authoritative: the local check should be a hint, or the hub should send the contract version the guest checks against. The `rights_denied` part only applies the operation list it was sent and can stay.
+- why: the hub's contract should be authoritative: the local check should be a hint, or the hub should send the contract version the guest checks against.
+  The `rights_denied` part only applies the operation list it was sent and can stay.
 - adr538: P7 goes the other way (section 4a moves the runner's formal checks into the guest); a work package must settle which contract version the guest checks against.
 - risk: medium
 
@@ -251,9 +258,12 @@
 
 ### GU-09  Enforcement of the model allow-list and the turn gate
 - where: `src/agent_guest/gateway.py` `Gateway._admit` (762), `Gateway._turn` (685), `Gateway._gate` (696), `Gateway._window_answer` (712), `UsageMeter._window_event` (429), `window_body` (526), `can_act` (536); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
-- names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._turn`, `agent_guest.gateway:Gateway._gate`, `agent_guest.gateway:Gateway._window_answer`, `agent_guest.gateway:window_body`, `agent_guest.hook_addons.compaction:handle`, `agent_guest.control_routes.turns:compaction`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`, `agent_guest.control_routes.turns:check`
+- names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._turn`, `agent_guest.gateway:Gateway._gate`, `agent_guest.gateway:Gateway._window_answer`, `agent_guest.gateway:window_body`, `agent_guest.hook_addons.compaction:handle`, `agent_guest.control_routes.turns:compaction`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`,
+  `agent_guest.control_routes.turns:check`
 - kind: admit
-- decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed; no new decision). The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
+- decides: refuses a model outside the list sent (`model_not_allowed`) and a tool-capable request outside a confirmed turn (`turn_unconfirmed`); in the compaction window between `PreCompact` and `PostCompact` it forwards such a request with `tool_choice` `none` instead and passes its answer on only without a tool call (ADR-064 section 1a, 2026-12-11: the same security gate, which fails closed;
+  no new decision).
+  The fact `context_overflow` (`overflow_of`) is only measured and reported: nothing on the device acts on it, the hub decides (`agent_hub.sessions.overflow`).
 - inputs: `models_allowed` of the provisioning; the session state `working`; the compaction window of the hooks.
 - hub knows today: the inputs (the allow-list comes from the runner's catalog) and the outcome (`usage` record with the status).
 - two devices differ: none by rule; the list is sent.
@@ -310,13 +320,15 @@
 - hub knows today: the outcome (`guest.error credential_missing`).
 - two devices differ: a runner with another cooldown and a guest with these constants miss each other; the turn ends with an API error.
 - verdict: moves
-- why: the two timers are one policy held in two places: the party that provisions (after P3 the grant of the central executor) should send the wait and report interval with the provisioning. Unsure whether "removed" fits better: that depends on how P3 renews a grant.
+- why: the two timers are one policy held in two places: the party that provisions (after P3 the grant of the central executor) should send the wait and report interval with the provisioning.
+  Unsure whether "removed" fits better: that depends on how P3 renews a grant.
 - adr538: P3 (touches the provisioning path)
 - risk: low
 
 ### GU-14  Capacity bounds of the API process
 - where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (600); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
-- names: `agent_guest.capacity:MIB_PER_CONNECTION`, `agent_guest.capacity:CONNECTION_FLOOR`, `agent_guest.capacity:connections`, `agent_guest.capacity:handlers`, `agent_guest.capacity:model_requests`, `agent_guest.gateway:MAX_MODEL_REQUESTS`, `agent_guest.server:MAX_CONNECTIONS`, `agent_guest.server:MAX_HANDLERS`, `agent_guest.server:HANDLER_TIMEOUT`, `agent_guest.hooks:WORKERS`, `agent_guest.routing:LARGE_PARSES`
+- names: `agent_guest.capacity:MIB_PER_CONNECTION`, `agent_guest.capacity:CONNECTION_FLOOR`, `agent_guest.capacity:connections`, `agent_guest.capacity:handlers`, `agent_guest.capacity:model_requests`, `agent_guest.gateway:MAX_MODEL_REQUESTS`, `agent_guest.server:MAX_CONNECTIONS`, `agent_guest.server:MAX_HANDLERS`, `agent_guest.server:HANDLER_TIMEOUT`, `agent_guest.hooks:WORKERS`,
+  `agent_guest.routing:LARGE_PARSES`
 - kind: measure-decide, admit
 - decides: how many connections, handlers, model requests and large parses the process takes; beyond them a request gets `529` or the closed hook answer.
 - inputs: the VM's memory and open-file limit, measured at start.
@@ -349,7 +361,8 @@
 - hub knows today: the outcome (`guest.error tools_unavailable`, the final state).
 - two devices differ: another wait or count gives a failed session on one device and a working one on another; the value must stay inside the runner's 120 s limit for `agent_starting`, a second timer on the other side.
 - verdict: moves
-- why: number and wait of start attempts are a start policy; the hub (through the runner) should send them with the session start and own the matching 120 s limit. The guest keeps the mechanic (stop unit, new token, relaunch).
+- why: number and wait of start attempts are a start policy; the hub (through the runner) should send them with the session start and own the matching 120 s limit.
+  The guest keeps the mechanic (stop unit, new token, relaunch).
 - adr538: none
 - risk: medium
 
@@ -357,12 +370,14 @@
 - where: `src/agent_guest/delivery.py` `Delivery.deliver` (424), `Delivery._wait_ready` (526), `Delivery._drop` (499), `Delivery._refuse` (659), `deliverable` (251)
 - names: `agent_guest.delivery:deliverable`, `agent_guest.delivery:WITHDRAWN_SECONDS`, `agent_guest.delivery:INTERRUPT_SETTLE_SECONDS`, `agent_guest.delivery:Delivery._drop`, `agent_guest.delivery:Delivery._again`
 - kind: retry-policy, threshold, policy-check, fallback
-- decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again. The waits, the retry count and the refusal after them are GU-34.
+- decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again.
+  The waits, the retry count and the refusal after them are GU-34.
 - inputs: the session state, the screen of the pane, the journal; the 1.5 s settle time is tuned to the runner's pause-then-suspend (`agent_runner.billing.pause`, `agent_runner.model.fallback`).
 - hub knows today: the outcome (`prompt_accepted`, `prompt_refused delivery_failed`).
 - two devices differ: a prompt the hub accepted is refused on one guest version and delivered on another (the `!` and `/` rule is visible to the person); the silent withdrawal only works with a runner that hands the prompt over again.
 - verdict: stays
-- why: only the guest can drive and read the terminal of the agent program, and the rules follow the behaviour of the agent program's version in that golden. The hub could refuse an undeliverable prompt text on entry, so the person learns it before the task starts.
+- why: only the guest can drive and read the terminal of the agent program, and the rules follow the behaviour of the agent program's version in that golden.
+  The hub could refuse an undeliverable prompt text on entry, so the person learns it before the task starts.
 - adr538: none
 - risk: low
 
@@ -381,7 +396,8 @@
 
 ### GU-19  Fail-closed hooks end the session
 - where: `src/agent_guest/hooks.py` `handle` (617), `_Answer.take` (572), `_hook_failed` (227), `_late` (685), `_again` (411); `src/agent_guest/control_routes/turns.py` `hook_failed` (109); `src/agent_guest/sessions.py` `SessionManager.fail_running` (1118)
-- names: `agent_guest.hooks:DECISION_SECONDS`, `agent_guest.hooks:ANSWER_MARGIN_SECONDS`, `agent_guest.hooks:ROUTER_SECONDS`, `agent_guest.hooks:TURN_RETRY_SECONDS`, `agent_guest.hooks:TURN_RETRY_BUDGET_SECONDS`, `agent_guest.hooks:LATE_MARGIN_SECONDS`, `agent_guest.hooks:closed_answer`, `agent_guest.hooks:_hook_failed`, `agent_guest.control_routes.turns:hook_failed`, `agent_guest.sessions:SessionManager.fail_running`
+- names: `agent_guest.hooks:DECISION_SECONDS`, `agent_guest.hooks:ANSWER_MARGIN_SECONDS`, `agent_guest.hooks:ROUTER_SECONDS`, `agent_guest.hooks:TURN_RETRY_SECONDS`, `agent_guest.hooks:TURN_RETRY_BUDGET_SECONDS`, `agent_guest.hooks:LATE_MARGIN_SECONDS`, `agent_guest.hooks:closed_answer`, `agent_guest.hooks:_hook_failed`, `agent_guest.control_routes.turns:hook_failed`,
+  `agent_guest.sessions:SessionManager.fail_running`
 - kind: threshold, retry-policy, fallback
 - decides: that a hook decision not ready in 8 s is answered closed (deny / block), and that a decision hook whose state is unknown ends the session `failed` with `hook_unavailable`.
 - inputs: the guest's own timing against the agent program's 15 s hook timeout.
@@ -394,11 +410,13 @@
 
 ### GU-20  The guest deletes ended sessions on its own schedule
 - where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (65, 76)
-- names: `agent_guest.sessions:RETENTION_SECONDS`, `agent_guest.sessions:SAVED_GRACE_SECONDS`, `agent_guest.sessions:PRESSURE_SETTLE_SECONDS`, `agent_guest.sessions:DISK_PRESSURE_FREE_FRACTION`, `agent_guest.sessions:CLEANUP_INTERVAL_SECONDS`, `agent_guest.sessions:SessionManager.cleanup`, `agent_guest.sessions:SessionManager.released_at`, `agent_guest.sessions:SessionManager.short_of_disk`, `agent_guest.sessions:SessionManager.saved`
+- names: `agent_guest.sessions:RETENTION_SECONDS`, `agent_guest.sessions:SAVED_GRACE_SECONDS`, `agent_guest.sessions:PRESSURE_SETTLE_SECONDS`, `agent_guest.sessions:DISK_PRESSURE_FREE_FRACTION`, `agent_guest.sessions:CLEANUP_INTERVAL_SECONDS`, `agent_guest.sessions:SessionManager.cleanup`, `agent_guest.sessions:SessionManager.released_at`, `agent_guest.sessions:SessionManager.short_of_disk`,
+  `agent_guest.sessions:SessionManager.saved`
 - kind: schedule, threshold, measure-decide, local-state
 - decides: when the directories, user and harness file of an ended session are removed: a subagent at once; a main session 1 h after an export that began after its end, 15 min under disk pressure (below 30 % free), 7 days in any case; every minute.
 - inputs: the guest's own record that an export was handed out to its last byte, the free disk it measures, its own clock.
-- hub knows today: nothing; the runner knows whether it holds the final checkpoint, the guest infers it. Two constants copy runner values: 900 s from the runner's checkpoint retry window, 0.3 from its default `VM_DISK_FREE_MIN_MIB`.
+- hub knows today: nothing; the runner knows whether it holds the final checkpoint, the guest infers it.
+  Two constants copy runner values: 900 s from the runner's checkpoint retry window, 0.3 from its default `VM_DISK_FREE_MIN_MIB`.
 - two devices differ: a runner with another retry window or disk threshold than the guest assumes makes the guest delete before a failed checkpoint was taken again (lost final state), or the placement closes a VM the guest would have freed.
 - verdict: moves
 - why: the party that holds the final state should say "session X is saved, remove it" (and the hub decides the retention after the end); the guest then needs no inference and no copied constants and keeps only the refusal to delete a live session.
@@ -414,7 +432,8 @@
 - hub knows today: the outcome of an expiry (`guest.error pending_expired`).
 - two devices differ: a long operation answered after the expiry is lost for the MCP call on one guest and not on another; the session still learns it through `operation.finished`.
 - verdict: stays
-- why: it frees the VM's own disk and only removes what the runner acknowledged or what timed out long after its caller left. The 1 h and 6 h values are policy-like; if a work package sends per-session parameters anyway (GU-25), they can travel with them.
+- why: it frees the VM's own disk and only removes what the runner acknowledged or what timed out long after its caller left.
+  The 1 h and 6 h values are policy-like; if a work package sends per-session parameters anyway (GU-25), they can travel with them.
 - adr538: none
 - risk: low
 
@@ -440,7 +459,8 @@
 - hub knows today: the input (the runner handed the prompt over); not that the session was told.
 - two devices differ: a guest without this notice lets a turn run for hours over a waiting instruction.
 - verdict: stays
-- why: the trigger is the registration the hub's side sent; only the hook path inside the VM can put a text into the next tool answer. The 60 s and the subagent rule could be sent as parameters; alone that is not worth a work package.
+- why: the trigger is the registration the hub's side sent; only the hook path inside the VM can put a text into the next tool answer.
+  The 60 s and the subagent rule could be sent as parameters; alone that is not worth a work package.
 - adr538: none
 - risk: low
 
@@ -472,20 +492,24 @@
 
 ### GU-26  What becomes a file, hook or output event, and how often the workspace is scanned
 - where: `src/agent_guest/limits.py` `FileLimits` (34), `HookLimits` (27); `src/agent_guest/scanner.py` `WorkspaceScanner._bounded` (774), `excluded_dir` (185); `src/agent_guest/control_routes/capture.py` `Capture._scan_pass` (368); `src/agent_guest/config.py` `load_config` (140)
-- names: `agent_guest.limits:FileLimits`, `agent_guest.limits:HookLimits`, `agent_guest.scanner:EXCLUDED_DIRS`, `agent_guest.scanner:HASH_LIMIT`, `agent_guest.scanner:PATCH_LIMIT`, `agent_guest.scanner:SCAN_SECONDS`, `agent_guest.scanner:RECONCILE_SECONDS`, `agent_guest.config:DEFAULTS` (`RECONCILE_SECONDS`, env `AGENT_GUEST_RECONCILE_SECONDS`), `agent_guest.control_routes.capture:SCAN_SHARE`, `agent_guest.hook_summary:MAX_TOOLS`, `agent_guest.transcript:MAX_TEXT`, `agent_guest.files:MAX_IMPORT_BYTES`, `agent_guest.files:MAX_EXPORT_BYTES`, `agent_guest.files:MAX_ENTRIES`
+- names: `agent_guest.limits:FileLimits`, `agent_guest.limits:HookLimits`, `agent_guest.scanner:EXCLUDED_DIRS`, `agent_guest.scanner:HASH_LIMIT`, `agent_guest.scanner:PATCH_LIMIT`, `agent_guest.scanner:SCAN_SECONDS`, `agent_guest.scanner:RECONCILE_SECONDS`, `agent_guest.config:DEFAULTS` (`RECONCILE_SECONDS`, env `AGENT_GUEST_RECONCILE_SECONDS`), `agent_guest.control_routes.capture:SCAN_SHARE`,
+  `agent_guest.hook_summary:MAX_TOOLS`, `agent_guest.transcript:MAX_TEXT`, `agent_guest.files:MAX_IMPORT_BYTES`, `agent_guest.files:MAX_EXPORT_BYTES`, `agent_guest.files:MAX_ENTRIES`
 - kind: threshold, schedule, local-state
 - decides: which file changes are reported singly, summarised or not at all (dependency directories, files over 10 MiB), how hook records are bundled (10 s), how long texts are cut, how often the workspace is walked (300 s, a device setting), and the size bounds of imports and exports.
 - inputs: the constants; the setting `AGENT_GUEST_RECONCILE_SECONDS`; the CPU time of the last walk.
 - hub knows today: the outcome (the events as they arrive).
 - two devices differ: the same change shows as single events with patches on one device and as a summary on another; an import of 600 MiB fails on every guest alike.
 - verdict: stays
-- why: the bounds protect the memory, disk and CPU of the VM and of the journal the guest owns; the walk is the guest measuring its own disk. They are display bounds, not decisions about work. The one device setting should be the same on every device (a golden value, not an environment variable).
+- why: the bounds protect the memory, disk and CPU of the VM and of the journal the guest owns; the walk is the guest measuring its own disk.
+  They are display bounds, not decisions about work.
+  The one device setting should be the same on every device (a golden value, not an environment variable).
 - adr538: none (P7 seals the records; the bounds stay with the guest)
 - risk: low
 
 ### GU-27  The guest checks a runner request against what it sees
 - where: `src/agent_guest/contexts.py` `settle` (401), `has_turn` (320), `waits_for_input` (348); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
-- names: `agent_guest.contexts:SETTLE_SECONDS`, `agent_guest.contexts:SETTLE_MAX_SECONDS`, `agent_guest.contexts:settle`, `agent_guest.contexts:has_turn`, `agent_guest.contexts:waits_for_input`, `agent_guest.control_routes.control:END_TURN_QUIET_SECONDS`, `agent_guest.control_routes.control:BUSY_MARK`, `agent_guest.control_routes.control:INTERRUPT_GAP_SECONDS`, `agent_guest.control_routes.control:SUSPENDABLE`, `agent_guest.control_routes.control:end_turn`
+- names: `agent_guest.contexts:SETTLE_SECONDS`, `agent_guest.contexts:SETTLE_MAX_SECONDS`, `agent_guest.contexts:settle`, `agent_guest.contexts:has_turn`, `agent_guest.contexts:waits_for_input`, `agent_guest.control_routes.control:END_TURN_QUIET_SECONDS`, `agent_guest.control_routes.control:BUSY_MARK`, `agent_guest.control_routes.control:INTERRUPT_GAP_SECONDS`,
+  `agent_guest.control_routes.control:SUSPENDABLE`, `agent_guest.control_routes.control:end_turn`
 - kind: measure-decide, admit
 - decides: that an export waits for a quiet transcript and refuses one without a complete turn; that `end_turn` is carried out only when the conversation was quiet for 60 s and the pane shows an input box; that a second interrupt within 2 s sends no key; that `suspend` works only from `idle` or `prompt_delivering`.
 - inputs: the transcript file, the pane, the session state.
@@ -505,7 +529,8 @@
 - hub knows today: the pairing (the hub keeps the hosted orchestrator of a suspended session, per the docstring); not the guest's decision to delete the key.
 - two devices differ: the guest deletes the key although the hub still counts the pairing as live (or the reverse); the person must pair again.
 - verdict: stays
-- why: the key exists only inside this VM under its own account, so only the guest can create and remove it; "one per VM" follows from the single state directory, and only the guest sees the moment its agent is idle. Ending the pairing from the guest's own view of the session was split off as RV-07 by Review 2.
+- why: the key exists only inside this VM under its own account, so only the guest can create and remove it; "one per VM" follows from the single state directory, and only the guest sees the moment its agent is idle.
+  Ending the pairing from the guest's own view of the session was split off as RV-07 by Review 2.
 - adr538: P4 (moves the state across a VM switch to the central executor; the admission and end rules are not named there)
 - risk: low
 
@@ -518,7 +543,9 @@
 - hub knows today: nothing.
 - two devices differ: a golden whose unit file lacks the peer table runs without the token binding; a TEST_MODE golden in production would run with open guards.
 - verdict: stays
-- why: both are properties of the image, read inside the VM; the hub names the image (WP-02), so nothing of this item moves. Two proposals for the plan that are no moves: the guest stand should report `test_mode` and whether the token binding is on, so the hub can refuse to place sessions on such a VM; and the binding should be on unless an explicit test value switches it off, so an omission fails closed. Reworded by Review 2.
+- why: both are properties of the image, read inside the VM; the hub names the image (WP-02), so nothing of this item moves.
+  Two proposals for the plan that are no moves: the guest stand should report `test_mode` and whether the token binding is on, so the hub can refuse to place sessions on such a VM; and the binding should be on unless an explicit test value switches it off, so an omission fails closed.
+  Reworded by Review 2.
 - adr538: none
 - risk: low
 
@@ -531,20 +558,24 @@
 - hub knows today: the outcome (state, reason).
 - two devices differ: none that matters; UIDs are local to a VM.
 - verdict: stays
-- why: the UID and the idempotency of its own control routes are the VM's own resources. The reason given after a lost start was split off as RV-08 by Review 2.
+- why: the UID and the idempotency of its own control routes are the VM's own resources.
+  The reason given after a lost start was split off as RV-08 by Review 2.
 - adr538: none
 - risk: low
 
 ### GU-31  The A38 review-comment check runs on the device
-- where: `src/agent_cli/a38_review.py` `check_comment` (2381), `select_review_comment` (1710), `second_run_status` (1624), `_covering_review_heads` (2073), `review_rules_bound` (1976), `parse_review_block` (177); `src/agent_cli/readme_only.py` `pull_is_markdown_only` (the markdown-only rule); reached from `src/agent_runner/github/a38.py`, `src/agent_runner/ci/github.py` `_block_ok`, `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/github/text_rules.py`
-- names: `agent_cli.a38_review:check_comment`, `agent_cli.a38_review:CommentCheck`, `agent_cli.a38_review:select_review_comment`, `agent_cli.a38_review:second_run_status`, `agent_cli.a38_review:_covering_review_heads`, `agent_cli.a38_review:review_rules_bound`, `agent_cli.a38_review:parse_review_block`, `agent_cli.a38_review:looks_like_review`, `agent_cli.a38_review:mixes_report_and_review`, `agent_cli.a38_review:RUNS`, `agent_cli.a38_review:COMPLIANCE_PROMPT`, `agent_cli.a38_review:GITHUB_COMPARE_FILES_CAP`, `agent_cli.a38_review:NOT_THE_AUTHOR`, `agent_cli.a38_review:NOT_AFTER_HEAD`
+- where: `src/agent_cli/a38_review.py` `check_comment` (2381), `select_review_comment` (1710), `second_run_status` (1624), `_covering_review_heads` (2073), `review_rules_bound` (1976), `parse_review_block` (177); `src/agent_cli/readme_only.py` `pull_is_markdown_only` (the markdown-only rule);
+  reached from `src/agent_runner/github/a38.py`, `src/agent_runner/ci/github.py` `_block_ok`, `src/agent_runner/workvm/full_suite.py`, `src/agent_runner/github/text_rules.py`
+- names: `agent_cli.a38_review:check_comment`, `agent_cli.a38_review:CommentCheck`, `agent_cli.a38_review:select_review_comment`, `agent_cli.a38_review:second_run_status`, `agent_cli.a38_review:_covering_review_heads`, `agent_cli.a38_review:review_rules_bound`, `agent_cli.a38_review:parse_review_block`, `agent_cli.a38_review:looks_like_review`, `agent_cli.a38_review:mixes_report_and_review`,
+  `agent_cli.a38_review:RUNS`, `agent_cli.a38_review:COMPLIANCE_PROMPT`, `agent_cli.a38_review:GITHUB_COMPARE_FILES_CAP`, `agent_cli.a38_review:NOT_THE_AUTHOR`, `agent_cli.a38_review:NOT_AFTER_HEAD`
 - kind: policy-check, measure-decide
 - decides: whether a review comment would count for the A38 guard (author, posted after the head commit, lanes, prompt sentence, markdown-only rule, covered head) before `github.comment` posts it; and, through `parse_review_block`, which head a comment names for the holds in the runner.
 - inputs: the comment text, GitHub reads with a credential (pull request, `REVIEW.md` at the base, commit times, compare), and `posted_at`, normally the device's clock.
 - hub knows today: the outcome (the operation succeeds or fails with the guard's reasons).
 - two devices differ: the parser is the copy in each device's checkout: two devices on different commits accept or refuse the same comment differently, and can disagree with the pinned guard action on GitHub; a wrong device clock fails "posted after the head".
 - verdict: moves
-- why: the central executor runs `github.comment` from P4 on, with the credential and one version of the parser; the check belongs there. The uses of `parse_review_block` for the Review 1 holds move with the P7 step that lets the central executor answer `review`.
+- why: the central executor runs `github.comment` from P4 on, with the credential and one version of the parser; the check belongs there.
+  The uses of `parse_review_block` for the Review 1 holds move with the P7 step that lets the central executor answer `review`.
 - adr538: P4 (`github.comment`), P7 (the `review` answer for the holds)
 - risk: medium
 
@@ -583,7 +614,8 @@
 - hub knows today: the outcome (`prompt_accepted`, `prompt_refused delivery_failed`).
 - two devices differ: a guest of another version waits or retries differently, so the same prompt is delivered on one VM and refused on another; the start deadline the hub sends for the session (WP-06, `start.deadline_s`) and the guest's own 120 s can disagree.
 - verdict: moves
-- why: a wait, a retry count and a refusal after them are policy (ADR-820 section 2), not a property of the terminal; the hub sends them with the session start (`delivery.wait_s`, `delivery.accept_s`, `delivery.retries`) as it sends the start deadline, and the guest carries them out. Split from GU-17 by Review 1; the terminal mechanics stay there.
+- why: a wait, a retry count and a refusal after them are policy (ADR-820 section 2), not a property of the terminal; the hub sends them with the session start (`delivery.wait_s`, `delivery.accept_s`, `delivery.retries`) as it sends the start deadline, and the guest carries them out.
+  Split from GU-17 by Review 1; the terminal mechanics stay there.
 - adr538: none
 - risk: medium
 
@@ -596,7 +628,9 @@
 - hub knows today: nothing; it stores the sealed archive.
 - two devices differ: guests of different versions export different parts of the conversation, so the same checkpoint holds the file history on one VM and not on another, and a restore on another device finds a different set (CT-08 drops the file history again on the runner).
 - verdict: moves
-- why: what a checkpoint keeps is platform policy (rule E-67 of develop says what the hub stores); with P7 the guest applies the rule the hub sends, as CT-08 says for the runner side. The refusal of settings, credentials and hooks protects the successor session and stays a fixed rule of the guest. Added after Review 1: the inventory was read at c8fe593 and develop d20d3fd brought this rule.
+- why: what a checkpoint keeps is platform policy (rule E-67 of develop says what the hub stores); with P7 the guest applies the rule the hub sends, as CT-08 says for the runner side.
+  The refusal of settings, credentials and hooks protects the successor session and stays a fixed rule of the guest.
+  Added after Review 1: the inventory was read at c8fe593 and develop d20d3fd brought this rule.
 - adr538: P7
 - risk: medium
 
@@ -609,7 +643,8 @@
 - hub knows today: the outcome of the login request (failed, with the message).
 - two devices differ: a device of another version gives up a login earlier or later, so the same mailbox signs in on one device and fails on another.
 - verdict: moves
-- why: these are time limits of a login, policy and not physics; with ADR-538 P2 the login runs on the central executor, and the hub sends the limits with the login request as WP-25 says for the other time limits of a login. Found by the guard after Review 1 extended its scan to the legacy modules the runner imports.
+- why: these are time limits of a login, policy and not physics; with ADR-538 P2 the login runs on the central executor, and the hub sends the limits with the login request as WP-25 says for the other time limits of a login.
+  Found by the guard after Review 1 extended its scan to the legacy modules the runner imports.
 - adr538: P2
 - risk: low
 
@@ -617,24 +652,40 @@
 
 **What was read and what was not.**
 
-- All of `src/agent_guest` was read line by line, with one exception: the 30 one-line forwarder modules in `mcp_tools/` (`browser_*`, `workvm_*`, `list_*`, `get_context`, `get_metrics`, `get_task_messages`, `get_usage`). For those every code line was listed (each is one `TOOL = <forwarder>(...)`) and `workvm_exec.py` was read in full; the other description strings were not read word for word.
-- `agent_cli/a38_review.py`: read in full were the entry points the runner reaches and the selection logic (lines 1-200, 1377-1805, 1957-2140, 2320-2455). The format validators that `check_comment` calls (`validate_visible`, `validate_declaration`, `validate_review_record` and helpers, lines 200-1376) and the gate and thread functions the runner does not call (1805-1956, 2141-2320) were surveyed by signature only. They are all part of the one decision GU-31.
-- `agent_cli/keys.py`, `store.py`, `account_login.py`: only the parts the runner imports. `keys.py`: `request_text`, `response_text`. `store.py`: `StoreError`. `local_ci.py`: `parse_comment`, `BEGIN_MARK`, `END_MARK`, `LocalCiError` (the refusal built on it is in `agent_runner/github/text_rules.py`).
+- All of `src/agent_guest` was read line by line, with one exception: the 30 one-line forwarder modules in `mcp_tools/` (`browser_*`, `workvm_*`, `list_*`, `get_context`, `get_metrics`, `get_task_messages`, `get_usage`).
+  For those every code line was listed (each is one `TOOL = <forwarder>(...)`) and `workvm_exec.py` was read in full; the other description strings were not read word for word.
+- `agent_cli/a38_review.py`: read in full were the entry points the runner reaches and the selection logic (lines 1-200, 1377-1805, 1957-2140, 2320-2455).
+  The format validators that `check_comment` calls (`validate_visible`, `validate_declaration`, `validate_review_record` and helpers, lines 200-1376) and the gate and thread functions the runner does not call (1805-1956, 2141-2320) were surveyed by signature only.
+  They are all part of the one decision GU-31.
+- `agent_cli/keys.py`, `store.py`, `account_login.py`: only the parts the runner imports.
+  `keys.py`: `request_text`, `response_text`.
+  `store.py`: `StoreError`.
+  `local_ci.py`: `parse_comment`, `BEGIN_MARK`, `END_MARK`, `LocalCiError` (the refusal built on it is in `agent_runner/github/text_rules.py`).
 - No tests or commands were run; this is a reading result.
 
 **Do `agent_doubles` and `agent_platform` run on a runner device in production?**
 
 - No code of `src/agent_runner` imports `agent_platform`, `agent_doubles`, `agent_hub` or `agent_core` (no import statement; only mentions in docstrings and comments).
-- `agent_doubles`: used by tests and the local E2E orchestrator only (`docs/platform/runbooks/local-development-and-tests.md`, `Makefile`). Nothing in `images/`, `src/agent_runner/install/` or the runner runbooks references it. It does not run in production.
-- `agent_platform`: it does not run in the runner process. It runs inside VMs: `images/provision/install.sh` (lines 159-191) copies `agent_platform`, `agent_runner`, `agent_guest` and `agent_cli/{__init__,keys}.py` into `/opt/agent-orch/lib` of every golden, as the agent tool of a hosted orchestrator (account `agent-orch`, used only by a session that claimed one). So a copy of `agent_runner` code is in every golden as a library of that tool; that deserves a line in the inventory.
-- On disk: a platform runner device is installed with `pip install -e ".[platform]"` from a checkout (`runner-installation.md`, section 1). `pyproject.toml` has one distribution with `packages.find where = ["src"]`, so every package (`agent_hub`, `agent_core`, `agent_doubles`, `agent_platform`, `agent_cli`) and every console script (`agent-platform`, `agent-hub`, `agent`) is present on the device, though not started by the runner service. The own-device package is narrower: `install/build.py` `PACKAGES = ("agent_runner", "agent_cli", "agent_guest")`.
+- `agent_doubles`: used by tests and the local E2E orchestrator only (`docs/platform/runbooks/local-development-and-tests.md`, `Makefile`).
+  Nothing in `images/`, `src/agent_runner/install/` or the runner runbooks references it.
+  It does not run in production.
+- `agent_platform`: it does not run in the runner process.
+  It runs inside VMs: `images/provision/install.sh` (lines 159-191) copies `agent_platform`, `agent_runner`, `agent_guest` and `agent_cli/{__init__,keys}.py` into `/opt/agent-orch/lib` of every golden, as the agent tool of a hosted orchestrator (account `agent-orch`, used only by a session that claimed one).
+  So a copy of `agent_runner` code is in every golden as a library of that tool; that deserves a line in the inventory.
+- On disk: a platform runner device is installed with `pip install -e ".[platform]"` from a checkout (`runner-installation.md`, section 1).
+  `pyproject.toml` has one distribution with `packages.find where = ["src"]`, so every package (`agent_hub`, `agent_core`, `agent_doubles`, `agent_platform`, `agent_cli`) and every console script (`agent-platform`, `agent-hub`, `agent`) is present on the device, though not started by the runner service.
+  The own-device package is narrower: `install/build.py` `PACKAGES = ("agent_runner", "agent_cli", "agent_guest")`.
 - The runner imports parts of the guest (`agent_guest.profiler`, `contract_version`, `sandbox`, per `install/build.py`), so guest code also runs in the runner process.
 
 **Items that belong together.**
 
-- GU-01, GU-02, GU-03, with the harness tool list of GU-24: one work package "the hub sends the session's tool and rights set". Today the same list exists in `policy.py`, `driver.py`, `sandbox/settings.py`, `harness.py` and the `mcp_tools` registry, plus the name-based rules in `profiles.py`. `sandbox/settings.py` is written once at golden build, so a sent list needs either a per-session settings file or enforcement by the hook and command line alone.
-- GU-10, GU-11, GU-12, GU-13: all part of the central model relay (P3). ADR-538 section 3 still says the gateway keeps "budget"; the P3 package should state that the budget decision and the provider-specific rules move to the relay.
-- GU-15, GU-16 and the lost-start case of GU-30: one package "the guest reports facts, the hub names the reason". It touches `src/agent_hub/sessions/recovery.py` and `src/agent_hub/contexts/start_failures.py`, which already act on the reasons.
+- GU-01, GU-02, GU-03, with the harness tool list of GU-24: one work package "the hub sends the session's tool and rights set".
+  Today the same list exists in `policy.py`, `driver.py`, `sandbox/settings.py`, `harness.py` and the `mcp_tools` registry, plus the name-based rules in `profiles.py`.
+  `sandbox/settings.py` is written once at golden build, so a sent list needs either a per-session settings file or enforcement by the hook and command line alone.
+- GU-10, GU-11, GU-12, GU-13: all part of the central model relay (P3).
+  ADR-538 section 3 still says the gateway keeps "budget"; the P3 package should state that the budget decision and the provider-specific rules move to the relay.
+- GU-15, GU-16 and the lost-start case of GU-30: one package "the guest reports facts, the hub names the reason".
+  It touches `src/agent_hub/sessions/recovery.py` and `src/agent_hub/contexts/start_failures.py`, which already act on the reasons.
 - GU-20 depends on the runner's checkpoint code (`agent_runner.contexts.checkpoint`) and its disk threshold; the guest holds copies of both numbers.
 - GU-22 depends on the hub's pull-request links and `NO_PR_AFTER` in `src/agent_hub/sessions/rows.py`.
 - GU-25 and the per-session values named in GU-07, GU-16, GU-21, GU-23 could travel in one "session parameters" block of the session start, so the guest has no table of defaults.
@@ -649,7 +700,11 @@
 - `config.MAX_TOOLS_SECONDS` 30 against the runner's 120 s for `agent_starting`
 - `mcp_tools/_forward.MAX_WAIT_SECONDS` 33 and `request_operation.WAIT_SECONDS` 20 against the MCP waits of 03-api.md section 12
 
-**Conflict to settle with ADR-538.** Section 4a (P7) moves the runner's formal checks of operation parameters into the session's guest. GU-06 shows the guest's check already rejects bindingly against the contracts of its golden. If P7 makes the guest the only checker, the contract version of a golden decides which operations exist. The plan should say how a guest learns the hub's current contract (sent, or a minimum guest stand per contract change, as `contract_version.py` already allows).
+**Conflict to settle with ADR-538.**
+Section 4a (P7) moves the runner's formal checks of operation parameters into the session's guest.
+GU-06 shows the guest's check already rejects bindingly against the contracts of its golden.
+If P7 makes the guest the only checker, the contract version of a golden decides which operations exist.
+The plan should say how a guest learns the hub's current contract (sent, or a minimum guest stand per contract change, as `contract_version.py` already allows).
 
 **Not items, on purpose.**
 

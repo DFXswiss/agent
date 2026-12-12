@@ -1,6 +1,10 @@
 # Runner logic inventory: additions for the Telegram bridge
 
-After the inventory was read, `develop` added the Telegram channel of the hosted orchestrator (#706, ADR-706): the package `src/agent_runner/telegram/` with 13 files and about 3 200 lines. All 13 files were read completely, together with ADR-706 and ADR-820 sections 2-3. The package runs on the device that serves a user's hosted orchestrator; it polls the Bot API, admits and hands over texts, links accounts and mirrors the answers. ADR-706 itself records it as an open deviation from ADR-538. Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, where it was read).
+After the inventory was read, `develop` added the Telegram channel of the hosted orchestrator (#706, ADR-706): the package `src/agent_runner/telegram/` with 13 files and about 3 200 lines.
+All 13 files were read completely, together with ADR-706 and ADR-820 sections 2-3.
+The package runs on the device that serves a user's hosted orchestrator; it polls the Bot API, admits and hands over texts, links accounts and mirrors the answers.
+ADR-706 itself records it as an open deviation from ADR-538.
+Line numbers refer to `develop` ffdd2a3 (the package is the same at f6e0f80, where it was read).
 
 ## Modules
 
@@ -40,7 +44,8 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - where: `src/agent_runner/telegram/bridge.py` `_failed` (194), `poll_once` (418), `serving` (678), `Bridge.mirror_pass` (735), `Bridge.loop` (750), `Bridge.run` (773), `_command_menu`; `src/agent_runner/telegram/mirror.py` `_typing` (ADR-706 §11, §12); `src/agent_runner/telegram/tasks.py` `run_bridge` (12)
 - names: `agent_runner.telegram.bridge:TICK_S`, `agent_runner.telegram.bridge:IDLE_S`, `agent_runner.telegram.bridge:MIRROR_S`, `agent_runner.telegram.bridge:serving`, `agent_runner.telegram.bridge:_failed`
 - kind: schedule, retry-policy, threshold
-- decides: that owners are looked at every 5 s, that a retired, revoked or mismatched owner is asked again every 30 s, that the mirror runs every 2 s, that "typing…" is renewed while the session is `prompt_delivering` or `working` (when the next 2 s pass would come after Telegram's 5 s, `TYPING_SHOWN_S`, a fact of the protocol listed as `transport`; a chat that answered `403` not again in the turn), that the command menu is set once per record version and start of the owner's bridge, and that a conflict, an unreachable Bot API or an unreachable hub waits the device's own backoff.
+- decides: that owners are looked at every 5 s, that a retired, revoked or mismatched owner is asked again every 30 s, that the mirror runs every 2 s, that "typing…" is renewed while the session is `prompt_delivering` or `working` (when the next 2 s pass would come after Telegram's 5 s, `TYPING_SHOWN_S`, a fact of the protocol listed as `transport`;
+  a chat that answered `403` not again in the turn), that the command menu is set once per record version and start of the owner's bridge, and that a conflict, an unreachable Bot API or an unreachable hub waits the device's own backoff.
 - inputs: the device's clock, the answers of the Bot API and of the hub, the local row state.
 - hub knows today: only the status requests that result; ADR-706 section 10 names the 30 s in prose.
 - two devices differ: versions with other constants ask the hub and the Bot API at other rates; a restart resets every backoff.
@@ -105,7 +110,8 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - where: `src/agent_runner/telegram/inbound.py` `_prompt` (401), `_not_ready` (420), `_hand_over` (464), `_refused` (483), `_hold` (497); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245); `src/agent_runner/telegram/store.py` `mark` (285)
 - names: `agent_runner.telegram.bridge:HOLD_S`, `agent_runner.telegram.inbound:MAX_HOLDS`, `agent_runner.telegram.inbound:KEEP`, `agent_runner.telegram.inbound:_hold`, `agent_runner.telegram.inbound:_refused`, `agent_runner.telegram.inbound:_not_ready`
 - kind: retry-policy, threshold, fallback, local-state
-- decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s and at most 60 times, which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it; since 2026-12-11 also which state of the orchestrator's connection ends a text at once with a fixed text instead of waiting (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
+- decides: that a text waits while the session is paused, starting or on an older guest, that it is offered again every 5 s and at most 60 times, which refusals keep it and which end it, that an unknown outcome is handed over again, and that one waiting update stops the batch behind it;
+  since 2026-12-11 also which state of the orchestrator's connection ends a text at once with a fixed text instead of waiting (`_judge`: the hub's view names nothing on its way, an `open` pairing, or a live pairing that is not the row's; `_first_prompt`: a session in `prompt_delivering` without a prompt on its way).
 - inputs: the local session state, the pairing row, the guest's features, the guest's answer, the attempts in `runner.telegram_update`, the hub's view of the orchestrator's connection (`GET /v1/device/sessions/{id}/orchestrator`), the open rows of `runner.prompt_delivery` and the task's recent prompts not routed yet (`queue.unrouted_recent`).
 - hub knows today: accepted prompts and a repeat it refuses as `prompt_taken`; no held or abandoned text.
 - two devices differ: attempts live on the device, so a text that moves to another device starts at zero; other constants give up sooner or later.
@@ -123,7 +129,8 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - hub knows today: the resulting state change of the session; not why or by which rule.
 - two devices differ: after a restart the count is gone and the bridge no longer resumes, so the same text gets "not delivered" on one device and is delivered on another.
 - verdict: moves
-- why: resuming a session is an order of the hub in WP-07; a waiting Telegram text is one more reason the hub knows of, not a second rule on the device. The item stays in WP-34 (its file) and depends on WP-07.
+- why: resuming a session is an order of the hub in WP-07; a waiting Telegram text is one more reason the hub knows of, not a second rule on the device.
+  The item stays in WP-34 (its file) and depends on WP-07.
 - adr538: P7
 - risk: medium
 
@@ -131,7 +138,8 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - where: `src/agent_runner/telegram/inbound.py` `send_fixed` (252), `_fixed` (285), `_final` (305), `_uncertain` (311), `_start` (328), `_linked` (381), `_status` (ADR-706 §12); `src/agent_runner/telegram/texts.py` `ALL` (52)
 - names: `agent_runner.telegram.inbound:send_fixed`, `agent_runner.telegram.inbound:_fixed`, `agent_runner.telegram.inbound:_final`, `agent_runner.telegram.inbound:_linked`, `agent_runner.telegram.texts:ALL`
 - kind: choose, retry-policy, policy-check
-- decides: which of the fixed texts (`texts.ALL`: 23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit, that the end-to-end notice goes once per account, and the wording.
+- decides: which of the fixed texts (`texts.ALL`: 23 since the amendments of ADR-706 §4 of 2026-12-11, with `/help` and the four `/status` texts) answers which outcome, which `/status` text the session's local state gets, that an update with an unknown hand-over only ever gets "may not have arrived", that a failed fixed text is never sent again except after a rate limit,
+  that the end-to-end notice goes once per account, and the wording.
 - inputs: the update's stored state, the Bot API's answer, the notice row, the constants of `texts.py`.
 - hub knows today: nothing; no text and no outcome reaches it.
 - two devices differ: versions send other wording; the notice record is per device, so an account gets it again from another device.
@@ -196,7 +204,8 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 - where: `src/agent_runner/telegram/mirror.py` `_gaps` (200), `_retry_at` (238), `send` (249), `_deliver` (301); `src/agent_runner/telegram/receipts.py` `mark`, `answered`, `clear_owed`; `src/agent_runner/telegram/store.py` `open_out` (351), `OUT_RETAIN_S` (371), `prune_out` (377)
 - names: `agent_runner.telegram.mirror:MAX_ATTEMPTS`, `agent_runner.telegram.mirror:_retry_at`, `agent_runner.telegram.mirror:KEEP_PENDING`, `agent_runner.telegram.mirror:_gaps`, `agent_runner.telegram.store:OUT_RETAIN_S`, `agent_runner.telegram.store:OPEN_LIMIT`
 - kind: retry-policy, threshold, fallback
-- decides: that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once (except Telegram's "can't parse entities", after which the part goes again as written, the owner's order of 2026-12-10, ADR-706 §11) and a `403` marks the chat blocked, that a message whose draft is gone becomes a gap with one gap text per chat, that the receipt reaction of a prompt is set once and taken off after the next answer without a retry of its own (ADR-706 §12), and that mirror rows and the read window end after seven days.
+- decides: that a server error or timeout is retried with backoff until the draft is gone, that a wrong-form answer or a conflict fails the message at the eighth attempt, that a `400` fails it at once (except Telegram's "can't parse entities", after which the part goes again as written, the owner's order of 2026-12-10, ADR-706 §11) and a `403` marks the chat blocked,
+  that a message whose draft is gone becomes a gap with one gap text per chat, that the receipt reaction of a prompt is set once and taken off after the next answer without a retry of its own (ADR-706 §12), and that mirror rows and the read window end after seven days.
 - inputs: the Bot API's error kind, attempts and `next_at` of the row, the device's clock, the age of drafts.
 - hub knows today: nothing but the `blocked` counter.
 - two devices differ: other constants abandon a message at another attempt; the retention decides on each device whether an old answer is sent again.

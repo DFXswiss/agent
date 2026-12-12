@@ -3,25 +3,33 @@
 Scope: installing the CI controller next to `agent-runner` on one macOS pool device, creating the GitHub App "agent
 CI" without the platform browser, starting it and checking that the pull requests of a configured repository get their
 commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
-§18.7). Placeholders in angle brackets; nothing here names a device.
+§18.7).
+Placeholders in angle brackets; nothing here names a device.
 
-> **Stop: install nothing from this runbook on a device.** Rule [E-78](../KONZEPT.md#e-78) (2026-12-11): a runner device
-> is a plain, interchangeable VM host; it carries no service, token or configuration of its own. This runbook only
+> **Stop: install nothing from this runbook on a device.**
+> Rule [E-78](../KONZEPT.md#e-78) (2026-12-11): a runner device
+> is a plain, interchangeable VM host; it carries no service, token or configuration of its own.
+> This runbook only
 > serves to update and restart the CI controller that already runs, with its repositories and rules unchanged (section
-> 6), and to remove it (section 8). Add no repository, release rule, build rule, App key or registry token; section 10
+> 6), and to remove it (section 8).
+> Add no repository, release rule, build rule, App key or registry token; section 10
 > does not apply any more.
 
 **Legacy path until ADR-538 P4** (rule [E-62](../KONZEPT.md#e-62), [ADR-538](../adr/538-a-runner-is-only-hardware.md)
 §2): the App's private key and the GitHub calls belong to the central executor of the platform, never to a pool
-device. From P4 `agent-ci setup` converts the manifest code and reads the installations in the central executor, which
-keeps the key as a record; the steps in the platform browser stay. Until the central executor takes them, the steps
+device.
+From P4 `agent-ci setup` converts the manifest code and reads the installations in the central executor, which
+keeps the key as a record; the steps in the platform browser stay.
+Until the central executor takes them, the steps
 below that create the App key file and let the controller call GitHub stay as they are; the strip ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device))
-deletes the key file. Do not put the key on a further device.
+deletes the key file.
+Do not put the key on a further device.
 
 ## 1. Prerequisites
 
 - **Hard requirement: the hub runs this version before any runner does** (deploy the hub first, then the runners of
-  all pool devices). A runner ahead of the hub gets `404` from the hub's device link route, so pull requests of other
+  all pool devices).
+  A runner ahead of the hub gets `404` from the hub's device link route, so pull requests of other
   devices are refused after 30 minutes; the hub refuses the CI VMs' metric samples and logs that name another
   device's session (one such sample refuses the device's whole metrics item); and the re-registrations of adopted
   pull requests stay pending (`pr_link_retry ... adopted_unconfirmed` in the runner's log) until the hub is updated.
@@ -30,14 +38,17 @@ deletes the key file. Do not put the key on a further device.
   workgroup of the repository's tasks.
 - An interpreter root can run that imports this version (`<installer python>`), only to run the installer: for
   example `<runner venv>/bin/python` of the runner's virtual environment once its checkout is at the release commit
-  (root may run it; the controller's account cannot, and it need not). Do not assume a console script `agent-ci` in
-  the runner's virtual environment: an older editable install has none. Every command below starts the program as
+  (root may run it; the controller's account cannot, and it need not).
+  Do not assume a console script `agent-ci` in
+  the runner's virtual environment: an older editable install has none.
+  Every command below starts the program as
   `<python> -m agent_runner.ci.controller`.
 - The release commit `<release commit>` (40 hexadecimal characters) whose package the controller runs.
 - A Python 3.11 or later that the controller's account can run, that does not live below the runner's home and that
   belongs to neither the runner's nor the controller's account: Homebrew's (`/opt/homebrew/bin/python3`),
   `/usr/local/bin/python3` or the python.org framework, which root owns (section 1.1, the recommended one);
-  otherwise name one with `--python <path>`. Install refuses `python_unusable` (with the reason of every interpreter it
+  otherwise name one with `--python <path>`.
+  Install refuses `python_unusable` (with the reason of every interpreter it
   tried and a pointer to section 1.1) when none starts as the controller's account; it never downloads one itself.
   The system's `/usr/bin/python3` of the Command Line Tools is 3.9 and does not qualify.
 - `git` for `pip` (the Xcode Command Line Tools) and access to github.com from the device.
@@ -51,7 +62,8 @@ deletes the key file. Do not put the key on a further device.
 
 On a device without a usable interpreter (for example one whose only Python is the system's 3.9), install the
 python.org framework, which lives in `/Library/Frameworks/Python.framework` (root's files, outside every home) and is
-the third path install tries by itself. `<version>` is the newest `3.13.x` with a macOS installer on
+the third path install tries by itself.
+`<version>` is the newest `3.13.x` with a macOS installer on
 <https://www.python.org/downloads/macos/> (for example `3.13.16`):
 
 ```sh
@@ -64,12 +76,16 @@ rm python-<version>-macos11.pkg
 ```
 
 `pkgutil --check-signature` must show `Status: signed by a developer certificate issued by Apple for distribution` and
-`Developer ID Installer: Python Software Foundation` in its certificate chain; otherwise remove the file and stop. The
+`Developer ID Installer: Python Software Foundation` in its certificate chain; otherwise remove the file and stop.
+The
 package's files belong to root, and its `postinstall` makes the framework writable by the group `admin`; the `chmod`
-leaves it writable by root alone. The `--version` line prints `Python 3.13.<n>`. No `--python` is needed afterwards:
+leaves it writable by root alone.
+The `--version` line prints `Python 3.13.<n>`.
+No `--python` is needed afterwards:
 install finds the interpreter by itself (`/usr/local/bin/python3`, which the package links to the framework, or
 `/Library/Frameworks/Python.framework/Versions/Current/bin/python3`; a Homebrew Python of 3.11 or later is tried
-first). Its dry run names the interpreter in the line `would build the program environment ... with <python>`.
+first).
+Its dry run names the interpreter in the line `would build the program environment ... with <python>`.
 
 ## 2. Install (root)
 
@@ -92,8 +108,10 @@ controller's group may read it) with the package of that commit and its extra `p
 'dfx-agent[platform] @ git+…@<commit>'`; the controller needs `psycopg-pool` from it), checks that the controller's account can run
 `<env>/bin/python -m agent_runner.ci.controller` and writes the plist with it; the output names it
 (`+ build the program environment <env> ...`), and `sudo plutil -extract program.current raw
-/var/db/agent-ci/install.json` prints its `<id>` later. From here on `<program>` stands for
-`<env>/bin/python -m agent_runner.ci.controller`. A refusal names its code before anything changes:
+/var/db/agent-ci/install.json` prints its `<id>` later.
+From here on `<program>` stands for
+`<env>/bin/python -m agent_runner.ci.controller`.
+A refusal names its code before anything changes:
 `python_unusable` (section 1.1, or `--python <path>`), `program_not_executable` (the program, run as the controller's
 account with the plist's own `--config <file> --textfile-dir <dir>` and `--help`, does not end with 0: the account
 cannot run it, or it is a bare interpreter, which refuses `--config`; never a plist it cannot start),
@@ -106,17 +124,23 @@ levels below `/`, outside `/var/agent-ci` and the runner's home, and it - when i
 it must be root's and writable by nobody else; a parent that does not exist is named alone: create it or name another
 `--program-dir`); `python_without_source` (`--python` is given without `--source`; it only names the
 interpreter of a program environment); `program_build_failed` (a failed download or build) removes the half-built
-environment again and leaves the plist as it was. Without `--source`, install keeps the program the plist starts
+environment again and leaves the plist as it was.
+Without `--source`, install keeps the program the plist starts
 (`+ keep the recorded program ...`), or starts `--program <path>`; `--program` names an executable that is the
 controller itself (such as `<env>/bin/agent-ci`), never a bare interpreter such as `<env>/bin/python`, which is
 refused as `program_not_executable`.
 
-The last line restarts the runner, which reads `<runner home>/ci/area.json` only at its start. Its log
-`<runner home>/log/runner.out.log` then shows `runner.ci listening`. `--repository` may be given several times; a
-second install changes only what differs and keeps what `agent-ci setup` wrote. The commands above use the default
+The last line restarts the runner, which reads `<runner home>/ci/area.json` only at its start.
+Its log
+`<runner home>/log/runner.out.log` then shows `runner.ci listening`.
+`--repository` may be given several times; a
+second install changes only what differs and keeps what `agent-ci setup` wrote.
+The commands above use the default
 accounts (`--account agentci`, `--runner-account agentrunner`); if you give others, every later `install` (also
-step 6) repeats the same `--account` and `--runner-account`. A different account is refused as `account_changed`
-before anything changes; to change an account, uninstall first (step 8), then install again. The same holds for
+step 6) repeats the same `--account` and `--runner-account`.
+A different account is refused as `account_changed`
+before anything changes; to change an account, uninstall first (step 8), then install again.
+The same holds for
 `--base`, `--runner-home` and `--program-dir`: a later `install` with another base is refused as `base_changed`, with
 another runner home as `runner_home_changed`, with another program directory as `program_dir_changed`; to move one,
 uninstall first, then install.
@@ -124,7 +148,8 @@ uninstall first, then install.
 ### Release rule (the release pull request and its CI)
 
 Without a rule a release pull request `develop` → `main` that a person opened on GitHub is not checked (it was created
-by no session: `pull_request_not_from_agent`), and nothing opens one. A release rule in the repository's
+by no session: `pull_request_not_from_agent`), and nothing opens one.
+A release rule in the repository's
 `--repository` option (spec 16 §18.2) does both: the controller opens the release pull request of the pair itself
 whenever the head branch has commits the base branch lacks and none of the pair is open, and every release pull request
 of the pair from the repository's own branch is checked:
@@ -136,7 +161,9 @@ sudo <program> --config /var/agent-ci/config.json install \
 ```
 
 Neither `--program` nor `--source` is needed for such a change: install keeps the program the plist starts and says so
-(`+ keep the recorded program ...`; `would keep ...` with `--dry-run`). `release=<head>><base>` may repeat, one per pair. A repository that moves to `develop` → `staging` → `main` names both
+(`+ keep the recorded program ...`; `would keep ...` with `--dry-run`).
+`release=<head>><base>` may repeat, one per pair.
+A repository that moves to `develop` → `staging` → `main` names both
 steps:
 
 ```sh
@@ -145,40 +172,53 @@ sudo <program> --config /var/agent-ci/config.json install \
 ```
 
 In the configuration this is `"releases": [{"head": "develop", "base": "staging"}, {"head": "staging", "base":
-"main"}]`. Each pair matches exactly, head branch and base branch: with these two rules a pull request `develop` →
-`main` is not a release pull request (it needs its own `release=develop>main`), and a fork never matches. A branch name
-or pair that does not fit is refused as `repository_invalid`. `--repository` is the repository's whole entry: a later install with
+"main"}]`.
+Each pair matches exactly, head branch and base branch: with these two rules a pull request `develop` →
+`main` is not a release pull request (it needs its own `release=develop>main`), and a fork never matches.
+A branch name
+or pair that does not fit is refused as `repository_invalid`.
+`--repository` is the repository's whole entry: a later install with
 `--repository` repeats `release=...` to keep the rule (without `--repository` the repositories and their rules stay).
 The controller reads its configuration at its start, so restart it afterwards (`install --start`, step 6).
 
 From then on a pull request from the repository's own `develop` (never a fork, whatever its branch is called) into
-`main` is checked whoever opened it, under the fixed task, and its checks are not held for a Review 1 comment. The log
+`main` is checked whoever opened it, under the fixed task, and its checks are not held for a Review 1 comment.
+The log
 shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=release_rule`, the audit an `accepted`
-row with basis `repository_task` and reason `release_rule`. Whoever can push to `develop` decides what runs in the CI
+row with basis `repository_task` and reason `release_rule`.
+Whoever can push to `develop` decides what runs in the CI
 VM; the VM holds no secret and the statuses are informational (security review in spec 16 §18.2).
 
 The checks of a release pull request come from `.agent/ci.json` on the rule's base branch (`main`), as for every pull
-request (spec 16 §18.1 step 3): a change of the file on `develop` counts only once the release is merged. Put a valid
+request (spec 16 §18.1 step 3): a change of the file on `develop` counts only once the release is merged.
+Put a valid
 `.agent/ci.json` on the base branch before the first release pull request; while it has none, no check runs
 (`ci.head_without_checks`) and a gated `github.merge` refuses.
 
 When no release pull request of the pair is open and the head branch is ahead, the controller opens one through the
 app within one poll interval: title `Release: <head> -> <base>`, author the app's bot, the commit count and the
-checklist in its text. The log shows `ci.release_opened number=<n> commits=<k> task_id=<fixed task id>`, and the next
-poll serves it as above. It never merges or pushes. A missing branch of the pair opens nothing (`ci.release_branch_missing
-rule=<index>`, the index of the rule in `--repository`). A person who opens the release pull request first is fine:
+checklist in its text.
+The log shows `ci.release_opened number=<n> commits=<k> task_id=<fixed task id>`, and the next
+poll serves it as above.
+It never merges or pushes.
+A missing branch of the pair opens nothing (`ci.release_branch_missing
+rule=<index>`, the index of the rule in `--repository`).
+A person who opens the release pull request first is fine:
 the controller then opens none.
 
-**The app needs Pull requests: write for this** (spec 16 §18.4). An app created by `setup` before 2026-12-06 holds
+**The app needs Pull requests: write for this** (spec 16 §18.4).
+An app created by `setup` before 2026-12-06 holds
 Pull requests: read; until an owner of the organisation raised it, every poll logs `ci.github_failed call=release_open
-error=forbidden` and `agent_ci_github_errors_total{call="release_open"}` grows, while the checks run as before. An
+error=forbidden` and `agent_ci_github_errors_total{call="release_open"}` grows, while the checks run as before.
+An
 owner raises it once:
 
 1. Open `https://github.com/organizations/<owner>/settings/apps/<slug>/permissions` (`<slug>` is `app.slug` of the
    configuration, printed by `setup convert`), set **Repository permissions → Pull requests** to **Read and write**,
    click **Save changes** and confirm.
 2. Open `https://github.com/organizations/<owner>/settings/installations`, click **Configure** next to the app; the page
-   shows that the app requests updated permissions: click **Review request** and **Accept new permissions**. GitHub
+   shows that the app requests updated permissions: click **Review request** and **Accept new permissions**.
+   GitHub
    applies the new permission to the installation only after this acceptance.
 
 No restart is needed: the controller takes a new installation token at the latest after an hour, and the next token
@@ -187,7 +227,8 @@ carries the new permission.
 ### Build rule (the container images of DEV and STG, ADR-865)
 
 A build rule makes the controller build the image of every new head of a branch in a fresh CI VM and publish it at
-Docker Hub under the full commit SHA and a channel tag that the DEV or STG host follows (spec 16 §18.8). Production
+Docker Hub under the full commit SHA and a channel tag that the DEV or STG host follows (spec 16 §18.8).
+Production
 is never built this way: a rule on `main` or `master` is refused (`build_branch_production`), as is any name that is
 not the plain branch name (`refs/heads/main`, which GitHub resolves to `main`, `heads/main`, which Git resolves, `HEAD`,
 any case): write `build=develop>...`, never a ref.
@@ -197,7 +238,8 @@ any case): write `build=develop>...`, never a ref.
 
 **Legacy path until ADR-538 P4**, like the App key: the registry token would lie on the pool device, in the controller's
 own account, under the withdrawn exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller" (rule
-E-62). Do not put it on any device.
+E-62).
+Do not put it on any device.
 
 1. **Create the token at Docker Hub** (a person with the right to do so; the platform never creates or sees it):
    - with an organization plan: Docker Hub → the organization → **Settings → Access tokens → Generate access token**;
@@ -218,7 +260,8 @@ E-62). Do not put it on any device.
    Install adds `images/` (the runner's, group of the controller, 0770) and `registry/` (the controller's, 0700) below
    `/var/agent-ci`, `images` to the runner's `area.json` (restart the runner: `sudo launchctl kickstart -k
    system/swiss.dfx.agent-runner`) and the entry `registries.registry-1.docker.io` (`credential_file`
-   `/var/agent-ci/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`) to the configuration. Optional
+   `/var/agent-ci/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`) to the configuration.
+   Optional
    keys of the repository's entry in the configuration, set by hand: `build_size` (default `large`),
    `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
 3. **Write the token** for the controller, from standard input (never as an argument, so it is in no shell history or
@@ -228,25 +271,33 @@ E-62). Do not put it on any device.
    sudo <program> --config /var/agent-ci/config.json registry set --host registry-1.docker.io --username <name>
    ```
 
-   Paste the token and press Enter, then Ctrl-D. The command checks it once at Docker Hub's token service for every
+   Paste the token and press Enter, then Ctrl-D.
+   The command checks it once at Docker Hub's token service for every
    image of the build rules (pull and push) and only then writes `/var/agent-ci/registry/registry-1.docker.io.json`
-   (owner `agentci`, 0600). It prints `agent-ci registry set: done (<n> image(s) checked, <file>)`; a refusal names its
+   (owner `agentci`, 0600).
+   It prints `agent-ci registry set: done (<n> image(s) checked, <file>)`; a refusal names its
    code: `token_refused token unauthorized` (wrong username or token), `token_refused token denied` (the token lacks
    pull and push on an image), `registry_unknown`, `registry_unused` (no build rule names an image there),
    `credential_file_invalid` (the configuration names a file outside `/var/agent-ci/registry/`), `token_missing`.
    Run it again to replace the token (for example after it expired).
-4. **Restart the controller** (`install --start`, step 6). Each poll reads the head of every rule's branch; a new head
+4. **Restart the controller** (`install --start`, step 6).
+Each poll reads the head of every rule's branch; a new head
    shows `ci.build_queued rule=<index>`, then `ci.build_started rule=<index> check_id=<id> task_id=<fixed task>` and
-   `ci.build_ended rule=<index> outcome=published`. The head commit gets the status `agent/image` ("building", then
-   "published <image>:<sha12> and :<tag>"). After a restart the controller asks the registry first and builds nothing
-   that is already published (`outcome=unchanged` or `retagged`). A missing branch logs `ci.build_branch_missing
+   `ci.build_ended rule=<index> outcome=published`.
+   The head commit gets the status `agent/image` ("building", then
+   "published <image>:<sha12> and :<tag>").
+   After a restart the controller asks the registry first and builds nothing
+   that is already published (`outcome=unchanged` or `retagged`).
+   A missing branch logs `ci.build_branch_missing
    rule=<index>` once; `ci.publish_failed rule=<index> call=<call> reason=<reason>` names a failed call at the
-   registry. Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_builds_waiting`, `agent_ci_publish_errors_total`.
+   registry.
+   Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_builds_waiting`, `agent_ci_publish_errors_total`.
 
 **Strip check** (ADR-865 §5; `doctor`'s `hardware_only` cannot see the file): with the strip of the device
 ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 3) delete
 `/var/agent-ci/registry/*.json` and the `registries` entry, check that `sudo ls -A /var/agent-ci/registry` prints
-nothing, and re-issue the token at Docker Hub (delete the old one there). `agent-ci uninstall --purge` removes the
+nothing, and re-issue the token at Docker Hub (delete the old one there).
+`agent-ci uninstall --purge` removes the
 token files the configuration names; a plain `uninstall` keeps them and names `/var/agent-ci/registry` as kept.
 
 ## 3. Create the app (controller account)
@@ -255,19 +306,23 @@ token files the configuration names; a plain `uninstall` keeps them and names `/
 sudo -u agentci <program> --config /var/agent-ci/config.json setup manifest --form /var/agent-ci/log/manifest.html
 ```
 
-The command prints the manifest, the URL of GitHub's form and the state, and writes the form page. Copy the page to a
+The command prints the manifest, the URL of GitHub's form and the state, and writes the form page.
+Copy the page to a
 computer whose browser is signed in as an owner of the organisation, open it there and confirm "Create GitHub App".
 GitHub then shows `https://github.com/organizations/<owner>/settings/apps?code=...&state=...`; copy that address
 (within an hour) and remove the form page.
 
 - **Confirm access:** when GitHub first asks the owner to "Confirm access" (password, passkey or two-factor; GitHub's
-  sudo mode), the posted manifest is lost and GitHub does not show the creation form afterwards. After confirming,
+  sudo mode), the posted manifest is lost and GitHub does not show the creation form afterwards.
+  After confirming,
   open (or submit) the form page again; the state stays valid within the hour, so the page needs no new
   `setup manifest`.
 - **App name:** the app is called "DFX Agent" by default, the name of DFX's App 6080269 (slug `dfx-agent`, "DFX agent
-  CI" until 2026-12-10). App names are unique on GitHub: when GitHub says the name is taken (always, next to that
+  CI" until 2026-12-10).
+  App names are unique on GitHub: when GitHub says the name is taken (always, next to that
   App), run the command again with `--name '<app name>'` (for example `--name 'Example agent CI'`; up to 34 letters,
-  digits, spaces, `.`, `_` or `-`) and use the new form page. Step 4 prints the app's slug as GitHub chose it; the
+  digits, spaces, `.`, `_` or `-`) and use the new form page.
+  Step 4 prints the app's slug as GitHub chose it; the
   installation addresses and the configuration take that slug, not the name.
 
 ## 4. Convert (controller account)
@@ -276,15 +331,19 @@ GitHub then shows `https://github.com/organizations/<owner>/settings/apps?code=.
 sudo -u agentci <program> --config /var/agent-ci/config.json setup convert
 ```
 
-Paste the address, then press Ctrl-D. The output is `ci.setup app_created app_id=<id> slug=<slug>` and one line
+Paste the address, then press Ctrl-D.
+The output is `ci.setup app_created app_id=<id> slug=<slug>` and one line
 `install <owner> https://github.com/apps/<slug>/installations/new/permissions?target_id=<organisation id>` per
-organisation. The private key is in `/var/agent-ci/app.pem` (0600) and is printed nowhere. A refusal names its code:
+organisation.
+The private key is in `/var/agent-ci/app.pem` (0600) and is printed nowhere.
+A refusal names its code:
 `state_missing` (run step 3 again), `state_expired` (older than an hour), `state_mismatch` (another state),
 `github_404` (the code was used or expired).
 
 ## 5. Install the app and finish (owner, then controller account)
 
-The owner opens each printed installation address, chooses the repositories and confirms "Install". Then:
+The owner opens each printed installation address, chooses the repositories and confirms "Install".
+Then:
 
 ```sh
 sudo -u agentci <program> --config /var/agent-ci/config.json setup finish
@@ -301,14 +360,19 @@ sudo <program> --config /var/agent-ci/config.json install --start
 
 Without `--repository` the repositories of the configuration stay, and without `--source` and `--program` the program
 the plist starts stays (checked again as the controller's account); `--start` loads
-`/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`. It unloads a loaded service first and waits until launchd has
+`/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`.
+It unloads a loaded service first and waits until launchd has
 removed it (at most 30 s; `launchctl bootout` returns earlier), then loads it; while launchd answers `5: Input/output
-error` it waits again and tries anew (3 attempts). If that still fails, install ends with exit status 1 and `service_not_loaded swiss.dfx.agent-ci
+error` it waits again and tries anew (3 attempts).
+If that still fails, install ends with exit status 1 and `service_not_loaded swiss.dfx.agent-ci
 is NOT running (...); load it with: sudo /bin/launchctl bootstrap system
-/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the service is down. Run that command (or `install --start` again)
-a few seconds later; the plist and the record are written, so uninstall stays correct as well. Every refusal and
+/Library/LaunchDaemons/swiss.dfx.agent-ci.plist`: the service is down.
+Run that command (or `install --start` again)
+a few seconds later; the plist and the record are written, so uninstall stays correct as well.
+Every refusal and
 failure of `install` and `uninstall` ends with exit status 1 (2 for an option the parser refuses), so a script can
-rely on the status. If step 2 used other accounts than the defaults, add the same
+rely on the status.
+If step 2 used other accounts than the defaults, add the same
 `--account <controller account>` and `--runner-account <runner account>` here (and use that controller account instead
 of `agentci` in steps 3 to 5), and the same `--base`, `--runner-home` and `--program-dir` if step 2 named them; a
 different one is refused as `account_changed`, `base_changed`, `runner_home_changed` or `program_dir_changed`, and
@@ -324,10 +388,13 @@ sudo <program> --config /var/agent-ci/config.json install --source <next release
 Install builds a new environment `<new env>` from that commit, checks it as the controller's account, points the plist
 at it and reloads the service; `<program>` is `<new env>/bin/python -m agent_runner.ci.controller` from then on.
 After the service was loaded, the same run removes every environment except `<new env>` and the one made before it
-(the fallback; `+ remove the program environment ...`). Environments are removed only by a run with `--start`: an
+(the fallback; `+ remove the program environment ...`).
+Environments are removed only by a run with `--start`: an
 install without `--start` builds and points the plist at the new environment but removes none, because launchd runs
-whatever the plist names at the next reboot (`RunAtLoad`) while the old service may still run until then. A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
-Running install again with the same commit keeps the environment. The hub goes first, as in the prerequisites, with
+whatever the plist names at the next reboot (`RunAtLoad`) while the old service may still run until then.
+A failed build or check removes `<new env>` again and leaves the plist and the running service as they were.
+Running install again with the same commit keeps the environment.
+The hub goes first, as in the prerequisites, with
 one exception: the release that makes the audit target of `ci.job` opaque (spec 16 §18.1,
 `contracts/changes/CI-01.md`) updates `agent-ci` on every device before the hub, because a hub of that release
 refuses the `ci.job` rows of an older controller and they are lost; the runners still follow the hub.
@@ -347,15 +414,19 @@ sudo grep 'ci.started' /var/agent-ci/log/agent-ci.log | tail -1
 ```
 
 The first prints `agent_ci_build_info{commit="<sha>"} 1`, the second the first line of the newest start,
-`ci.started commit=<sha>`. Both must name `<release commit>`; another commit means the device still runs an older
-controller: run the update above. `commit="unknown"` (and `commit=unknown`) means pip did not build the program
+`ci.started commit=<sha>`.
+Both must name `<release commit>`; another commit means the device still runs an older
+controller: run the update above.
+`commit="unknown"` (and `commit=unknown`) means pip did not build the program
 environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
-way: update with `--source <release commit>`. A controller older than this check writes neither line; its missing
+way: update with `--source <release commit>`.
+A controller older than this check writes neither line; its missing
 `agent_ci_build_info` is itself the sign that it is stale.
 
 A program environment that was made by hand before install provisioned its own (for example a virtual environment
 below `/var/agent-ci`) is not in the record: once `sudo launchctl print system/swiss.dfx.agent-ci` shows the service
-running from `<env>`, remove it by hand. Root never runs an interpreter below `/var/agent-ci`, which the controller's
+running from `<env>`, remove it by hand.
+Root never runs an interpreter below `/var/agent-ci`, which the controller's
 account owns.
 
 ### The page of a head's checks (ADR-691)
@@ -363,46 +434,58 @@ account owns.
 Every check of a head the controller accepts is reported on agent.dfx.swiss: the task's tab **CI** lists the heads
 (runs) of its pull requests, and `<task_url>?tab=ci&run=<run>` shows one head alone - per check of `.agent/ci.json`
 its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out, cancelled, error, superseded),
-start, duration, exit code and test counts, and "Open log" once it ended. The log comes only after the end; there is
-no live log. Who may read the task reads the page; nobody else.
+start, duration, exit code and test counts, and "Open log" once it ended.
+The log comes only after the end; there is
+no live log.
+Who may read the task reads the page; nobody else.
 
-- **Deploy order: the hub before the runners**, as for every contract change. A runner of this version against an older
+- **Deploy order: the hub before the runners**, as for every contract change.
+  A runner of this version against an older
   hub has each report refused (`runner.sync item_rejected ... item_kind=event error=kind_not_allowed` and the alert
-  `outbox_item_rejected`); the checks and the commit statuses go on unchanged. An older runner next to a newer
+  `outbox_item_rejected`); the checks and the commit statuses go on unchanged.
+  An older runner next to a newer
   controller answers `report` with `unknown_op`: the controller logs `ci.report_unsupported` once and reports nothing
   until it restarts, everything else goes on.
 - **Verify:** for an accepted head the runner's log shows `runner.ci reported run=<run> state=held` (or `queued`), then
   `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
-  within a few seconds. An ended check with output shows "Open log".
+  within a few seconds.
+  An ended check with output shows "Open log".
 - **No log on the page:** the runner's log shows `runner.ci capture_failed check_id=<id>` (the log could not be
   stored) or the hub refused the upload; the state, duration and exit code are still shown.
 - **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
-  and only into a run it wrote first. A pull request of a release rule is attributed to the repository's fixed task:
+  and only into a run it wrote first.
+  A pull request of a release rule is attributed to the repository's fixed task:
   its main session must run on this device or have registered a link, or its page stays empty.
 - **After a restart of the controller** a head it follows again is a new run; the tab lists the newest run of each
-  head by this device, and the address of an older run says it was replaced and links to the newest. The restart also
+  head by this device, and the address of an older run says it was replaced and links to the newest.
+  The restart also
   draws a new key of the audit targets: the `ci.job` rows the controller writes for a head after the restart carry
   other `ci:` targets than its rows before it; only the `ci.audit` and `ci.audit_failed` lines of `agent-ci.log` tie
   the targets of before and after the restart to the same pull request number.
 - **An outdated head keeps no CI capacity, also across a restart** (owner rule of 2026-12-10): the controller writes
   its ledger `<spool>/open-heads.json` (mode 0600, the controller's account) after every poll and tick when it changed:
   every head with an open check (repository, number, head SHA, digest of the definition, each open check's name with
-  the runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet. A
+  the runner's check ID once it started, the link of its statuses) and every cancel the runner has not taken yet.
+  A
   restarted controller logs `ci.ledger_loaded heads=<n> cancels=<n> dropped=<n>`, sends the cancels again and decides on
   each head of the ledger with the next complete list of its repository's open pull requests: a newer head cancels its
   checks in the runner and posts `error` "superseded by a newer head" on the statuses of its open checks (a check that
   ended keeps its result), a head refused now cancels them and posts `error` "stopped: the head is no longer checked",
   a closed pull request only cancels them, and the same head takes its running checks back
-  (`ci.orphan_resumed number=<n>`), so they keep their VMs and do not run twice; the others log `ci.orphan_ended number=<n> reason=<reason>`. A cancel the
-  runner did not take (it was away or restarting) is sent again every tick until it is taken. Every poll first reads
+  (`ci.orphan_resumed number=<n>`), so they keep their VMs and do not run twice; the others log `ci.orphan_ended number=<n> reason=<reason>`.
+  A cancel the
+  runner did not take (it was away or restarting) is sent again every tick until it is taken.
+  Every poll first reads
   the open pull requests of all repositories and releases the outdated heads, and only then accepts new heads (a
   tarball each, so the first poll after a restart takes minutes); while it does, the 10 s ticks go on between its heads,
-  also in the first poll of a start, so checks start, end and are cancelled during a long poll. Do not delete the ledger
+  also in the first poll of a start, so checks start, end and are cancelled during a long poll.
+  Do not delete the ledger
   while the controller is stopped: without it a restart forgets the heads of the earlier start, whose checks then keep
   their VMs until they end and whose statuses stay `pending`.
 - **Heads an older controller forgot** (a version before the ledger, restarted while a head was queued or running): their
-  statuses stay `pending` ("queued") although a newer head exists. Stop the controller, write each such head into the
+  statuses stay `pending` ("queued") although a newer head exists.
+  Stop the controller, write each such head into the
   ledger as the controller's account, then start it; its first poll supersedes them and cancels their started checks:
   ```sh
   sudo launchctl bootout system/swiss.dfx.agent-ci
@@ -414,18 +497,24 @@ no live log. Who may read the task reads the page; nobody else.
   ```
   `<digest>` is the 12 hexadecimal characters in brackets in front of the head's status descriptions (`[<digest>]
   queued`), the names those of the head's `agent/<name>` statuses that are still `pending`; the spool is `spool` of the
-  configuration. A check that had started (its status said "running") takes its check ID `ck-<12 hex>` from the line
+  configuration.
+  A check that had started (its status said "running") takes its check ID `ck-<12 hex>` from the line
   `ci.check_started number=<n> check=<name> check_id=<id>` of `/var/agent-ci/log/agent-ci.log`, written by the start
-  that followed that head - with `null` its check would keep its VM until it ends. `null` stays only for a check that
-  never started ("queued"). Never write a check ID of the pull request's current head: after the restart the same head
-  joins that check again, so the cancel would stop the current head's check. Verify: `ci.orphan_ended number=<n>
+  that followed that head - with `null` its check would keep its VM until it ends.
+  `null` stays only for a check that
+  never started ("queued").
+  Never write a check ID of the pull request's current head: after the restart the same head
+  joins that check again, so the cancel would stop the current head's check.
+  Verify: `ci.orphan_ended number=<n>
   reason=superseded` in the log, no `ci.cancel_refused` line, for each listed ID that had its VM the runner's log line
   `runner.ci check_ended check_id=<id> ... state=cancelled`, and `error` "superseded by a newer head" on the head.
 - **The link of the commit statuses:** every status of a check - the aggregate `agent/ci` (§9) and each `agent/<name>`,
   in every setting of `statuses` - links to the head's page; the controller computes the address with `CiConfig.page`
-  (`page_of`, `target`). Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
+  (`page_of`, `target`).
+  Two exceptions link to the task (`<task_url>` alone): the `error` of a definition that does
   not fit (the head has no checks, so no page), and every status after the runner answered `report` with
-  `unknown_op` (an older runner; its page would stay empty) until the controller restarts. Without `task_url` in the
+  `unknown_op` (an older runner; its page would stay empty) until the controller restarts.
+  Without `task_url` in the
   configuration there is no link.
 
 ## 7. Verify
@@ -436,15 +525,18 @@ no live log. Who may read the task reads the page; nobody else.
   the commit the controller runs ("Check the running commit", step 6).
 - For a pull request a platform session opened on another pool device, the first polls may show
   `ci.head_unattributed number=<n> wait_s=1800` until that device registered the pull request at the hub.
-- A draft without the label `ci` shows nothing in the log and gets no status (§11). For a pull request a platform
+- A draft without the label `ci` shows nothing in the log and gets no status (§11).
+  For a pull request a platform
   session opened (on any pool device) that is no draft or carries the label `ci`, `/var/agent-ci/log/agent-ci.log`
   shows, in this order: `ci.head_accepted number=<n> checks=<k> task_id=<task of the pull request>` (`k` its light
   checks) and the line of its audit row (`ci.audit number=<n> target=<target> stage=accepted`, or `ci.audit_failed`
   when the call failed), then - while its Review 1 comment is missing - nothing more (ADR-902, §11), then
   `ci.review_found number=<n> source=runner|github`, `ci.check_started number=<n> check=<name> check_id=<id>` and
   `ci.check_ended number=<n> check=<name> state=passed` with the line of its audit row
-  (`ci.audit number=<n> target=<target> stage=ended`). A head whose checks are all heavy shows
-  `ci.head_without_started_checks number=<n> heavy=<k> light=1` instead. After a manual command (§11):
+  (`ci.audit number=<n> target=<target> stage=ended`).
+  A head whose checks are all heavy shows
+  `ci.head_without_started_checks number=<n> heavy=<k> light=1` instead.
+  After a manual command (§11):
   `ci.order number=<n> checks=<k|heavy>`, `ci.checks_added number=<n> checks=<k> heavy=<k>`, then - while Review 1 is
   missing - nothing more for the heavy checks (their statuses read "waiting for the defect-free Review 1 comment of
   this head"; a release rule's pull request, `rule=release_rule`, is not held), then
@@ -459,9 +551,12 @@ no live log. Who may read the task reads the page; nobody else.
   to them stand the lines `ci.head_accepted`, `ci.head_refused`, `ci.check_ended` and, for checks cancelled with their
   head, `ci.head_ended` of the same number); a pull request no session created gives a `refused` row under the fixed
   task (`pull_request_not_from_agent`), unless a release rule serves it (an `accepted` row under the fixed task with
-  reason `release_rule`). Within one start of the controller a head and its checks keep their targets, so rows the
+  reason `release_rule`).
+  Within one start of the controller a head and its checks keep their targets, so rows the
   controller writes again for the same head carry the same targets; after a restart they carry new ones ("After a
-  restart of the controller" above). Rows stored before the opaque form keep their former targets. A lookup of another device's pull
+  restart of the controller" above).
+  Rows stored before the opaque form keep their former targets.
+  A lookup of another device's pull
   request leaves a read row `read.device.pr_link` of this device.
 - On GitHub the head commit carries, by the repository's setting `statuses` (§9), the aggregate `agent/ci` of all its
   checks and/or one status `agent/<name>` per check (`agent/ci` also carries the `error` of a definition that does not
@@ -483,7 +578,8 @@ Run uninstall with the installer's interpreter, not with `<program>`: it removes
 It removes exactly what install recorded in `/var/db/agent-ci/install.json` (also after an install that failed
 half-way: run `install` again or `uninstall` directly), the program environments and `/usr/local/agent-ci` included,
 and names every directory it kept because it still holds files (the app key and the registry tokens of the build
-rules stay unless `--purge` is given). The GitHub App itself is uninstalled or deleted by an owner in the organisation's
+rules stay unless `--purge` is given).
+The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.
 
 ## 9. One status per head instead of one per check
@@ -494,8 +590,10 @@ definition has no run on the head (`Head.unstarted`: a draft without the label `
 check), `failure`/`error` as soon as one check ended other than `passed` (the description names it), `success` only
 once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
 a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
-ran. The checks keep running separately and in parallel; their detail stays
-on the platform. Per repository of the configuration, `statuses` decides what GitHub gets:
+ran.
+The checks keep running separately and in parallel; their detail stays
+on the platform.
+Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |
 |---|---|
@@ -508,20 +606,25 @@ adds one status (`agent/ci`) and removes none.
 
 Preconditions before any repository is switched to `aggregate`:
 
-- The per-check detail page is live (ADR-691, "The page of a head's checks" above). Its code is on `develop`; the
+- The per-check detail page is live (ADR-691, "The page of a head's checks" above).
+  Its code is on `develop`; the
   precondition is met once it is deployed: the hub first (it must accept the event `ci.check`; an older hub refuses
   each report with `kind_not_allowed`), then the runner and the controller of every pool device that serves the
   repository (a runner must answer `report`; an older one answers `unknown_op`, and the statuses then link to the
   task, not to the page; this is the order of that release - the release of the opaque audit target updates the
-  controller before the hub, "Update to the next release" above). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
-  checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
+  controller before the hub, "Update to the next release" above).
+  Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
+  checks and, after the end, "Open log".
+  Until then a failed check shows only its name in the description of
   `agent/ci`, with no log behind it.
 - The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch and every heavy one
   that ran for the head (ADR-889) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
-  the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7). A
+  the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7).
+  A
   repository switched to `aggregate` therefore passes the gate.
 - On a device whose merge gate (`merge_gate` in the runner's `ci/area.json`) names a repository, deploy the controller
-  together with or before the runner. The gate counts only statuses of the app's own account, which the controller
+  together with or before the runner.
+  The gate counts only statuses of the app's own account, which the controller
   names to the runner on every tick (op `app`); a runner of this version next to an older controller refuses every
   merge of a gated repository (`GATE_NO_APP`), and statuses an older controller posted without a digest never count.
   A newer controller next to an older runner is harmless: the runner answers `app` with `unknown_op`, which the
@@ -530,31 +633,37 @@ Preconditions before any repository is switched to `aggregate`:
 Then switch a repository to `aggregate` in this order:
 
 1. In the repository's GitHub settings (branch protection and rulesets of every protected branch), replace each
-   required status check `agent/<name>` by `agent/ci`. Where none is required, nothing changes there.
+   required status check `agent/<name>` by `agent/ci`.
+   Where none is required, nothing changes there.
 2. Where this device's merge gate (`merge_gate` in the runner's `ci/area.json`) names the repository, the gate needs
    no change: the app's `agent/ci` `success` under the digest of the base's `.agent/ci.json` stands for every
    required check (preconditions above).
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
-   controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`). New heads get `agent/ci` and, for each heavy
+   controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`).
+   New heads get `agent/ci` and, for each heavy
    check started by hand, its `agent/<name>` (§11); statuses already on a commit stay there.
 
 ## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
 
 `DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
-`scripts/agent_ci_check.py`. Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
+`scripts/agent_ci_check.py`.
+Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
 no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
-exists). It is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
+exists).
+It is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
 leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
-section 6). After that decision:
+section 6).
+After that decision:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
    `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`.
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
    `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
-   Review 1 comment, and the page of the head shows their logs. A commit status that is not `success` keeps the pull
+   Review 1 comment, and the page of the head shows their logs.
+   A commit status that is not `success` keeps the pull
    request from becoming ready.
 
 To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
@@ -565,20 +674,26 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
 
 - Every check of a repository's `.agent/ci.json` names its kind: `"kind": "light"` (format, lint, types, build, unit
   tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
-  (everything else; a check without `kind` is heavy). A controller older than this rule refuses `kind` (the status
+  (everything else; a check without `kind` is heavy).
+  A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
 - **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
   starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
   checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
-  `source=github`). Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's
-  page shows `held`; no VM is asked for. The label `ci` does not lift that hold, and a new head needs its own Review 1
-  comment. Only a release rule's pull request is not held (`rule=release_rule`).
+  `source=github`).
+  Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's
+  page shows `held`; no VM is asked for.
+  The label `ci` does not lift that hold, and a new head needs its own Review 1
+  comment.
+  Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.
 - A pull request that is no draft, or a draft with the label `ci` (any case), queues the light checks of the current
   head on the next poll; they start once the head's Review 1 comment exists (a release rule's pull request: at once).
-  They run once per head: leaving draft never restarts a light check the head already ran. The controller polls, so
+  They run once per head: leaving draft never restarts a light check the head already ran.
+  The controller polls, so
   the label `ci` and the Review 1 comment may come in either order here; on GitHub the order is binding (label first,
-  then the comment; ADR-902). On GitHub, leaving draft
+  then the comment; ADR-902).
+  On GitHub, leaving draft
   starts no workflow run.
 - A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
   `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
@@ -587,7 +702,8 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   for review.
 - A newer head ends every check of the older head in the same poll (`superseded`).
 
-**Start a heavy check by hand.** A person with write access to the repository - or a session on that person's
+**Start a heavy check by hand.**
+A person with write access to the repository - or a session on that person's
 explicit order - comments on the pull request, on a line of its own:
 
 ```text
@@ -596,20 +712,25 @@ explicit order - comments on the pull request, on a line of its own:
 ```
 
 The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
-(light ones too). The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
+(light ones too).
+The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
 another head starts nothing while that head is not the current one (`ci.order_dropped number=<n> reason=not_the_head`,
 logged once), but it is read again every poll and applies once that head is the head again (a push back, or a head
-pushed after the poll listed the pull requests); there is no bound other than the newest 100 comments. The account must be a person's
+pushed after the poll listed the pull requests); there is no bound other than the newest 100 comments.
+The account must be a person's
 (`user.type` `User`, never a bot or an app) with the collaborator permission `admin`, `maintain` or `write`; other
-comments are ignored. The controller reads the newest 100 comments of each repository once per poll,
+comments are ignored.
+The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again). A light check the command names runs also on a draft without the label `ci`, also
+(push a new commit to run it again).
+A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 
 When a pull request becomes a draft without the label `ci`, a light check of it that runs and that no command ordered
 is stopped in the runner (`ci.check_paused number=<n> check=<name> check_id=<id>`, a `cancel` with reason `stopped`,
-audited `ended` `cancelled`/`stopped`); its status says "waiting for the label ci or ready for review". The label `ci`
+audited `ended` `cancelled`/`stopped`); its status says "waiting for the label ci or ready for review".
+The label `ci`
 or ready for review starts it again under the key `<repo>#<n>@<sha>/<digest>/<name>#<k>` (`k`: how often it was
 stopped), so the runner never joins the stopped check.
 
@@ -617,22 +738,31 @@ Every heavy check that has a run on a head gets its own status `agent/<name>` on
 (§9), also `aggregate`.
 
 **After a restart of the controller** (an update, `launchctl kickstart`): a replay never starts a check again; only a
-new comment does. The ledger (`open-heads.json` in the spool) keeps every handled command (`orders`: comment ID, head
+new comment does.
+The ledger (`open-heads.json` in the spool) keeps every handled command (`orders`: comment ID, head
 and names) as long as the read of the newest 100 comments returns it - also while the pull request is closed or its
 head is pushed over, since a reopen or a push back makes that head current again - and every command not applied yet
 (`pending`); the restarted controller skips the comments it names (no `ci.order` line for them) and applies the
-pending ones once. A heavy check that was queued
+pending ones once.
+A heavy check that was queued
 or running at the restart comes back from the ledger's heads (the heads with open checks), also on a draft without the
-label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`). One that had
+label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`).
+One that had
 ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
-digest. The heavy check's own `agent/<name>` from before the restart stays on
+digest.
+The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
-digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says. A repository that
+digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.
+A repository that
 requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
-`github.merge` holds it. To run the heavy check again, post the command again. A command for another head applies once
-that head is the head again, as above. A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled
-command: then the commands among the newest 100 comments apply once more. A command posted while the controller was
+`github.merge` holds it.
+To run the heavy check again, post the command again.
+A command for another head applies once
+that head is the head again, as above.
+A ledger that was lost or unreadable (`ci.ledger_invalid`) knows no handled
+command: then the commands among the newest 100 comments apply once more.
+A command posted while the controller was
 stopped takes effect at its next poll if it is still among the newest 100 comments; otherwise post it again.
 `ci.order_unjudged comment=<id>` (once per comment and start; `unknown` for a comment without an ID) names a comment
 among the newest 100 whose fields do not have GitHub's shape (for example `user: null`): the controller cannot tell
@@ -642,8 +772,10 @@ a repository still seeding stays seeding and applies nothing; it clears by itsel
 **The first start after the deploy of #900** finds a ledger without `orders` (written before #895): the first
 successful and complete read of the comments of each repository marks every command it returns handled without
 applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check again; until then the repository stays
-seeding, also across restarts, and applies no command. A command posted shortly before that start, whose checks had not
-started yet, is not applied either: post it again. GitHub Actions' heavy suites start separately with
+seeding, also across restarts, and applies no command.
+A command posted shortly before that start, whose checks had not
+started yet, is not applied either: post it again.
+GitHub Actions' heavy suites start separately with
 `gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head

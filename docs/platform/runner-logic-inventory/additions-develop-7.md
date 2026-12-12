@@ -2,7 +2,8 @@
 
 The guard of ADR-820 (`tests/platform/test_runner_decisions.py`) reached `develop` with #820 while five pull requests
 that add device code were merged next to it, before (#883, #886) or after it (#819, #384, #882), so the merges left 13
-device modules without a line in the module table and 17 names of the guard's scan in no allow-list. Each of these
+device modules without a line in the module table and 17 names of the guard's scan in no allow-list.
+Each of these
 modules was read completely at bfd6583, and each flagged name in its context. #883 (ADR-776 section 4) encrypts the guest
 session folders, the guest journal and the per-task volumes of work VMs under keys derived from the task key
 (`agent_guest/fscrypt.py`, `agent_guest/journalseal.py`, `sessions/sealed.py`, `taskwipe/folders.py`,
@@ -14,7 +15,8 @@ builds and publishes the image of a branch head (`ci/build.py`, `ci/publish.py`,
 `IMAGE_COPY_TIMEOUT`, `ci/repos.py` `BUILD_TIMEOUT_*`): the fixed build command and the registry protocol are format and
 transport, the time limit of a build is a decision (ED-02). #886 wakes a waiting main session when its subagent's turn
 ends or its operation finishes (`pings/wake.py`, `prompts/wake.py`, `pings/note.py`): when and for how long the device
-wakes a session is a decision (ED-01). Line numbers refer to bfd6583.
+wakes a session is a decision (ED-01).
+Line numbers refer to bfd6583.
 
 ## Modules
 
@@ -39,7 +41,8 @@ wakes a session is a decision (ED-01). Line numbers refer to bfd6583.
 - where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (23), `wake_vm` (36); `src/agent_runner/pings/note.py` `noted` (41)
 - names: `agent_runner.pings.wake:WINDOW_S`
 - kind: schedule, threshold, admit, local-state
-- decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while the ping is younger than 3600 s, only for a main session (depth 0) that is `idle` or `suspended`, never for an operation of the class `ask` or one a working mode's driver wakes for itself; that an `idle` session is woken at once by the notifier and a `suspended` one is resumed by the next reconcile run; that a waiting instruction of a person, a credit or model pause, or a VM that cannot take the wake defers it; that one reconcile run wakes a session once; and that the answers of `get_operation` and `get_subagent_result` carry the wake note only where such a wake follows.
+- decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while the ping is younger than 3600 s, only for a main session (depth 0) that is `idle` or `suspended`, never for an operation of the class `ask` or one a working mode's driver wakes for itself;
+  that an `idle` session is woken at once by the notifier and a `suspended` one is resumed by the next reconcile run; that a waiting instruction of a person, a credit or model pause, or a VM that cannot take the wake defers it; that one reconcile run wakes a session once; and that the answers of `get_operation` and `get_subagent_result` carry the wake note only where such a wake follows.
 - inputs: the device's `runner.ping` rows and their age on the device's clock, the session's state and depth on this device, the operation's type, the driver rows, the delivery state of the session's prompts, the guest's features.
 - hub knows today: the pings it sends and the platform prompt once the device reports the wake as a turn; not which pings the device decided to wake for, deferred or let expire.
 - two devices differ: the window runs on each device's clock from the time it stored the ping, so a session moved to another device after its ping loses the wake; a device of an older release never wakes, and its sessions keep asking.

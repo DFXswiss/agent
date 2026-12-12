@@ -1,19 +1,30 @@
 # Decisions on the device: inventory and moves
 
 Status: working basis, 2026-12-08, read at `develop` c8fe593; the change of the device code up to `develop` d20d3fd
-(#797: a checkpoint leaves out the agent program's file history) was read as well and added (CT-08, GU-35). Line
+(#797: a checkpoint leaves out the agent program's file history) was read as well and added (CT-08, GU-35).
+Line
 numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refer to d20d3fd, SE-37, which
 refers to fc9d22e (#778 replaced the method it named), and the items of
-`additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request. The device modules `develop` added up to fc9d22e (the skill sets of
+`additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request.
+The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
-that existed before were checked by the guard's scan. The Telegram channel of the hosted orchestrator that `develop`
+that existed before were checked by the guard's scan.
+The Telegram channel of the hosted orchestrator that `develop`
 added up to ffdd2a3 (#706, `src/agent_runner/telegram/`) was read completely and added
-([additions-telegram.md](runner-logic-inventory/additions-telegram.md), TG-01 to TG-14, package WP-34); the other device code it changed up to then is in [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) (DV-01 to DV-06, mostly the model binding of #791). The device code `develop` changed up to ceded4c (the GitHub webhooks of #808 and #838, the CI order of #817 and ten more pull requests) was read as well ([additions-develop-3.md](runner-logic-inventory/additions-develop-3.md), DW-01 to DW-05, and the existing items it extends), and so was the device code it changed up to 20cb08e (the subagent on another device of #675, #857 and #561; [additions-develop-4.md](runner-logic-inventory/additions-develop-4.md), DX-01) and up to 57c8c4a (the migration check and the merge lock of #855; [additions-develop-5.md](runner-logic-inventory/additions-develop-5.md), DY-01 and DY-02) and up to 35e617f (the handover of #674, the task wipe of #776, the approval gate of #871, the production logs of #775 and #874, the voice messages of #835 and six more pull requests; [additions-develop-6.md](runner-logic-inventory/additions-develop-6.md), EA-01 to EA-06, EB-01 to EB-07, EC-01 to EC-04), and the 13 device modules five pull requests merged next to the guard of #820 added up to bfd6583 (#883, #886, #819, #384, #882; [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md), ED-01 and ED-02). The decisions the CI start rule of #889, #895 and #900 put into the CI controller, which the post-merge reviews of #889 and #895 found unrecorded, are [additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md) (EE-01 to EE-04, package WP-20; EE-05, the merge gate's reading of the heavy checks, package WP-29). Owner's decision [E-76](KONZEPT.md#e-76) (2026-12-08):
-a device of the platform contains no logic beyond carrying out what the hub gives it. Every choice, ranking, estimate,
+([additions-telegram.md](runner-logic-inventory/additions-telegram.md), TG-01 to TG-14, package WP-34); the other device code it changed up to then is in [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) (DV-01 to DV-06, mostly the model binding of #791).
+The device code `develop` changed up to ceded4c (the GitHub webhooks of #808 and #838, the CI order of #817 and ten more pull requests) was read as well ([additions-develop-3.md](runner-logic-inventory/additions-develop-3.md), DW-01 to DW-05, and the existing items it extends), and so was the device code it changed up to 20cb08e (the subagent on another device of #675, #857 and #561;
+[additions-develop-4.md](runner-logic-inventory/additions-develop-4.md), DX-01) and up to 57c8c4a (the migration check and the merge lock of #855;
+[additions-develop-5.md](runner-logic-inventory/additions-develop-5.md), DY-01 and DY-02) and up to 35e617f (the handover of #674, the task wipe of #776, the approval gate of #871, the production logs of #775 and #874, the voice messages of #835 and six more pull requests;
+[additions-develop-6.md](runner-logic-inventory/additions-develop-6.md), EA-01 to EA-06, EB-01 to EB-07, EC-01 to EC-04), and the 13 device modules five pull requests merged next to the guard of #820 added up to bfd6583 (#883, #886, #819, #384, #882; [additions-develop-7.md](runner-logic-inventory/additions-develop-7.md), ED-01 and ED-02).
+The decisions the CI start rule of #889, #895 and #900 put into the CI controller, which the post-merge reviews of #889 and #895 found unrecorded, are [additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md) (EE-01 to EE-04, package WP-20; EE-05, the merge gate's reading of the heavy checks, package WP-29).
+Owner's decision [E-76](KONZEPT.md#e-76) (2026-12-08):
+a device of the platform contains no logic beyond carrying out what the hub gives it.
+Every choice, ranking, estimate,
 fallback, retry policy, admission by a rule of its own, schedule, election and policy threshold is made centrally and
 sent as a result; the device measures and reports, executes and reports back
-([ADR-820](adr/820-a-device-decides-nothing.md)). This is the counterpart of
+([ADR-820](adr/820-a-device-decides-nothing.md)).
+This is the counterpart of
 [frontend-logic-inventory.md](frontend-logic-inventory.md) (rule [E-58](KONZEPT.md#e-58), the clients) for the
 devices, and it extends [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), credentials and
 session content) to decisions.
@@ -23,15 +34,18 @@ session content) to decisions.
 runner imports (`agent_cli.pg`, `keys`, `account_login`, `store`, `a38_review`, `a38_errors`, `local_ci`) and the two
 `a38_review` and `local_ci` call (`readme_only`, `object_ids`) and the three the approval gate of #871 calls (`a38_guard`,
 `pr_guard_config`, `a38`, with the six modules of `a38_job_adapters` whose config parsers `a38` runs); the modules `account_login` imports for its sign-in
-(`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never called by the runner. The agent
+(`ai_accounts`, `drivers`, `private_file`, `token_keepalive`) are loaded but never called by the runner.
+The agent
 tool `src/agent_platform` is installed in each VM as well (`/opt/agent-orch`), where the guest runs it for a hosted
 orchestrator; it acts there as the user's client of the hub and falls under rule E-58 and
 [frontend-logic-inventory.md](frontend-logic-inventory.md), not under this inventory (ADR-820 section 1, open
-decision D-820-6). `src/agent_doubles` (test doubles) does not run on a device in production.
+decision D-820-6).
+`src/agent_doubles` (test doubles) does not run on a device in production.
 
 Every module of the runner and the guest was read completely, by area; each area has its own file with every item in
 full (where, the names that carry it, kind, what it decides, inputs, what the hub knows today, the consequence when two
-devices decide differently, verdict with its reason, the ADR-538 package that already moves it, risk). A second, fresh
+devices decide differently, verdict with its reason, the ADR-538 package that already moves it, risk).
+A second, fresh
 reading of a random sample of the modules marked "no decision" and a classification of every name the guard flags
 added what the first reading missed (the `additions-*` files):
 
@@ -76,8 +90,10 @@ added what the first reading missed (the `additions-*` files):
 ## Work packages
 
 Every item with the verdict "moves" or "removed" is in exactly one package, and no file belongs to two packages, so
-separate sessions can implement them in parallel. The packages with their files, what the hub decides instead,
-acceptance criteria and dependencies are in [work-packages.md](runner-logic-inventory/work-packages.md). Two packages
+separate sessions can implement them in parallel.
+The packages with their files, what the hub decides instead,
+acceptance criteria and dependencies are in [work-packages.md](runner-logic-inventory/work-packages.md).
+Two packages
 are their own tasks already and only referenced here.
 
 | Package | Title | Items | Depends on | State |
@@ -137,14 +153,16 @@ lowers that file's `ceiling` in the same pull request.
   `key=`; a call of `random`) and every runner setting is listed in one file of `tests/platform/runner_decisions/` -
   759 names and every setting today: `not-decisions.json` with the reason why it decides nothing (`transport`,
   `bound`, `physics`, `format`, `crypto`, `test`), `stays.json` with an item of the verdict "stays", or the file of
-  the work package of its item (`WP-00.json` ... `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
+  the work package of its item (`WP-00.json` ...
+  `WP-SUB.json`) for the verdicts "moves" and "removed"; a runner
   setting of a moved or removed item is listed in `WP-00.json`, which removes it from `config.py`, or in `WP-32.json`
   for the credential settings ADR-538 refuses at the strip (the four settings of MI-02 stay with `WP-LOAD.json`);
 - a listed name the scan no longer finds fails (the lists shrink), and each package file holds exactly as many entries
   as its `ceiling` (456 together today), which only goes down: against the merge base with `origin/develop` an
   item may have no more entries in all package files together than before (a rename, a move between packages and a
   stricter verdict for a name of `stays.json` or `not-decisions.json` keep the count; a new package file counts too),
-  except for a decision the inventory had missed (an entry whose item is new). Each package edits only its own file, so
+  except for a decision the inventory had missed (an entry whose item is new).
+  Each package edits only its own file, so
   parallel packages never touch the same file or line of the guard; the figures of this document are those of its
   date and are not updated by the packages.
 
