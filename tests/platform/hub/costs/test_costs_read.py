@@ -468,6 +468,11 @@ def test_the_hub_orders_every_list(costs: Costs, monkeypatch: pytest.MonkeyPatch
     assert [row["task_id"] for row in first["tasks"]] == mine[:2]
     second = costs.person(writer, sort="number_desc", before=first["next"])
     assert ([row["task_id"] for row in second["tasks"]], second["next"]) == (mine[2:], None)
+    # ascending: the page after the cursor holds the larger values
+    rising = costs.person(writer, sort="number_asc")
+    assert [row["task_id"] for row in rising["tasks"]] == mine[::-1][:2]
+    rest = costs.person(writer, sort="number_asc", before=rising["next"])
+    assert ([row["task_id"] for row in rest["tasks"]], rest["next"]) == (mine[::-1][2:], None)
     ascending = costs.person(writer, sort="computed_asc")
     assert [row["computed_micro_usd"] for row in ascending["tasks"]] == sorted(
         row["computed_micro_usd"] for row in ascending["tasks"]
