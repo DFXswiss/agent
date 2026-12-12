@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/claude.login.picture.json",
+  "title": "relayed picture of a check for humans of claude.login",
+  "description": "Plaintext of the envelope of POST /v1/device/requests/{id}/picture (ADR-100 section 4 and its amendment of 2026-12-12): the login sandbox's viewport when the automation met a check for humans, sealed to the requester like a response (header seq = frame, final false). The hub relays it only - the newest per request, in an unlogged table, gone with the next response after the verify response of that frame or with the request's end - and never stores it; a stored verify response names the frame only.",
+  "type": "object",
+  "properties": {
+    "frame": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "number of the picture within the login, the header seq of its envelope and the frame of its verify response"
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "data": {
+          "type": "string",
+          "description": "JPEG, base64 (standard alphabet, padded), at most 100 KiB",
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "minLength": 4,
+          "maxLength": 136536
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "frame",
+    "image"
+  ],
+  "additionalProperties": false
+}

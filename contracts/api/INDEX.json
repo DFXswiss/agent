@@ -1854,6 +1854,25 @@
       "owner": "CTR-03"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/picture",
+      "name": "device-request-picture",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-picture.request.json",
+      "response": "api/device-request-picture.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "BROWSER-NO-PICTURES"
+    },
+    {
       "method": "PUT",
       "path": "/v1/device/contexts/{object}/chunks/{index}",
       "name": "device-context-chunk-put",

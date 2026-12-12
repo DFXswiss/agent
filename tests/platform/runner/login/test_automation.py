@@ -321,10 +321,14 @@ def test_the_owner_passes_the_check_for_humans_with_a_click_into_the_picture(
     async def check(run: Run) -> None:
         bodies = await run.wait_bodies(2, seconds=60)
         verify = bodies[-1]
-        assert verify["step"] == "verify"
-        assert verify["frame"] == 1
-        image = verify["image"]
+        # the stored response names the frame only; the picture went to the hub's relay before it, sealed to the owner
+        # like a response with `seq` = the frame (ADR-100 amendment of 2026-12-12: the hub stores no pictures)
+        assert verify == {"step": "verify", "frame": 1}
+        [(header, relayed)] = run.env.hub.pictures(run.root)
+        assert (header["seq"], header["final"], relayed["frame"]) == (1, False, 1)
+        image = relayed["image"]
         assert base64.b64decode(image["data"])[:2] == b"\xff\xd8"
+        assert all("image" not in body for body in bodies)
         assert login.auth.state()["milestones"] == []  # nothing passes the check by itself
         await run.follow({"click": {"x": 0.01, "y": 0.01}})  # beside the box: the check stays
         await run.follow({"click": {"x": BOX[0] / image["width"], "y": BOX[1] / image["height"]}})

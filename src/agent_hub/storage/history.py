@@ -399,6 +399,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " who deleted it stays in place (owner's decision pending)",
         ),
         "browser_live": ("E-46", "the newest live frame of a watched browser (REVIEW.md, Text only)"),
+        "request_picture": (
+            "E-46",
+            "the newest picture of a check for humans, relayed only: the hub stores no pictures (owner's decision of"
+            " 2026-12-12, ADR-100 amendment)",
+        ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),

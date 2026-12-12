@@ -122,7 +122,9 @@ device names its subscription as the plaintext `slot`, so logins of different su
   let a device check it (`mailbox.check {subscription_id}`); `list` shows its address (`mailbox`), never the
   password. The new login of a record with its own mailbox goes only to such a device as well.
 - `subscriptions check --request [--out FILE] [--click X,Y | --relay]`: the state of one login; the newest picture of a
-  check for humans (`verify`) is written to FILE as JPEG, `--click` sends the click of a **person** into that picture
+  check for humans (`verify`; the picture of its frame from the hub's relay, `devicereq.picture` - the hub stores no
+  pictures, ADR-100 amendment of 2026-12-12) is written to FILE as JPEG, `--click` sends the click of a **person**
+  into that picture
   (fractions of its width and height; only when the tool signs as the user itself - an own-identity agent is refused
   with `human_only`, the device would ignore its click), `--relay` gives the automation up (the device answers the
   link). The check for humans is done by a person; the platform only carries the click.
@@ -1003,14 +1005,16 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             time.sleep(devicereq.POLL_S)
     found = progress(view)
     result = finish(prepared, _shown(found))
-    frame = _newest_frame(view)
-    if args.out is not None and frame is not None:
-        Path(args.out).write_bytes(base64.b64decode(frame["image"]["data"]))
+    frame, shown = _newest_frame(view), view.get("picture")
+    # the picture comes from the hub's relay, only while its `verify` is the newest step (ADR-100 amendment of
+    # 2026-12-12: the hub stores no pictures)
+    if args.out is not None and frame is not None and shown is not None and shown["frame"] == frame["frame"]:
+        Path(args.out).write_bytes(base64.b64decode(shown["image"]["data"]))
         result["picture"] = {
             "path": args.out,
-            "frame": frame["frame"],
-            "width": frame["image"]["width"],
-            "height": frame["image"]["height"],
+            "frame": shown["frame"],
+            "width": shown["image"]["width"],
+            "height": shown["image"]["height"],
         }
     step = _next(prepared["id"], found)
     if step is not None:

@@ -90,6 +90,65 @@ def test_a_verified_request_is_handled_and_answered_with_gapless_signed_encrypte
     run(store_dsn, body)
 
 
+PICTURE = {"frame": 2, "image": {"width": 1, "height": 1, "data": "/9j/"}}
+
+
+def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn: str) -> None:
+    """ADR-100 amendment of 2026-12-12 (the hub stores no pictures): the picture of a check for humans is sealed like a
+    response (`seq` = its frame, never final) and posted to `.../picture`; it counts no response number. A response body
+    with a picture field is refused before anything is sealed or sent."""
+    refused: list[str] = []
+
+    async def handler(flow: Flow) -> None:
+        await flow.picture(PICTURE, frame=2)
+        await flow.respond({"step": "verify", "frame": 2})
+        try:
+            await flow.respond({"step": "verify", "frame": 3, "image": PICTURE["image"]})
+        except ValueError as error:
+            refused.append(str(error))
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        request_id = env.hub.add_request(seal_request("claude.login", {"mode": "automatic"}))
+        await service.process(request_id)
+        await settle(service)
+        [(header, relayed)] = env.hub.pictures(request_id)
+        assert (header["seq"], header["final"], header["in_reply_to"], header["kind"]) == (
+            2,
+            False,
+            request_id,
+            "claude.login",
+        )
+        assert relayed == PICTURE
+        assert env.hub.bodies(request_id) == [{"step": "verify", "frame": 2}, {"step": "done"}]
+        assert refused == ["a device response never carries a picture"]
+        assert await state(env, request_id) == ("answered", 2)
+
+    run(store_dsn, body)
+
+
+def test_a_picture_the_hub_refuses_closes_like_a_response(store_dsn: str) -> None:
+    closed: list[str] = []
+
+    async def handler(flow: Flow) -> None:
+        try:
+            await flow.picture(PICTURE, frame=2)  # the hub relays pictures of a `claude.login` only
+        except service_module.RequestClosed as error:
+            closed.append(error.code)
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"github.connect": handler})
+        request_id = env.hub.add_request(seal_request("github.connect", {}))
+        await service.process(request_id)
+        await settle(service)
+        assert closed == ["forbidden"]
+        assert env.hub.stored_requests[request_id].pictures == []
+
+    run(store_dsn, body)
+
+
 def refused_cases() -> list[tuple[str, Callable[[], dict[str, Any]], str]]:
     return [
         ("forged signature", lambda: seal_request("github.connect", {}, signer="bob"), "signature_invalid"),
