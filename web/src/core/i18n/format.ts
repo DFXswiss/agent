@@ -17,8 +17,8 @@ export function formatNumber(value: number, locale: Locale): string {
   return numberFormat(locale, () => new Intl.NumberFormat(locale)).format(value);
 }
 
-/** A short form of a large number, for the axis of a chart: "2B", "2 Mrd.", "1.25B" – two decimals, so a tick at a step
- *  of 2.5 reads as the value it stands at, and a number the locale does not shorten ("1234" in German) stays whole. */
+/** A short form of a large number, for the axis of a chart: "2B", "2 Mrd.", "1.25B" – up to two decimals, so a tick at
+ *  1.25 B on a step of 250 M reads as the value it stands at. */
 export function formatCompact(value: number, locale: Locale): string {
   return numberFormat(
     `${locale} compact`,
