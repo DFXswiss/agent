@@ -33,8 +33,9 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
 * ``result_lines`` - the number of lines of the result, a count instead of the text.
 
 The reduction is idempotent - a reduced record reduces to itself - so the guest, its journal and the runner can each
-apply it. A count already in a record is kept when the record no longer has its source (a reduced record), and taken
-anew from the source when it has one.
+apply it. A count already in a record as a valid count is kept (a reduced record: its source is gone, already a count
+- ``edits``, ``todos``, ``questions`` - or already cut to its first line - ``command``); otherwise it is taken from the
+source. A count a raw input carries itself is thus kept as given: a number, never content.
 """
 
 from __future__ import annotations
@@ -236,10 +237,10 @@ def input_facts(name: str, tool_input: object) -> dict[str, Any]:
             if fact is not None:
                 facts[key] = fact
     for count, source in COUNTS.get(name, {}).items():
-        if source in values:
+        if _count(values.get(count)):
+            facts[count] = values[count]  # a reduced record: its source is gone or already cut (first line)
+        elif source in values:
             facts[count] = lines(values[source])
-        elif _count(values.get(count)):
-            facts[count] = values[count]
     return facts
 
 

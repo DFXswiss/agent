@@ -37,6 +37,12 @@ hub cannot read a sealed body (ADR-003); the runner reduces every such body befo
 (`agent_runner.sessions.journal`) and states so with this `ref`. Readers do not check it (the kind matrix of
 `enums/event-kinds.json` is unchanged), so the events stored before stay readable; nothing stored is deleted (E-66).
 
+## `common.json#/$defs/event_ref`: the header `ref` may be the mark
+
+The `ref` of `event_header`, `event_header_other` and of `events/objects.json` `header_device` and
+`header_operation_params` is `event_ref`: a UUID, empty (as before), or `content-free:1`. The binding of the mark to
+`session.tool` and `session.file` is the hub's check at receipt (above), not part of the schema.
+
 ## Compatibility
 
 - An older guest image in a running VM keeps writing contents into its journal; the runner reduces each record before

@@ -92,6 +92,7 @@ def test_no_record_carries_content_and_the_scanner_keeps_none(context: ControlCo
     found.start()
     (work / "binary.bin").write_bytes(b"\xff\xfe\x00")
     (work / "code.py").write_text("SECRET = 2\n")
+    os.utime(work / "code.py", ns=(3, 3))  # same size: a new mtime makes the walk hash it
     assert found.scan() == 2
     assert found.check("code.py", "edit") is False  # unchanged content: nothing new
     (work / "code.py").write_text("SECRET = 3\n")
@@ -105,6 +106,40 @@ def test_no_record_carries_content_and_the_scanner_keeps_none(context: ControlCo
         assert scanner.read_file(fd) == (sha(b"SECRET = 3\n"), 11)
     finally:
         os.close(fd)
+
+
+def test_a_baseline_leaves_out_what_it_cannot_hash(
+    context: ControlContext, base: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scanner, "HASH_LIMIT", 4)
+    (work / "small.txt").write_text("abc")
+    (work / "big.txt").write_text("much more than four bytes")
+    found = make(context, base)
+    assert found.start() is False
+    assert set(found.known) == {"small.txt"}
+    assert found.walked_bytes == 3 + len("much more than four bytes")
+
+
+def test_a_failed_import_of_changes_keeps_a_known_file_it_did_not_survey(
+    context: ControlContext, base: Path, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A written file the survey left out (over ``HASH_LIMIT``) is not forgotten when the import fails before its
+    move: the session's own state stays known."""
+    repo = work / "repo"
+    repo.mkdir()
+    (repo / "big.txt").write_text("old\n")
+    found = make(context, base)
+    found.start()
+    monkeypatch.setattr(scanner, "HASH_LIMIT", 8)
+    tree = _staged(tmp_path, **{"big.txt": "much more than eight bytes\n"})
+    try:
+        survey = found.survey_paths(tree, "repo", ["big.txt"])
+        assert survey.files == {}
+        with pytest.raises(RuntimeError), found.changing("repo", survey, [], ["big.txt"]):
+            raise RuntimeError("failed before the move")
+    finally:
+        os.close(tree)
+    assert found.known["repo/big.txt"].sha256 == sha(b"old\n")
 
 
 def test_files_above_10_mib_are_not_hashed_or_reported(

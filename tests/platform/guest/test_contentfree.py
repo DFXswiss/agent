@@ -169,8 +169,16 @@ def test_each_kept_value_is_reduced_by_its_key() -> None:
 
 
 def test_counts_are_taken_from_the_source_or_kept_from_a_reduced_record() -> None:
-    assert cf.input_facts("Write", {"content": "a\nb", "content_lines": 99}) == {"content_lines": 2}
+    assert cf.input_facts("Write", {"content": "a\nb"}) == {"content_lines": 2}
     assert cf.input_facts("Write", {"content_lines": 7}) == {"content_lines": 7}
+    # a valid count wins over its source: a reduced record keeps it (its source is cut or already a count)
+    assert cf.input_facts("Write", {"content": "a\nb", "content_lines": 99}) == {"content_lines": 99}
+    assert cf.input_facts("MultiEdit", {"edits": 3}) == {"edits": 3}
+    assert cf.input_facts("Bash", {"command": "cat <<EOF", "command_lines": 4}) == {
+        "command": "cat <<EOF",
+        "command_lines": 4,
+    }
+    assert cf.input_facts("Write", {"content": "a\nb", "content_lines": "7"}) == {"content_lines": 2}
     assert cf.input_facts("Write", {"content_lines": "7"}) == {}
     assert cf.input_facts("Write", {"content_lines": True}) == {}
     assert cf.input_facts("Write", {"content_lines": -1}) == {}
@@ -196,6 +204,7 @@ def test_a_body_of_another_form_stays_of_its_form() -> None:
     contract still breaks it (the journal's schema check and the runner's checks decide as before)."""
     partial = {"tool_use_id": "t", "name": 5, "result_summary": 3, "extra": SECRET}
     assert cf.tool_body(partial) == {"tool_use_id": "t", "name": 5, "result_summary": "", "result_lines": 0}
+    assert cf.tool_body({"name": "Read"}) == {"name": "Read", "result_lines": 0}
     unparsable = {**record("Read", {}), "input": '{"file_path": "a.py", "content": "' + SECRET}  # cut at 64 KiB
     assert json.loads(cf.tool_body(unparsable)["input"]) == {}
     deep = {**record("Read", {}), "input": "[" * 100000}

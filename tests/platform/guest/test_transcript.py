@@ -135,8 +135,10 @@ def test_text_and_tool_pairs_of_a_recorded_session() -> None:
     for record in tools.values():
         assert "alpha" not in json.dumps(record.body)
         assert "beta" not in json.dumps(record.body)
-    assert tools["toolu_double_search_0"].body["input_summary"] == "gamma"
-    assert "notes.txt:2" not in json.dumps(tools["toolu_double_search_0"].body)
+    search = tools["toolu_double_search_0"].body
+    assert search["input_summary"] == f"/srv/sessions/{SID}/work"  # the path comes first, as before
+    assert json.loads(search["input"])["pattern"] == "gamma"
+    assert "notes.txt:2" not in json.dumps(search)
 
 
 def test_a_failed_tool_call_is_an_error_and_not_left_to_the_hook() -> None:
