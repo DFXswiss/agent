@@ -92,6 +92,7 @@ SPEC_OPERATION_ERRORS = (
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
+    " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -319,6 +320,8 @@ forwarding of an SSH key into a work VM job."""
 ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 """ADR-904 stage S2b (contracts/changes/ADR-904.md): reading and sending with the owner's Telegram account, the owner's
 confirmation per message switched on or off, and the owner's decision on a held send."""
+# ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
+ADR904_S4A_AUDIT = "host.use host.switch host.release"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

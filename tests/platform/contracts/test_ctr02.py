@@ -929,6 +929,19 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
     "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),
     "mail.label": ("mailbox id add remove move", "mailbox id moved_to", "", None),
+    # ADR-904 stage S4a: the laptop bridge of the owner's agent tool, no dedupe
+    "host.exec": (
+        "command cwd timeout_seconds stdin wait_seconds",
+        "exit_code stdout stderr stdout_bytes stderr_bytes truncated timed_out duration_ms",
+        "",
+        None,
+    ),
+    "host.file": (
+        "action path content encoding wait_seconds",
+        "action path bytes content encoding",
+        "",
+        None,
+    ),
     # ADR-904 stage S2b: the owner's Telegram account from the vault, no dedupe (telegram.send: an idempotency key)
     "telegram.find": ("item chat query before_id limit", "chat chats messages truncated", "", None),
     "telegram.send": ("item chat text reply_to", "chat message_id date", "", None),

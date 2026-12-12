@@ -292,6 +292,11 @@ RULES: tuple[TableRule, ...] = (
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
+    # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
+    # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)
+    TableRule("host_bridge", USER_ROWS),
+    TableRule("host_release", "wg_id = ANY(%(wgs)s)"),
+    TableRule("host_request", WG_ROWS),
     # the App ID and slug of the org's company records that hold a GitHub App (ADR-681)
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)

@@ -244,7 +244,7 @@ def test_a_guest_without_adr_631_sees_device_short_as_upstream_error(rig: Rig) -
         await k.instruct(sid, ALICE)
         group = {"type": "workvm.request", "state": "failed", "error_code": "device_short", "count": 1}
         found: list[object] = []
-        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631"]), ("0.7.0", [])):
+        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631", "HOST-BRIDGE"]), ("0.7.0", [])):
             async with k.env.pool.connection() as conn:
                 await conn.execute(
                     "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, changes)
