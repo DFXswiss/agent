@@ -505,8 +505,13 @@ Added, each because nothing does its job:
 - The signal `device.retired`: `on_retired` and `retired` (`src/agent_hub/scheduler/signals.py:79`, `:66`), registered
   at `:103`; the sweep's rule for a retired device (`src/agent_hub/failover/sweep.py:94`, `end_all` `:177`, the branch
   at `:312`) - no signal starts the sweep for one device, and the sweep waited for every device.
-- The CLI command `agent-platform device retire`: `retire` and `_retire` (`src/agent_platform/deviceretire.py:92`,
-  `:122`), registered at `:126`.
+- The CLI command `agent-platform device retire`: `retire` and `_retire` (`src/agent_platform/deviceretire.py:124`,
+  `:154`), registered at `:158`; the helpers that read the mark from the hub's org device list: `retirement` (`:57`),
+  `org_rows` (`:74`) and `retired_devices` (`:82`).
+- The CLI's lists leave a retired device out: `agent-platform device list` through `_hub_rows`
+  (`src/agent_platform/devices.py:127`), `agent-platform org show` (`org_show`, `src/agent_platform/orgs.py:148`, the
+  filter at `:167`) - in no list or count although the log still names it - and the device rule of a new task
+  (`ensure_device`, `src/agent_platform/tasks.py:212`, the rule at `:221`: a retired device counts as none).
 - The web action of the operator: `RetireSection` and `RetireDialog`
   (`web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:1225`, `:1121`); the org list's filter
   `retiredDeviceIds` (`web/src/core/org/devices.ts:207`) and `useRetiredDevices`
