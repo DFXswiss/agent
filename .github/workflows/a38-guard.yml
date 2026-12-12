@@ -50,7 +50,8 @@ on:
     # ADR-957): the job runs only for a release head's successful run (the signal, or a light
     # push run of develop or staging) and for a completed light run dispatched after Review 1,
     # so the guard reads the head's result once its light checks ended. No completed run of
-    # main starts a run at all (branches-ignore): main is the head of no pull request.
+    # main starts a run at all (branches-ignore): main is the head of no release pull request;
+    # a back-merge pull request from main is reconciled by its comments and the schedule.
     # The schedule above reconciles every other case. Never include this guard workflow
     # itself or the job loops.
     workflows: ["a38 pr event", "platform-pr-check", "platform-static"]

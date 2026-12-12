@@ -98,7 +98,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "1e144bcec28e33863122375e4ce4040aafbdcf09d237097c6b4f3c489c045978",
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}a38-guard.yml": "1e9bf7e8dc52431f3ac1fe18a430784d968c785be5fb7d8c153a7227c38d326b",
+    f"{WF}a38-guard.yml": "14508ff215ef26f7c896786e2f8d020ea0b21a33f6b2ae8f5138a64f2d449865",
     f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -185,7 +185,8 @@ GUARD_FOLLOWS = ["a38 pr event", "platform-pr-check", "platform-static"]
 """The workflows whose completion starts the guard (`workflow_run`): the release signal and the light workflows."""
 GUARD_IGNORES = ["main"]
 """The branches whose completed runs start no guard run at all (`workflow_run` `branches-ignore`, ADR-957): main is the
-head of no pull request, so the push runs of main would only give skipped guard runs."""
+head of no release pull request, so the push runs of main would only give skipped guard runs; a back-merge pull request
+from main is reconciled by its comments and the schedule."""
 SERIALIZED_GROUPS: dict[str, str | None] = {
     "a38-guard.yml": (
         "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && "
@@ -3294,8 +3295,8 @@ def test_the_docs_state_the_gate_s_long_lived_head_check(relative: str) -> None:
 CASE_RULE = (
     "GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for "
     "every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for "
-    "`develop`, `staging` or `main`, a dispatch only for the head the gate checked; any other event fails. The "
-    "guard's `head_branch` check "
+    "`develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an "
+    "added one would skip the job, so the tests pin the triggers). The guard's `head_branch` check "
     "compares without case as well (its job only reads the pull request). Branch names must therefore not be a case "
     "variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such "
     "as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other."

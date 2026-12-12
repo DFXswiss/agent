@@ -142,7 +142,7 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     example_guard_job = example["jobs"]["guard"]
     assert as_example(guard_job["if"]) == example_guard_job["if"]
     assert "concurrency" not in guard_job
-    # no completed run of main starts this repository's guard: main is the head of no pull request (ADR-957)
+    # no completed run of main starts this repository's guard: main is the head of no release pull request (ADR-957)
     assert workflow[True]["workflow_run"]["branches-ignore"] == ["main"]
     assert workflow[True]["workflow_run"]["types"] == example[True]["workflow_run"]["types"] == ["completed"]
 

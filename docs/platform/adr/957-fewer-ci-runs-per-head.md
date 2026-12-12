@@ -5,7 +5,7 @@ workflows' release trigger, the cancellers and the guard's `workflow_run`)
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: The light workflows `platform-static` and `platform-pr-check` have no `pull_request` trigger any more: a release pull request (`develop` -> `staging`, `staging` -> `main`) takes the result of the push run of its head's commit, the tip of `develop` or `staging`, which runs anyway; its required check `check` is that run's. The guard's `workflow_run` takes a successful light push run of `develop` or `staging` as a release head's run and ignores every completed run of `main` (`branches-ignore`). The six canceller workflows become one, `ci-cancel.yml`, with one job per target in the target's concurrency group; each job only calls `ci-cancel-nothing.yml`, whose one job is skipped, so a push or a close starts one run without a runner instead of four or six. No gate becomes weaker, and no check name changes.
+- Summary: The light workflows `platform-static` and `platform-pr-check` have no `pull_request` trigger any more: a release pull request (`develop` -> `staging`, `staging` -> `main`) takes the result of the push run of its head's commit, the tip of `develop` or `staging`, which runs anyway; its required check `check` is that run's. The guard's `workflow_run` takes a successful light push run of `develop` or `staging` as a release head's run and ignores every completed run of `main` (`branches-ignore`; a back-merge pull request from `main` is reconciled by its comments and the schedule). The six canceller workflows become one, `ci-cancel.yml`, with one job per target in the target's concurrency group; each job only calls `ci-cancel-nothing.yml`, whose one job is skipped, so a push or a close starts one run without a runner instead of four or six. No gate becomes weaker, and no check name changes.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -33,11 +33,14 @@ comment and two guard runs of the light completions.
    `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else. A release pull request's head is
    the tip of `develop` or `staging`, and every commit there is pushed, so the push run of exactly that commit exists;
    its check runs (`static`, `check`) belong to the commit, which is the head the pull request shows. The job condition
-   and the fail-closed first step drop their `pull_request` branch: a `pull_request` event fails the first step like any
-   other unknown event.
+   and the fail-closed first step drop their `pull_request` branch, and `pull_request` is no trigger any more; the tests
+   pin the triggers, because an added trigger would skip the job, not fail it.
 2. **The guard follows only the runs it reads.** Its `workflow_run` keeps the workflows `a38 pr event`,
-   `platform-pr-check` and `platform-static`, now with `branches-ignore: [main]`: `main` is the head of no pull request,
-   so a completed run of `main` starts no guard run at all. Its job condition and concurrency expression take a
+   `platform-pr-check` and `platform-static`, now with `branches-ignore: [main]`: `main` is the head of no release pull
+   request, so a completed run of `main` starts no guard run at all. The job condition already skipped the push runs of
+   `main` and the `pull_request` runs whose head is `main`; only a light run dispatched by hand on `main` started the
+   guard before and no longer does, so a back-merge pull request from `main` (`CONTRIBUTING.md`) is reconciled by its
+   comments and the schedule. Its job condition and concurrency expression take a
    successful run of event `pull_request` (the signal) or `push` (a light push run) whose head is `develop` or
    `staging` of this repository as a release head's run, and a completed run of event `workflow_dispatch` (the light
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
@@ -72,8 +75,8 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   and branch protection matches a required check by its name on the head commit. The push run of `develop` or
   `staging` produces `check` and `static` on exactly that commit.
 - **No skipped light job.** A light job runs for every event it has (a push of a long-lived branch, a dispatch); a push
-  of a case variant (`Develop`) and every other event fail in the first step. A skipped job counts as passed, so
-  nothing here relies on a skip.
+  of a case variant (`Develop`) fails in the first step. No other event is a trigger, and the tests pin the triggers:
+  an added trigger would skip the job, not fail it. A skipped job counts as passed, so nothing here relies on a skip.
 - **Stricter for a pull request into `staging` or `main` that is no release pull request.** Before, the light workflows
   started a `pull_request` run for it whose job was skipped, which reported `check` as passed. Now such a pull request
   gets no light run of its own (its head carries a `check` only when that commit was once pushed as the tip of
