@@ -2014,6 +2014,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "repo_watch.remove": {"properties": {}, "required": []},
     "repo_watch.add": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
+    "read.platform.github_budgets": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
