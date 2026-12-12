@@ -528,6 +528,7 @@ def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> Non
                 owner=asker,
                 now=desk.hub.clock(),
                 effects=Effects(),
+                switches=desk.hub.config.features,
             )
         assert known.value.code == "id_conflict"
 

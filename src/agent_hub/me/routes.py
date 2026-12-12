@@ -38,11 +38,11 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from typing import Annotated, Any, Literal, cast
+from typing import Any, Literal, cast
 
 import psycopg
 import psycopg.errors
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import field_validator, model_validator
 
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.agents.notify import account_change
@@ -92,7 +92,7 @@ class Fallback(Strict):
     operator_to_platform: bool
 
 
-PreferenceKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+PREFERENCE_KEY = re.compile(r"[a-z][a-z0-9_]{0,31}")
 PREFERENCES_MAX = 64
 """The most preference keys one request names."""
 UNTAKEN = " work_notifications"
@@ -105,9 +105,23 @@ class Settings(Strict):
     locale: Literal["de", "en"]
     fallback: Fallback | None = None
     theme: Literal["system", "light", "dark"] | None = None
-    work_notifications: dict[PreferenceKey, bool] | None = Field(default=None, max_length=PREFERENCES_MAX)
+    work_notifications: dict[str, Any] | None = None
     """The person's notification preferences per kind of work management (ADR-906 section 9): the named keys are
     set, the others stay (`agent_hub.notifications.preferences`)."""
+
+    @field_validator("work_notifications")
+    @classmethod
+    def _preferences(cls, value: dict[str, Any] | None) -> dict[str, bool] | None:
+        """At most `PREFERENCES_MAX` keys of the form of a preference key, each with a boolean; anything else is
+        refused at `/work_notifications` itself - a key is request text and is never repeated in a pointer -, and so is
+        an explicit `null` (a default is not validated, so only a given `null` reaches here)."""
+        if (
+            value is None
+            or len(value) > PREFERENCES_MAX
+            or not all(PREFERENCE_KEY.fullmatch(key) and isinstance(switch, bool) for key, switch in value.items())
+        ):
+            raise ValueError("work_notifications holds a key or a value out of form")
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -125,8 +139,6 @@ class Settings(Strict):
             raise ValueError("fallback is an object when given")
         if "theme" in self.model_fields_set and self.theme is None:
             raise ValueError("theme is a code when given")
-        if "work_notifications" in self.model_fields_set and self.work_notifications is None:
-            raise ValueError("work_notifications is an object when given")
         return self
 
 

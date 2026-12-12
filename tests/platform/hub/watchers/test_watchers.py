@@ -175,6 +175,9 @@ def test_the_creator_and_each_assignee_watch_from_that_moment(board: Board) -> N
     # a person assigned by a write that completes the task watches it too
     put(board, writer, own, status="completed", assignee_id=reader.id)
     assert (reader.id, "assignee") in open_watches(board, own)
+    # a task of a bulk import (`task import`) is a task captured by a person like any other
+    imported = capture(board, writer, admin, imported=True)
+    assert sorted(open_watches(board, imported)) == sorted([(writer.id, "creator"), (admin.id, "assignee")])
     # an assignee who does not read the task's workgroup is no watcher (invariant 2)
     outside = member(board)
     put(board, writer, task, assignee_id=outside.id)

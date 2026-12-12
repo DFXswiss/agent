@@ -492,6 +492,7 @@
    "MAX_EPOCH": "integer"
   },
   "src/agent_hub/device/tasks.py": {
+   "CURSOR_MAX": "size",
    "LIST_MAX": "page"
   },
   "src/agent_hub/events/paging.py": {

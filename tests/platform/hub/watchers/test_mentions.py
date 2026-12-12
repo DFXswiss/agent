@@ -20,7 +20,7 @@ from tests.platform.hub.watchers.support import (
     told,
     unwatch,
 )
-from tests.platform.hub.whiteboards.support import Board, id_of
+from tests.platform.hub.whiteboards.support import Board, id_of, ref_of
 
 pytestmark = pytest.mark.usefixtures("bound")
 
@@ -122,6 +122,30 @@ def test_a_person_the_entry_already_reached_is_not_told_twice(board: Board) -> N
     assert told(board, admin, assigned) == []
     assert ("task.reply", reply["header"]["ref"]) in other_kinds(board, admin)
     assert told(board, reader, assigned) == [("task.mentioned", {"by": writer.id, "event": id_of(reply)})]
+
+
+def test_an_edit_tells_a_person_it_newly_mentions_once(board: Board) -> None:
+    """A `whiteboard.edit` notifies nobody by itself: a person the edit newly mentions is told once, although the
+    original entry reached them as `whiteboard.entry` (that told them of the entry, not of the mention); a person an
+    earlier event of the same entry mentioned already is not told again - by this edit or a later one."""
+    scene = board.scene
+    writer, reader, admin = scene.writer, scene.reader, scene.admin
+    task = capture(board, writer)
+    loud = entry(board, writer, task, notify=True)
+    mention(board, writer, task, id_of(loud), reader)
+    assert told(board, reader) == []
+    assert told(board, admin) == []
+    edit = board.posted(writer, board.event(writer, "whiteboard.edit", ref_of(loud), level="task", task=task))[0]
+    answer = mention(board, writer, task, id_of(edit), reader, admin)
+    assert answer == {"mentioned": [reader.id, admin.id], "skipped": []}
+    assert told(board, admin) == [("task.mentioned", {"by": writer.id, "event": id_of(edit)})]
+    assert told(board, reader) == []
+    later = board.posted(writer, board.event(writer, "whiteboard.edit", ref_of(loud), level="task", task=task))[0]
+    mention(board, writer, task, id_of(later), reader, admin)
+    assert len(told(board, admin)) == 1
+    assert told(board, reader) == []
+    # the mentions are stored per event all the same
+    assert len(_mentions(board, task)) == 5
 
 
 def test_a_mention_does_not_bring_back_a_person_who_stopped_watching(board: Board) -> None:

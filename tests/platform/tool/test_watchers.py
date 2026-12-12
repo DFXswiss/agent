@@ -63,6 +63,37 @@ def refusal(error: pytest.ExceptionInfo[PlatformError]) -> tuple[str, Any]:
     return error.value.code, error.value.fields.get("reason")
 
 
+class _Recorder:
+    """A stand-in of the command tree that records whether each command is registered as writing."""
+
+    def __init__(self) -> None:
+        self.writes: dict[str, bool] = {}
+
+    def group(self, name: str, _help: str) -> str:
+        return name
+
+    def command(self, group: str, name: str, *_args: Any, writes: bool = False, **_options: Any) -> Any:
+        self.writes[f"{group} {name}"] = writes
+        return self
+
+    def add_argument(self, *_args: Any, **_options: Any) -> None:
+        return None
+
+
+def test_every_command_that_can_write_runs_as_a_writing_command() -> None:
+    """`task watchers --add` and `notifications settings --set` write like the other three: each runs inside the
+    tree's `around` (`commands.Tree.command`, `writes=True`)."""
+    recorder = _Recorder()
+    watchers.register(recorder)  # type: ignore[arg-type]
+    assert recorder.writes == {
+        "task watch": True,
+        "task unwatch": True,
+        "task watchers": True,
+        "task mention": True,
+        "notifications settings": True,
+    }
+
+
 def test_every_reason_has_its_next_step() -> None:
     codes = {"watcher_limit": "hub_refused"}
     for reason in REASONS:

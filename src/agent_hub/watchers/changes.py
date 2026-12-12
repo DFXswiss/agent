@@ -17,7 +17,11 @@ row, no notification row, and inside a request no extra read. Four occasions:
   on the prompt (todo, or a closed task's completed, becomes inProgress); the watchers are told `task.status`.
 - `closed` (after the commit of any close, from the signal `task.state`): the watchers are told `task.status`. A
   write that completes a task therefore tells through this path alone, whichever route, job or agent closed it:
-  `changed` writes no row for a completing write (a person it assigns the finished task to still watches it).
+  `changed` writes no row for a write that closes the task, by whichever field (it asks the task's state before and
+  after the write, not the value of one field); a person it assigns the finished task to still watches it.
+- `requested` (inside the registration of `person.request`, `agent_hub.tasks.requests.create`): a session captured
+  the task for another person; the owner watches it as its creator and the person as its assignee, and nobody is
+  told `task.assigned` - the attention record `needs_decision/assigned` tells the person (`task.attention`).
 
 **Nobody is notified twice** (ADR-906 section 9, "Compatible"). One write tells a person once: the new assignee gets
 `task.assigned` and not also the watchers' row. Against the existing kinds: a person the write makes the one the task
@@ -49,9 +53,16 @@ from agent_hub.watchers.notification_kinds import FIELDS_MAX, TASK_ASSIGNED, TAS
 
 Connection = psycopg.Connection[Any]
 ASSIGNEE = "assignee_id"
-Snapshot = tuple[Mapping[str, Any], UUID | None]
-"""A task before a write: the stored values of the registered fields and the person it waits for."""
+Snapshot = tuple[Mapping[str, Any], UUID | None, bool]
+"""A task before a write: the stored values of the registered fields, the person it waits for, and whether it is
+closed."""
 _TASK = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+_CLOSED = "SELECT state = 'closed' FROM hub.task WHERE id = %s"
+
+
+def _closed(connection: Connection, task_id: UUID) -> bool:
+    found = connection.execute(_CLOSED, (task_id,)).fetchone()
+    return found is not None and bool(found[0])
 
 
 def _awaited(connection: Connection, task_id: UUID) -> UUID | None:
@@ -94,11 +105,22 @@ def created(
         work.announce(effects, task.id, now)
 
 
+def requested(
+    connection: Connection, switches: Switches, task: TaskRow, assignee: UUID, *, actor: Actor, now: datetime
+) -> None:
+    """A task a session captured for `assignee` with `person.request` (module docstring), in the registration's
+    transaction; `actor` is the session that asked."""
+    if not switches.enabled(WORK_MANAGEMENT):
+        return
+    store.add(connection, task, task.owner_id, store.CREATOR, actor=actor, now=now)
+    store.add(connection, task, assignee, store.ASSIGNEE, actor=actor, now=now)
+
+
 def snapshot(connection: Connection, switches: Switches, task_id: UUID) -> Snapshot | None:
     """The task before a write (`Snapshot`); None while the feature is off."""
     if not switches.enabled(WORK_MANAGEMENT):
         return None
-    return fields.stored(connection, task_id), _awaited(connection, task_id)
+    return fields.stored(connection, task_id), _awaited(connection, task_id), _closed(connection, task_id)
 
 
 def changed(
@@ -123,8 +145,10 @@ def changed(
     assignee = after[ASSIGNEE] if ASSIGNEE in names else None
     if assignee is not None:
         store.add(connection, task, assignee, store.ASSIGNEE, actor=actor, now=now)
-    if fields.STATUS in names and after[fields.STATUS] == fields.COMPLETED:
-        return  # the close tells the watchers (`closed`)
+    if _closed(connection, task.id) and not before[2]:
+        # the write closed the task - by the status of the base or by any other field whose value closes it: the
+        # close tells the watchers (`closed`), so this write tells nothing beside it
+        return
     written: list[Notification] = []
     if assignee is not None:
         written += _assigned(connection, switches, task, assignee, actor=actor, now=now)

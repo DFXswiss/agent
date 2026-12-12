@@ -1014,8 +1014,10 @@ routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §
 - **Watchers** (`hub.task_watcher`, `agent_hub.watchers.store`). Routes: `PUT` / `DELETE /v1/tasks/{task}/watch`
   (`task:read`, the caller's own watch), `GET /v1/tasks/{task}/watchers` (`task:read`, paged, with the hub's
   `total`), `POST /v1/tasks/{task}/watchers` (`task:write`, another person). The creator, each assignee and each
-  mentioned person watch from that moment, written in the transaction and with the actor of the act that caused it.
-  A person who stopped watching a task is not added again by an automatic source; watching again by choice lifts
+  mentioned person watch from that moment, written in the transaction and with the actor of the act that caused it:
+  a task captured by a person (`POST /v1/tasks`, also an import), a task a session captured for another person
+  (`person.request`, ADR-351: its owner as the creator, the person as the assignee, nobody told `task.assigned` beside
+  `task.attention`), a change of the person (`PUT /v1/tasks/{task}/fields`) and a mention. A person who stopped watching a task is not added again by an automatic source; watching again by choice lifts
   that. *Why:* otherwise a person could not leave a task they stay assigned to or keep being mentioned in. At most
   200 open watches per task (invariant 8): one more by choice is `413 quota_exceeded`, an automatic one is left out,
   so no act fails for it. Whether the caller watches is `watching` of the per-reader object (section 11).
@@ -1044,8 +1046,10 @@ routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §
   one row with every changed field). Beside the existing kinds: a person a write makes the one the task waits for is
   told by `task.attention` alone (ADR-351); the owner and the assignee of a task assigned to another person hear of
   its close by `task.reply` and get no `task.status` for it; a mention in a whiteboard entry that already reached the
-  person as `whiteboard.entry` or `task.reply` tells nothing more; a write that completes a task tells of the close
-  and not of an assignment in the same write. The existing kinds and their rules are unchanged.
+  person as `whiteboard.entry` or `task.reply` tells nothing more, while an edit of the entry tells a person it newly
+  mentions once and not one an earlier event of the entry mentioned already; a write that closes a task - the state
+  after the write decides, not the value of one field - tells of the close and not of an assignment in the same
+  write. The existing kinds and their rules are unchanged.
 - **Preferences** are one switch per preference key of the registered kinds (`assigned`, `status`, `changed`,
   `mentioned`), stored in `hub.user_settings.work_notifications` and read and written with the person's settings
   (`GET /v1/me`, `PUT /v1/me/settings`, the existing route of section 13); a key the person never set is on.

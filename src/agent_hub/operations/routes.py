@@ -51,6 +51,7 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 online_seconds=context.config.device_online_seconds,
                 capacity_move=context.config.capacity_move,
                 handover=runs.gate(context.config),
+                switches=context.config.features,
             )
 
     def run() -> Outcome:

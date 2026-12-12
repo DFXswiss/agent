@@ -250,7 +250,10 @@ def test_a_persons_preferences_per_kind_are_stored_with_the_settings(board: Boar
 
 @pytest.mark.parametrize(
     "value",
-    [{}, {"due": False}, {"status": False, "due": True}, None, {"status": "off"}, {"Status": False}, [], "all"],
+    [
+        *({}, {"due": False}, {"status": False, "due": True}, None, {"status": "off"}, {"Status": False}, [], "all"),
+        *({"status": 1}, {"x" * 40: True}, {f"k{index}": True for index in range(65)}),
+    ],
 )
 def test_preferences_out_of_form_are_refused(board: Board, value: Any) -> None:
     reader = board.scene.reader
@@ -258,7 +261,8 @@ def test_preferences_out_of_form_are_refused(board: Board, value: Any) -> None:
         "/v1/me/settings", json={**SETTINGS, "work_notifications": value}, extensions={"contract": False}
     )
     assert refused.status_code == 400, refused.text
-    assert refused.json()["error"] == "request_invalid"
+    # the refusal points at the field: a key is request text and is never repeated
+    assert refused.json() == {"error": "request_invalid", "detail": {"pointers": ["/work_notifications"]}}
     assert _settings(reader)["work_notifications"] == ALL_ON
     assert board.rows("SELECT count(*) FROM hub.audit WHERE action = 'settings.put'") == [(0,)]
 

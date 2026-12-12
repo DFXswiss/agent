@@ -345,6 +345,46 @@ def test_the_registry_of_task_fields_decides_what_tells_and_with_which_kind(boar
     assert told(board, admin) == [_status(writer, "urgency")]
 
 
+def _write(board: Board, task: str, *, closes: bool) -> None:
+    """A write of the field `urgency` by the writer between `snapshot` and `changed`, which closes the task when
+    `closes` - as a field of a later package would whose value is of the category completed (WM-02's `status_id`)."""
+    scene = board.scene
+    hub, user = scene.world.hub, UUID(scene.writer.id)
+    tick(board)
+    effects = Effects()
+    with hub.pool.connection() as connection, connection.transaction():
+        locked = lock_task(connection, task)
+        assert isinstance(locked, TaskRow)
+        before = changes.snapshot(connection, hub.config.features, locked.id)
+        connection.execute("UPDATE hub.task SET urgency = 'high' WHERE id = %s", (locked.id,))
+        if closes:
+            close_task(connection, locked, hub.clock(), TaskActor("user", user), effects)
+        changes.changed(connection, hub.config.features, locked, before, user=user, now=hub.clock(), effects=effects)
+
+
+def test_a_write_that_closes_the_task_tells_through_the_close_alone(board: Board) -> None:
+    """The close is read from the task's state after the write, not from the value of the status: with a registry in
+    which no field is the status, a write that closes the task writes no row beside the close, while the same write
+    on an open task - and on a task that was closed already - tells the watchers."""
+    scene = board.scene
+    writer, admin = scene.writer, scene.admin
+    closing, open_task = capture(board, writer), capture(board, writer)
+    for task in (closing, open_task):
+        watch(admin, task)
+    urgency = fields.TaskField(parse=FIELDS["urgency"].parse, notifies=True, notify_kind="task.status")
+    fields.configure({"urgency": urgency})
+    _write(board, closing, closes=True)
+    assert told(board, admin, closing) == []
+    _write(board, open_task, closes=False)
+    assert told(board, admin, open_task) == [_status(writer, "urgency")]
+    # a change of a task that was closed before the write is no close: it tells
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET urgency = 'low' WHERE id = %s", (closing,))
+    read_all(admin)
+    _write(board, closing, closes=False)
+    assert told(board, admin, closing) == [_status(writer, "urgency")]
+
+
 @switched_off
 def test_switched_off_a_change_tells_nobody_and_the_existing_kinds_stay(board: Board) -> None:
     scene = board.scene
@@ -399,6 +439,7 @@ def test_switched_off_no_function_reads_or_writes(board: Board, monkeypatch: pyt
     untouched: Any = _Untouched()
     effects, now, user = Effects(), scene.world.hub.clock(), UUID(scene.writer.id)
     changes.created(untouched, SWITCHED_OFF, task, user, now=now, effects=effects)
+    changes.requested(untouched, SWITCHED_OFF, task, user, actor=TaskActor("main_agent", user), now=now)
     assert changes.snapshot(untouched, SWITCHED_OFF, task.id) is None
     changes.changed(untouched, SWITCHED_OFF, task, None, user=user, now=now, effects=effects)
     changes.status_moved(untouched, SWITCHED_OFF, task, user=user, now=now, effects=effects)
