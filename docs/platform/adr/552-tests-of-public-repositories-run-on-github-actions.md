@@ -1,25 +1,34 @@
 # ADR-552: Tests of public repositories run on GitHub Actions
 
 Status: Accepted (2026-12-03)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a). Until then this decision holds as written.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes both refusals and hands the runner the refusal code; the runner no longer reads the command or the working directory (§4a).
+Until then this decision holds as written.
 Extended by [ADR-817](817-ci-never-queues-for-hours.md) (2026-12-08): this repository's suites can be delegated to the platform CI (CI VMs of the CI controller, not work VMs); built switched off, switching on is the owner's decision.
 Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a push to `develop` no longer runs the platform shards, the guest tests or the legacy suite, and the Playwright suite of the web client no longer runs every night; the heavy suites run only on request (the label `CI` or a manual run).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54)
 - Deviates from DESIGN.md: no
-- Summary: For a pull request in a public repository the platform starts no work VM for tests or A38. The runner refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` (`params_invalid`) for a repository the task fetched as public, with one message that says what to do instead; the session rules say the same; the A38 guard of a public repository that opts in with `public_ci_on_github` needs no author local-CI report, while its GitHub checks stay required. Private repositories keep their tests in the work VMs. The rule holds for every organization.
+- Summary: For a pull request in a public repository the platform starts no work VM for tests or A38.
+  The runner refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` (`params_invalid`) for a repository the task fetched as public, with one message that says what to do instead; the session rules say the same; the A38 guard of a public repository that opts in with `public_ci_on_github` needs no author local-CI report, while its GitHub checks stay required.
+  Private repositories keep their tests in the work VMs.
+  The rule holds for every organization.
 
 The owner, 2026-12-03 (in the words of the person who passed it on): "Bei öffentlichen Repos laufen Tests und
-CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform. Alles andere
-wäre reine Verschwendung unserer Rechenleistung. Für private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner
-dort Minuten kosten." (Numbered after its pull request, `adr/README.md`.)
+CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform.
+Alles andere
+wäre reine Verschwendung unserer Rechenleistung.
+Für private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner
+dort Minuten kosten."
+(Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
-GitHub runs the workflows of a public repository on its own hosted runners without charge. Sessions nevertheless ran the
+GitHub runs the workflows of a public repository on its own hosted runners without charge.
+Sessions nevertheless ran the
 tests of pull requests in public repositories in work VMs of the platform: `test.run`, and the A38 local CI report
 (`agent a38 run`, ADR-080, `docs/a38.md`), which for a public repository repeats the same jobs its GitHub workflows run.
-Every such run takes a work VM from the shared capacity (E-35, E-36) for a result GitHub delivers anyway. For a private
+Every such run takes a work VM from the shared capacity (E-35, E-36) for a result GitHub delivers anyway.
+For a private
 repository GitHub's runners cost minutes, so there the work VM stays the place for tests.
 
 ## Decision
@@ -30,7 +39,8 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    is refused `repo_not_allowed` when its command or working directory names `repos/<owner>/<name>` or
    `bundles/<owner>/<name>` (not inside a URL) of a repository the task fetched as public and none it fetched as
    private, or when it names none while every repository the task fetched is public (then it can only be for them,
-   for example in a clone outside `/workspace`). A run that names a private repository is never refused, also when it
+   for example in a clone outside `/workspace`).
+   A run that names a private repository is never refused, also when it
    installs a public one.
 2. **A38 in the work VM** (`WorkVms.call`): a `workvm_exec` whose command runs the A38 local CI report
    (`agent a38 run`, also `python -m agent_cli.a38 run` and `python -m agent_cli[.main] a38 run`, as the command of
@@ -39,13 +49,17 @@ repository GitHub's runners cost minutes, so there the work VM stays the place f
    quoted argument of another command such as `grep -rn "agent a38 run" docs`) is the tool error `params_invalid` before any VM is used or started, by the same rule; its
    `--repository` alone decides, and `--public` is refused as well.
 3. **Everything else in `workvm_exec` stays allowed**: building, trying things out and debugging a single test of a
-   public repository. A command cannot be told apart reliably from a full suite (`pytest tests/x.py` is both), so a
-   refusal of "the whole suite" would either miss suites or block the debugging this rule keeps allowed. The session
+   public repository.
+   A command cannot be told apart reliably from a full suite (`pytest tests/x.py` is both), so a
+   refusal of "the whole suite" would either miss suites or block the debugging this rule keeps allowed.
+   The session
    rules forbid a full suite of a public repository in the work VM, and the tool description says the work VM's
    tests are for private repositories.
 4. **Visibility**: the pre-checks of `github.checkout`, `github.bundle` and `github.merge_base` - every operation that
    fills `repos/` or `bundles/` - already read `GET /repos/{repo}`; they now keep `public` (GitHub's `private` is
-   `false`) in the operation's pre-check data. The newest such operation of the task that succeeded decides. A
+   `false`) in the operation's pre-check data.
+   The newest such operation of the task that succeeded decides.
+   A
    repository the task never fetched through the platform, or fetched before this change, counts as not public: the
    rule never blocks a private repository by mistake.
 5. **The message** of both refusals names the repository and says what to do: push the head, wait for the checks of
@@ -61,40 +75,48 @@ contract, hub or web change is needed: both already carry a message.
 `images/harness/RULES.md` gets the section "Tests of a public repository run on GitHub Actions": no `test.run` and no
 `agent a38 run` for a public repository, the checks of the pull request are the evidence (a review verdict names the
 check run as evidence of kind `url` or `note`), held runs of a pull request from a fork wait for the repository's
-approval, and the work VM stays allowed for everything else. The description of `test.run` and of the local CI report
+approval, and the work VM stays allowed for everything else.
+The description of `test.run` and of the local CI report
 say that they are for private repositories.
 
 ### 3. A38
 
 A38 requires an author local-CI report also on a public repository (`docs/a38.md`); a session could no longer produce
-one. The trusted `.github/pr-guard.json` of a public repository therefore may set `"public_ci_on_github": true`; it
+one.
+The trusted `.github/pr-guard.json` of a public repository therefore may set `"public_ci_on_github": true`; it
 counts only together with an enabled `lifecycle` that names `required_workflows`
-(`pr_guard_config.public_ci_on_github`), so the waiver never passes without a required GitHub check. The guard then
+(`pr_guard_config.public_ci_on_github`), so the waiver never passes without a required GitHub check.
+The guard then
 waives the author-report gate of a public target with the reason `public repository`
 (`a38_guard.PUBLIC_WAIVER`), like the markdown-only and guard-docs waivers:
 
 - the repository's GitHub checks stay required for Ready (the waiver never holds Ready through red CI);
 - the review gate is unchanged, and held runs of a fork pull request are approved only after it passed;
 - a deployment environment is never released through this waiver (an environment may hold secrets);
-- only the trusted default-branch file counts. Without the key, or for a private target, the gate is unchanged.
+- only the trusted default-branch file counts.
+  Without the key, or for a private target, the gate is unchanged.
 
 The key is opt-in, so every adopter that has not set it keeps its gate, and no existing configuration changes meaning.
 A guard refuses a configuration key it does not know: an adopter can set the key only once its guard workflow is pinned
 to a revision that contains this change, and the guard of the default branch checks a proposed `.github/pr-guard.json`
-with its own loader. This repository therefore does it in two reviewed changes after the merge, the pin first, then
+with its own loader.
+This repository therefore does it in two reviewed changes after the merge, the pin first, then
 the key: the first moves the pin of `.github/workflows/a38-guard.yml` to `4893350b5f6317a3f04a7a2607b44e03187acc10`
 and passes `attribution_patterns` from the Actions variable `A38_ATTRIBUTION_PATTERNS`, which every revision with this
 change requires. #935 (task 01a25f9c, 11 December) changed only the docs and tests; the workflow change followed on
 12 December in its own pull request, which a maintainer with the workflows permission opened, and it needs the variable
-set before its merge; the second sets `public_ci_on_github`. Until the key is set, today's A38
-rules apply here, and the author report keeps enforcing `platform-static`. `platform-runner` (`combine`) is already
+set before its merge; the second sets `public_ci_on_github`.
+Until the key is set, today's A38
+rules apply here, and the author report keeps enforcing `platform-static`.
+`platform-runner` (`combine`) is already
 required for Ready of every pull request into `develop`
 next to `test` (`pytest`), which every pull request requires: `test` in `lifecycle.required_workflows`,
 `platform-runner` in `lifecycle.conditional_workflows` for the target branch `develop` (the only one it runs for), and
 both checks in `required_checks` of `.github/pr-guard.json` (since 4 December, Consequences).
 `platform-static` and `platform-web` run only for changes of their paths and so cannot be required workflows of
 every pull request: a required workflow that a path filter skips would hold every other pull request in draft; they
-stay GitHub checks of the pull requests they concern, and `develop` runs them on every push. The guard already
+stay GitHub checks of the pull requests they concern, and `develop` runs them on every push.
+The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
 After a reviewed change moved the pin of its guard workflow to `a38-guard@4893350b` (#1025, 12 December), this
@@ -108,44 +130,59 @@ removed it until the pin moved); its pull requests need no author report, and th
   repository whose Actions are off gets no test evidence until they are on.
 - This repository runs its suites on pull requests to `develop` in parallel shards (`scripts/pytest_shard.py`): four
   legacy shards, twenty-eight platform shards with the PostgreSQL server of the hub tests, the guest tests, the static
-  gate and the quick web checks. A shard takes whole test files, dealt out by their measured seconds (the committed
+  gate and the quick web checks.
+  A shard takes whole test files, dealt out by their measured seconds (the committed
   table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
-  path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time). Even
+  path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time).
+  Even
   balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 390 s the 9-minute
-  job leaves after its setup. GitHub's runners also differ in speed: on 9 December they took between about 0.48 and
-  0.745 s per measured worker-second, and nine of nineteen shards of 675 worker-seconds ran out. The platform suite
+  job leaves after its setup.
+  GitHub's runners also differ in speed: on 9 December they took between about 0.48 and
+  0.745 s per measured worker-second, and nine of nineteen shards of 675 worker-seconds ran out.
+  The platform suite
   therefore runs in the fewest shards that keep each within 490 measured worker-seconds, about 365 s on the slowest
   runner seen, 6 % below the 390 s a 9-minute job leaves after 2.5 minutes of setup (`SHARD_SECONDS` and `SHARDS` of
   `scripts/affected_tests.py`: twenty-eight for the whole suite, and a pull request's selection in as few as its files
-  need). Every test
+  need).
+  Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
-  `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes. Waiting for a runner is not bounded
+  `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes.
+  Waiting for a runner is not bounded
   by a time limit: a full run of one head starts about 43 jobs (2 `review 1` jobs, 2 scope jobs, `plan`, 28 platform
   shards, guest, combine, 4 legacy shards, timing, pytest, static, web), and GitHub runs at most as
   many jobs of an organization at the same time as its plan allows (GitHub's usage limits name, for standard runners,
-  for example 20 on Free and 60 on Team). Several heads at once therefore queue on a small plan; the run then takes
-  longer than ten minutes although no job does. The shard counts are the lever: fewer shards mean fewer parallel jobs
-  and longer jobs. Since #621 a pull request that changes code runs only the platform shards its selection needs (job
+  for example 20 on Free and 60 on Team).
+  Several heads at once therefore queue on a small plan; the run then takes
+  longer than ten minutes although no job does.
+  The shard counts are the lever: fewer shards mean fewer parallel jobs
+  and longer jobs.
+  Since #621 a pull request that changes code runs only the platform shards its selection needs (job
   `plan`, `scripts/ci_plan.py`, at most 4 minutes) and the guest tests only when the selection names them; a manual run (ADR-854:
-  a push to `develop` no longer starts the suite) runs all twenty-eight platform shards and the guest tests. The Playwright suite of the web client takes far
+  a push to `develop` no longer starts the suite) runs all twenty-eight platform shards and the guest tests.
+  The Playwright suite of the web client takes far
   longer than ten minutes in one job, and its global
   teardown needs all of its browser coverage at once, so it runs every night on `develop` and by hand
   (`platform-web-e2e.yml`), never on a pull request or a push.
 - On 4 December this repository took 18 of the organization's 20 concurrent jobs (Free plan) and blocked app and
-  wallet-api. Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
+  wallet-api.
+  Since then a pull request starts only the jobs that decide something about it (07-testing.md section 8):
   path filters for the static and web gates; the platform suite for every pull request into `develop`, drafts included, because
   its `combine` is required for their Ready (the guard's own ready event would start no run), but for Markdown files alone only
   one job with the top-level tests of `tests/platform` and the test files that name a changed file (at most 15, and no
   product module, test helper or `conftest.py` naming it, else the code path, which since #621 runs the tests the change touches); the legacy suite only when a legacy file, `scripts/pytest_shard.py`, a
-  platform file the legacy run loads (`tests/platform/conftest.py` and its imports) or a workflow file changed. `develop`
+  platform file the legacy run loads (`tests/platform/conftest.py` and its imports) or a workflow file changed.
+  `develop`
   runs everything, and in every test workflow a newer push to the same branch, `develop` included, cancels the older
-  run, because only the newest state counts (on 5 December six legacy runs of `develop` ran at once). The guard keeps at most one waiting run per pull request at the level of its workflow. A fork's
+  run, because only the newest state counts (on 5 December six legacy runs of `develop` ran at once).
+  The guard keeps at most one waiting run per pull request at the level of its workflow.
+  A fork's
   pull request runs the required workflows on GitHub-hosted runners with a read-only token and no secret; a run GitHub
   holds for approval is approved by the guard only after its review gate.
 - A session whose task fetched only public repositories cannot use `test.run` for an unrelated scratch check; the
   message explains it, and `workvm_exec` stays available.
 - The logs of a GitHub Actions job and the re-run of a run need a sign-in at GitHub, so at first a person had to read a
-  failed job's log and re-run a run by hand (the owner, 2026-12-04). Two operations close that gap for every public
+  failed job's log and re-run a run by hand (the owner, 2026-12-04).
+  Two operations close that gap for every public
   repository (`contracts/changes/ADR-552-actions.md`, 03-api.md section 9): `github.get_job_logs` (class `read`) reads
   the failed jobs of one run, or of the newest runs of a pull request's head or of a ref, with the token of the task's
   GitHub identity and gives each with the excerpts of its log around the places of failure (`github.joblogs`: error
@@ -156,5 +193,6 @@ removed it until the pin moved); its pull requests need no author report, and th
   sides name one - checked against the pull request at GitHub, never against the run's own list of pull requests -
   and is `rights_denied` otherwise or while the run still runs.
   Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
-  logs, read and write for a re-run), an OAuth connection (scope `repo`) has both. The session rules and the refusal
+  logs, read and write for a re-run), an OAuth connection (scope `repo`) has both.
+  The session rules and the refusal
   message of section 1 name both operations.

@@ -7,7 +7,8 @@ Status: Accepted (2026-11-21)
 - Summary: Claude Code as the only agent software in v1
 
 ## Context
-KONZEPT §4: Claude Code is the only agent software in version 1; later support of other agent software is optional. The sandbox, hooks and managed settings (ADR-008) are specific to Claude Code 2.1.x.
+KONZEPT §4: Claude Code is the only agent software in version 1; later support of other agent software is optional.
+The sandbox, hooks and managed settings (ADR-008) are specific to Claude Code 2.1.x.
 
 ## Decision
 - v1 supports only Claude Code, pinned per golden image.

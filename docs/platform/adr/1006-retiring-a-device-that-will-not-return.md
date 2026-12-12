@@ -1,13 +1,18 @@
 # ADR-1006: Retiring a device that will not return
 
-Status: Accepted (2026-12-12; order of the owner). Amends ADR-087 (a retired device counts as failed at once, and its
+Status: Accepted (2026-12-12; order of the owner).
+Amends ADR-087 (a retired device counts as failed at once, and its
 sessions end also when no other device can take them), ADR-075 addendum 11 (the operator's second device control next
 to the pause) and the projections of the platform log (`device_certify` and `device_decertify` leave a retired device
-as it is). Behind the feature switch `device_retirement` (ADR-906 §11).
+as it is).
+Behind the feature switch `device_retirement` (ADR-906 §11).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A platform operator retires a device that will never come back with one call, `POST /v1/platform/devices/{device}/retire` (CLI `agent-platform device retire`, a confirmed action on the web page of the device). The hub marks the device (`state = removed` plus `retired_at`, `retired_by`, `retire_reason`; the row stays, E-66), refuses its key from then on (`401 key_revoked`, already the rule for `removed`), ends its sessions through the device-failure path without waiting, marks its VMs deleted, fails its open device requests, revokes its DFX key and writes the audit row `device.retire`. It disappears from the platform overview and from every device list. What the hub cannot sign is said plainly and handed to whoever holds the key: the platform root decertifies a retired platform device in the platform log, and an admin of the owning organization removes a retired org device from the membership log with the key rotation it owes; until then the hub refuses the device anyway.
+- Summary: A platform operator retires a device that will never come back with one call, `POST /v1/platform/devices/{device}/retire` (CLI `agent-platform device retire`, a confirmed action on the web page of the device).
+  The hub marks the device (`state = removed` plus `retired_at`, `retired_by`, `retire_reason`; the row stays, E-66), refuses its key from then on (`401 key_revoked`, already the rule for `removed`), ends its sessions through the device-failure path without waiting, marks its VMs deleted, fails its open device requests, revokes its DFX key and writes the audit row `device.retire`.
+  It disappears from the platform overview and from every device list.
+  What the hub cannot sign is said plainly and handed to whoever holds the key: the platform root decertifies a retired platform device in the platform log, and an admin of the owning organization removes a retired org device from the membership log with the key rotation it owes; until then the hub refuses the device anyway.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -15,44 +20,62 @@ as it is). Behind the feature switch `device_retirement` (ADR-906 §11).
 
 The owner wants a permanent, documented way to retire a device that will never return: it disappears from the
 platform overview and from every device list, its VMs and sessions are ended and cleaned up, its keys are revoked, it
-cannot connect again without a new enrollment, and the action is audited. Two real cases: devices of an organization
+cannot connect again without a new enrollment, and the action is audited.
+Two real cases: devices of an organization
 (kind `org`) that are offline for good, one of them in an organization the operator is no member of.
 
 What exists today (checked at `c9c329a`, the base of this pull request):
 
-- **No way for an operator.** `PUT /v1/platform/devices/{device}/pause` only closes a device for new sessions
-  (`agent_hub.platform.pause`). `agent-platform device unassign` and the web's "Unpair" (`unpairPlan`,
-  `web/src/core/org/devices.ts`) are org-log batches an org admin signs. `agent-platform device remove
-  --this-computer` unpairs the computer the command runs on. `agent-hub platform decertify` (root key file) appends
+- **No way for an operator.**
+  `PUT /v1/platform/devices/{device}/pause` only closes a device for new sessions
+  (`agent_hub.platform.pause`).
+  `agent-platform device unassign` and the web's "Unpair" (`unpairPlan`,
+  `web/src/core/org/devices.ts`) are org-log batches an org admin signs.
+  `agent-platform device remove
+  --this-computer` unpairs the computer the command runs on.
+  `agent-hub platform decertify` (root key file) appends
   `device_decertify` for a platform device only.
-- **The device row** is `hub.device` (migration `0001_hub`, columns of 02-data-model.md §2.1). Its `state` already
-  has the value `removed`, which no code writes. Every reader already treats it as gone: the platform overview
+- **The device row** is `hub.device` (migration `0001_hub`, columns of 02-data-model.md §2.1).
+  Its `state` already
+  has the value `removed`, which no code writes.
+  Every reader already treats it as gone: the platform overview
   (`agent_hub.platform.fleet`, `state <> 'removed'`), the pause (`404 not_found`), the scheduler health
   (`agent_hub.scheduler.health.PRESENT`), and the signature gate (`agent_hub.device.keys.REVOKED_STATES`:
-  `401 key_revoked`). Every other reader requires `state = 'active'`: the workgroup's devices and candidates
+  `401 key_revoked`).
+  Every other reader requires `state = 'active'`: the workgroup's devices and candidates
   (`agent_hub.workgroups.read`), the placement (`agent_hub.placement.service.is_candidate`), the scheduler
   (`agent_hub.scheduler.load`), the devices of `GET /v1/me/devices` (`agent_hub.credentials.eligibility`), the
   central executors (`agent_hub.central.store`), the platform-key recipients, the DFX keys
-  (`agent_hub.models.dfx._SERVING`) and the webhooks. Only `GET /v1/orgs/{org}/devices` (`org_devices`) lists every
+  (`agent_hub.models.dfx._SERVING`) and the webhooks.
+  Only `GET /v1/orgs/{org}/devices` (`org_devices`) lists every
   active device member of the org with whatever state it has.
-- **Where devices are listed for people.** The platform overview (`GET /v1/platform/fleet`; web `/platform/fleet`,
+- **Where devices are listed for people.**
+  The platform overview (`GET /v1/platform/fleet`; web `/platform/fleet`,
   `/platform/fleet/all`, `/platform/fleet/:device`; CLI `platform fleet`), the org device list (`GET
   /v1/orgs/{org}/devices`; web `/o/:org/devices`; CLI `device list`), the workgroup (`GET /v1/workgroups/{wg}`), the
   candidates, `GET /v1/me/devices` and the monitoring overview (`GET /v1/monitoring/overview`, which takes its devices
-  from `org_devices`). The org device lists of the web and the CLI are built from the **verified membership log**;
+  from `org_devices`).
+  The org device lists of the web and the CLI are built from the **verified membership log**;
   the hub's list only adds presence and figures, and once the hub's list is complete every device of the log is shown
-  (06-web.md §7.3). So the hub alone cannot take a device out of an organization's own list while the log still
+  (06-web.md §7.3).
+  So the hub alone cannot take a device out of an organization's own list while the log still
   names it.
-- **Sessions of an offline device.** The job `failover.sweep` (ADR-087, `agent_hub.failover.sweep`) treats a device
+- **Sessions of an offline device.**
+  The job `failover.sweep` (ADR-087, `agent_hub.failover.sweep`) treats a device
   as failed once it is offline for `AGENT_HUB_DEVICE_FAILOVER_SECONDS` (default 300): it interrupts its sessions and
   moves the task to another device (successor with `failover_of`, the last instruction repeated), ends subagents and
-  sessions of closed tasks `stopped` with `device_failed` and their operations `failed` with `device_failed`. A task
+  sessions of closed tasks `stopped` with `device_failed` and their operations `failed` with `device_failed`.
+  A task
   whose main session finds no other device **waits**, which for a device that never returns is for ever.
-- **The device's credentials.** The device signs every request with its Ed25519 key (`device.<32 hex>`); the gate
+- **The device's credentials.**
+  The device signs every request with its Ed25519 key (`device.<32 hex>`); the gate
   resolves it in `hub.device` and refuses `decertified` and `removed` devices, disabled principals and org devices no
-  longer active in their org with `401 key_revoked` (`agent_hub.device.keys.resolve_device`). The device WebSocket
-  ends on the hint `decertified` (`agent_hub.stream.ws`). A new enrollment under a known device ID is `409
-  id_conflict` (`agent_hub.device.enroll`). Further grants bound to a device: the per-device DFX keys (`hub.dfx_key`,
+  longer active in their org with `401 key_revoked` (`agent_hub.device.keys.resolve_device`).
+  The device WebSocket
+  ends on the hint `decertified` (`agent_hub.stream.ws`).
+  A new enrollment under a known device ID is `409
+  id_conflict` (`agent_hub.device.enroll`).
+  Further grants bound to a device: the per-device DFX keys (`hub.dfx_key`,
   revoked when the device no longer serves, `agent_hub.models.dfx.plan`), open device requests (`hub.device_request`),
   the platform-key wraps and `CK` seals of a platform device (04-crypto.md §4.15), a central certificate (valid only
   for an `active` device) and the workgroup and org keys a device holds through the membership log.
@@ -60,8 +83,10 @@ What exists today (checked at `c9c329a`, the base of this pull request):
   - an org device leaves an organization only by a `remove {subject: device}` entry of the membership log, appended by
     an **admin of that organization** and signed with the admin's key, in one atomic batch with one `rotate` per
     element of R (every workgroup the device could read and the org scope) and the wraps of the new epochs; the users
-    whose `CK` the device was eligible for rotate their `CK`. The hub computes R itself and refuses any other batch;
-  - a platform device is decertified by `device_decertify` in the platform log, signed by the **platform root**. The
+    whose `CK` the device was eligible for rotate their `CK`.
+    The hub computes R itself and refuses any other batch;
+  - a platform device is decertified by `device_decertify` in the platform log, signed by the **platform root**.
+    The
     hub then marks every affected org `rotation_pending`; the admins' browsers unassign the device and rotate (06-web.md
     §11 job 4); the platform key needs a new epoch (an epoch is usable only while no `device_decertify` follows it),
     and every `CK` the device sealed as wrapper is dropped by the readers;
@@ -73,23 +98,28 @@ What exists today (checked at `c9c329a`, the base of this pull request):
   on which an own device uninstalls itself.
 
 A platform operator holds the platform role `operator` (a user, `platform:operator`); that is neither the platform
-root nor an admin of any organization. The platform cannot sign a membership-log entry of an organization, and the
+root nor an admin of any organization.
+The platform cannot sign a membership-log entry of an organization, and the
 hub holds no signing key of any principal.
 
 ## Decision
 
 ### 1. Retirement is a mark the hub sets and never undoes
 
-A retired device keeps its row (E-66). The hub sets `state = 'removed'` - the existing value every reader already
+A retired device keeps its row (E-66).
+The hub sets `state = 'removed'` - the existing value every reader already
 treats as gone - and stores who retired it, when and why in three new columns (`retired_at`, `retired_by`,
-`retire_reason`). Retirement is final for the device ID: no route clears it, a trigger refuses any change of a
-retired row's mark or state, and the projections of the platform log leave a retired device alone. The machine can
+`retire_reason`).
+Retirement is final for the device ID: no route clears it, a trigger refuses any change of a
+retired row's mark or state, and the projections of the platform log leave a retired device alone.
+The machine can
 only come back as a new device: new identity, new invitation, new enrollment.
 
 ### 2. Who may retire
 
 A **platform operator** (`platform:operator`), for every device of the platform overview: platform devices and the
-devices of every organization, also of an organization the operator is no member of. This is the platform's own
+devices of every organization, also of an organization the operator is no member of.
+This is the platform's own
 control over what may connect to it, the same reach as the pause; it reads and decrypts nothing of the organization.
 An org admin keeps the org's own way for its devices ("Unpair", `member remove`), which already removes a device
 completely.
@@ -101,13 +131,16 @@ will not come back, and a running device is ended by its owner (`agent-runner un
 ### 3. What the hub does itself
 
 In one transaction: the mark, every live VM row of the device `deleted`, every open device request `failed`, the DFX
-key of the device revoked, the audit row `device.retire`. After the commit: the content-free hint `decertified` to the
+key of the device revoked, the audit row `device.retire`.
+After the commit: the content-free hint `decertified` to the
 device (it ends a socket that raced in), and the signal `device.retired`, which runs the device-failure sweep at once
 and the scheduler for the waiting sessions of the device's workgroups.
 
 The sweep (ADR-087) counts a retired device as failed **at once** and, unlike for a device that may return, ends the
 task's sessions on it also when no other device can take the task: the task does not wait for a device that never
-comes back. A task that can move, moves as after any device failure (successor, repeated instruction). Every session
+comes back.
+A task that can move, moves as after any device failure (successor, repeated instruction).
+Every session
 ends `stopped` with the existing reason `device_failed`, every open operation `failed` with `device_failed`, each with
 its usual audit rows.
 
@@ -118,53 +151,65 @@ code change, `removed` is already a refused state.
 
 The device decides nothing (E-62, E-76, E-78) and the hub signs nothing in an organization's or the platform's name.
 So the retirement is complete at the hub, and the log entries that the cryptography demands stay with whoever holds
-the key. The answer of the call names them (`owed`), and the clients show them to the right person:
+the key.
+The answer of the call names them (`owed`), and the clients show them to the right person:
 
 - **A retired platform device:** the platform root appends `device_decertify` (`agent-hub platform decertify`) and
-  renews the platform key (`agent-hub platform key`). Everything after that exists today: the orgs owe the rotation,
-  the admins' browsers unassign and rotate by themselves, every `CK` the device sealed is dropped. Until then the
+  renews the platform key (`agent-hub platform key`).
+  Everything after that exists today: the orgs owe the rotation,
+  the admins' browsers unassign and rotate by themselves, every `CK` the device sealed is dropped.
+  Until then the
   device is refused and hidden; key recipients are still computed from the logs.
 - **A retired org device:** an admin of its organization removes it (`remove` + R + the `CK` rotation) with the
-  existing "Unpair" or `agent-platform member remove`. The hub stores no pending entry it could not have signed; the
+  existing "Unpair" or `agent-platform member remove`.
+  The hub stores no pending entry it could not have signed; the
   owed removal is derived: an org device with a retirement mark that is still an active member of its organization.
   The org's admins see it as a notice on the device page of the organization with the one action that removes it; no
   client removes it on the hub's word alone (the rotation job's rule above).
 
 Until the key holder acts, the device cannot fetch any key, wrap, event or credential (the hub refuses it), and new
-epochs that clients still wrap for it lie at the hub out of its reach. The keys the device took before stay on its disk
+epochs that clients still wrap for it lie at the hub out of its reach.
+The keys the device took before stay on its disk
 (04-crypto.md §5.10: "Already read content stays with the removed principal"); the rotation the key holder sends is
-what makes later content unreadable for those keys. That is the honest limit of a retirement the platform performs alone.
+what makes later content unreadable for those keys.
+That is the honest limit of a retirement the platform performs alone.
 
 ### 5. Lists
 
-A retired device is in no list. The hub leaves it out wherever it lists devices (most readers already do); the
+A retired device is in no list.
+The hub leaves it out wherever it lists devices (most readers already do); the
 organization's list, which the clients build from the log, gets the mark from the hub's rows and leaves the device
 out; the org's admins see the owed removal instead (§4).
 
 ### 6. Feature switch
 
 The route, the web action and the CLI command belong to the feature `device_retirement` (on in `dev` and `local`, off
-in `stg` and `prd`). What only acts on stored retirements (the refusal, the list filter, the sweep rule, the projection
+in `stg` and `prd`).
+What only acts on stored retirements (the refusal, the list filter, the sweep rule, the projection
 guards, the field `retired`) is not switched: with the feature off no new retirement can be made, and a stored one keeps
 its effect.
 
 ## Contract
 
-This section is the contract for the three implementations (hub, CLI, web). Where it names an existing element, that
+This section is the contract for the three implementations (hub, CLI, web).
+Where it names an existing element, that
 element is reused as it is.
 
 ### C1. Feature switch
 
-- `src/agent_hub/features.py`: `DEVICE_RETIREMENT = "device_retirement"`, added to `FEATURES`. No entry in
+- `src/agent_hub/features.py`: `DEVICE_RETIREMENT = "device_retirement"`, added to `FEATURES`.
+  No entry in
   `KIND_FEATURES` (no sealed event kind).
 - `src/agent_hub/features.json`: `"device_retirement": {"environments": {"dev": true, "local": true, "stg": false,
   "prd": false}}`.
-- `GET /v1/config` publishes it: `features: {"work_management": bool, "device_retirement": bool}`. The hub always
+- `GET /v1/config` publishes it: `features: {"work_management": bool, "device_retirement": bool}`.
+  The hub always
   sends `device_retirement`; in `contracts/api/config.response.json` it is optional, because a hub older than the
   feature does not send it, and a client reads its absence as off.
 - The route of C2 declares `feature="device_retirement"`; while it is off the path is answered like any unknown one
   (`404 not_found`).
-- Web: `featureOn(config, "device_retirement")` (`web/src/core/work/features.ts`). CLI: reads `features` of
+- Web: `featureOn(config, "device_retirement")` (`web/src/core/work/features.ts`).
+  CLI: reads `features` of
   `GET /v1/config` before it sends anything (C9).
 
 ### C2. `POST /v1/platform/devices/{device}/retire`
@@ -186,7 +231,8 @@ Request (closed object, strict types, `extra="forbid"`):
 Checks, in this order (the first that fails answers):
 
 1. Body out of form: `400 request_invalid` with the pointers (`/reason`, `/confirm`), as every closed body; an
-   unknown field has the pointer `""` (the body itself), as for every closed body of the hub. The body is checked
+   unknown field has the pointer `""` (the body itself), as for every closed body of the hub.
+   The body is checked
    before the role: a malformed body is `400` also for a user without the role.
 2. The path's device ID: as the pause (`agent_hub.workgroups.routes.path_id`).
 3. Not a platform operator (`agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`): `403 forbidden`.
@@ -196,13 +242,18 @@ Checks, in this order (the first that fails answers):
    then the rows the effects change (VM rows, open device requests, DFX keys), and the audit lock last, taken by
    `append_audit` for the audit row - the order of every writer that changes these rows and then audits (the connect,
    disconnect and expiry of a presence, `agent_hub.stream.presence`; the pause; a device request's change,
-   `agent_hub.requests.store`; the VM and DFX items of the outbox). An audit lock taken first would wait for the row
-   that such a writer holds while it waits for the audit lock (`deadlock detected`). The writers that take the audit
+   `agent_hub.requests.store`; the VM and DFX items of the outbox).
+   An audit lock taken first would wait for the row
+   that such a writer holds while it waits for the audit lock (`deadlock detected`).
+   The writers that take the audit
    lock first never wait for these rows: `failover.sweep.handle` takes device rows `SKIP LOCKED`, and the scheduler
-   places nothing on an offline or removed device. No row: `404 not_found`. A row with `state = 'removed'` and no `retired_at` (none exists; no code writes one):
+   places nothing on an offline or removed device.
+   No row: `404 not_found`.
+   A row with `state = 'removed'` and no `retired_at` (none exists; no code writes one):
    `404 not_found`, as the pause.
 6. Already retired: `200` with `changed: false` and the stored values (the first operator, time and reason stay); no
-   write, no audit row (`audit.recorder.unchanged`, ADR-063 §1). This check comes before the online check, so a repeat
+   write, no audit row (`audit.recorder.unchanged`, ADR-063 §1).
+   This check comes before the online check, so a repeat
    always answers `200`.
 7. Online (a `device_presence` row with `disconnected_at IS NULL` and `last_heartbeat_at` inside the online window,
    `agent_hub.scheduler.load.online_after` with `AGENT_HUB_DEVICE_ONLINE_SECONDS`, the rule of the overview's
@@ -211,7 +262,8 @@ Checks, in this order (the first that fails answers):
 Effects (same transaction, in this order):
 
 1. `UPDATE hub.device SET state = 'removed', retired_at = <hub clock>, retired_by = <operator>, retire_reason =
-   <reason>, updated_at = GREATEST(updated_at, <hub clock>) WHERE id = <device>`. The pause columns stay as they are.
+   <reason>, updated_at = GREATEST(updated_at, <hub clock>) WHERE id = <device>`.
+   The pause columns stay as they are.
 2. `UPDATE hub.vm SET state = 'deleted', state_at = <hub clock> WHERE device_id = <device> AND state <> 'deleted'`;
    the number of rows is `vms`.
 3. The device's open requests (`pending`, `delivered`) locked `FOR UPDATE` and set `failed`
@@ -222,21 +274,25 @@ Effects (same transaction, in this order):
 5. The audit rows, last (the lock order of check 5): `device.retire` (C8), then one `device_request.failed` per failed
    request (`requests.store.audit_state`; actor the hub, detail `{kind, error_code: "device_not_assigned"}`, the form
    the job `requests.expire` writes for a device that is no longer eligible, `requests.store.fail_ineligible`): every
-   transition of a request is audited. A failed request sends nothing else, as there; its user reads the state.
+   transition of a request is audited.
+   A failed request sends nothing else, as there; its user reads the state.
 
 After the commit (a failure here is logged and never turns the stored retirement into an error):
 
 1. `publish(Audience(kind="device", id=<device>), "decertified", {})`: the existing content-free hint; a socket of the
    device that connected after the check ends with the policy close code.
-2. `signals.emit("device.retired", device_id=<device>)`. Its handler (`agent_hub.scheduler.signals.on_retired`) runs
+2. `signals.emit("device.retired", device_id=<device>)`.
+Its handler (`agent_hub.scheduler.signals.on_retired`) runs
    one pass of `failover.sweep.sweep` at once and then re-runs the scheduler for the waiting sessions of the device's
    workgroups (what the signal `device.pause` does after an opening), both on the scheduler's one background thread,
-   so in this order. The 15 s job `failover.sweep` is the fallback.
+   so in this order.
+   The 15 s job `failover.sweep` is the fallback.
 
 3. The hint `reconcile` to every device whose DFX key the transaction revoked and, when one was revoked, to the
    elected issuer (`models.dfx.issuer`), once each: what the job `models.dfx_keys` sends after its pass
    (`agent_hub.models.jobs.keys_pass`), so the issuer deletes the provider key at once and no key revoked in the same
-   statement is revoked silently. The revocation stays in the transaction rather than being left to the job: the key
+   statement is revoked silently.
+   The revocation stays in the transaction rather than being left to the job: the key
    must not serve for one more job interval, and `dfx_keys` counts what this transaction revoked.
 
 All three happen only after a retirement that changed the device (`changed: true`), not after a repeat.
@@ -262,18 +318,22 @@ Response `200` (the same form for `changed: true` and `false`):
   verifies), else false (always false for an org device).
 - `owed.org_removal`: for an org device `[owner_org]` while it is still an active member there (`hub.org_member`,
   `removed_seq IS NULL`), else `[]`; always `[]` for a platform device (its decertification makes every org's admins
-  unassign it by themselves). Computed at every answer, so a repeat shows what is still owed. The contract caps it at
+  unassign it by themselves).
+  Computed at every answer, so a repeat shows what is still owed.
+  The contract caps it at
   one entry (`maxItems: 1`); an org device whose row names no `owner_org` answers `owner_org: null` and
   `org_removal: []`.
 
-Errors: `400 request_invalid`, `403 forbidden`, `404 not_found`, `409 conflict` (`device_online`). No new error code.
+Errors: `400 request_invalid`, `403 forbidden`, `404 not_found`, `409 conflict` (`device_online`).
+No new error code.
 
 Idempotency: the call is idempotent by its effect (step 6 above); it carries no `Idempotency-Key` of its own.
 
 ### C3. Data model and migration (hub series, IDs)
 
 Created with `python scripts/new_migration.py hub device_retirement --purpose "the retirement of a device: who, when
-and why; final"`; the stem is `20261212091414_device_retirement`, referred to by that full stem everywhere. The
+and why; final"`; the stem is `20261212091414_device_retirement`, referred to by that full stem everywhere.
+The
 migration files of the hub are formatted with `{writer}`, so braces in its SQL are doubled.
 
 ```sql
@@ -322,12 +382,15 @@ leave a retired device as it is:
 
 - `failed_devices`: a device with `retired_at IS NOT NULL` is failed at once, whatever `offline_since` and the
   failover seconds say: `WHERE d.retired_at IS NOT NULL OR (<today's condition>)`; `Failed.offline_since` is
-  `COALESCE(d.offline_since, d.retired_at)` (it is the detail of `session.interrupted`). `Failed` gets
+  `COALESCE(d.offline_since, d.retired_at)` (it is the detail of `session.interrupted`).
+  `Failed` gets
   `retired: bool`.
 - `handle`: when the newest main session lies on a failed device that is retired and `target` finds no device, the
   task's sessions there end as in the branch "closed task, or main session elsewhere" (each `stopped` with
-  `device_failed`, `prompts.carry_over(..., create=False)`, `end_operations`), instead of waiting. With a target the
-  task moves as today. `resume` never applies (a retired device cannot connect).
+  `device_failed`, `prompts.carry_over(..., create=False)`, `end_operations`), instead of waiting.
+  With a target the
+  task moves as today.
+  `resume` never applies (a retired device cannot connect).
 - Every ended session gets the hint `reconcile` as today (dropped: the device is offline) and its usual audit rows
   (`session.interrupted`, the `stopped` transition, `operation` steps `failed` with `device_failed`).
 - No new reason: `device_failed` is used (no change of `contracts/enums`, of the web's catalogs or of the runner).
@@ -336,7 +399,8 @@ leave a retired device as it is:
 
 - No code change: `resolve_device` answers `401 key_revoked` for `state = 'removed'` (`REVOKED_STATES`); every signed
   device request and `GET /v1/device/ws` are refused from the commit on.
-- A new enrollment with the retired device ID is `409 id_conflict` (as for every known ID). The machine comes back
+- A new enrollment with the retired device ID is `409 id_conflict` (as for every known ID).
+  The machine comes back
   only as a new device: `agent-runner uninstall`, then a new enrollment with a new invitation (org device: an org
   admin's device invitation; platform device: `invite-device`, `enroll --platform`, `certify-pending`;
   runbooks/device-certification.md).
@@ -346,35 +410,53 @@ leave a retired device as it is:
 Hub (the list filter rule: a device with `state = 'removed'` is in no list of devices; the one exception below
 carries the mark so that the clients can do the same):
 
-| Reader | Change |
-|---|---|
-| `GET /v1/platform/fleet` (`platform.fleet`: devices, VMs, summary) | none: `state <> 'removed'` already |
-| `GET /v1/workgroups/{wg}` devices, `GET /v1/workgroups/{wg}/device-candidates` (`workgroups.read`) | none: `state = 'active'` already |
-| `GET /v1/me/devices` (`credentials.eligibility`), scheduler, placement, central routing, platform-key recipients, DFX keys, webhooks, `GET /v1/platform/waiting`, scheduler health | none: `active` required or `removed` excluded already |
-| `GET /v1/orgs/{org}/devices` (`workgroups.read.org_devices`) | the row of a retired device stays while its org membership is active, with `state: "removed"` and the new field `retired: {at, by, reason}` (`$defs/device_retirement`); every other row carries `retired: null`; its `vms` is empty (every VM row is `deleted`) |
-| `GET /v1/monitoring/overview` (`monitoring.read`) | leaves out the devices whose row has `retired` (no capacity of the org any more); their VMs are `deleted` already |
+- Reader: `GET /v1/platform/fleet` (`platform.fleet`: devices, VMs, summary)
+  - Change: none: `state <> 'removed'` already
+- Reader: `GET /v1/workgroups/{wg}` devices, `GET /v1/workgroups/{wg}/device-candidates` (`workgroups.read`)
+  - Change: none: `state = 'active'` already
+- Reader: `GET /v1/me/devices` (`credentials.eligibility`), scheduler, placement, central routing, platform-key recipients, DFX keys, webhooks, `GET /v1/platform/waiting`, scheduler health
+  - Change: none: `active` required or `removed` excluded already
+- Reader: `GET /v1/orgs/{org}/devices` (`workgroups.read.org_devices`)
+  - Change: the row of a retired device stays while its org membership is active, with `state: "removed"` and the new field `retired: {at, by, reason}` (`$defs/device_retirement`); every other row carries `retired: null`; its `vms` is empty (every VM row is `deleted`)
+- Reader: `GET /v1/monitoring/overview` (`monitoring.read`)
+  - Change: leaves out the devices whose row has `retired` (no capacity of the org any more); their VMs are `deleted` already
 
 Clients (the org device list is built from the verified log, 06-web.md §7.3):
 
 - web `web/src/core/org/devices.ts` and CLI `src/agent_platform/devices.py`: a device of the log whose hub row
   carries `retired` (not null) is not in the device list, in no count and in no choice (composer, workgroup default,
-  assignment). Key recipients are still computed from the verified log, unchanged.
+  assignment).
+  Key recipients are still computed from the verified log, unchanged.
 - The org's admins get the owed removal (C9, C10).
 
 ### C7. Keys and cryptography (04-crypto.md §4.7, §4.15, §5.10)
 
 No new format, label, log entry type or verifier rule.
 
-| Key or grant | Effect of the retirement | What is still owed, by whom |
-|---|---|---|
-| The device's signing key (`device.<hex>`) | refused at once (`401 key_revoked`); it opens nothing and is re-issued only by a new enrollment (A25) | nothing |
-| Device WebSocket | ended by the hint `decertified` | nothing |
-| DFX key of the device (`hub.dfx_key`) | revoked in the transaction; the issuer deletes it after its next device state (`revoke`) | nothing |
-| Open device requests | `failed` | nothing |
-| Sessions, their operations, orchestrator pairings, handed runs | ended by the sweep (C4) with the existing revocations at the end of a session | nothing |
-| Central certificate | no longer valid (it needs an `active` device) | nothing |
-| Workgroup and org keys of an **org device** (membership log) | the hub serves it no wrap, event or key | an admin of the owning org: `remove {subject: device}` + one `rotate` per element of R + wraps, one batch; the users whose `CK` it was eligible for rotate `CK` (existing jobs) |
-| Platform key, `CK` seals and org keys of a **platform device** | the hub serves it nothing; the hub replaces `CK` rows it sealed (it is no `active` platform device) | the platform root: `device_decertify` (`agent-hub platform decertify --key-file <key> --hub <url> --device <id>`), then `agent-hub platform key` (new epoch); then the orgs' admins' browsers unassign and rotate by themselves (job 4) |
+- Key or grant: The device's signing key (`device.<hex>`)
+  - Effect of the retirement: refused at once (`401 key_revoked`); it opens nothing and is re-issued only by a new enrollment (A25)
+  - What is still owed, by whom: nothing
+- Key or grant: Device WebSocket
+  - Effect of the retirement: ended by the hint `decertified`
+  - What is still owed, by whom: nothing
+- Key or grant: DFX key of the device (`hub.dfx_key`)
+  - Effect of the retirement: revoked in the transaction; the issuer deletes it after its next device state (`revoke`)
+  - What is still owed, by whom: nothing
+- Key or grant: Open device requests
+  - Effect of the retirement: `failed`
+  - What is still owed, by whom: nothing
+- Key or grant: Sessions, their operations, orchestrator pairings, handed runs
+  - Effect of the retirement: ended by the sweep (C4) with the existing revocations at the end of a session
+  - What is still owed, by whom: nothing
+- Key or grant: Central certificate
+  - Effect of the retirement: no longer valid (it needs an `active` device)
+  - What is still owed, by whom: nothing
+- Key or grant: Workgroup and org keys of an **org device** (membership log)
+  - Effect of the retirement: the hub serves it no wrap, event or key
+  - What is still owed, by whom: an admin of the owning org: `remove {subject: device}` + one `rotate` per element of R + wraps, one batch; the users whose `CK` it was eligible for rotate `CK` (existing jobs)
+- Key or grant: Platform key, `CK` seals and org keys of a **platform device**
+  - Effect of the retirement: the hub serves it nothing; the hub replaces `CK` rows it sealed (it is no `active` platform device)
+  - What is still owed, by whom: the platform root: `device_decertify` (`agent-hub platform decertify --key-file <key> --hub <url> --device <id>`), then `agent-hub platform key` (new epoch); then the orgs' admins' browsers unassign and rotate by themselves (job 4)
 
 The keys the device took before its retirement stay on its disk; only the rotation of the key holder makes later
 content unreadable for them (04-crypto.md §5.10).
@@ -385,49 +467,64 @@ content unreadable for them (04-crypto.md §5.10).
   actor kind `user` (the operator), result `ok`, `device_id` and target (`device`, the device ID), `org_id` = the
   owning org for an org device (so its admins see it in `GET /v1/orgs/{org}/audit`), null for a platform device.
 - `detail` (closed): `{"kind": "platform"|"org", "state_before": "pending_certification"|"active"|"decertified",
-  "vms": int, "requests": int, "dfx_keys": int}`. The reason stays on the device row (as for `device.pause`).
-- A repeat (`changed: false`) writes no row. The sessions' own rows come from the sweep.
+  "vms": int, "requests": int, "dfx_keys": int}`.
+  The reason stays on the device row (as for `device.pause`).
+- A repeat (`changed: false`) writes no row.
+  The sessions' own rows come from the sweep.
 
 ### C9. Web (06-web.md §7.3, §7.6)
 
-- `/platform/fleet/:device` is the one place of the action. It stands apart from every harmless control, at the end
+- `/platform/fleet/:device` is the one place of the action.
+  It stands apart from every harmless control, at the end
   of the page (C13 of §12.3c), and is shown only while `featureOn(config, "device_retirement")` and the verified
   platform log grants the signed-in user the role `operator` (a helper next to `isPlatformAdmin`,
-  `web/src/core/platform/admin.ts`). For an online device it is disabled with the sentence that only an offline
+  `web/src/core/platform/admin.ts`).
+  For an online device it is disabled with the sentence that only an offline
   device can be retired.
 - The confirmation dialog says in words what happens (gone from every list, its sessions end, it can never connect
   again under this identity, nothing is deleted) and what stays owed for this kind of device; it asks for the reason
   (one line, 1-200 characters, the hub's rule) and a confirmation box ("I understand that this cannot be undone");
-  only both enable "Retire for good". The client sends `confirm` = the ID of the device the page shows.
+  only both enable "Retire for good".
+  The client sends `confirm` = the ID of the device the page shows.
 - After `200` the page goes to `/platform/fleet` with a notice that names what is owed from `owed`: for a platform
   device that the platform root must still decertify it (the command in a copyable code block next to the sentence,
-  §12.3c C11), for an org device that an admin of its organization must still remove it. Errors are catalog
+  §12.3c C11), for an org device that an admin of its organization must still remove it.
+  Errors are catalog
   sentences (`403`, `404`, `409` `device_online`, `400`), the code a detail on request.
-- `/o/:org/devices`: a retired device is not in the list (C6). For an admin of the organization, a notice above the
+- `/o/:org/devices`: a retired device is not in the list (C6).
+  For an admin of the organization, a notice above the
   list names each retired org device that is still a member - its name, "retired by the platform operator", the
   time (relative, exact on demand), the reason - with the one action "Remove from the organization", which is the
-  existing "Unpair" (`unpairPlan` + rotation batch) with its confirmation. A retired platform device is only hidden
-  (the root's decertification removes it from the org's log by itself). Members who are no admins see nothing new.
+  existing "Unpair" (`unpairPlan` + rotation batch) with its confirmation.
+  A retired platform device is only hidden
+  (the root's decertification removes it from the org's log by itself).
+  Members who are no admins see nothing new.
 - Catalogs English and German in step; `docs/platform/agent-parity.md` names the new endpoint.
 
 ### C10. CLI (11-agent-access.md §8)
 
 - New `agent-platform device retire --device <id> --reason <text>` (module `src/agent_platform/deviceretire.py`,
-  registered like `devicepause.py`; the guide's device section). It checks the UUIDv7 and the reason rule before it
+  registered like `devicepause.py`; the guide's device section).
+  It checks the UUIDv7 and the reason rule before it
   asks the hub (`invalid_argument`, reasons `device`, `reason`), reads `features` of `GET /v1/config` and ends with
   `hub_refused`, reason `device_retirement_off`, before it sends anything when the feature is off; it sends
-  `{reason, confirm: <device>}` and verifies the answer's form (`response_invalid` otherwise). It asks no question of
-  its own (E-11). Result: the hub's answer plus `next`: for `owed.platform_decertify` the root's command, for each org
-  of `owed.org_removal` `agent-platform member remove --org <org> --user <device>` for an admin of that org. A `409
+  `{reason, confirm: <device>}` and verifies the answer's form (`response_invalid` otherwise).
+  It asks no question of
+  its own (E-11).
+  Result: the hub's answer plus `next`: for `owed.platform_decertify` the root's command, for each org
+  of `owed.org_removal` `agent-platform member remove --org <org> --user <device>` for an admin of that org.
+  A `409
   conflict` `device_online` is `hub_refused` with reason `device_online`.
 - `agent-platform device list`: a retired device is left out of `devices`; for an admin it is listed under `retired`
   (`device_id`, `retired`) with `next` `agent-platform member remove --org <org> --user <device>`.
 
 ### C11. Runner
 
-No change. A retired device that comes back anyway is refused (`401 key_revoked`, signed by the hub); after the
+No change.
+A retired device that comes back anyway is refused (`401 key_revoked`, signed by the hub); after the
 confirmation window the runner stops every session, deletes every workgroup VM and every scope key and persists
-`device_revoked` (05-runner.md §3.5). An own device uninstalls itself only on a verified `remove` in every org
+`device_revoked` (05-runner.md §3.5).
+An own device uninstalls itself only on a verified `remove` in every org
 (`device_removed`), which the org admin's removal of §4 gives.
 
 ### C12. Contracts and rollout
@@ -436,39 +533,53 @@ confirmation window the runner stops every session, deletes every workgroup VM a
   `browser`, right `platform:operator`), `contracts/common.json#/$defs/device_retirement`, the optional `retired` of
   `contracts/api/org-devices.response.json`, the audit contract and enum of C8, fixtures, and
   `contracts/changes/DEVICE-RETIRE.md`.
-- Rollout: the migration, then the hub (feature on in `dev`, `local`), then the CLI and the web. An older hub answers
+- Rollout: the migration, then the hub (feature on in `dev`, `local`), then the CLI and the web.
+  An older hub answers
   the route `404`; an older client shows a retired org device as a log member with state `removed` and no presence.
 
 ## The second case: a device of an organization the operator is no member of
 
-The device `01a2104e-...` (kind `org`, owner org `01a20d8c-...`): a platform operator **can** retire it. Nothing in
+The device `01a2104e-...` (kind `org`, owner org `01a20d8c-...`): a platform operator **can** retire it.
+Nothing in
 the right `platform:operator` depends on membership, as for the pause, and the retirement reads no content of the
-organization. The hub refuses the device at once, ends its sessions, hides it from the platform overview and, through
+organization.
+The hub refuses the device at once, ends its sessions, hides it from the platform overview and, through
 the mark, from the organization's own lists.
 
 What blocks the rest is the membership log: only an **admin of org `01a20d8c-...`** can sign its `remove` and the
-rotation R it owes. The platform does not hold that key and does not pretend to: the answer names
+rotation R it owes.
+The platform does not hold that key and does not pretend to: the answer names
 `owed.org_removal: ["01a20d8c-..."]`, the org's admins see the notice with "Remove from the organization", and the
-audit row is in that org's audit. Until an admin acts, the device stays a member of the org's verified log, so
-clients still wrap new epochs for it; those wraps stay at the hub, which refuses the device. If the org has no admin
+audit row is in that org's audit.
+Until an admin acts, the device stays a member of the org's verified log, so
+clients still wrap new epochs for it; those wraps stay at the hub, which refuses the device.
+If the org has no admin
 who acts, that state stays - safe for the platform, and for the organization only as far as the device's disk is
 safe.
 
 ## Rejected alternatives
 
-- **Deleting the rows.** Forbidden (E-66).
-- **A new state `retired`.** It would need a change in every reader that today requires `active` or excludes
-  `removed` (more than thirty queries) and in the state contract, for the same meaning. `removed` exists, has no writer
+- **Deleting the rows.**
+  Forbidden (E-66).
+- **A new state `retired`.**
+  It would need a change in every reader that today requires `active` or excludes
+  `removed` (more than thirty queries) and in the state contract, for the same meaning.
+  `removed` exists, has no writer
   and is read as gone everywhere; the three columns carry who, when and why.
-- **The pause plus an unassignment.** The pause keeps the device's key valid and the device listed; the unassignment
+- **The pause plus an unassignment.**
+  The pause keeps the device's key valid and the device listed; the unassignment
   needs an org admin's signature.
-- **The hub signs the `remove` or the `device_decertify`.** The hub holds no key of a principal and must not: it would
+- **The hub signs the `remove` or the `device_decertify`.**
+  The hub holds no key of a principal and must not: it would
   make the hub an author of the logs it verifies.
-- **Admins' browsers remove a retired device by themselves.** A hub that could make clients remove devices could
+- **Admins' browsers remove a retired device by themselves.**
+  A hub that could make clients remove devices could
   remove any device; the rotation job acts only on verified facts.
-- **Decertification alone.** It exists for platform devices only, needs the root key and leaves the device in the
+- **Decertification alone.**
+  It exists for platform devices only, needs the root key and leaves the device in the
   org lists until the browsers unassign it; retirement complements it and covers org devices.
-- **Waiting for the failover delay.** A device that never returns would hold every task without another device for
+- **Waiting for the failover delay.**
+  A device that never returns would hold every task without another device for
   ever.
 
 ## Reused and added (REVIEW.md "Use what already exists")
@@ -526,7 +637,8 @@ Added, each because nothing does its job:
   in `src/agent_hub/platform/retire.py`: `RETIRE`, `ONLINE` and `NOT_ELIGIBLE` (`:66`, `:67`, `:68`), `Retired`
   (`:74`), `owed` (`:82`), `_answer` (`:96`), `retire` (`:108`; the device row locked at `:125`, the requests failed at
   `:149`, the audit row at `:154` and the rows of the failed requests at `:176`) and `_key_hints` (`:183`) - no
-  element retires a device; the pause only closes it for new sessions. The feature `DEVICE_RETIREMENT`
+  element retires a device; the pause only closes it for new sessions.
+  The feature `DEVICE_RETIREMENT`
   (`src/agent_hub/features.py:51`, `src/agent_hub/features.json:12`).
 - The failure of a device's requests in two steps, so that the audit lock comes last: `fail_device`
   (`src/agent_hub/requests/store.py:216`, locks and fails the open requests) and `audit_state` (`:236`, the audit row
@@ -592,5 +704,6 @@ Added, each because nothing does its job:
 
 - An operator retires a dead device in one call; it is gone from every list, refused and audited.
 - What only a key holder can do stays visible as owed, to the person who can do it.
-- The org device list now hides a device by a hub mark. This is display only: key recipients still come from the
+- The org device list now hides a device by a hub mark.
+  This is display only: key recipients still come from the
   verified log.

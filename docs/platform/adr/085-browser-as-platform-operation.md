@@ -3,17 +3,21 @@
 Status: Accepted (2026-11-25)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is no longer read-only by rule, so "watch
 only" of the live picture no longer rests on it; it stays a decision of its own (below).
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a); §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture. Until then this decision holds as written.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a);
+§6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture.
+Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no
-- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) with the picture after it, the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
+- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) with the picture after it,
+  the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
 
 ## Context
 - Concept idea 28 ([KONZEPT](../KONZEPT.md#k-idee-28)): browser use is requested through the platform; it provides an
   isolated Ubuntu Lima VM with a browser that the session controls through controlled interfaces; activities are
   traceable and **live** visible; the VM is removed after use. §10 point 3 ([KONZEPT](../KONZEPT.md#k-10-b3)):
-  subagents, tests and browsers are requested only as controlled platform operations. Idea 44
+  subagents, tests and browsers are requested only as controlled platform operations.
+  Idea 44
   ([KONZEPT](../KONZEPT.md#k-idee-44)): temporary browser VMs need no resume, they are started again after a failure,
   their logs and results stay stored. §6 point 3 ([KONZEPT](../KONZEPT.md#k-6-b3)): state and events also on a phone.
   §3 point 7 ([KONZEPT](../KONZEPT.md#k-3-b7)): a countdown instead of a spinner while something starts.
@@ -31,10 +35,12 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 ### 1. Operations: the browser session is the §11 record
 - `browser.open {url?, idle_seconds?}` → `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}`
   and `browser.close {}` → `{closed, browser_id, actions, reason}` (`dedupe: false`, like `workvm.request`).
-  `browser_id` = `br-<12 hex>`. One browser session per session at a time: `browser.open` while one is open returns it
+  `browser_id` = `br-<12 hex>`.
+  One browser session per session at a time: `browser.open` while one is open returns it
   (`created: false`, the `url` is opened in it); a subagent gets its own. §11 asks for a record per **request**: the
   session's request is "a browser", which `browser.open` records with ID, task, session, type, parameters, times,
-  state and result. The single clicks are not operations – a record, a hub round trip and a pipeline pass per click
+  state and result.
+  The single clicks are not operations – a record, a hub round trip and a pipeline pass per click
   would make the browser unusably slow – but every one of them is an encrypted entry of the browser session (§3), so
   idea 28's "traceable" holds per action.
 - **Implicit open** (E-05, like the implicit work VM): a browser tool of a session without an open browser session
@@ -42,7 +48,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   as `session.tool` and the browser session by its events) and says so in its answer; `browser.open` stays the
   explicit request (with `idle_seconds`).
 - The operation fails only when no browser came up (`credit_exhausted`, `limit_exceeded`, `workvm_unavailable`,
-  `timeout` of the capacity queue, `upstream_error` when the VM or the browser did not start; retryable). A `url` that
+  `timeout` of the capacity queue, `upstream_error` when the VM or the browser did not start; retryable).
+  A `url` that
   does not load still opens the browser (the result says so in `title`/`url`, the action entry carries the error).
 
 ### 2. The browser VM
@@ -50,20 +57,26 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   FIFO queue, slot, RAM, disk, the outside boundary of the work VMs (no credential, host filter, egress through the
   device's Cloudflare client, fail-closed; the known limit 13-work-vm.md §6.6 applies as accepted on 2026-11-24),
   monitoring (device → VM → session) and billing (`billing_vms.py`, `vm_kind` `work`, size `standard`) exactly as a
-  run VM. It counts against the organization and owner VM limits, not against the per-task limit. The work image is
+  run VM.
+  It counts against the organization and owner VM limits, not against the per-task limit.
+  The work image is
   enough: it carries Playwright with Chromium; the image gains one helper (§5).
 - **Always torn down**: `browser.close` (`browser_closed`), idle (`browser_idle`: no browser call for
   `idle_seconds`, default `BROWSER_IDLE_SECONDS` = 600, 60–3600 per open), the session's end (`session_ended`), the
   task's close (`task_closed`), credit used up (`credit_exhausted`), a runner restart (`restart`, no resume, idea 44),
-  a failed boundary check (`failed`). The teardown deletes the VM in a `finally` shielded from cancellation; a failed
+  a failed boundary check (`failed`).
+  The teardown deletes the VM in a `finally` shielded from cancellation; a failed
   Lima deletion stays `deleting` and the sweep of ADR-080 deletes it again.
 - **Failure and restart** (idea 44, design review H3/M12): a call that runs into its time limit answers `ok:false`
-  (`timeout`) and keeps the VM – a slow page is no failure. Only a helper that then fails a probe, or a VM that is
-  gone, counts as lost (`vm_lost`). A runner restart deletes the VMs (`restart`) but keeps the browser sessions open.
+  (`timeout`) and keeps the VM – a slow page is no failure.
+  Only a helper that then fails a probe, or a VM that is
+  gone, counts as lost (`vm_lost`).
+  A runner restart deletes the VMs (`restart`) but keeps the browser sessions open.
   The next call of an open browser session without a VM starts a fresh one (`browser.state` `restarted`); the answer
   carries `notice: "The browser VM failed and was started again; open pages, cookies and sign-ins are gone."`,
   `browser_navigate {url}` runs on the fresh VM and any other action answers `ok:false` with that notice, so a model
-  never submits a form twice by accident. The record continues with the next `seq`; nothing of the old VM is
+  never submits a form twice by accident.
+  The record continues with the next `seq`; nothing of the old VM is
   resumed.
 - Countdown: `browser.state` `starting` is written before the VM is obtained, so the chat card counts down to the
   10 s target like the work VM panel and shows "delayed" with the real step after it.
@@ -79,32 +92,43 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   or URL into the workspace), `browser_screenshot` (a PNG into the workspace for `Read`).
 - **Built for a model, after the common agent browser tools**: every answer is the page after the action – URL,
   title, tabs and a compact accessibility snapshot (`role "name" [ref=eN]` lines with values, links and headings,
-  at most 24 000 characters) – so the model reads and acts in one step. `target` is a `ref` from the last snapshot or
-  a Playwright selector (`text=Sign in`, `#user`). A failed action (no such element, navigation error, timeout) is
-  **not** a tool error: `ok: false` with the reason and the snapshot, so the model can correct itself. Tool errors
+  at most 24 000 characters) – so the model reads and acts in one step.
+  `target` is a `ref` from the last snapshot or
+  a Playwright selector (`text=Sign in`, `#user`).
+  A failed action (no such element, navigation error, timeout) is
+  **not** a tool error: `ok: false` with the reason and the snapshot, so the model can correct itself.
+  Tool errors
   are reserved for "no browser open" (`not_found`, naming `browser.open`) and platform states (`unavailable`).
-  Dialogs are accepted unless `browser_dialog` said otherwise, and reported in `notice`. Every action takes
-  `snapshot: false` when the model does not need the page text (tokens). Frames of the page are part of the snapshot.
+  Dialogs are accepted unless `browser_dialog` said otherwise, and reported in `notice`.
+  Every action takes
+  `snapshot: false` when the model does not need the page text (tokens).
+  Frames of the page are part of the snapshot.
 - Not built, with the reason (E-25, no use case yet; each is one tool later): drag and drop, PDF printing, network
   interception, pictures inline in the tool answer (the screenshot goes into the workspace and is read with `Read`).
 - The browser VM reaches the internet, not the session's work VM (outside boundary): an app the session runs in its
-  work VM is looked at with `workvm_browse` there. A captcha or second factor goes to a person with `human.question`.
+  work VM is looked at with `workvm_browse` there.
+  A captcha or second factor goes to a person with `human.question`.
 - `workvm_browse` stays for the work VM and stays unwatched (E-09); its description and the harness say that only
   the platform browser is live and recorded.
 
 ### 4. The action record (idea 28 "traceable", idea 44 "stays stored")
 - Event `browser.action` (scope `wg`, author the device, header `session`/`task`) per tool call: `{browser_id, seq,
-  tool, action, target, text, url, title, tab, ok, error, notice, at, duration_ms, image}`. `text` is what was typed,
+  tool, action, target, text, url, title, tab, ok, error, notice, at, duration_ms, image}`.
+  `text` is what was typed,
   replaced by `"••••"` for password fields (a sign-in must not put the password into the record, the picture shows
   the field masked as well; the session's own `session.tool` record still holds the tool input, like every input of
-  the session). `image` is the viewport after the action: JPEG `{type, width, height, data}` (at most 960 px wide and
+  the session).
+  `image` is the viewport after the action: JPEG `{type, width, height, data}` (at most 960 px wide and
   100 KiB, quality lowered and then 640 px until it fits, else null with `image_omitted`), so an event stays well below
-  the 256 KiB limit (E8). The record is kept like every event of the task (no quota of its own).
+  the 256 KiB limit (E8).
+  The record is kept like every event of the task (no quota of its own).
 - `browser.action` is a **watched kind** like `session.terminal`: it is stored like every event (encrypted, signed,
   in order, readable by `task:read` after the teardown) but it is not in the general live fan-out, not in device
   pulls and not in a default event read; a browser receives it only while it watches the session's browser, and
-  reads history with `kinds=browser.action`. Unlike terminal output it is not replayed on a reconnecting stream (its
-  pictures would fill the stream buffer); the viewer reads the record page by page. One place lists the watched
+  reads history with `kinds=browser.action`.
+  Unlike terminal output it is not replayed on a reconnecting stream (its
+  pictures would fill the stream buffer); the viewer reads the record page by page.
+  One place lists the watched
   kinds, their frame types, stream parameters and replay rule, and it drives reads, pulls, hints and the bus (E-19:
   the next heavy kind cannot leak into every stream by forgetting a filter).
 - Event `browser.state` (same scope and author): `{browser_id, operation_id, implicit, state: starting|open|restarted|closed,
@@ -115,38 +139,46 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - `/usr/local/bin/workvm-browser` (Node, the image's Playwright): `serve` keeps one persistent Chromium context
   (profile and downloads under `/var/lib/workvm-browser`) behind a root-only Unix socket, started on first use as the
   transient unit `workvm-browser`; `call` sends one JSON request and prints one JSON answer; `stream` prints the
-  screencast of the active tab as length-prefixed JPEG frames. The runner reaches it over Lima's SSH like
+  screencast of the active tab as length-prefixed JPEG frames.
+  The runner reaches it over Lima's SSH like
   `workvm-job` and treats every answer as untrusted (bounded header and body, closed schema).
 
 ### 6. Live picture, end to end encrypted, only while someone watches
 - **Watching**: a browser adds `browser=<session_id>` (at most 3) and `browser_kbps` to its stream (`GET /v1/stream`,
-  rights as `terminal=`, audit `read.stream.browser`). Each hub process holds a lease row per watched session
+  rights as `terminal=`, audit `read.stream.browser`).
+  Each hub process holds a lease row per watched session
   (`hub.browser_watch`, 30 s, renewed every 10 s while a stream watches, deleted when its last watching stream
   ends) and sends the session's device the hint `browser {session_id}` with each lease write.
 - **Frames**: on the hint the runner starts the screencast of the session's open browser (Chromium's screencast
   sends a frame only when the page changed) and posts frames to `POST /v1/device/sessions/{session}/browser/live`
   `{frame?}`; the answer `{until, kbps}` keeps it streaming, `409 not_watched` stops it – at most 10 s after the last
-  viewer left, because the runner posts at least every 10 s (an empty post when nothing changed). A frame is
+  viewer left, because the runner posts at least every 10 s (an empty post when nothing changed).
+  A frame is
   `{v, browser_id, session, wg, epoch, seq, ts, salt, ct}` with `ct = nonce‖AES-256-GCM(k_frame, jpeg, AAD)`,
   `k_frame = HKDF(WK_e, salt, P‖"browser-frame\0"‖browser_id)`, AAD binding browser, session, workgroup, epoch, seq
-  and time (04-crypto.md §4.13). The hub stores only the **latest** frame per session (unlogged table, overwritten,
+  and time (04-crypto.md §4.13).
+  The hub stores only the **latest** frame per session (unlogged table, overwritten,
   dropped with the watch) to hand it to every process's streams (`NOTIFY` cannot carry it) and as the first picture of
-  a new viewer; it never sees a picture or a URL in clear. Frames do not queue at the hub: each stream holds one slot
+  a new viewer; it never sees a picture or a URL in clear.
+  Frames do not queue at the hub: each stream holds one slot
   per watched session (a newer frame replaces an unsent one, outside the stream buffer) and sends within its own
   `browser_kbps`, so a slow phone neither overflows its stream nor receives more than it asked for.
 - **Bandwidth as a setting**: the viewer chooses "economical" (250 kbit/s), "standard" (1000) or "sharp" (3000) in
   the browser view (stored in the browser); the hub hands the largest wish of the current viewers to the device and
   holds each stream to its own wish; the device caps at `BROWSER_LIVE_MAX_KBPS` (default 3000) and paces frames by a
   byte budget (at most 5 per second, JPEG quality 60, at most 1280 px wide), keeping the newest frame that did not
-  fit and sending it when the budget allows. **Without a viewer no frame leaves the device** and no screencast runs.
+  fit and sending it when the budget allows.
+  **Without a viewer no frame leaves the device** and no screencast runs.
   The action record (§4) is not part of this: it is the stored protocol the package asks for, sent with or without
   a viewer.
 - No signature per frame (E-25): only the device that runs the session can post to the route, and the hub cannot
   make a frame without `WK_e`; the viewer drops a frame whose `seq` is not newer than the last or whose `browser` is
-  not the newest open browser session, and shows the age of an old frame. A holder of `WK_e` working with the hub
+  not the newest open browser session, and shows the age of an old frame.
+  A holder of `WK_e` working with the hub
   could make a frame; accepted (the record is signed).
 - Watch only: the live view has no input path - the session drives its browser through the platform tools, whose
-  every action is recorded (the action record above); input from the viewer would act beside that record. This is a
+  every action is recorded (the action record above); input from the viewer would act beside that record.
+  This is a
   rule of the browser, not of the terminal (the terminal's ban was removed by E-52).
 
 ### 7. Agent access (E-04) and the web
@@ -161,17 +193,21 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 ### 8. Web search
 - Claude Code's own web search runs at the model provider and needs nothing on the device: it is allowed for sessions
   whose model access is the Anthropic API or a Claude subscription (the provider offers it there) and stays refused
-  for the platform access, whose provider has none. The paid search interfaces and an automated query of a search
-  engine (question F9) are not built; the session opens a search page in the platform browser like a person. The
+  for the platform access, whose provider has none.
+  The paid search interfaces and an automated query of a search
+  engine (question F9) are not built; the session opens a search page in the platform browser like a person.
+  The
   runner setting `BROWSER_SEARCH_URL` (empty = off) is the prepared switch: when the client decides F9, a URL
   template lets `browser_navigate {query}` open it; while it is empty `query` answers that the switch is off.
 
 ## Consequences
 - The hub learns no picture, URL, typed text or page content: actions and frames are encrypted under the
-  workgroup key. It sees that a browser session exists (operation record), when frames flow (sizes, rate) and who
+  workgroup key.
+  It sees that a browser session exists (operation record), when frames flow (sizes, rate) and who
   watches.
 - Stored volume: one event of up to about 140 KiB per action (typically 60–90 KiB); a browser session of 500 actions
-  is about 40 MB at the hub. The record view loads pages on demand and never holds the whole record.
+  is about 40 MB at the hub.
+  The record view loads pages on demand and never holds the whole record.
 - A browser VM costs a VM start (warm pool: about 0.1 s; cold: about 8 s) and is billed like a work VM.
 - Out of scope: tests (ADR-080), billing logic beyond the VM extension point, a resume on another device (KOR-58),
   input into the live picture, JavaScript evaluation, uploads.

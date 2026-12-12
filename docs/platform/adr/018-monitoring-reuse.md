@@ -7,7 +7,8 @@ Status: Accepted (2026-11-21)
 - Summary: Monitoring reuses the existing stack
 
 ## Context
-- KONZEPT §7: full resource monitoring device → Lima VM → AI session (CPU, RAM, storage, network, runtime, reachability, state, free capacity), historised; reuse the monitoring stack of the private server repository (Grafana and proven components); separate operation allowed but technologically consistent; relevant metrics also in the web UI; optional: bottleneck warnings and capacity-based task distribution.
+- KONZEPT §7: full resource monitoring device → Lima VM → AI session (CPU, RAM, storage, network, runtime, reachability, state, free capacity), historised; reuse the monitoring stack of the private server repository (Grafana and proven components); separate operation allowed but technologically consistent; relevant metrics also in the web UI;
+  optional: bottleneck warnings and capacity-based task distribution.
 - Infrastructure conventions: node_exporter + Alloy (Homebrew, LaunchDaemon) pushing via `remote_write` with a `server` label; own host metrics via the textfile collector with atomic writes, `*_timestamp_seconds` and `probe_ok`; Grafana dashboards/alerts as provisioned files; no cgroup exporter in use; metric stores are treated as personal data (IDs only).
 - Spike A: VM metrics readable from the host (`limactl list --json`, VZ process via `lsof` on the disk file); session metrics need an in-VM agent (cgroups).
 
@@ -30,9 +31,11 @@ None (DESIGN §25.12 "monitoring adapters" is compatible).
 ## Addendum (2026-12-04, M6): the hub computes what the web UI shows
 The raw samples are kept 7 h since HOT-37 (`RAW_RETENTION`), not 48 h; since rule [E-66](../KONZEPT.md#e-66)
 (2026-12-08) that is the span of the live table the charts read, and older samples move into
-`hub.metric_sample_removed` ([ADR-111](111-bounded-hub-storage.md) §7). Owner's decision of 2026-12-04 ("Kann nicht
+`hub.metric_sample_removed` ([ADR-111](111-bounded-hub-storage.md) §7).
+Owner's decision of 2026-12-04 ("Kann nicht
 sein, dass irgendwas im Frontend berechnet wird, was ins Backend gehört."): the figures the web UI and the agent tool
 show are computed once, by the hub (`08-monitoring.md` §6, `contracts/changes/M6-FIGURES.md`) - the network rates of
 a sample and of a series, the VM of each session, the counts of the monitoring and fleet warnings, the VM groups and
-the CPU share of the fleet, and the window of a chart range (`range=`). The rates are computed when a sample is read
+the CPU share of the fleet, and the window of a chart range (`range=`).
+The rates are computed when a sample is read
 and never stored, so the samples stored before have them as well.

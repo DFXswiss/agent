@@ -1,15 +1,27 @@
 # ADR-631: A task moves off a device that is short of room while another device has room
 
 Status: Accepted (2026-12-04, decided by the orchestrator on the owner's rule)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7 with addendum item 5 and §8 - with the last steps of P7 the prompt of a remote child, each instruction and the child's answer are sealed between the parent's guest and the child's guest, so neither runner builds or reads them and the runners hand them over as ciphertext, and the workspace copy of a handed-over test run and the head archive of a handed-over CI check are no longer sealed or opened by a runner with the workgroup key: the session's guest seals the copy to the guest of the run's VM, the log is sealed by the central executor, and where the head archive of a CI check is opened for the CI VM is placed with the inventory of P7 (§4a). Which device runs the child, the run or the check stays as decided here. Until then this decision holds as written.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7 with addendum item 5 and §8 - with the last steps of P7 the prompt of a remote child, each instruction and the child's answer are sealed between the parent's guest and the child's guest, so neither runner builds or reads them and the runners hand them over as ciphertext,
+and the workspace copy of a handed-over test run and the head archive of a handed-over CI check are no longer sealed or opened by a runner with the workgroup key: the session's guest seals the copy to the guest of the run's VM, the log is sealed by the central executor, and where the head archive of a CI check is opened for the CI VM is placed with the inventory of P7 (§4a).
+Which device runs the child, the run or the check stays as decided here.
+Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 38](../KONZEPT.md#k-idee-38), [§7 Punkt 6](../KONZEPT.md#k-7-b6), [E-02](../KONZEPT.md#e-02), [E-35](../KONZEPT.md#e-35), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle. The hub moves a task to a device with room: between its turns through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs; and in the middle of a turn that waits for a work VM when that turn has had no effect outside the platform yet (no operation other than a read, no work VM command, no browser action), by cutting the turn and repeating it from the final checkpoint on the device with room (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path). A turn that had such an effect runs to its end and the task moves then, so nothing is ever done twice. A new subagent starts on a device with room when its parent's device has none, and a test run starts on a device with room. Only what is bound to its device technically still waits, each case with its reason. The task page shows a move afterwards.
+- Summary: A task stays bound to one device with its sessions and work VMs, so a device that became short of room after the placement keeps all the load of its tasks while another device is idle.
+  The hub moves a task to a device with room: between its turns through a release request the device decides itself under the locks of prompt delivery, of its subagents' instructions and of the task's work VMs;
+  and in the middle of a turn that waits for a work VM when that turn has had no effect outside the platform yet (no operation other than a read, no work VM command, no browser action), by cutting the turn and repeating it from the final checkpoint on the device with room (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08,
+  stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path).
+  A turn that had such an effect runs to its end and the task moves then, so nothing is ever done twice.
+  A new subagent starts on a device with room when its parent's device has none, and a test run starts on a device with room.
+  Only what is bound to its device technically still waits, each case with its reason.
+  The task page shows a move afterwards.
 
-The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room. The four
+The owner (2026-12-04, passed on by a person): no task may wait for a VM while another device has room.
+The four
 questions this decision left open were decided on 2026-12-04 by the orchestrator on that rule (section "Decisions of
-2026-12-04"). (Numbered after its pull request, `adr/README.md`.)
+2026-12-04").
+(Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
@@ -20,44 +32,55 @@ queue; another platform device at the same time had a load of 16 and 52 free slo
 What the code did on 2026-12-04 (since [ADR-819](819-one-load-score-per-device.md), 2026-12-08, new placements follow the device's load score and no
 longer the capacity warning or the free RAM; see the note in section 1):
 
-1. **New placements follow the room.** The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
+1. **New placements follow the room.**
+   The scheduler (`agent_hub/scheduler/core.py`, ADR-471 rule E-50) orders the
    devices by the capacity warning `Capacity.low` (CPU load over the admission's bound, or less than 10 % of the RAM
    above the reserve free once the work VMs waiting in the queue have their RAM - `Capacity.host_free_mib`,
    `memory_free_mib` less `memory_queued_mib` since CAPACITY-STATE, `agent_runner/vm/capacity.py`) and then by that
-   free RAM. Open pull request #626 (ADR-626) replaces that order with
-   the CPU load relative to the bound plus a headroom step and counts the starts in flight. Either way a *new* task
+   free RAM.
+   Open pull request #626 (ADR-626) replaces that order with
+   the CPU load relative to the bound plus a headroom step and counts the starts in flight.
+   Either way a *new* task
    does not go to the busy device while another one has room.
 
    *Amended by [ADR-626](626-placement-follows-cpu-load.md): the last resort and a device catching up still go
    last (the first two keys, as before; since the note below a device whose work starts wait stands between them), then a device over its CPU bound with its starts in flight (`Candidate.cpu_over`), then a
    device short of memory (`Capacity.memory_short`, the memory reasons of `Capacity.reasons`), then the CPU headroom
-   step and the RAM step. "Busy" in this ADR's terms (section 1) is `cpu_over` or `Capacity.memory_short`, and a new
+   step and the RAM step.
+   "Busy" in this ADR's terms (section 1) is `cpu_over` or `Capacity.memory_short`, and a new
    task avoids a busy device only among the devices that are not the last resort and not catching up: when the only
-   other device with room is one of those, the busy device still takes it. The steps of ADR-626 are measured from the
+   other device with room is one of those, the busy device still takes it.
+   The steps of ADR-626 are measured from the
    best device, not from the bound.*
 
    *Note of 2026-12-07: between the last resort and the catch-up the scheduler now also ranks a device whose VM start
    queue holds a work start that had waited longer than 60 s (`work_waits`) after every other device with room
    ([ADR-471](471-platform-devices-serve-every-organization.md) addendum of 2026-12-07), so a new task avoids a busy
    device only among the devices that are not the last resort, whose work starts do not wait and that are not
-   catching up. It only reorders new placements until this decision moves tasks.*
+   catching up.
+   It only reorders new placements until this decision moves tasks.*
 2. **Everything else of a task stays where its main session is.**
    - A subagent is created on its parent's device (`agent_hub/operations/children.py`: `parent.device_id`).
    - A follow-up prompt goes to the task's current main session (`agent_hub/sessions/prompts.py`, routing), on the
      device it was placed on, for as long as that session is not stopped; an idle main session is suspended after
-     `SESSION_IDLE_SECONDS` (1800 s) and its next prompt resumes it on the same device. A follow-up after a stop
+     `SESSION_IDLE_SECONDS` (1800 s) and its next prompt resumes it on the same device.
+     A follow-up after a stop
      creates a new main session that the scheduler places on any device and that restores the newest checkpoint,
      waiting for the final one of the ended session (`resume_from`, `agent_hub/sessions/device_state.py:55`).
    - A work VM runs on the device of the session that uses it (`/workspace` mirrors the session's workspace, every
-     call goes through the session's journal; `agent_runner/workvm/manager.py`). A request waits in the device's queue
-     up to `WORKVM_QUEUE_SECONDS` (900 s), then answers `timeout`. The guest waits at most `GUEST_MAX` (33 s) for a
+     call goes through the session's journal; `agent_runner/workvm/manager.py`).
+     A request waits in the device's queue
+     up to `WORKVM_QUEUE_SECONDS` (900 s), then answers `timeout`.
+     The guest waits at most `GUEST_MAX` (33 s) for a
      work VM call, so a turn never stays blocked on a start: an implicit start answers `starting` after
      `START_JOIN_SECONDS` (15 s), a `workvm.request` answers `pending` after 20 s, and a call that resumes a stopped VM
-     answers the agent "did not answer in time" while the runner's start goes on. After `SLOW_QUEUE_SECONDS` (60 s)
+     answers the agent "did not answer in time" while the runner's start goes on.
+     After `SLOW_QUEUE_SECONDS` (60 s)
      the runner raises `runner.alert workvm_start_wait` (`workvm/service.py`, `SlowStartAlarm`).
    - The hub already learns each device's VM start queue (VM-QUEUE: `agent_runner/admission.py:353` `report`, stored
      in `hub.device_vm_queue`, read by `agent_hub/monitoring/vm_queue.py:26` `queues`): per waiting start its kind,
-     `task_id`, `memory_mib`, `since` and the admission's `reason`. And it learns each work VM with its session and
+     `task_id`, `memory_mib`, `since` and the admission's `reason`.
+     And it learns each work VM with its session and
      size from the metric samples (`mem_limit_bytes`, `agent_runner/metrics/outbox.py:174`; migration
      `0012_workvm_metrics`).
 3. **A task moves only when its device failed** (ADR-087, `agent_hub/failover/sweep.py`), to the device
@@ -70,42 +93,54 @@ its bound while another device is idle, and sessions wait 15 minutes for a work 
 
 ## Options
 
-- **A. Remote work VM:** a session on one device gets its work VM on another. The mirror of `/workspace`, the journal
+- **A. Remote work VM:** a session on one device gets its work VM on another.
+  The mirror of `/workspace`, the journal
   of the calls and the SSH path of every tool call would cross devices; each device would have to reach and trust the
-  others. Large and a new trust boundary; not now.
+  others.
+  Large and a new trust boundary; not now.
 - **B. Move the task between its turns** (taken, sections 2 to 4): the next turn of the task starts on a device with
   room through the paths that exist (an end by the device, then a new main session that waits for the final
-  checkpoint). Nothing running is lost when that final checkpoint is within the limit (a final checkpoint above
+  checkpoint).
+  Nothing running is lost when that final checkpoint is within the limit (a final checkpoint above
   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old
   device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is
   lost, or, without one, by the reported emergency path).
 - **C. Move the task in the middle of a turn** (as ADR-087 does for a failed device): ends the running turn - which by
   then works on with other tools, since the guest stops waiting after 33 s - with its subagents, jobs and operations
-  (`end_operations` cancels `test.run`s), and can repeat outward actions of the interrupted turn. Taken with a bound
+  (`end_operations` cancels `test.run`s), and can repeat outward actions of the interrupted turn.
+  Taken with a bound
   (section 6): only a turn that waits for a work VM and has had no effect outside the platform yet is cut, so the
   repeated turn does nothing twice.
 - **D. Place a new subagent on another device:** the load of the incident came from subagents of tasks on the busy
-  device. Today a subagent's instructions, results and end are tied to its parent's device (`agent_runner/subagents/`
-  `turns.py` and `controller.py` run there, and the parent's tools read its result there). Taken (section 7): a child
+  device.
+  Today a subagent's instructions, results and end are tied to its parent's device (`agent_runner/subagents/`
+  `turns.py` and `controller.py` run there, and the parent's tools read its result there).
+  Taken (section 7): a child
   on another device is reached through the hub and the synchronised events of its task.
 
 ## Decision
 
-The terms short and room are those of ADR-626 (#626). Until #626 is merged the implementation computes them behind one
+The terms short and room are those of ADR-626 (#626).
+Until #626 is merged the implementation computes them behind one
 function from today's terms, which #626's terms then replace (section "Implementation").
 
 ### 1. Short and room
 
-> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).** "Short" and "room" no longer use the terms of the former order
-> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank). The
+> **Amended by [ADR-819](819-one-load-score-per-device.md) (2026-12-08, rule E-71).**
+> "Short" and "room" no longer use the terms of the former order
+> of the devices (the CPU over its bound, the headroom step, the free RAM of the host as a rank).
+> The
 > definition that holds is the existing one of `03-api.md` §4.6.2, unchanged: a device is **short** while its
 > capacity warning is on and its VM start queue (VM-QUEUE, `hub.device_vm_queue`, not stale) holds a work start
-> (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s). "Short" is this decision's term for moving what
-> a task already has; it is not a key of the placement, which orders the devices by their load score alone. A
+> (kind `work`) that waits longer than `SLOW_QUEUE_SECONDS` (60 s).
+> "Short" is this decision's term for moving what
+> a task already has; it is not a key of the placement, which orders the devices by their load score alone.
+> A
 > device **has room for a task** as `03-api.md` §4.6.2 says (one of the scheduler's candidates for the task's main
 > session, its capacity warning off, its `memory_free_mib` covering the task's work VMs plus everything booked
 > there); since ADR-819 a candidate is a device that is eligible by its section 5 (a fresh load score among the
-> points), and among several devices with room the one with the lowest load score is the target. The
+> points), and among several devices with room the one with the lowest load score is the target.
+> The
 > implementation uses these terms (`agent_hub.capacity.room`: `is_short`, `eligible`, `has_room`).
 
 Both are derived from the current inputs of the hub only (no history; every hub process judges alike):
@@ -124,8 +159,10 @@ Both are derived from the current inputs of the hub only (no history; every hub 
 - **Booked** on a device is, across all workgroups, every open `release_requested` mark whose target it is (section
   3), every main session a move created there that has no VM yet, every child placed there (section 7) whose start
   its device has not reported yet, and every test run and CI check handed to it (section 8) that has not started
-  yet. A child placement books under the `AUDIT_LOCK` that `register` already holds when `children.create_child`
-  runs. The move writers compute the candidates and their
+  yet.
+  A child placement books under the `AUDIT_LOCK` that `register` already holds when `children.create_child`
+  runs.
+  The move writers compute the candidates and their
   room first, without a lock, and then, under the global audit lock (`AUDIT_LOCK`, `agent_hub/audit/chain.py:47`),
   only re-read the bookings and write their mark, so no round and no hub process counts the same room twice:
   - the job takes the audit lock first and the task and session rows `FOR UPDATE SKIP LOCKED`, as `failover.sweep`
@@ -134,7 +171,8 @@ Both are derived from the current inputs of the hub only (no history; every hub 
     of its transaction, before `append_events` (`service.py:501`), which for a prompt already takes the audit lock
     (`agent_hub/events/store.py:344` -> `append_audit`, `agent_hub/audit/chain.py:276`, held until the transaction
     ends); after `lock_task` (`service.py:513`) it only re-reads the bookings and writes the mark under the lock it
-    already holds. This is the order `add_prompt` has today, so it adds no new wait; the job never waits on a row.
+    already holds.
+    This is the order `add_prompt` has today, so it adds no new wait; the job never waits on a row.
 
 ### 2. What may move
 
@@ -156,7 +194,8 @@ what stays bound to its device is section 5:
   suspended main session to be continued by the runner (`kept_parents`, `agent_runner/subagents/turns.py:90`,
   ADR-093 addendum) - the device checks this when it decides (section 3);
 - for the job `capacity.rebalance` only: it has not moved in the last `MOVE_COOLDOWN` (30 minutes; no task swings
-  between two devices). A prompt to the task (section 4) and `move_after_turn` (section 6 step 5) do not wait for it.
+  between two devices).
+  A prompt to the task (section 4) and `move_after_turn` (section 6 step 5) do not wait for it.
 
 ### 3. The release request: the device decides, then ends, then the hub moves
 
@@ -166,11 +205,13 @@ A move therefore uses a request of its own:
 
 1. The hub sets the mark `release_requested` on the session row (its time and the chosen target; not a state: the
    session keeps its state) and lists it to the device with
-   `release: {reason: "device_short", within_s: RELEASE_TIMEOUT}`. While the mark is set, and while the session is
+   `release: {reason: "device_short", within_s: RELEASE_TIMEOUT}`.
+   While the mark is set, and while the session is
    `stopping` with reason `device_short`, the hub holds back new prompts for the session: `add_prompt` stores them as
    today but creates no session - its branch that creates a new main session at once for a main session in `ENDING`
    (`agent_hub/tasks/service.py:517`, `agent_hub/sessions/derive.py:38`) is switched off for this case, so only the
-   end of the session (step 4) creates the next one. It also refuses new operations of the task's sessions: the
+   end of the session (step 4) creates the next one.
+   It also refuses new operations of the task's sessions: the
    registration call fails with a retryable error that the task is moving (no `rejected` operation is stored, the
    params event rolls back, and the device keeps its row held and sends it again later); such a refusal is never
    counted by the bound of section 6.
@@ -179,9 +220,11 @@ A move therefore uses a request of its own:
    live subagent of the task (`agent_runner/subagents/turns.py:131`, under which an instruction is handed to a child;
    the order of the existing nesting `Turns.lock` then the VM lock, `turns.py:266`) and the per-VM locks of the task's
    work VMs (`WorkVms._lock`, `agent_runner/workvm/manager.py:1648`), never under the device's admission lock
-   `slot_lock` (`manager.py:543`). It never waits for one of them: a lock that is held means `busy` at once (the
+   `slot_lock` (`manager.py:543`).
+   It never waits for one of them: a lock that is held means `busy` at once (the
    `.locked()` idiom of `turns.py:286` and `manager.py:1887`), and so does a start in flight of the task's work VMs
-   (`_busy_here`, `manager.py:2133`). It answers `releasing` only when all of this holds at that moment, and `busy`
+   (`_busy_here`, `manager.py:2133`).
+   It answers `releasing` only when all of this holds at that moment, and `busy`
    otherwise:
    - the exclusions of `suspend_idle` (`deliver.py:761-789`): no terminal attached to the session - read without
      consuming the shared record of attaches (`agent_runner/terminal/attached.py:38` `touched()` empties it for
@@ -201,7 +244,8 @@ A move therefore uses a request of its own:
    `agent_runner/terminal/requests.py:68` - so no prompt, no instruction and no typed turn starts after the
    decision), marks the task's work VM scopes as leaving (new calls, jobs and starts are
    refused with the message that the task moves), sends `session.release {session_id, outcome: "releasing"}` at once,
-   and only then lets go of the locks. `busy` is sent at once as well.
+   and only then lets go of the locks.
+   `busy` is sent at once as well.
 3. Then the device ends the session `stopped` with reason `device_short` (not a `session.control` stop), its
    subagents with it (a child ends with its parent's end, `agent_runner/subagents/controller.py:27`) and the task's
    work VMs as `session_ended`, and uploads the session's final checkpoint as at every end.
@@ -209,7 +253,8 @@ A move therefore uses a request of its own:
    `stopped`/`device_short`, the watchdog's `stopped`/`stalled` after 600 s (`agent_hub/failover/watchdog.py:69`), or
    a device failure while it is `stopping` (where `failover.successor` makes none,
    `agent_hub/sessions/failover.py:109`) - clears the mark and calls `carry_over` (`agent_hub/sessions/prompts.py:269`),
-   the existing job that creates the next main session after an end by the device. It is extended, not doubled:
+   the existing job that creates the next main session after an end by the device.
+   It is extended, not doubled:
    - for an end with reason `device_short` (also the watchdog's and the failure's end of such a session) it places
      the next session on the stored target after checking its room again, as `sweep.move` places a successor on the
      device `target` chose (`agent_hub/failover/sweep.py:228`), else on the next best device with room, else through
@@ -219,26 +264,33 @@ A move therefore uses a request of its own:
    - it creates the next session whenever the carried list - the prompt to deliver again (`redeliver_event_id`, a cut
      turn, section 6) and the pending prompts - is not empty; today it returns when nothing is pending
      (`prompts.py:295`), and the prompt of a cut turn is not pending but in the separate list `route` keeps for it
-     (`prompts.py:172-173`). For an end with `cut`, `redeliver_event_id` is set to `prompt_event_id` before routing,
-     so a plain cut with nothing else pending creates exactly one next session. The hub takes `cut` and
+     (`prompts.py:172-173`).
+     For an end with `cut`, `redeliver_event_id` is set to `prompt_event_id` before routing,
+     so a plain cut with nothing else pending creates exactly one next session.
+     The hub takes `cut` and
      `prompt_event_id` from the device's own answer, not from its mark: the device names both in the
      `stopping`/`device_short` transition of a cut session (the first thing the hub learns of the cut), in
      `session.release {outcome: "cutting"}` and in its `stopped`/`device_short` end, so a cut whose answer arrives
      after the timeout of step 5, and a cut whose device fails after the `stopping` transition reached the hub, are
-     repeated as well. The session is created after the last carried
+     repeated as well.
+     The session is created after the last carried
      prompt, and `triggered_by` is the author of the first carried one (today both are taken from the pending prompts,
      `prompts.py:298` and `:316`);
    - its two guards stay as they are: none for a task that was closed meanwhile (`prompts.py:275`) or after a
      person's `session.control` stop of the session (`:284-291`).
-   At most one next session is created per release (`carry_over` runs once per end, under the task's lock). It comes
+   At most one next session is created per release (`carry_over` runs once per end, under the task's lock).
+   It comes
    after the session's `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint
-   (`agent_runner/contexts/restore.py:451` `wait_final`, at most 180 s). `failover.held` is not involved (it serves
+   (`agent_runner/contexts/restore.py:451` `wait_final`, at most 180 s).
+   `failover.held` is not involved (it serves
    the successors of failed sessions).
-5. The mark stays from the request until such an end (after `releasing`) or until `busy`. Without any answer within
+5. The mark stays from the request until such an end (after `releasing`) or until `busy`.
+Without any answer within
    `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the hint is lost and the device reads the
    request at its 30 s reconcile) the hub clears it, and then, as on `busy`, the held-back prompts are delivered to the
    session as today, the task's operations are accepted again, and the task stays; no cooldown starts, since nothing
-   moved, and the next round may ask again. A `releasing` or `cutting`, or an end with `device_short`, that still
+   moved, and the next round may ask again.
+   A `releasing` or `cutting`, or an end with `device_short`, that still
    arrives later (the outbox's delivery has no upper bound) is handled like one in time: the end creates the next
    session with every undelivered prompt and, after a cut, with `prompt_event_id` delivered again with `failover_of`
    and `cut` (step 4, taken from the device's answer); without a stored target it goes to the next best device with
@@ -247,16 +299,20 @@ A move therefore uses a request of its own:
 ### 4. An idle or suspended main session
 
 The hub job `capacity.rebalance` (every 15 s, like `failover.sweep`) takes the tasks of section 2, longest unused
-first, at most `REBALANCE_PER_ROUND` (2) per short device and round, and sends the release request. A prompt that
-arrives for such a task sends it right away instead of waiting for the round. At the end of the session (section 3
+first, at most `REBALANCE_PER_ROUND` (2) per short device and round, and sends the release request.
+A prompt that
+arrives for such a task sends it right away instead of waiting for the round.
+At the end of the session (section 3
 step 4):
 
 - with undelivered prompts of the released session (held back during the request or while it was `stopping`, or
   handed back after a timeout and not delivered before a late end), the extended `carry_over` (section 3 step 4)
   creates the next main session at once on the stored target - not through `load.decide`, which would not exclude
-  the short device. It takes all of them in event order and waits for the final checkpoint (`resume_from`);
+  the short device.
+  It takes all of them in event order and waits for the final checkpoint (`resume_from`);
 - without undelivered prompts no session is created (`failover.successor` at `agent_hub/sessions/failover.py:95` is
-  not used: it makes none for an idle session with nothing pending, and it is the move off a *failed* device). The task
+  not used: it makes none for an idle session with nothing pending, and it is the move off a *failed* device).
+  The task
   shows `idle` with the note of section 9; its next follow-up creates the new main session through the
   path that exists after an end by the device (`resume_from`).
 
@@ -265,16 +321,19 @@ A suspended session costs the least to move: no VM of it runs.
 ### 5. What still waits, each with its reason
 
 Only what is bound to its device technically, what a move would end or do twice, and the two pacing limits of the job
-still wait while another device has room. Each case names why; nothing else waits:
+still wait while another device has room.
+Each case names why; nothing else waits:
 
 - **a task whose child on another device works** (section 2): the main device cannot see that child's turn, tool
-  calls, jobs or operations not yet sent, and a move or cut would end it. The child's device reports with the child's
+  calls, jobs or operations not yet sent, and a move or cut would end it.
+  The child's device reports with the child's
   state whether a job runs in one of its work VMs (added), so the hub keeps the task also while a remote child is
   idle with a running job; the task moves when the child is idle without one;
 - **a child in a task's dedicated VM** (ADR-112, `agent_runner/subagents/controller.py:310-312`): it shares its
   parent's VM, so it starts on the parent's device (section 7);
 - **a session with a terminal attached:** a person types in the pane of that device (E-52/E-56); ending the session
-  would take the pane away from the person. The task moves at its first idle moment without a terminal;
+  would take the pane away from the person.
+  The task moves at its first idle moment without a terminal;
 - **the main orchestrator's session:** its keys live in its VM on that device, and an end or a suspend would end them
   (05-runner.md section 17.6; the reason `suspend_idle` leaves it out);
 - **a session whose continuation the runner holds** (`kept_parents`, `turns.py:90`): the state of a credit or model
@@ -295,9 +354,12 @@ still wait while another device has room. Each case names why; nothing else wait
   and the task moves then;
 - **a subagent's turn that waits for a work VM:** the parent addresses the child by its `session_id`
   (`get_subagent_result`, `subagent.instruct`), and no path makes a successor that keeps that ID, so a cut child would
-  be lost to its parent; besides, the parent's own turn usually runs while the child works. A local child's
+  be lost to its parent; besides, the parent's own turn usually runs while the child works.
+  A local child's
   instruction is also handed over on the parent's device without a prompt event (`agent_runner/subagents/`
-  `instructions.py`, `turns.py:175`). The child goes on waiting. New subagents start on a device with room
+  `instructions.py`, `turns.py:175`).
+  The child goes on waiting.
+  New subagents start on a device with room
   (section 7), so they rarely wait at all;
 - **the cooldown `MOVE_COOLDOWN` of the job** (section 2): a task that moved is not moved again by the job for 30
   minutes, since every move ends its work VMs and a task would otherwise swing between two devices; it starts only
@@ -306,10 +368,12 @@ still wait while another device has room. Each case names why; nothing else wait
 - **`REBALANCE_PER_ROUND`** (section 4): at most two releases or cuts per short device and round of 15 s, so the
   targets get the checkpoints and starts one after the other; a third task of the same device moves 15 s later;
 - **work that runs and cannot continue elsewhere** - a job or tool call in a work VM, an operation in progress, a
-  test run already running: a move would end it. The task moves when it has ended (section 2); a test run that has
+  test run already running: a move would end it.
+  The task moves when it has ended (section 2); a test run that has
   not started yet starts on a device with room (section 8);
 - **the work VMs and the browser of a session:** they run on the session's device, since `/workspace` mirrors its
-  workspace and every call goes through its journal (option A is not taken). Their start waits only as long as the
+  workspace and every call goes through its journal (option A is not taken).
+  Their start waits only as long as the
   turn is not cut (section 6) or the task does not move (sections 2 to 4).
 
 ### 6. A turn that waits for a work VM (option C with a bound)
@@ -317,47 +381,58 @@ still wait while another device has room. Each case names why; nothing else wait
 The case of the incident: a turn whose work VM start (a `workvm.request`, an implicit start of a `workvm_exec` or
 `workvm_browse` call, or a browser start) waits in the queue of a short device.
 
-1. **When.** The task's device is short (section 1), its VM start queue (VM-QUEUE) holds a work start of the task
+1. **When.**
+   The task's device is short (section 1), its VM start queue (VM-QUEUE) holds a work start of the task
    (kind `work`, its `task_id`) that waits longer than `SLOW_QUEUE_SECONDS`, another device has room for the task, and
    the hub sees none of the cases of section 5. VM-QUEUE names no session and reports only the oldest `REPORT_MAX`
    entries of a device (`agent_runner/admission.py:353-373`): the hub asks by task, the device decides whether the
    waiting start belongs to the main session's running turn, and a start beyond `REPORT_MAX` is seen once it moves up.
    The job `capacity.rebalance` checks this every round.
-2. **The bound: no effect outside the platform since the turn began.** No clocks of two machines are compared:
+2. **The bound: no effect outside the platform since the turn began.**
+No clocks of two machines are compared:
    - **At the hub:** no operation of any session of the task was registered since the hub recorded the delivery of
      the prompt the hub delivered last to the main session (a hub time) whose class (`contracts/ops/classes.json`) is
      not `read`, except the `workvm.request` or `browser.open` whose start waits, in any state but `rejected` and
      `denied` (refused before any effect); so no GitHub write,
      merge, review, scan, question, subagent, test run or other run, whether it succeeded, failed, still runs or was
-     only received. A work VM has no platform credential: a GitHub effect of a task goes only through its operations.
-     An operation refused because of the mark (section 3 step 1) is not stored and not counted. This check is a
+     only received.
+     A work VM has no platform credential: a GitHub effect of a task goes only through its operations.
+     An operation refused because of the mark (section 3 step 1) is not stored and not counted.
+     This check is a
      pre-filter: an operation is registered by a direct call while the transition to `working` reaches the hub through
      the device's outbox, so an operation requested right after the turn began can be registered before the hub
-     records the delivery. The device's check by its own journal order (below and step 3) is what guarantees the bound.
+     records the delivery.
+     The device's check by its own journal order (below and step 3) is what guarantees the bound.
    - **On the device,** by its own journal order since the transition of the main session to `working` for that turn:
      no work VM call reached a VM (the calls `WorkVms._tool` ran; `workvm_status` and `workvm_sync` aside), and no
-     action of the platform browser of a session of the task was taken (they reach the internet). The one
+     action of the platform browser of a session of the task was taken (they reach the internet).
+     The one
      `workvm_exec` or `workvm_browse` call, or browser action, whose implicit start is the waiting one and that was
      answered `starting` without running anything is set aside; so is a call that failed before it reached a VM.
    - No other session of the task has a turn running, on this device or another (sections 2 and 5).
    The hub checks the operations it has and the task's children on other devices; only the device knows the calls,
    the browser actions, the operations it has not handed to the hub yet and which prompt started the running turn, so
    it checks those when it decides (step 3).
-3. **The cut request.** The hub sets the mark `release_requested` with `cut: true`, the target and `prompt_event_id`,
+3. **The cut request.**
+The hub sets the mark `release_requested` with `cut: true`, the target and `prompt_event_id`,
    the queue prompt it will deliver again (the one `redeliver_event_id` names, `agent_hub/sessions/failover.py:117`),
    and checks the operations of the bound in the same transaction under the task's lock (`lock_task`); while the mark
    is set, a new operation of the task's sessions is refused as in section 3 step 1, and the registration re-reads
    the mark under the same lock (`register` takes `AUDIT_LOCK` and then `lock_task`,
-   `agent_hub/operations/register.py:456` and `:482`), so no operation slips between the check and the mark. The
+   `agent_hub/operations/register.py:456` and `:482`), so no operation slips between the check and the mark.
+   The
    device decides under, in the order of section 3 step 2, the `Deliverer.lock` of the main session (no prompt is
    handed over meanwhile), the `Turns.lock` of every live subagent and the per-VM locks of the task's work VMs, never
    waiting:
-   1. **The gate first.** Before it checks anything it closes the gate of the task: from that moment every new work
+   1. **The gate first.**
+      Before it checks anything it closes the gate of the task: from that moment every new work
       VM and browser call of the task's sessions is refused where those calls are spawned
       (`Calls.spawn(..., refused=)`, `agent_runner/workvm/journal.py:285`) and every new operation of them in the
-      operation pipeline, with the message that the task is moving. The gate is a flag set without an await, so no
+      operation pipeline, with the message that the task is moving.
+      The gate is a flag set without an await, so no
       call can begin between the decision to check and the gate.
-   2. **Then the checks.** It answers `cutting` only when all of this holds:
+   2. **Then the checks.**
+   It answers `cutting` only when all of this holds:
       - the main session's running turn was started by exactly the queue prompt `prompt_event_id` (not by a
         `platform_prompt` or a `typed_prompt`, and not a later turn the hub has not seen yet), and that turn waits for
         the work VM start;
@@ -375,11 +450,14 @@ The case of the incident: a turn whose work VM start (a `workvm.request`, an imp
         began, the waiting start's aside;
       - no other session of the task on the device is `working` or `resuming`;
       - `within_s` has not passed since the device read the request.
-      The start in flight of the waiting start itself does not count as busy (`_busy_here`, section 3 step 2). Otherwise
+      The start in flight of the waiting start itself does not count as busy (`_busy_here`, section 3 step 2).
+      Otherwise
       it answers `busy` and opens the gate again.
-   3. **The cut.** With `cutting`, still under the locks, it only moves the session to `stopping` with reason
+   3. **The cut.**
+   With `cutting`, still under the locks, it only moves the session to `stopping` with reason
       `device_short` (the gate stays closed; nothing of the session starts from then on, section 3 step 2) and sends
-      `session.release {outcome: "cutting"}`; then it lets go of the locks. Only after that, without any of them, it
+      `session.release {outcome: "cutting"}`; then it lets go of the locks.
+      Only after that, without any of them, it
       takes the waiting start out of its queue so its slot is free - a `workvm.request` or `browser.open` ends
       `failed` with reason `device_short` (as `end_operations` does for a session's operations), an implicit start is
       cancelled (`WorkVms._cancel_starts`, which waits for the start's end and may delete its VM under that VM's lock,
@@ -387,7 +465,8 @@ The case of the incident: a turn whose work VM start (a `workvm.request`, an imp
       (`guest.control(session_id, "interrupt")`, the path of `control` `interrupt` in
       `agent_runner/prompts/deliver.py`), and ends the session `stopped` with reason `device_short` and uploads its
       final checkpoint, as in section 3 step 3.
-4. **The repeat.** The end creates the next main session through the extended `carry_over` (section 3 step 4), on the
+4. **The repeat.**
+The end creates the next main session through the extended `carry_over` (section 3 step 4), on the
    target, and it repeats the cut turn:
    - the hub delivers `prompt_event_id` again (`redeliver_event_id`, carried forward for a stopped session,
      `agent_hub/sessions/prompts.py:172-173`) and gives the next session `failover_of` the cut session with the mark
@@ -408,11 +487,14 @@ The case of the incident: a turn whose work VM start (a `workvm.request`, an imp
      repeated on a device with room (`restore.py:395`, `restored_line(..., failover=)`); and the next attempts of a
      refused or failed start carry `cut` along with `failover_of` and `restore_object`
      (`agent_hub/sessions/retry.py:165`, `agent_hub/sessions/recovery.py:293`), so they still wait for the final
-     checkpoint. `deliver.py:319` reads `failover_of` only to route the prompt to the new session, which a cut needs as
+     checkpoint.
+     `deliver.py:319` reads `failover_of` only to route the prompt to the new session, which a cut needs as
      it is.
-5. **When the bound does not hold** (the hub's check fails, or the device answers `busy`): no cut. The turn goes on,
+5. **When the bound does not hold** (the hub's check fails, or the device answers `busy`): no cut.
+The turn goes on,
    its start waits as today (and gets `timeout` after `WORKVM_QUEUE_SECONDS`), and the hub sets the mark
-   `move_after_turn` on the task. As soon as the main session is `idle` the release request of section 3 is sent at
+   `move_after_turn` on the task.
+   As soon as the main session is `idle` the release request of section 3 is sent at
    once (not at the next round, no cooldown), so the next turn starts on a device with room.
 
 A subagent's turn that waits for a work VM is not cut (section 5); a new subagent starts where there is room
@@ -420,73 +502,100 @@ A subagent's turn that waits for a work VM is not cut (section 5); a new subagen
 
 ### 7. A new subagent on a device with room (option D)
 
-Today a child lives entirely on its parent's device. For a child on another device the following is **added**; only
+Today a child lives entirely on its parent's device.
+For a child on another device the following is **added**; only
 what names a file is used as it is:
 
-1. **Placement.** For a `subagent.request` the hub (`agent_hub/operations/children.py`, today `parent.device_id`)
+1. **Placement.**
+   For a `subagent.request` the hub (`agent_hub/operations/children.py`, today `parent.device_id`)
    keeps the parent's device when it is not short and has room for the child; otherwise it takes a device with room
    for the child (section 1, with the parent task's candidates and the child's size); with none, the parent's device
-   as today. A device without the key of the task's workgroup scope is no candidate (the scheduler's key check,
-   `agent_hub/scheduler/load.py:139-144`). A child in a task's dedicated VM (ADR-112,
+   as today.
+   A device without the key of the task's workgroup scope is no candidate (the scheduler's key check,
+   `agent_hub/scheduler/load.py:139-144`).
+   A child in a task's dedicated VM (ADR-112,
    `agent_runner/subagents/controller.py:310-312`) shares its parent's VM and always stays on the parent's device.
    The placement books the child on its device (section 1) until that device reports its start.
-2. **Start.** The parent's device stays the executor of `subagent.request`. For a remote child it keeps a record of
+2. **Start.**
+The parent's device stays the executor of `subagent.request`.
+For a remote child it keeps a record of
    its own kind (added: `runner.remote_child`, with the instruction, the sender line of `speaker.for_child`,
    `turns.py:228`, and the limits), not a `runner.session` row: `Subagents.reconcile` (`controller.py:827-833`), `tick`,
    `Turns` and `view` work on local child sessions and would stop, suspend or read such a row as a local child and
-   report its state to the hub. It asks the hub to list the child for the chosen device with the initial prompt. The
+   report its state to the hub.
+   It asks the hub to list the child for the chosen device with the initial prompt.
+   The
    chosen device starts it through the session start, with the parent as `parent_session_id` and
    `depth = parent.depth + 1` (`subagents/controller.py`, `start_child`); its amender takes a child the hub lists for
-   it with a parent on another device (added; today it refuses a child it did not ask for itself). The operation's
-   result is `{session_id}` as today. Model access comes from the child's entry in the desired state of its device, as
+   it with a parent on another device (added; today it refuses a child it did not ask for itself).
+   The operation's
+   result is `{session_id}` as today.
+   Model access comes from the child's entry in the desired state of its device, as
    for every child.
-3. **Instructions.** `subagent.instruct` keeps its executor on the parent's device (`Turns.instruct`), which writes
+3. **Instructions.**
+`subagent.instruct` keeps its executor on the parent's device (`Turns.instruct`), which writes
    the instruction with its sender line as a prompt of the child's session to the hub (added: the hub routes a prompt
    to a session of depth > 0 on its device; today the routing of follow-up prompts addresses the main session only,
-   `agent_hub/sessions/prompts.py:259-266`). The child's device hands it over one per turn (added: the hand-over of a
+   `agent_hub/sessions/prompts.py:259-266`).
+   The child's device hands it over one per turn (added: the hand-over of a
    routed child prompt, in the place of `Turns.instruct`'s local hand-over) and answers its acceptance as an event; on
-   that event the parent's device completes the operation. `subagent.stop` goes the same way as the stop of the child
-   session. A child prompt is an event of its own kind (`child_prompt`, added), not a `prompt` of the task, so
-   `task_prompts` (`agent_hub/sessions/prompts.py:116-123`) never routes it to a main session. **Trust** (added):
-   prompt events are verified today as written by a person (`agent_runner/prompts/queue.py` docstring, lines 5-7). A
+   that event the parent's device completes the operation.
+   `subagent.stop` goes the same way as the stop of the child
+   session.
+   A child prompt is an event of its own kind (`child_prompt`, added), not a `prompt` of the task, so
+   `task_prompts` (`agent_hub/sessions/prompts.py:116-123`) never routes it to a main session.
+   **Trust** (added):
+   prompt events are verified today as written by a person (`agent_runner/prompts/queue.py` docstring, lines 5-7).
+   A
    child prompt is a device event instead: the hub accepts it only from the device the
    parent session is currently placed on, for a session whose `parent_session_id` is the writing session, and lists
    it to the child's device with that check recorded; the child's device takes a child prompt only for a child the hub
    lists for it with that parent, and shows its sender line as written by the parent session for the instructing
    person (ADR-083 section 1), as a local child's line is today.
-4. **Result and notice.** The parent's device reads a remote child's `session.output` and `session.hook` events from
+4. **Result and notice.**
+The parent's device reads a remote child's `session.output` and `session.hook` events from
    its inbox (they reach the hub like every device event, and device pulls return them to the devices of the
    workgroup, `agent_hub/device/pull.py:72`) instead of the local outbox drafts (`subagents/results.py`), and pings
-   `subagent.finished` when the end of a turn arrived. `get_subagent_result` answers the same; it may answer a few
+   `subagent.finished` when the end of a turn arrived.
+   `get_subagent_result` answers the same; it may answer a few
    seconds later than for a local child.
-5. **End.** A remote child ends with its parent: the hub lists it `stopping` when the parent ends (added; today the
+5. **End.**
+A remote child ends with its parent: the hub lists it `stopping` when the parent ends (added; today the
    parent's device ends its children itself, `parent_ended`, `turns.py:275`), and the reconcile of the child's device
-   stops a child the hub marks `stopping` (`controller.py`, reconcile, lines 61-63). Its work VMs run on its own
+   stops a child the hub marks `stopping` (`controller.py`, reconcile, lines 61-63).
+   Its work VMs run on its own
    device (scope `session`).
 
 ### 8. A test run on a device with room
 
-A `test.run` whose device is short starts on a device with room for its VM. The session's device packs the copy of the
+A `test.run` whose device is short starts on a device with room for its VM.
+The session's device packs the copy of the
 workspace it would give the run, encrypts it with the key of the task's workgroup scope and uploads it as an object,
 as it uploads a checkpoint; the hub hands the operation to the target device, which fetches and decrypts the copy, runs
-the command in a fresh VM and stores the log encrypted for the task as today. The result, the state and the log reach
+the command in a fresh VM and stores the log encrypted for the task as today.
+The result, the state and the log reach
 the session through the operation as today.
 
 A CI check of a pull request is not a hub operation: the CI controller asks its own runner over a local socket, and
-`pull` counts only a pull request a session of that device created (`agent_runner/ci/area.py`). `capacity` stays a
+`pull` counts only a pull request a session of that device created (`agent_runner/ci/area.py`).
+`capacity` stays a
 probe; the following is added to `check`: when the device is short and its admission would not start the check's VM
 now, the runner of the short device resolves the owner (`pull`) as today and hands the check through the hub to a
 device with room (`ci.handover`, booked there, section 1) with the owner, the check and the head archive its controller
 already wrote into the spool - encrypted with the key of the owner's workgroup scope and uploaded as an object, like
-the copy of a test run, since only the controller holds a GitHub credential. The target's runner runs it like a local
-check and stores the log for the owner's task. `result` and `cancel` (`superseded`, `closed`, `stopped`) of the
+the copy of a test run, since only the controller holds a GitHub credential.
+The target's runner runs it like a local
+check and stores the log for the owner's task.
+`result` and `cancel` (`superseded`, `closed`, `stopped`) of the
 controller go through the short device's runner and the hub to the target; after a restart of either runner the check
 is gone and `result` answers `not_found`, so the controller marks the status `error` as today (decision D-14 stays
-open). The controller sets the commit status as today.
+open).
+The controller sets the commit status as today.
 
 ### 9. What the person sees
 
-No step before a move: the person is not asked. The task page shows a move afterwards as a note, "moved to <device>
+No step before a move: the person is not asked.
+The task page shows a move afterwards as a note, "moved to <device>
 because <device> had no room" (the names of both devices as the page shows devices), with the reason
 (`device_short`, or `device_short` with `cut` when a turn was repeated), and the audit row `task.moved` names the task,
 the source and the target device.
@@ -501,8 +610,10 @@ the source and the target device.
 - Every prompt to a task that is being moved is held up to `RELEASE_TIMEOUT` plus the outbox's delivery window (and
   the device's 30 s reconcile when the hint is lost) before it is delivered, on the new or the old device.
 - A move ends the task's work VMs on the old device: running ones and stopped ones whose disk would otherwise be kept
-  for `WORKVM_KEEP_STOPPED_SECONDS` (24 h, 13-work-vm.md); the new device starts new ones. The repositories come back
-  from the checkpoint as a fresh checkout with the session's own changes (as after a device failure). The next session
+  for `WORKVM_KEEP_STOPPED_SECONDS` (24 h, 13-work-vm.md); the new device starts new ones.
+  The repositories come back
+  from the checkpoint as a fresh checkout with the session's own changes (as after a device failure).
+  The next session
   waits at most 180 s for the final checkpoint (`wait_final`); after that it restores the newest one it has.
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
@@ -511,8 +622,10 @@ the source and the target device.
   when that checkpoint is within the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by
   default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the
   newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported
-  emergency path). A turn that had such an effect still waits for its start (at most `WORKVM_QUEUE_SECONDS`) and moves
-  right after its end. Nothing is ever done twice; the price is that a busy turn may still wait.
+  emergency path).
+  A turn that had such an effect still waits for its start (at most `WORKVM_QUEUE_SECONDS`) and moves
+  right after its end.
+  Nothing is ever done twice; the price is that a busy turn may still wait.
 - A subagent on another device answers its parent a few seconds later than a local one (the events go through the
   hub), and a test run on another device first uploads and downloads the copy of the workspace.
 - New load spreads over the devices: subagents and test runs go where there is room instead of queueing behind the
@@ -521,9 +634,11 @@ the source and the target device.
 ## Implementation (follow-up pull requests)
 
 Six pull requests, each with its tests, stacked on the contracts of 1. 3, 4 and 5 compute short and room behind one
-function of today's terms (`Capacity.low` and the free RAM) that #626's terms replace once it is merged. The hub's
+function of today's terms (`Capacity.low` and the free RAM) that #626's terms replace once it is merged.
+The hub's
 switch `AGENT_HUB_CAPACITY_MOVE` stays off until 5 is merged (decided 2026-12-04), so no task moves before subagents
-and test runs can go elsewhere as well. Amended by [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md)
+and test runs can go elsewhere as well.
+Amended by [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md)
 decision 4: a task whose work VM start is stuck for 600 s moves also with the switch off.
 
 1. Contracts (hub first): the release request with `cut` and `prompt_event_id`, the item `session.release` with the
@@ -624,9 +739,12 @@ decision 4: a task whose work VM start is stuck for 600 s moves also with the sw
 Decided by the orchestrator on the owner's rule that no task waits for a VM while another device has room:
 
 1. **Option C with a bound** (section 6): the hub may end a turn that waits for a work VM and repeat it from its
-   checkpoint on a device with room, but only when the turn has had no effect outside the platform yet. A turn that
-   had one waits to its end, and the task moves then. A comment, a push or a merge is never done twice.
-2. **The other cases** (sections 5 and 8): a test run starts on another device with room. Waiting stays only where a
+   checkpoint on a device with room, but only when the turn has had no effect outside the platform yet.
+   A turn that
+   had one waits to its end, and the task moves then.
+   A comment, a push or a merge is never done twice.
+2. **The other cases** (sections 5 and 8): a test run starts on another device with room.
+Waiting stays only where a
    move is technically impossible or would end running work, such as a terminal attached or a means bound to the
    device; section 5 names each with its reason.
 3. **No step before a move** (section 9): the task page shows the move afterwards as a note.
@@ -635,44 +753,65 @@ Decided by the orchestrator on the owner's rule that no task waits for a VM whil
 ## Addendum (2026-12-05): what the implementation settled
 
 The implementation (#667 contracts, #671 runner, #672 hub, #675 subagents, #674 test runs and CI checks, #676 web and
-docs) keeps every guarantee of this decision. Where it differs from the text above, or settles what the text left
+docs) keeps every guarantee of this decision.
+Where it differs from the text above, or settles what the text left
 open, it is recorded here; the sections above stay as accepted.
 
-1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
-   merged (decided 2026-12-04). Amended by ADR-953 decision 4: the move of a task whose work VM start is stuck is
-   asked whatever the switch says, and every hub sends `queue_move`, for which a runner answers release requests. The hub sends `capacity_move` to devices only from then on, so a runner never meets a
-   hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything. With the switch
+1. **The switch.**
+   Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
+   merged (decided 2026-12-04).
+   Amended by ADR-953 decision 4: the move of a task whose work VM start is stuck is
+   asked whatever the switch says, and every hub sends `queue_move`, for which a runner answers release requests.
+   The hub sends `capacity_move` to devices only from then on, so a runner never meets a
+   hub that accepts only part of what it sends.
+   Without `capacity_move` no runner changes anything.
+   With the switch
    off the hub asks for no release, holds no prompt back for an open mark and refuses no operation, but it still clears
    an open mark (the job's timeout, the session's end), still holds the prompts of a session `stopping` for the move
    that no person asked to stop, and completes the move of a session released before with them, a cut turn repeated
-   first, so switching it off strands no mark and loses no cut turn. In step 4 (#675) the switch gates where a child is
+   first, so switching it off strands no mark and loses no cut turn.
+   In step 4 (#675) the switch gates where a child is
    placed (`child_elsewhere`); the hub always takes the item `child_prompt` and always lists `child_prompts`,
    `remote_children` and `parent_elsewhere`, which list no child while none was placed elsewhere.
-2. **Request identity (section 3).** The device item is named `session_release` (outbox item kinds use underscores)
-   and carries the device time `at`, like the other session items. The release request carries `requested_at`, the
+2. **Request identity (section 3).**
+The device item is named `session_release` (outbox item kinds use underscores)
+   and carries the device time `at`, like the other session items.
+   The release request carries `requested_at`, the
    hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub
    ignores an answer to an earlier one as an answer; a cut is still taken from the `stopping` transition the device
-   sends before its answer. The `stopping` transition and the end of a cut session name `cut` and `prompt_event_id`,
+   sends before its answer.
+   The `stopping` transition and the end of a cut session name `cut` and `prompt_event_id`,
    so a late cut and a device failure right after the cut repeat the prompt.
-3. **The refusal of a moving session (sections 3 and 6).** The device refuses calls and operations of a session only
+3. **The refusal of a moving session (sections 3 and 6).**
+The device refuses calls and operations of a session only
    while the hub sends `capacity_move` and only for a session it released or cut itself, through a durable mark
-   written with the `stopping` transition, so a restart keeps it. A refused operation ends `upstream_error` with the
-   message that the task is moving; a refused work VM call gets the tool error `unavailable`. Any other `stopping`
-   session behaves as before. When the hub stops sending `capacity_move`, the device drops only the marks of sessions
-   that are no longer `stopping`, so a cut session stays refused until it has ended, also after a restart. The end of
+   written with the `stopping` transition, so a restart keeps it.
+   A refused operation ends `upstream_error` with the
+   message that the task is moving; a refused work VM call gets the tool error `unavailable`.
+   Any other `stopping`
+   session behaves as before.
+   When the hub stops sending `capacity_move`, the device drops only the marks of sessions
+   that are no longer `stopping`, so a cut session stays refused until it has ended, also after a restart.
+   The end of
    a released or cut session names `device_short`, `cut` and `prompt_event_id` whoever stops it, read from the same
-   mark. The withdrawn `workvm.request` or `browser.open` of a cut ends `device_short`; a guest whose image predates
+   mark.
+   The withdrawn `workvm.request` or `browser.open` of a cut ends `device_short`; a guest whose image predates
    this change gets `upstream_error` with the same message.
-4. **The follow-up after a move without a next session (section 4).** Within `MOVE_COOLDOWN` (30 minutes) of the
+4. **The follow-up after a move without a next session (section 4).**
+Within `MOVE_COOLDOWN` (30 minutes) of the
    released session's end, a follow-up still counts as part of the move: it goes to the stored target first, else the
-   next device with room, else the scheduler. Later the scheduler places it as before. `task.moved` is written at the
+   next device with room, else the scheduler.
+   Later the scheduler places it as before.
+   `task.moved` is written at the
    end of every released session: with the device of the next session when the end creates one, else with the stored
    target when one is stored; a follow-up within the cooldown writes it only for another device; never for the source
    device.
 5. **Remote children (section 7).**
    - No event kind of its own for an instruction: its text travels in the parent's existing `operation.params` event,
-     sealed for the workgroup as before. The outbox item `child_prompt` (steps `routed`, `accepted`, `refused`) carries
-     only the routing and the answer. The guarantees of section 7 hold: `task_prompts` reads only `prompt` events, so
+     sealed for the workgroup as before.
+     The outbox item `child_prompt` (steps `routed`, `accepted`, `refused`) carries
+     only the routing and the answer.
+     The guarantees of section 7 hold: `task_prompts` reads only `prompt` events, so
      an instruction never reaches a main session; the hub takes `routed` only from the device of the operation's
      session, only for that session's own child and only for a live operation, and `accepted`/`refused` only from the
      child's device; the child's device builds the sender line of the parent with `speaker.for_child`.
@@ -682,13 +821,17 @@ open, it is recorded here; the sections above stay as accepted.
      the instruction, in the child's own event order; a remote child that ends pings its parent once, as a local child.
    - The turn ends with a second mark the child's device writes where it ends the turn itself: `session.status` with
      state `idle`, reason `instruction_ended` and the instruction's ID, with `turn_ceiling` when the child accepted
-     another prompt during that turn. Only an end mark above the instruction's start mark in the child's event order
-     ends that instruction's turn. The parent's device reads no `session.hook` event of a remote child (unlike
+     another prompt during that turn.
+     Only an end mark above the instruction's start mark in the child's event order
+     ends that instruction's turn.
+     The parent's device reads no `session.hook` event of a remote child (unlike
      section 7 item 4, "Result and notice"): a `Stop` or `StopFailure` ends no turn there, so a turn the platform
      continues after a retryable model error stays the instruction's turn.
    - A child whose instruction cannot be handed over answers `refused` with a code, which fails the parent's
-     `subagent.instruct`. A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
-     most 3600 s from first sight. A refused instruction, or one whose operation is no longer `accepted` or
+     `subagent.instruct`.
+     A placed child whose request does not arrive fails after 600 s from a drained inbox pull, at
+     most 3600 s from first sight.
+     A refused instruction, or one whose operation is no longer `accepted` or
      `executing`, keeps no task (section 2) and is not listed in `child_prompts`.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
@@ -697,53 +840,71 @@ open, it is recorded here; the sections above stay as accepted.
      remote children that ended within the last hour again, with the same ping ID, and the guest drops a repeat.
 6. **Test runs and CI checks (section 8).**
    - The source keeps waiting for a handed run after its own restart (decided 2026-12-05 by the person instructing
-     the task); a run whose result never comes ends `failed`/`timeout` after its limit plus two hours. A target
-     restart ends the run `failed` and never repeats it. A handed run is cancelled on the target when its task closes
-     or its session ends. The target skips a run accepted 25 minutes or more ago, so the hub's 30-minute expiry ends
-     it instead of a late start. The source takes only the result the hub attests, written by the target.
-   - **The result before the hub attests it.** While `handed_runs_out` of the source's device state lists nothing for
+     the task); a run whose result never comes ends `failed`/`timeout` after its limit plus two hours.
+     A target
+     restart ends the run `failed` and never repeats it.
+     A handed run is cancelled on the target when its task closes
+     or its session ends.
+     The target skips a run accepted 25 minutes or more ago, so the hub's 30-minute expiry ends
+     it instead of a late start.
+     The source takes only the result the hub attests, written by the target.
+   - **The result before the hub attests it.**
+     While `handed_runs_out` of the source's device state lists nothing for
      a handed run yet, the source also takes the first `operation.result` of the operation signed by the device it
      handed the run to (the target), as soon as it reaches the source's inbox; once the hub lists the run ended with a
      result, the source takes exactly that attested one.
    - A CI check uses the device-wide hint `handover_room` for the controller's `capacity` probe and asks
-     `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size. A check that
-     the target never started may run on the source after all; one that started is never repeated (D-14). For a CI
+     `POST /v1/device/ci-handovers/room` before it uploads anything; a refused check backs off per size.
+     A check that
+     the target never started may run on the source after all; one that started is never repeated (D-14).
+     For a CI
      check, short counts waiting `ci` starts as well as `work` starts, because both use one admission.
-   - **Booked (section 1).** A handed test run or CI check stays booked on its target after it started until a
+   - **Booked (section 1).**
+     A handed test run or CI check stays booked on its target after it started until a
      heartbeat or connect of the target came 15 s (one heartbeat interval, `SAMPLE`) after its start; before, its VM
      is in no capacity sample the hub has, so the hub would count its room twice.
-7. **The note on the task page (section 9).** The note shows while the session the newest `task.moved` row names (the
+7. **The note on the task page (section 9).**
+The note shows while the session the newest `task.moved` row names (the
    released one) is the current main session, is the session the current one repeats a cut turn from, or is the main
-   session right before the current one - then only while the current one runs on the row's target device. After a
+   session right before the current one - then only while the current one runs on the row's target device.
+   After a
    later session, or when the follow-up runs on another device, no note is shown.
-8. **Migrations.** Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
+8. **Migrations.**
+Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
    collides (decided 2026-12-05 by the person instructing the task).
-9. **The device's bound of a cut is wider (section 6 steps 2 and 3, added 2026-12-07).** Besides the operations
+9. **The device's bound of a cut is wider (section 6 steps 2 and 3, added 2026-12-07).**
+Besides the operations
    recorded since the turn began, the device keeps the turn for every open operation of the task (`received`,
    `accepted`, `executing`) whose class is not `read`, whatever its age - for example a `browser.open` of an earlier
    turn whose start is granted during the decision -, and for every browser action of the task in flight from its
-   leaving check to its end, whatever call or operation it belongs to. The executing `workvm.request` or
-   `browser.open` whose own start waits in the queue and the operations the gate refused stay aside. The device then
+   leaving check to its end, whatever call or operation it belongs to.
+   The executing `workvm.request` or
+   `browser.open` whose own start waits in the queue and the operations the gate refused stay aside.
+   The device then
    answers `busy`; a cut is never taken where the text above would have refused it.
 10. **What counts as a move, the booked need and a refused cut (sections 1, 3, 4 and 6; review of #672).**
     - Only the release itself makes a session a released one: an open mark, the device's answer `releasing` or
-      `cutting`, or its `stopping` or `stopped` with `device_short`. The `device_short` of the first transition of a
+      `cutting`, or its `stopping` or `stopped` with `device_short`.
+      The `device_short` of the first transition of a
       next session a move created never does, so a failed start, a later end or a follow-up after a normal end of the
       moved session creates and places its next session as after any other end and writes no further `task.moved`.
-    - The mark stores the task's need at the request (its work VMs and its waiting starts). It stays booked on the
+    - The mark stores the task's need at the request (its work VMs and its waiting starts).
+      It stays booked on the
       target while the mark is open and for the next session until that session has a VM, so the start that caused a
       cut stays booked after the device withdrew it (section 6 step 3).
     - After the device answered `busy` to a cut, the job does not ask for a cut of that turn again: the task moves
       right after the turn (section 6 step 5), and no further request holds its prompts, refuses its operations or
       uses one of the round's releases.
     - The job asks the sessions of a short device in turn (section 4): never asked first, then the one asked longest
-      ago, and only then the longest unused. An answer `busy` between turns (or no answer) sets no cooldown, but the
+      ago, and only then the longest unused.
+      An answer `busy` between turns (or no answer) sets no cooldown, but the
       session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
       every round while another session of the device is never asked.
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
       holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
       long as no person asked to stop it
-      (`session.control` `stop`). After a person's stop the end creates no next session, so a prompt creates the next
+      (`session.control` `stop`).
+      After a person's stop the end creates no next session, so a prompt creates the next
       main session at once and operations are accepted, as for every ending session.
     - The hub judges a slow work start entry by entry (section 1): each entry of the device's queue by
       `SLOW_QUEUE_SECONDS` (60 s, the bound of the runner's alarm; `agent_hub.capacity.room.waited_long` - since

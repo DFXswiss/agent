@@ -13,19 +13,25 @@ subscription is a detail
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use (amended by ADR-896: a member of a workspace sees everybody of the member's organizations on the workspace's subscriptions, with the total); since 2026-12-04 also which subscription served each session, with every detail (section 5)
+- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes;
+  the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span;
+  the owner sees everybody, everybody else their own use (amended by ADR-896: a member of a workspace sees everybody of the member's organizations on the workspace's subscriptions, with the total); since 2026-12-04 also which subscription served each session, with every detail (section 5)
 
 Builds on [ADR-090](090-every-subscription-logged-in-centrally.md) (subscriptions as records, `use.orgs`, the
 readings), [ADR-091](091-subscriptions-at-a-glance.md) (the page "My subscriptions") and
 [ADR-083](083-who-speaks-in-a-shared-session.md) §2 (`triggered_by`, the consumption per person through DFX access).
-Work package KOR-75. No new rule of the concept: the owner asked for an overview within
+Work package KOR-75.
+No new rule of the concept: the owner asked for an overview within
 [E-30](../KONZEPT.md#e-30) and [E-31](../KONZEPT.md#e-31).
 
 ## Context
 
-The owner of several Claude subscriptions switched them on for an organization (`use.orgs`, ADR-090 §3). The sessions
-of colleagues, and of agent accounts, now draw on the same 5-hour and weekly quotas. The owner asked on 2026-11-26 for
-an overview "where I see which of my colleagues used how many tokens, or how much of the subscription". The hub knew
+The owner of several Claude subscriptions switched them on for an organization (`use.orgs`, ADR-090 §3).
+The sessions
+of colleagues, and of agent accounts, now draw on the same 5-hour and weekly quotas.
+The owner asked on 2026-11-26 for
+an overview "where I see which of my colleagues used how many tokens, or how much of the subscription".
+The hub knew
 the tokens per session (`hub.usage_counter`), the person behind a request (`triggered_by`, ADR-083 §2) and the newest
 reading per subscription (`hub.subscription_quota`, the owner's `quota_snapshot`), but not which subscription served a
 request: only the runner knew it (the pool binding `sub-<id>`, or the owner's own record).
@@ -37,31 +43,39 @@ The provider measures the quota per subscription only; nobody measures it per pe
 ### 1. The runner names the subscription of a request, the hub keeps tokens per subscription and person
 
 - The `usage` outbox item gains `subscription_id` (record ID or null), sent only to a hub whose device state has
-  `subscriptions.api >= 2` (an older hub refuses unknown fields). The runner takes it from the session's access
+  `subscriptions.api >= 2` (an older hub refuses unknown fields).
+  The runner takes it from the session's access
   (`agent_runner.model.served`): a pool entry `sub-<id>` gives that record; a token file of the operator gives null (no
   record); a session once provisioned from the pool whose binding ended gives the entry its stored access key names
   (section 5, since 2026-12-04; before, and still for a session without a stored label, null: its late usage is not
-  the owner's own); otherwise the owner's own subscription gives the ID of the cached primary record. Deltas of different
+  the owner's own); otherwise the owner's own subscription gives the ID of the cached primary record.
+  Deltas of different
   subscriptions are never merged into one item.
 - The hub (handler after the usage base handler) adds the item's requests and four token counts to
   `hub.subscription_usage` (migration 0042): one row per record, five-minute slot of the request time, person and
-  session. The person is `triggered_by` when that person wrote a prompt of the session's task (the rule of the
-  charges), else the session's owner. A row is kept only when the record may serve the session: the primary record of
-  the session's owner, or a further record whose use mirror names the session's organization or the pool. A wrong or
+  session.
+  The person is `triggered_by` when that person wrote a prompt of the session's task (the rule of the
+  charges), else the session's owner.
+  A row is kept only when the record may serve the session: the primary record of
+  the session's owner, or a further record whose use mirror names the session's organization or the pool.
+  A wrong or
   foreign record is dropped silently, so a device can neither refuse an item nor book it to someone else's
-  subscription. The rows go with their record; no content, no token, no name.
+  subscription.
+  The rows go with their record; no content, no token, no name.
 
 ### 2. The answer: windows, a chosen span, an estimated share
 
 `GET /v1/me/subscriptions/usage?period=five_hour|week|range[&since&until]` (03-api.md §4.8):
 
 - `five_hour` / `week`: the **running window of each subscription**, from its newest reading's `resets_at` minus 5 h /
-  7 d until now; `measured` carries that window's `used_percent`, `resets_at` and the time of the reading. Without such
+  7 d until now; `measured` carries that window's `used_percent`, `resets_at` and the time of the reading.
+  Without such
   a reading (none, unreadable, no reset, reset passed) the last 5 h / 7 d count and `measured` is null.
 - `range`: a span the user chooses (at most 92 days); the provider measures no quota for it, so `measured` is null.
 - Per person: requests, input, output, cache read and cache write tokens, their sum, the distinct sessions,
   `token_share` (the person's tokens over all tokens on that subscription in the span) and
-  `estimated_percent` = `token_share` × `measured.used_percent`. It is labelled **estimated** everywhere: it splits the
+  `estimated_percent` = `token_share` × `measured.used_percent`.
+  It is labelled **estimated** everywhere: it splits the
   measured use – including use outside the platform and the provider's own weighting of token kinds – in proportion
   to the tokens the platform saw.
 - Spans are exact to five minutes (the slot of the start counts whole).
@@ -71,14 +85,17 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - The **owner** sees every own subscription (also unused ones) with every person and the total.
 - **Every person** sees their own use of other people's subscriptions: such a subscription is listed when the caller
   used it in the span, with the caller's row only and no total.
-- Organizations and admins see nothing more here. Numbers only.
+- Organizations and admins see nothing more here.
+  Numbers only.
 - Since 2026-12-04 (section 5) every reader of a task (`task:read`) also sees, per session of that task, which
   subscription records served it - their IDs and owners and the session's figures on each -, also a record of another
   person; the owner's task of that day sets this rule ("the task's readers see its sessions' subscription names and
-  figures; never a token or credential"). The name of a record stays sealed: a reader's client names only the reader's
+  figures; never a token or credential").
+  The name of a record stays sealed: a reader's client names only the reader's
   own records and calls another person's "subscription of <owner>" (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
-  ID, never by its owner; another person's primary one stays "subscription of <owner>"). The overview of this section
+  ID, never by its owner; another person's primary one stays "subscription of <owner>").
+  The overview of this section
   is unchanged; its per-session breakdown (`by_session`) lists only sessions of rows the caller already saw, and a task
   title only where the caller reads the workgroup.
 - Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): every subscription of another owner the caller's
@@ -91,15 +108,18 @@ The provider measures the quota per subscription only; nobody measures it per pe
 - Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10, the owner: "alle workspace
   mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen"): a subscription of another owner the
   caller's sessions may use through one of the caller's organizations (the scope of `shared`, ADR-703 §1) is one of the
-  caller's workspace. The caller sees it like an own one - the total and every person with their sessions - for the use
+  caller's workspace.
+  The caller sees it like an own one - the total and every person with their sessions - for the use
   by the sessions of those organizations and the caller's own; the clients name the people by the organization's
-  member list. Every other subscription of another owner keeps the rule above (the caller's row only, no total).
+  member list.
+  Every other subscription of another owner keeps the rule above (the caller's row only, no total).
 
 ### 4. Where
 
 - Web: the page "My subscriptions" gains the section "Who used how much": the period (5-hour window, week, choose) and
   per subscription a table person × tokens × sessions × share × estimated share, the measured value and its age, the
-  total for own subscriptions. Below it, the usage through DFX access per person from the organization's billing
+  total for own subscriptions.
+  Below it, the usage through DFX access per person from the organization's billing
   (ADR-083 §2, the last 30 days) with a link to the settings section "Credit and usage" – reused, not rebuilt.
   2026-12-02: the section moved to the sub-page `/subscriptions/usage` of "My subscriptions" (linked both ways,
   06-web.md §4.0), unchanged; with many subscriptions it made the page too long. 2026-12-04
@@ -107,26 +127,32 @@ The provider measures the quota per subscription only; nobody measures it per pe
   is shown on the page "Credit and usage" of the organization (`/o/:org/billing`) only; the sub-page keeps the sentence
   what it is and the link there.
   Amended by [ADR-796](796-calm-pages.md) (2026-12-08, presentation only; 06-web.md §4.0 describes it): the page no
-  longer shows one table per subscription with every session open. `/subscriptions/usage` opens with the figures the
+  longer shows one table per subscription with every session open.
+  `/subscriptions/usage` opens with the figures the
   hub's answer gives (its subscriptions, the ones it lists people for, the ones it lists none for – no
   "full" count, a state the hub does not deliver: rule E-58) and the ten fullest subscriptions in use, one row each
   (the measured use as a bar, the reset, the three people who used most); `/subscriptions/usage/all` is the full
   list with search, order and filters; `/subscriptions/usage/:subscription` is one subscription with its measured
   value and its age, its total and its people – tokens, share and estimated share per person, the tokens by kind and
-  the sessions behind a disclosure each. The period stands in the address of all three. Nothing of the answer is
-  left out. Amended by §7 (2026-12-11): the landing page lists the people, the subscriptions are a detail.
+  the sessions behind a disclosure each.
+  The period stands in the address of all three.
+  Nothing of the answer is
+  left out.
+  Amended by §7 (2026-12-11): the landing page lists the people, the subscriptions are a detail.
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also
   reachable through the MCP server (`search`/`run`, KOR-63); own subscriptions carry the name and address as `list`
   shows them; `dfx_access` names `agent-platform billing --org`.
 - 2026-12-04 ([ADR-091](091-subscriptions-at-a-glance.md) §3e): this overview says who used how much, never how much
-  is left. "How much is left" - "net x% free", "usable now: x of y", the next release, when it is free again - is the
+  is left.
+  "How much is left" - "net x% free", "usable now: x of y", the next release, when it is free again - is the
   hub's `GET /v1/me/subscriptions/summary`, shown alike by the page "My subscriptions" and `agent-platform subscriptions
   summary`; neither `estimated_percent` nor the windows of `subscriptions list` are added up into such a figure.
 
 ### 5. Change 2026-12-04: which subscription served each session, with every detail
 
 The owner on 2026-12-04, on the overview that counted only per person and subscription: "das ist ein bug! sofort
-beheben lassen, ich will alle details wissen". `session show` of a main session showed `model_access: subscription`
+beheben lassen, ich will alle details wissen".
+`session show` of a main session showed `model_access: subscription`
 but no subscription, `task usage` only tokens per model, `subscriptions usage` only per subscription and person -
 although `hub.subscription_usage` keeps every row per session.
 
@@ -136,36 +162,46 @@ although `hub.subscription_usage` keeps every row per session.
   requests, the four token counts, their sum and `token_share` of the session's tokens; `current` the record of the
   latest use while the session's access is `subscription` and the session has not ended, else null (the access names
   what it runs on instead);
-  `unattributed_tokens` the session's tokens no row holds. Right `task:read`: every reader of the task sees the record
+  `unattributed_tokens` the session's tokens no row holds.
+  Right `task:read`: every reader of the task sees the record
   IDs and figures, never a name or a token.
 - **Per person and session**: `GET /v1/me/subscriptions/usage` adds per person `by_session` (session and task ID,
   `readable` with the `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, first and last
   use, requests and tokens;
   at most 500, the latest first, `by_session_truncated`) and the filters `session` and `task`, which narrow the
   breakdown and leave out people and subscriptions without such use; the figures stay those of the whole span.
-- **Names**: the hub has none. The agent tool and the web client name an own record as "My subscriptions" /
+- **Names**: the hub has none.
+  The agent tool and the web client name an own record as "My subscriptions" /
   `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record by its ID, never by its owner;
   another person's primary one stays named by its owner), and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
-  workgroup. `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
+  workgroup.
+  `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in
   every session row of the tab "Consumption", on the session detail page and, below each person, the latest ten
-  sessions on the sub-page "Who used how much" (a fixed small list; the agent tool lists every one). The tab
+  sessions on the sub-page "Who used how much" (a fixed small list; the agent tool lists every one).
+  The tab
   "Sessions" of the task page shows no second copy: the tab "Consumption" is the usage view of the task's sessions
-  (06-web.md §12.3b, one presentation per piece of information). The web names a record, never shows its ID (E-19);
+  (06-web.md §12.3b, one presentation per piece of information).
+  The web names a record, never shows its ID (E-19);
   amended by [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record is "Shared
-  subscription" with its ID, never its owner. Amended by [ADR-796](796-calm-pages.md) (2026-12-08): on the pages of
+  subscription" with its ID, never its owner.
+  Amended by [ADR-796](796-calm-pages.md) (2026-12-08): on the pages of
   "Who used how much" the sessions of a person are a list on the page of the subscription, behind a disclosure – ten
   at first, the rest by the list's own control, no longer "the latest ten" only –, and the ID of a shared
   subscription and of a session is handed out by a copy control beside the name instead of being shown.
-- **Root cause of missing rows**: the runner took the record of a request from volatile state. The renewal drops the
+- **Root cause of missing rows**: the runner took the record of a request from volatile state.
+  The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
   the journal can still hand over requests of that session; only `runner.operator_origin` was left, so those requests
-  were sent with `subscription_id: null` and the hub kept no row. The runner now names the pool entry from the label and
+  were sent with `subscription_id: null` and the hub kept no row.
+  The runner now names the pool entry from the label and
   access key the last resolution stored (`runner.session.model_label`/`model_key`, runner migration
   `0068_session_model_label`), which survive the binding, a pause and a restart; a session resolved before those
-  columns keeps the former rule. Rows lost before this change are not restored; `unattributed_tokens` shows them per
-  session. The record is still taken when a request is handed over, not when it was sent: a request of the pool period
+  columns keeps the former rule.
+  Rows lost before this change are not restored; `unattributed_tokens` shows them per
+  session.
+  The record is still taken when a request is handed over, not when it was sent: a request of the pool period
   handed over after the session moved to another access counts for the access it moved to (before: for none).
 - `hub.subscription_usage` gains an index on `session_id` (hub migration `0078_subscription_usage_session`), so the
   session and task reads do not scan the table.
@@ -177,23 +213,31 @@ fill, its reset and "Joshua 52,7 %, du 47,3 %"), verbatim: "diese darstellung ma
 wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes
 detail".
 
-- **The unit: percent of one subscription's quota.** The hub (owner rule of 2026-12-10: nothing is computed in the
+- **The unit: percent of one subscription's quota.**
+  The hub (owner rule of 2026-12-10: nothing is computed in the
   browser) adds to `GET /v1/me/subscriptions/usage` the required `people` and `people_total` (contract change
   USAGE-PER-PERSON): per person across every subscription of the answer the sums of the counts, the distinct sessions,
   `quota_percent` – the sum of the person's `estimated_percent` (§2) over the subscriptions with a measured window, so
   100 means one full window of one subscription, comparable across subscriptions and periods –, `quota_share` (the
   person's share of everybody's `quota_percent`), `token_share` (of everybody's tokens) and `subscriptions` (the
-  person's figures per subscription, the largest estimated share first). Order: `quota_percent` descending (null last),
-  tokens, user ID. Without a measured window - always for a chosen span - `quota_percent` is null and the order is by
-  tokens. It stays an **estimate**, as §2 says. A person is listed when listed in any entry, with what §3 lets the
-  caller see there; an agent account is a person of its own. Under the filter `session`/`task` (§5) the people are
+  person's figures per subscription, the largest estimated share first).
+  Order: `quota_percent` descending (null last),
+  tokens, user ID.
+  Without a measured window - always for a chosen span - `quota_percent` is null and the order is by
+  tokens.
+  It stays an **estimate**, as §2 says.
+  A person is listed when listed in any entry, with what §3 lets the
+  caller see there; an agent account is a person of its own.
+  Under the filter `session`/`task` (§5) the people are
   built from the entries the filter keeps: a person counts only the entries the person is kept in, and the shares and
   `people_total` are over the people kept.
 - **The page** (06-web.md §4.0): `/subscriptions/usage` opens with the figures of the people (people with use, consumed
   in total, who consumed most), one sentence that explains the unit, and the ten people who consumed most – name, the
   share of everything consumed as a bar with its value as text, "≈ x % of one subscription", tokens and sessions –;
-  which subscriptions a person used is closed until asked for. `/subscriptions/usage/people` is the full list of the
-  people. The view per subscription (`/subscriptions/usage/all` and the page of one subscription) stays, reached only
+  which subscriptions a person used is closed until asked for.
+  `/subscriptions/usage/people` is the full list of the
+  people.
+  The view per subscription (`/subscriptions/usage/all` and the page of one subscription) stays, reached only
   through a secondary link ("Show by subscription"), as do the unused subscriptions.
 - **Agent tool**: `subscriptions usage` passes `people` (named and marked like the people of an entry) and
   `people_total` on, with `unit`, the sentence of the unit.
@@ -201,10 +245,12 @@ detail".
 ## Consequences
 
 - The hub sees which subscription served how many tokens of which person in which five minutes – metadata of the same
-  kind as the charges per person (04-crypto §7). It already saw the tokens per session, the person and which
+  kind as the charges per person (04-crypto §7).
+  It already saw the tokens per session, the person and which
   organizations may use a subscription.
 - A runner without this release sends no `subscription_id`: its sessions are missing from the overview, nothing is
-  wrong. Roll-out: hub first (it announces `subscriptions.api: 2`), then runners.
+  wrong.
+  Roll-out: hub first (it announces `subscriptions.api: 2`), then runners.
 - Use before the roll-out is not attributed retroactively.
 - The share of the quota stays an estimate; a better split needs per-person measurements the provider does not offer.
 

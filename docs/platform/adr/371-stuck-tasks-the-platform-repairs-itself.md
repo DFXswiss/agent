@@ -2,19 +2,26 @@
 
 Status: Accepted (2026-12-01)
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of ADR-308 is removed, so neither the automatic attempt nor the watchdog excludes it any more.
-Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): no person acts in a turn any more. A continuation (section 3, the Summary's last sentence) still keeps the person of the interrupted turn and whether that turn was typed, for the audit only (`credentials.acting.continue_turn`); its access follows the task, so a continuation without a person keeps the same access, and `acting.NO_ACTOR` is removed.
+Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): no person acts in a turn any more.
+A continuation (section 3, the Summary's last sentence) still keeps the person of the interrupted turn and whether that turn was typed, for the audit only (`credentials.acting.continue_turn`); its access follows the task, so a continuation without a person keeps the same access, and `acting.NO_ACTOR` is removed.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
-- Summary: A main session that fails for a reason the platform is responsible for (its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the prompt did not arrive, the model sign-in could not be used, or the new watchdog ended it in a transitional state) is started again by the hub with the unanswered instruction, at most three times in a row with growing waits (30 s, 2 min, 10 min) and a visible note; only then is the task stuck. Every transitional state (`requested` on a device, the start chain, `resuming`, `stopping`) has a maximum duration; a session that stays longer is ended `stalled` and its device stops it; a prompt that waits more than 5 minutes undelivered for an idle or suspended session is delivered by a new attempt at once; a session whose agent unit no longer runs in its VM ends `agent_exited` within about 30 seconds (the runner reads the units past the guest) and is started again. A continuation the runner writes after a refused model access keeps the person of the interrupted turn, so GitHub actions of that person's instruction are not refused after it
+- Summary: A main session that fails for a reason the platform is responsible for (its VM, sandbox, agent or guest did not come up or went away, the runner restarted, the prompt did not arrive, the model sign-in could not be used, or the new watchdog ended it in a transitional state) is started again by the hub with the unanswered instruction, at most three times in a row with growing waits (30 s,
+  2 min, 10 min) and a visible note; only then is the task stuck.
+  Every transitional state (`requested` on a device, the start chain, `resuming`, `stopping`) has a maximum duration; a session that stays longer is ended `stalled` and its device stops it; a prompt that waits more than 5 minutes undelivered for an idle or suspended session is delivered by a new attempt at once;
+  a session whose agent unit no longer runs in its VM ends `agent_exited` within about 30 seconds (the runner reads the units past the guest) and is started again.
+  A continuation the runner writes after a refused model access keeps the person of the interrupted turn, so GitHub actions of that person's instruction are not refused after it
 
 Implements HOT-51, stage 1 (points 1, 2 and 7 of the owner's instruction), with [E-19](../KONZEPT.md#e-19) (exclude the
 class, not the case), [E-05](../KONZEPT.md#e-05) (what is missing is done, not explained) and
-[E-02](../KONZEPT.md#e-02) (say clearly instead of failing silently). Builds on ADR-049/ADR-075 §7 (the hub's next
+[E-02](../KONZEPT.md#e-02) (say clearly instead of failing silently).
+Builds on ADR-049/ADR-075 §7 (the hub's next
 attempt after a capacity refusal, `session.not_before`), ADR-079 §4 (the attempt after the owner connected model
 access), ADR-087 (device failure: `failover_of`, `redeliver_event_id`, `restore_object`, the restart path), ADR-083
 (ordered prompt routing), ADR-070 with its addendum HOT-28 (continuations of the platform keep the person of the turn)
-and HOT-44 (the runner's resync after a refused transition). Not in this ADR: the situation "Steckt fest" with its reason
+and HOT-44 (the runner's resync after a refused transition).
+Not in this ADR: the situation "Steckt fest" with its reason
 and the action "neu starten" (point 5), the measured values and alarms (point 6) and the end of old agent processes in
 the VMs (point 4) follow in stage 2; booking finished tasks as finished and the situations "Wartet auf Merge", "Bei
 einer Person", "Wartet auf Antwort" and "Fertig" are HOT-53's; the duration of `prompt_delivering` (point 3) is
@@ -24,19 +31,25 @@ HOT-42's.
 
 - The overview "Alle Tasks" showed "75 Kein Agent – Steckt fest oder ist fertig und nicht abgeschlossen, davon 13
   stecken fest", and the owner wrote: "kümmere dich bitte um jeden einzelnen agent der feststeckt".
-- The owner's rule of the same day: "wenn es irgendwo zu überlastungen kommt dann ist es ein bug". That someone has to
+- The owner's rule of the same day: "wenn es irgendwo zu überlastungen kommt dann ist es ein bug".
+  That someone has to
   restart stuck agents one by one by hand is the same bug.
 - Point 1: "Scheitert eine Sitzung aus einem Grund, den die Plattform zu verantworten hat (`agent_start_failed`,
   `guest_unreachable`, `model_access_unavailable`, Neustart des Runners, verlorene Modell-Anmeldung), startet die
-  Plattform sie selbst neu und stellt den letzten unbeantworteten Prompt wieder zu. Mit Grenze gegen Schleifen
-  (Anzahl, Abstand) und sichtbarem Vermerk in der Aufgabe. Erst wenn das nicht hilft, gilt die Aufgabe als
+  Plattform sie selbst neu und stellt den letzten unbeantworteten Prompt wieder zu.
+  Mit Grenze gegen Schleifen
+  (Anzahl, Abstand) und sichtbarem Vermerk in der Aufgabe.
+  Erst wenn das nicht hilft, gilt die Aufgabe als
   festsitzend."
 - Point 2: "`requested`, `vm_assigning`, `vm_ready`, `starting`, `resuming`, `prompt_delivering` und `stopping` haben
-  je eine Höchstdauer. Wird sie überschritten, greift Punkt 1. Eine Aufgabe in einem solchen Zustand zählt in der
+  je eine Höchstdauer.
+  Wird sie überschritten, greift Punkt 1. Eine Aufgabe in einem solchen Zustand zählt in der
   Übersicht nicht als „Läuft“."
 - Point 7 (addendum after the task "PRD-Betrieb der Passkey-Wallet"): "Setzt die Plattform eine Sitzung selbst fort
   (Wiederanlauf, Neustart des Runners, erneute Zustellung, selbsttätiges Wiederanstossen aus Punkt 1), bleibt die
-  handelnde Person erhalten. Massgeblich ist die Person, deren Anweisung die Sitzung gerade ausführt. GitHub-Aktionen
+  handelnde Person erhalten.
+  Massgeblich ist die Person, deren Anweisung die Sitzung gerade ausführt.
+  GitHub-Aktionen
   dieser Anweisung dürfen nach einer Fortsetzung nicht abgelehnt werden, und niemand muss die Anweisung noch einmal
   schreiben."
 - On point 3: the fixed queues found in the review of #354 (`STARTS_AT_ONCE`, `WRITE_WAIT_S`) are HOT-42's; "Baue das
@@ -63,9 +76,11 @@ What existed (and is reused, not duplicated):
   the owner stores a credential after the failure; a failure with a credential already stored stayed `failed`.
 - **Device failure** (ADR-087): `failover_of`, `redeliver_event_id` (the interrupted instruction delivered once more)
   and `restore_object`; the successor after a restart (`device_shutdown`, `guest_unreachable`) only for a session the
-  sweep had marked interrupted (its device away for more than 300 s). A runner restart within that time, a VM that
+  sweep had marked interrupted (its device away for more than 300 s).
+  A runner restart within that time, a VM that
   died while its device stayed online, a failed agent start: the task stayed `failed` with "Retry".
-- **HOT-44**: the runner's full state after a refused transition. **HOT-28**: continuations of the runner keep the
+- **HOT-44**: the runner's full state after a refused transition.
+  **HOT-28**: continuations of the runner keep the
   acting person (credit, model switch, rate-limit retry, branch notice).
 - No transitional state had a maximum duration: a session the runner had lost stayed `resuming` for hours, and its
   task derived to `starting`.
@@ -78,31 +93,38 @@ What existed (and is reused, not duplicated):
   `stalled` (§2), `context_overflow` (added 2026-12-11, ADR-064 section 1a: the conversation no longer fit the model's
   context window even after compaction; the attempt starts a new conversation, `context_refused`) and
   `model_access_unavailable` **when the owner holds a model credential** (a lost or unreadable
-  sign-in; without one the owner must connect one first and ADR-079's attempt applies). Not: what a person or the
+  sign-in; without one the owner must connect one first and ADR-079's attempt applies).
+  Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the
   interrupted session of ADR-087 §3.7) and `oom` (the session's own work).
 - **When**: the failed session is the newest main session of an open task, no user
-  stopped it and it was not `stopping`. Decided in the transaction that stores the failure, before it is stored, like
+  stopped it and it was not `stopping`.
+  Decided in the transaction that stores the failure, before it is stored, like
   the capacity attempt; the task never shows `failed` in between.
 - **What it takes**: the undelivered prompts in order, and when the turn was running (`working`, not interrupted by a
   user; since the addendum of 2026-12-04 also a turn the platform cut off when no prompt reached the hub after the
   cut) the last accepted prompt again first – stored once as `redeliver_event_id` of the failed session; the attempt
   is then `failover_of` that session with the newest checkpoint pinned, so the runner hands that prompt over once more
   (ADR-087 §3.4) and does not wait for a final checkpoint of a session whose VM may be gone (ADR-087 §3.5; the restore
-  note then speaks of a device failure or restart, which is what a lost VM is to the session). Nothing to take (no
-  instruction is unanswered): no attempt - a session without an instruction would only wait. The attempt acts for the author of the first prompt it takes (`triggered_by`).
+  note then speaks of a device failure or restart, which is what a lost VM is to the session).
+  Nothing to take (no
+  instruction is unanswered): no attempt - a session without an instruction would only wait.
+  The attempt acts for the author of the first prompt it takes (`triggered_by`).
   Addendum 2026-12-04 (attempts that waited in `prompt_delivering` for an instruction that never came): an attempt
   after a session that itself continued an earlier one (`failover_of` set) and delivered nothing keeps that session's
   `failover_of` and `restore_object`, like the attempt after a capacity refusal - the device still holds the
   instruction as accepted by the earlier session, and it hands that row only to a session whose `failovers` entry names
-  its holder (ADR-087 section 3.4). Before, the attempt got no `failover_of`, the row stayed with the earlier session
+  its holder (ADR-087 section 3.4).
+  Before, the attempt got no `failover_of`, the row stayed with the earlier session
   and nothing in the runner's log said why.
 - **Limit against loops**: `MAX_ATTEMPTS` = 3 automatic attempts in a row since the last session a person caused (a
   session whose first transition has no reason); the hub's other attempts in between neither count nor break the row.
   Attempt n waits `BACKOFF_SECONDS[n-1]` = 30 s, 120 s, 600 s (`not_before`); the task is meanwhile `scheduling` with
-  the new reason **`recovering`** (category `interrupted`; attention `working/starting`: nobody must act yet). A
-  person who writes meanwhile ends the wait (`recovery.hurry`); the prompt goes to the attempt. After the third the hub
+  the new reason **`recovering`** (category `interrupted`; attention `working/starting`: nobody must act yet).
+  A
+  person who writes meanwhile ends the wait (`recovery.hurry`); the prompt goes to the attempt.
+  After the third the hub
   gives up: audit **`session.recovery_exhausted {cause, attempts}`**, the task stays `failed` with the reason – now it
   is stuck, with "Retry" as before.
 - **Visible note**: the attempt's first transition `requested` has the reason **`platform_recovery`** (added to
@@ -114,18 +136,21 @@ What existed (and is reused, not duplicated):
   things a person creates.
 
 ### 2. Every transitional state has a maximum duration (`agent_hub.failover.watchdog`)
-- Job `failover.watchdog` every 30 s in every hub process. Maximum durations (`MAX_SECONDS`): `requested` on a device
+- Job `failover.watchdog` every 30 s in every hub process.
+  Maximum durations (`MAX_SECONDS`): `requested` on a device
   20 min (measured from the placement, new column `session.placed_at`; a session still waiting for a device is
   `scheduling` with the scheduler's reason and is not watched), `vm_assigning` 20 min, `vm_ready` 10 min,
   `sandbox_ready` 10 min, `agent_starting` 15 min, `prompt_delivering` 20 min, `resuming` 20 min, `stopping` 10 min –
   well above a slow but working start (fourteen starts at once took 5 to 8 minutes on 2026-12-01, HOT-42), far below
-  the hours a lost one stayed. (The owner's list says `starting`: that is the task state of the start chain and
+  the hours a lost one stayed.
+  (The owner's list says `starting`: that is the task state of the start chain and
   `resuming`; the watch is on the session states behind it.)
 - Not watched: a session marked interrupted and a session whose device is not online – a device that
   is away is the device failure's (ADR-087), which moves or keeps its sessions.
 - A start, resume or delivery beyond its maximum: the hub ends the session `failed` with the new reason **`stalled`**
   (actor the hub), sends its device the hint `reconcile` (the runner no longer finds the session in its desired state
-  and stops it), and §1 starts the next attempt. A stop beyond its maximum: `stopped` with `stalled`, nothing started
+  and stops it), and §1 starts the next attempt.
+  A stop beyond its maximum: `stopped` with `stalled`, nothing started
   again (a person or a closing task asked for the stop).
 - **A prompt that is never delivered** (addendum of the same evening: "Ein nicht zugestellter Prompt muss nach einer
   Höchstdauer von selbst zugestellt werden"; three prompts to a waiting or suspended session stayed undelivered for
@@ -133,45 +158,55 @@ What existed (and is reused, not duplicated):
   wallet-api" – and each time only `session stop` and the same prompt again helped): a main session `idle` or
   `suspended` whose oldest undelivered prompt and whose state are both older than `PROMPT_SECONDS` (5 min) is ended
   `failed`/`stalled` like above, and the automatic attempt of §1 takes the prompt **at once**, without its wait (a
-  person waits for the answer). A session that holds its prompts on purpose – a model-quota wait (`wait_until`), a
+  person waits for the answer).
+  A session that holds its prompts on purpose – a model-quota wait (`wait_until`), a
   credit or budget stop – is left alone.
 - **No "working" without a running agent** (addendum of the same night, measured on the device: at 21:40 CET the
   session VM `vm-54eeaeb1` ran out of memory, six agents ended, their `agent-session-*` units were gone, the guest
   answered `Request timed out`, the hub listed all six as working, without `agent_exited`, `failed` or an alarm; the
-  kernel's `oom_kill` counter stayed 0 and is no measure. The owner: "Eine Sitzung, deren Agenten-Prozess oder Dienst in
+  kernel's `oom_kill` counter stayed 0 and is no measure.
+  The owner: "Eine Sitzung, deren Agenten-Prozess oder Dienst in
   der VM nicht mehr läuft, muss die Plattform innerhalb von Sekunden als beendet erkennen und selbst neu starten, in
-  einer VM mit Reserve. „Arbeitet“ ohne Lebenszeichen darf es nicht geben."): the runner's daemon task
+  einer VM mit Reserve.
+  „Arbeitet“ ohne Lebenszeichen darf es nicht geben."): the runner's daemon task
   `agent_liveness` (`agent_runner.startguard.liveness`, every 10 s) reads the active agent units of each VM that holds a
   `working`, `idle` or `prompt_delivering` session past the guest's control process (`VmManager.active_agents`:
-  `limactl shell … systemctl list-units agent-session-*`). A session whose unit is missing at three reads in a row
+  `limactl shell … systemctl list-units agent-session-*`).
+  A session whose unit is missing at three reads in a row
   (about 30 s; a reload's restart or an idle session's suspend is over by then) ends `failed`/`agent_exited` under the
   deliverer's lock and a fresh read of its state, its guest session is stopped in the background, and §1 starts it
-  again; the runner places that start only in a VM with room (`session_room`), so the full VM gets none. A VM that
+  again; the runner places that start only in a VM with room (`session_room`), so the full VM gets none.
+  A VM that
   does not answer the read is not judged.
 - **A guest's report is never discarded** (second incident, 2026-12-01 20:46–20:53 UTC: the guest's control process
   answered too slowly, the notice addon's decision hook failed 21 times, the guest ended six working sessions with
   `failed`/`hook_unavailable` and stopped their units – and the runner logged six `record_skipped kind=session.state
   error=ValueError`, so hub and runner kept them `working`; the owner's requirement, in short: the runner never
-  discards a state report of the guest, an unreadable one makes the session failed, never working). The cause: the
+  discards a state report of the guest, an unreadable one makes the session failed, never working).
+  The cause: the
   runner's own list of failure reasons (`agent_runner.sessions.records.FAILURE_REASONS`) lacked `hook_unavailable` (and `device_failed`,
-  `stalled`), so `advance` refused the guest's report. The list now equals `contracts/enums/session-failure-reasons.json`
+  `stalled`), so `advance` refused the guest's report.
+  The list now equals `contracts/enums/session-failure-reasons.json`
   (a test compares them), and a `session.state` report of a session on the VM that cannot be read or applied ends the
   session `failed`/`guest_unreachable` (fact line `runner.journal state_unreadable`) instead of being skipped; §1 starts
   it again.
 - "Not counted as running": a task whose session hangs in a transitional state no longer stays `starting` – after the
   maximum it is `scheduling/recovering` and then either runs or, after the last attempt, is `failed` and counts as
-  stuck. The overview groups themselves change in stage 2 (the situation "Steckt fest" here, the other situations in
+  stuck.
+  The overview groups themselves change in stage 2 (the situation "Steckt fest" here, the other situations in
   HOT-53), so they change once.
 
 ### 3. A continuation of the platform keeps the acting person
 - The cause of the case of 2026-12-01: after the provider revoked the session's token ("OAuth token revoked", HOT-26),
   `model.fallback._renewed` handed the renewal sentence to the guest directly (`guest.register_prompt`), the only
-  continuation of the runner that did not go through `acting.continuation`. Its `prompt_accepted` found no author, the
+  continuation of the runner that did not go through `acting.continuation`.
+  Its `prompt_accepted` found no author, the
   turn's acting user became unknown, and every `github.*` operation of the turn was refused with
   `github_not_connected` (`acting.NO_ACTOR`).
 - Now the renewal sentence is recorded first with the person of the interrupted turn (`acting.turn_actor`, cause
   `model`; only while that person still writes in the session's workgroup, `acting.still_acting`, else nobody), carries the platform's sender line and is audited `session.continued`; the continued turn acts for that
-  person. A structural test keeps the class closed: a prompt reaches a guest only through `prompts.speaker.register`,
+  person.
+  A structural test keeps the class closed: a prompt reaches a guest only through `prompts.speaker.register`,
   and every module that hands over a prompt with a platform sender line records its person first.
 - The other continuation paths keep the person already: a runner restart keeps `runner.session.turn_actor` in the
   runner's store; the hub's attempts (§1, ADR-049, ADR-087) deliver the person's own prompt events again, whose
@@ -180,8 +215,10 @@ What existed (and is reused, not duplicated):
 ### 4. Interfaces (additive, ADR-027 §3; contracts/changes/HOT-51.md)
 - Session failure reason `stalled`; scheduling reason `recovering` (category `interrupted`); audit actions
   `session.recovered`, `session.recovery_exhausted`; `session_row` optional `recovery_of`, `recovery_cause`,
-  `recovery_attempt`. The guest's bundled contracts name the failure reasons, so the guest version records the new
-  digest (it never writes `stalled` itself). Roll-out: hub first (an older hub refuses nothing new from the runner).
+  `recovery_attempt`.
+  The guest's bundled contracts name the failure reasons, so the guest version records the new
+  digest (it never writes `stalled` itself).
+  Roll-out: hub first (an older hub refuses nothing new from the runner).
 
 ## Consequences
 - The 13 + 1 cases of 2026-12-01 would have continued by themselves: the `agent_start_failed` ones after 30 s with the
@@ -195,10 +232,13 @@ What existed (and is reused, not duplicated):
 ## Addendum (2026-12-04): a turn the platform cut off counts as running
 
 ### Finding
-After release 49 a device's runner found the workgroup VM of three working main sessions stopped (09:13 UTC). As
-05-runner.md section 6.3 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`). They
+After release 49 a device's runner found the workgroup VM of three working main sessions stopped (09:13 UTC).
+As
+05-runner.md section 6.3 prescribes it paused them (`working` -> `idle` -> `suspended`, reason `device_restart`).
+They
 failed only afterwards: two `agent_exited` (the guest reported the agents the stop had ended), one `sandbox_failed`
-(its resume). Section 1 took the interrupted instruction again only when the failed session was `working` at the
+(its resume).
+Section 1 took the interrupted instruction again only when the failed session was `working` at the
 failure; these were `suspended` or `resuming`, nothing else was pending, so no attempt was made, and a person
 restarted all three by hand.
 
@@ -207,8 +247,10 @@ restarted all three by hand.
 the transition right after the session's newest `working` is `idle` with a reason of `recovery.CUT_REASONS`
 (`device_restart`, `vm_lost`; `recovery.cut_by_platform`), and no prompt reached the hub for the session after that
 cut: a later prompt replaces the cut instruction - a successful resume would have handed over only that one - so the
-attempt takes only the later prompt. Everything else of section 1 applies unchanged: the cause must be one of
-`CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited. A turn that ended
+attempt takes only the later prompt.
+Everything else of section 1 applies unchanged: the cause must be one of
+`CAUSES`, a user's stop or interrupt of that turn wins, the attempts are counted and limited.
+A turn that ended
 normally (`idle` without a reason) or a later turn after the resume that ended is not repeated.
 
 ### Consequences
@@ -222,10 +264,14 @@ The owner's rule of the 429 and overflow cases: a session must never need a pers
 ### Finding
 Task 01a260ae (session 01a26459): the session was `suspended`, a prompt resumed it (`resuming`, then `working` at
 10:24:56 UTC); at 10:26:29 its device reported `resuming` again while the turn ran - `working` -> `resuming`, no
-`idle` between - and that resume never ended. The watchdog ended the session `failed`/`stalled` at 10:47:13 (20 minutes
-of `resuming`, section 2). Section 1 found nothing to take: the prompt had been delivered (nothing pending), the
-session had not failed `working`, and no `idle` with a cut reason followed its newest `working`. No attempt was made,
-the task stayed `failed` with "Retry" until a person wrote at 10:47:38. The task had two failed main sessions before;
+`idle` between - and that resume never ended.
+The watchdog ended the session `failed`/`stalled` at 10:47:13 (20 minutes
+of `resuming`, section 2).
+Section 1 found nothing to take: the prompt had been delivered (nothing pending), the
+session had not failed `working`, and no `idle` with a cut reason followed its newest `working`.
+No attempt was made,
+the task stayed `failed` with "Retry" until a person wrote at 10:47:38.
+The task had two failed main sessions before;
 they did not matter here (the session was caused by a person's prompt, so its failure would have been attempt 1), but
 the same row would have run out after three faults of a long task even when each attempt had got on with the work.
 
@@ -234,11 +280,13 @@ the same row would have run out after three faults of a long task even when each
   platform's cut of the addendum of 2026-12-04, and gets the same rule (`recovery.cut_by_platform`, `BROKEN_OFF`):
   `recovery.planned` takes the last accepted prompt again when it fails later (in `resuming` as in the finding, or
   `suspended`), unless a prompt reached the hub after that transition - a later prompt replaces the broken-off
-  instruction ("forget that, do Y" is never undone). A session that fails `working` repeats its instruction as
+  instruction ("forget that, do Y" is never undone).
+  A session that fails `working` repeats its instruction as
   before; a resume after a turn that ended (a wake without a prompt) takes nothing, as before.
 - The row of attempts ends with a session that finished a turn and went on with the next (`working` followed by an
   `idle` that is no cut and a later `working`, `recovery.TURN_DONE_SQL`), as it ends with a session a person caused:
-  a fault after real progress starts again at attempt 1 with the short wait. A turn that ended only to fail (the
+  a fault after real progress starts again at attempt 1 with the short wait.
+  A turn that ended only to fail (the
   failed turn of a conversation that no longer fits) is no progress, and three attempts without progress still make
   the task stuck.
 - The attempt's session row names `recovery_not_before` while it waits unplaced; the web says when the task continues
@@ -256,7 +304,8 @@ the same row would have run out after three faults of a long task even when each
 
 ## Addendum (2026-12-11): the attempt after a failed start goes to another device
 
-Rule [E-78](../KONZEPT.md#e-78) point 6: when work fails on a device, the hub gives it to another one. Before, the
+Rule [E-78](../KONZEPT.md#e-78) point 6: when work fails on a device, the hub gives it to another one.
+Before, the
 scheduler placed the attempt after `agent_start_failed` like any new session - with equal scores on the device with the
 smallest ID, so mostly on the device it had just failed on.
 
@@ -274,7 +323,8 @@ smallest ID, so mostly on the device it had just failed on.
   its answer when it started nothing or kept a VM whose resume failed stopped because its volume was away or its
   instance could not be confirmed gone; each session once) in the last 30 minutes is no candidate for a new session or a
   target of ADR-631 while another eligible device has fewer than three (`03-api.md` §4.6.2 point 8); the hub's textfile reports the count per device and the
-  alert `agent-hub-device-start-failing` names the device. It complements the runner's own
+  alert `agent-hub-device-start-failing` names the device.
+  It complements the runner's own
   `agent-runner-vm-start-failed`, which fires on any failed VM start of a device; the new count is what the scheduler
   excludes a device on.
 - Nothing is stored: the counts come from the session and operation rows (partial indexes, migration

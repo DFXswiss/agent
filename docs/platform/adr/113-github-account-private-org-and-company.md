@@ -12,12 +12,15 @@ Amended before that by [ADR-628](628-github-identity-of-the-task-owner.md) (2026
 
 - [KONZEPT](../KONZEPT.md): [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the task owner (ADR-628; before: of the person who gave the instruction), never a company or the operator's account; in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer); the guard can require that trailer for listed company accounts
+- Summary: Which GitHub account writes: in a private organization every GitHub write uses the own connection of the task owner (ADR-628; before: of the person who gave the instruction), never a company or the operator's account;
+  in a team organization an admin enables a company account per workgroup, tasks there may choose it (the workgroup may make it its default), and then the company account is author and committer, signs with its own key, opens the pull request and names the person as `Co-authored-by` when that person has an own GitHub account (without one the commit goes on without the trailer);
+  the guard can require that trailer for listed company accounts
 
 Builds on [ADR-053](053-operator-github-account.md) (the operator's account), [ADR-070](070-personal-connections-follow-the-instruction.md)
 (a personal connection follows the person who gave the instruction) and [ADR-078](078-github-identities.md) (GitHub
 identities, company accounts, choices and `github_default` per scope, author, committer, co-authors and the own signing
-key). Nothing of these is rebuilt; this decision narrows where a company account may act and makes the platform write
+key).
+Nothing of these is rebuilt; this decision narrows where a company account may act and makes the platform write
 the co-author line of the person when one does (whenever the person has an own GitHub account to name).
 
 ## Context
@@ -39,7 +42,8 @@ What ADR-078 left open:
 ### 1. The private organization: always the person's own account
 In a private organization (the `private` flag of its verified genesis; the hub's `org.private`) every `github.*`
 write – commit, push, pull request, comment and every other type – acts with the own GitHub connection of the task
-owner (ADR-628; until then of the person who gave the instruction, the acting user of ADR-070). A company account, a
+owner (ADR-628; until then of the person who gave the instruction, the acting user of ADR-070).
+A company account, a
 default and the operator's account are never chosen there and never a fallback:
 - the runner's rule `identity.usable` answers nothing but `own` for a task of a private organization; the resolution
   of ADR-078 section 3 therefore skips every default and step 7, and an explicit choice of another record is
@@ -54,45 +58,62 @@ An organization whose verified log the runner has not loaded counts as private (
 > **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)
 > point 1B):** the own connection that acts is the task owner's, and only while the owner released it to the
 > workgroup (`use.wgs`); without it every GitHub step of a private organization is refused with that remedy, whoever
-> instructs. The person of the turn is named in the audit only.
+> instructs.
+> The person of the turn is named in the audit only.
 
 ### 2. Team organization: a company account per workgroup
-- **Where it lives.** A company account is the `github` credential record of the organization of ADR-078 section 1:
+- **Where it lives.**
+  A company account is the `github` credential record of the organization of ADR-078 section 1:
   sealed under a fresh epoch of the organization's `cred` key for the organization's devices only (KM-35), written
   only by an admin, readable by no browser and by no member – the admin who stores a version sees its body once.
-- **Enablement.** An admin of the organization enables a company account for workgroups of that organization
+- **Enablement.**
+  An admin of the organization enables a company account for workgroups of that organization
   (`PUT /v1/github-identities/{id}/workgroups {wg_ids}`, the complete list; `github.enablement` audit; agent tool
-  `github enable`; the web's company accounts screen). Only there may a task choose it, a workgroup make it its default
-  and the organization's default act. Taking a workgroup off the list removes that workgroup's default when it names
-  the account. Hub table `github_enablement (identity_id, wg_id)`; the device state carries `github_enablement` for the
+  `github enable`; the web's company accounts screen).
+  Only there may a task choose it, a workgroup make it its default
+  and the organization's default act.
+  Taking a workgroup off the list removes that workgroup's default when it names
+  the account.
+  Hub table `github_enablement (identity_id, wg_id)`; the device state carries `github_enablement` for the
   workgroups the device is assigned to; the runner keeps the last answer (a restart without the hub never acts with
   another account) and, while a hub has never sent the field, keeps the rule of ADR-078.
-- **Default stays the person's own account.** Without a choice and without a default enabled for the workgroup, the
-  person's own primary account acts (ADR-078 step 6). The workgroup may set an enabled company account as its default;
+- **Default stays the person's own account.**
+  Without a choice and without a default enabled for the workgroup, the
+  person's own primary account acts (ADR-078 step 6).
+  The workgroup may set an enabled company account as its default;
   the organization's default applies only in the workgroups it is enabled for.
-- **Choice at task creation.** The web and the agent tool offer the own accounts and the company accounts enabled for
+- **Choice at task creation.**
+  The web and the agent tool offer the own accounts and the company accounts enabled for
   the task's workgroup; the hub checks the same (`403 identity_forbidden`).
-- **Who may use it.** Members of the organization in the enabled workgroups – as before, a member who may write in
+- **Who may use it.**
+  Members of the organization in the enabled workgroups – as before, a member who may write in
   the workgroup; the runner checks membership from the verified log at every operation.
 - **The operator's account** (ADR-053, ADR-078 section 7) stays the last fallback in team organizations (E-06); it is
-  never used in a private organization. Used as that fallback – a record holding the operator's token that the task
+  never used in a private organization.
+  Used as that fallback – a record holding the operator's token that the task
   may use only as the operator's account, not as a company account enabled for its workgroup – it is no company
   account in the sense of section 3: it acts only for a person without an own GitHub account, who therefore cannot be
-  named as co-author, so its commits follow ADR-078 as before. Where the operator's organization is the task's own and
+  named as co-author, so its commits follow ADR-078 as before.
+  Where the operator's organization is the task's own and
   the record is enabled for the workgroup, it is that organization's company account and section 3 applies.
-- **Migration.** Every company record a workgroup default, an organization default or a task choice names today is
-  enabled for the workgroups it applies to, so these setups act as before. A company record named only per operation
+- **Migration.**
+  Every company record a workgroup default, an organization default or a task choice names today is
+  enabled for the workgroups it applies to, so these setups act as before.
+  A company record named only per operation
   (`github_identity` of an operation or of `subagent.request`) is not enabled by the migration (the hub does not keep
   those choices); an admin enables it for the workgroup.
 
 > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** the company account of a team
 > organization is a GitHub App owned by its GitHub organization (`agent-platform github connect --org <org> --app-id
 > <id> --private-key <file>`), not the token of a person's GitHub user account; the records of that kind were removed
-> on 2026-12-05. The web's company accounts screen registers none (it names the agent-tool command and the setup
+> on 2026-12-05.
+> The web's company accounts screen registers none (it names the agent-tool command and the setup
 > guide), and `github connect --org` without `--app-id` stores only the operator's account and refuses any other token
-> (`github_app_refused`, reason `token_company`). Enablement and defaults stay as above; in a workgroup where the App is enabled and the default, every
+> (`github_app_refused`, reason `token_company`).
+> Enablement and defaults stay as above; in a workgroup where the App is enabled and the default, every
 > `github.*` type acts as `<slug>[bot]`, and a default that cannot be read holds the operation instead of falling back
-> to the person's own account. Setup: `docs/github-app-company-identity.md`.
+> to the person's own account.
+> Setup: `docs/github-app-company-identity.md`.
 
 ### 3. A commit of a company account
 When the author or the committer of `github.commit` is a company record:
@@ -103,11 +124,13 @@ When the author or the committer of `github.commit` is a company record:
   person may use; `signing: "none"` is `identity_forbidden`, an account without any key `identity_unavailable` –
   the admin connects it again with a signing key;
 - the person who gave the instruction is the first `Co-authored-by: <login> <noreply address>` trailer, once, with
-  the login of that person's own primary identity (never a copy of the operator's account). A person without such an
+  the login of that person's own primary identity (never a copy of the operator's account).
+  A person without such an
   identity - none, only a copy of the operator's account, or one of the same GitHub account as the company account -
   gets no trailer, and the commit goes on: the commit is the company account's either way, and a missing own account
   of one person must never block every task of a company account (amended after Release 45, where this rule refused
-  all company commits of the operator's organization). Once the person connects an own account, the trailer names it.
+  all company commits of the operator's organization).
+  Once the person connects an own account, the trailer names it.
   Further co-authors of the task follow as in ADR-078;
 - the pull request of the task is opened by the same company account: every `github.*` type acts with the resolved
   identity, so push, pull request and comments are the company account's as well.
@@ -115,41 +138,51 @@ The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting
 turn's prompt, the co-author is that person.
 
 > **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)):**
-> the acting user decides no account any more; it is named as the first co-author and in the audit only. A turn
+> the acting user decides no account any more; it is named as the first co-author and in the audit only.
+> A turn
 > typed into the window (whose writer is only a guess) and a turn without one known person name the task owner as the
 > first co-author instead, so such a commit still carries the human trailer that section 5 lets a repository require.
 
 > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** for a GitHub App record the commit is
 > created without author, committer and signature, so GitHub signs it and names the bot (`<slug>[bot] <<bot
 > id>+<slug>[bot]@users.noreply.github.com>`) as author and committer; the record holds no signing key, and
-> `signing: "none"` stays `identity_forbidden`. The trailer of the person and everything else of this section stay.
+> `signing: "none"` stays `identity_forbidden`.
+> The trailer of the person and everything else of this section stay.
 
 ### 4. Audit
 Every `operation.*` audit row already names the identity that acted (`github_identity`) and the person it acted for
 (`triggered_by`, `on_behalf_of`, ADR-078 section 6, ADR-095); the operation rows carry both, so the web shows
-"as <account>, triggered by <person>". The enablement adds `github.enablement` (target the record; how many
+"as <account>, triggered by <person>".
+The enablement adds `github.enablement` (target the record; how many
 workgroups, added, removed).
 
 ### 5. Guard and A38
 The platform writes the co-author trailer itself; free text in the message still may not name an author
-(`params_invalid`, ADR-078 section 4), and no trailer may name a tool or model (A38 attribution patterns). The guard
+(`params_invalid`, ADR-078 section 4), and no trailer may name a tool or model (A38 attribution patterns).
+The guard
 gains the optional key `company_accounts` (GitHub logins) in the trusted `.github/pr-guard.json`: a pull-request
 commit whose GitHub author or committer is a listed login must carry a `Co-Authored-By` trailer of a human – not a
 configured tool or noreply address and not a company account itself – else `hard_fail` ("company account commit
-without a human co-author"). Without the key nothing changes. Since the runner no longer refuses a company commit of a
+without a human co-author").
+Without the key nothing changes.
+Since the runner no longer refuses a company commit of a
 person without an own account (section 3), a repository that lists the account there is where the trailer stays
 required: such a commit is made, and the guard fails it visibly on the pull request until the person connects an own
-account and the commit is made again. The runner does not read the repository's guard configuration.
+account and the commit is made again.
+The runner does not read the repository's guard configuration.
 
 > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** `company_accounts` also accepts the bot
-> login of a GitHub App (`<slug>[bot]`, case ignored). A commit whose GitHub author or committer is such a listed login
+> login of a GitHub App (`<slug>[bot]`, case ignored).
+> A commit whose GitHub author or committer is such a listed login
 > needs the human trailer as above, and a bot is never that human: a trailer whose name or noreply address names a
 > `[bot]` login does not count, listed or not.
 
 ### 6. Web
 The company accounts screen of the organization shows per account the enabled workgroups and lets admins choose them;
-in a private organization it says that every GitHub action uses the person's own account. The workgroup's default
-offers only enabled accounts. The composer and the task show which account acts ("Automatic" names the account that
+in a private organization it says that every GitHub action uses the person's own account.
+The workgroup's default
+offers only enabled accounts.
+The composer and the task show which account acts ("Automatic" names the account that
 applies) and, for a company account, that it commits, signs and opens pull requests with the person as co-author.
 The pull-request list shows which GitHub account opened each pull request (`opened_by` of `github.pull_status`).
 German and English.
@@ -160,10 +193,12 @@ German and English.
 - A company record that a workgroup used only by naming it per operation, without a default or task choice, is
   `identity_forbidden` there until an admin enables it for the workgroup.
 - A company account without a signing key can no longer commit; reconnecting it with `signing_key: true` creates and
-  registers the key (it needs `write:ssh_signing_key`). (Since ADR-681 a company account is a GitHub App, which needs
+  registers the key (it needs `write:ssh_signing_key`).
+  (Since ADR-681 a company account is a GitHub App, which needs
   no signing key.)
 - The key of a company account has the reach of its token: the organization's devices and, once, the storing admin.
-  A device that leaves the organization may have read both; revoke them at GitHub (ADR-078). (For a GitHub App record
+  A device that leaves the organization may have read both; revoke them at GitHub (ADR-078).
+  (For a GitHub App record
   this is the App's private key; revoke it in the App's settings, ADR-681.)
 - Roll-out: the hub first (migration, endpoints, device state), then runners (`github.enablement` feature); the hub
   refuses a non-empty enablement while a device of the organization has not announced it (`409 peer_outdated`).

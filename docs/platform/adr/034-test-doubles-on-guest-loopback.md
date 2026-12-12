@@ -7,23 +7,30 @@ Status: Accepted (2026-11-22)
 
 ## Context
 `07-testing.md` §5.2 puts the model double on the runner device and lets the guest reach it "via the Lima host
-address". The guest model gateway, however, accepts plain `http://` only to a loopback upstream: the credential
+address".
+The guest model gateway, however, accepts plain `http://` only to a loopback upstream: the credential
 contract `guest/session-credential.request.json` restricts `upstream_base_url` to `https://…` or
 `http://127.0.0.1|localhost|[::1]`, and the runner validates its upstream URLs the same way in test mode (`05-runner.md`
-§1.3). The M0 acceptance left this contradiction open (`acceptance/M0.md`, open points). M0 measurements and the
+§1.3).
+The M0 acceptance left this contradiction open (`acceptance/M0.md`, open points).
+M0 measurements and the
 runner's real-VM tests (PRB-01, RUN-04, RUN-05) avoided it by starting the model double inside the VM; a full E2E run
 cannot do that, because the orchestrator must switch scenarios and read the double's state, and pool VMs appear and
-disappear during the run. A TEST_MODE golden with `--test-model-port` opens one host port for the guest's `platform`
+disappear during the run.
+A TEST_MODE golden with `--test-model-port` opens one host port for the guest's `platform`
 user, but the port is baked into the image while every run has its own ports, and the shared golden caches
 (`cache-golden-<sha12>`, ADR-027 §7) are built without it.
 
 Options:
-1. Relax the contract to allow `http://` to the Lima host gateway (`host.lima.internal`). Weakens a production rule for
+1. Relax the contract to allow `http://` to the Lima host gateway (`host.lima.internal`).
+   Weakens a production rule for
    a test need; the gateway would send credentials in clear over the VM link; the guest cannot tell a test VM from a
    production VM without extra state.
-2. TLS from the guest to the host (test CA in the image, certificate for the host gateway). Needs a test-only image
+2. TLS from the guest to the host (test CA in the image, certificate for the host gateway).
+Needs a test-only image
    variant or a CA in every image, and a TLS front for every double; the port problem of option 1 remains.
-3. Double inside every VM (PRB-01 style). Scenario switching and state reads through `limactl shell` into every VM;
+3. Double inside every VM (PRB-01 style).
+Scenario switching and state reads through `limactl shell` into every VM;
    VMs created during a test would need the double before their first session.
 4. **Reverse SSH tunnel per VM on loopback**: the guest sees the double at exactly the loopback address the runner was
    configured with.
@@ -34,9 +41,11 @@ for every running Lima instance with the run's prefix, one
 
     ssh -F <instance dir>/ssh.config -N -R 127.0.0.1:<port>:127.0.0.1:<port> lima-<name>
 
-per forwarded double port (today the model double relay). The runner keeps its test configuration
+per forwarded double port (today the model double relay).
+The runner keeps its test configuration
 `AGENT_RUNNER_MODEL_UPSTREAM_* = http://127.0.0.1:<model relay>` and hands the guest that upstream unchanged; inside the
-guest the port is bound on 127.0.0.1 by the SSH daemon. A tunnel that ends (VM still booting, VM stopped) is opened
+guest the port is bound on 127.0.0.1 by the SSH daemon.
+A tunnel that ends (VM still booting, VM stopped) is opened
 again after one second while the VM runs.
 
 - Production code and contracts are unchanged: `http://` stays loopback-only, production images contain nothing for
@@ -47,7 +56,9 @@ again after one second while the VM runs.
 - The guest operating system's own time sync and name lookups (NTP, DNS) leave through the Lima host agent; the
   egress check allows a Lima host agent's connections to port 123 (any time server) and to port 53 of the device's
   own resolvers (`/etc/resolv.conf`), and keeps every other VM connection a violation, including DNS to any other
-  server (`e2e/platform/orchestrator/egress.py`). They carry no platform content; production VMs need them. This
+  server (`e2e/platform/orchestrator/egress.py`).
+  They carry no platform content; production VMs need them.
+  This
   amends the hermetic rule of `07-testing.md` §2.1/§5.2 ("no outbound connection except to the doubles") for the
   guest operating system only; the session sandboxes and the guest services stay bound by it (nftables, ATK suite).
 

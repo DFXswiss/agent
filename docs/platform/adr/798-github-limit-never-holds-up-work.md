@@ -7,27 +7,36 @@ for the keeper's merge commit and `github.rebase` (§2), GraphQL batch reads of 
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: The REST quota of the one account all sessions work through ran out again on 2026-12-07 and 2026-12-08 although ADR-370 was in place. ADR-370 made unchanged reads free; what is left are writes and reads of things that change. This decision measures the consumers, makes a commit of text files cost two writes whatever their number, schedules every request by lane (writes first, background work never below 30 %, reads never below 5 %, a fair share per session below 50 % while the budget would not last to the reset), gives the repository and the checks of a commit again without asking while they are fresh, sends the same read once when several sessions ask at the same time, and stops held operations from expiring at the reset. GitHub's webhooks and the organization's GitHub App are decided as the next steps with a checklist for the owner. Supersedes in part ADR-370 (sections 2 and 4).
+- Summary: The REST quota of the one account all sessions work through ran out again on 2026-12-07 and 2026-12-08 although ADR-370 was in place.
+  ADR-370 made unchanged reads free; what is left are writes and reads of things that change.
+  This decision measures the consumers, makes a commit of text files cost two writes whatever their number, schedules every request by lane (writes first, background work never below 30 %, reads never below 5 %, a fair share per session below 50 % while the budget would not last to the reset), gives the repository and the checks of a commit again without asking while they are fresh,
+  sends the same read once when several sessions ask at the same time, and stops held operations from expiring at the reset.
+  GitHub's webhooks and the organization's GitHub App are decided as the next steps with a checklist for the owner.
+  Supersedes in part ADR-370 (sections 2 and 4).
 
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
 The owner, 2026-12-08: „GitHub-Limit darf nicht ein problem sein, suche dafür eine robuste lösung! denke gross und
-grundsätzlich". The rule of 2026-12-01 quoted in ADR-370 stands: „wir haben genug speicher und rechenkapazität, es gibt
-keine knappheit, wenn es irgendwo zu überlastungen kommt dann ist es ein bug". No paid GitHub plan and no paid minutes.
+grundsätzlich".
+The rule of 2026-12-01 quoted in ADR-370 stands: „wir haben genug speicher und rechenkapazität, es gibt
+keine knappheit, wenn es irgendwo zu überlastungen kommt dann ist es ein bug".
+No paid GitHub plan and no paid minutes.
 
 ### Observed
 
 - 2026-12-07, 21:00-21:56 UTC, and 2026-12-08, 08:00-08:57 UTC: the `core` quota of the platform's GitHub account (5 000 per hour),
   the account every `github.*` type of the DFX organization acts with, was 0. Tasks could not push, open pull requests,
-  read checks or post review comments for up to an hour. On 2026-12-08 at 09:31 UTC `core` was at 412 of 5 000 again
+  read checks or post review comments for up to an hour.
+  On 2026-12-08 at 09:31 UTC `core` was at 412 of 5 000 again
   (reset 09:56), `graphql` untouched at 5 000; this pull request's own first checkout waited from 09:34 to 09:57.
 - Operations that expired instead of waiting: on 2026-12-07 operations held for the quota ended `expired` with
   `timeout` right after the reset (for example requested 21:17-21:20 UTC, ended 21:56:21-21:56:29: `github.get_pull_request`,
   `github.get_checks`, `github.commit`, `github.comment`, `github.merge_base`); of the operations requested 20:00-21:00
   UTC alone 43 `github.get_pull_request`, 20 `github.get_checks`, 19 `github.commit`, 14 `github.checkout` and 4
-  `github.comment` ended so, of those requested 21:00-22:00 another 13 `github.get_pull_request`. Cause: a pre-check
+  `github.comment` ended so, of those requested 21:00-22:00 another 13 `github.get_pull_request`.
+  Cause: a pre-check
   held for the quota is registered at the reset; the runner then expired an `accepted`
   operation whose **request** was older than 29 minutes (`pipeline.ACCEPTED_EXPIRY_S` against `op.age`), although the
   hub counts its 30 minutes from its decision, after the hold.
@@ -59,22 +68,36 @@ Runner log of one device for 09:00-09:59 UTC (from the task's brief): 226 keeper
 bundles, 39 checkouts, 15 merge bases, 132 quota reports; about ten tasks open, most of them waiting for CI.
 
 What one operation costs in counted `core` requests, from the code paths and counted against the GitHub double (the
-journal of `test_commit.py`, `test_hot52_quota.py`, `test_adr798_budget.py`). ADR-370 made a read of something that
+journal of `test_commit.py`, `test_hot52_quota.py`, `test_adr798_budget.py`).
+ADR-370 made a read of something that
 did not change free (`304`) and an object named by its SHA free (kept), so only writes and reads of things that changed
 count:
 
-| Type | Counted requests before this decision | After |
-|---|---|---|
-| pre-check of every type with `repo`: `GET /repos/{r}` | 1 whenever any branch of the repository moved since the token's last read (GitHub changes `pushed_at`); in this repository that is most of them | 0 while fresh (5 min, or until a write of the platform to the repository) |
-| `github.get_checks`, `checks` of a brief `github.get_pull_request`, while CI runs | 2 per poll (check runs per hundred, the combined status): a workflow of many jobs changes them between two polls | at most 2 per minute and head, whoever asks |
-| `github.get_pull_request` | 1-3 for the pull request (`mergeable` read again after 1 s and 2 s while GitHub computes it), files and comments per page | the same |
-| `github.commit` of N changed files | N blobs + tree + commit (+ ref and repository reads) | tree + commit (texts go inline into the tree), + one blob per binary file |
-| `github.push`, `github.create_branch` | ref, compare, ref update | the same |
-| `github.comment` with `a38_review` | the guard's reads (commits, compare, `REVIEW.md`, files) + the comment | the same |
-| branch keeper, per pull request and round | 0-2 (`304` while the base and the head did not move) | the same, and never below 30 % |
+- Type: pre-check of every type with `repo`: `GET /repos/{r}`
+  - Counted requests before this decision: 1 whenever any branch of the repository moved since the token's last read (GitHub changes `pushed_at`); in this repository that is most of them
+  - After: 0 while fresh (5 min, or until a write of the platform to the repository)
+- Type: `github.get_checks`, `checks` of a brief `github.get_pull_request`, while CI runs
+  - Counted requests before this decision: 2 per poll (check runs per hundred, the combined status): a workflow of many jobs changes them between two polls
+  - After: at most 2 per minute and head, whoever asks
+- Type: `github.get_pull_request`
+  - Counted requests before this decision: 1-3 for the pull request (`mergeable` read again after 1 s and 2 s while GitHub computes it), files and comments per page
+  - After: the same
+- Type: `github.commit` of N changed files
+  - Counted requests before this decision: N blobs + tree + commit (+ ref and repository reads)
+  - After: tree + commit (texts go inline into the tree), + one blob per binary file
+- Type: `github.push`, `github.create_branch`
+  - Counted requests before this decision: ref, compare, ref update
+  - After: the same
+- Type: `github.comment` with `a38_review`
+  - Counted requests before this decision: the guard's reads (commits, compare, `REVIEW.md`, files) + the comment
+  - After: the same
+- Type: branch keeper, per pull request and round
+  - Counted requests before this decision: 0-2 (`304` while the base and the head did not move)
+  - After: the same, and never below 30 %
 
 The meter of ADR-370 (`agent_runner_github_requests_total{type,endpoint,outcome}`) runs on every daemon; a session of
-the platform cannot read the monitoring, so the production split by endpoint is not part of this record. The
+the platform cannot read the monitoring, so the production split by endpoint is not part of this record.
+The
 query that names it for an hour of normal load is
 `topk(20, sum by (type, endpoint) (increase(agent_runner_github_requests_total{outcome="counted"}[1h])))`; it is the
 first check after the release (Consequences).
@@ -82,12 +105,14 @@ first check after the release (Consequences).
 Estimate for 2026-12-08 08:00-09:00 from the two tables (an average commit in this repository changes eight files, an
 average poll of a session waiting for CI changes both check reads): commits about 1 800 (167 x 11), pull request reads
 about 1 300, pushes about 450, check reads about 350, comments about 400, bundles and checkouts about 600, the rest
-and the keeper about 500 - some 5 400 counted requests, which matches a quota that ran out before the hour ended. With
+and the keeper about 500 - some 5 400 counted requests, which matches a quota that ran out before the hour ended.
+With
 this decision commits fall to about 500 and the check and repository reads to about a third.
 
 ### Why ADR-370 was not enough
 
-ADR-370 made polling of unchanged things free and let the keeper wait below 20 %. It left four gaps: (1) the writes
+ADR-370 made polling of unchanged things free and let the keeper wait below 20 %.
+It left four gaps: (1) the writes
 of a commit grow with its files; (2) reads of things that change - the checks of a head while CI runs, the repository
 whose `pushed_at` moves with every push - are counted on every poll, and ten sessions waiting for CI poll them every
 few seconds; (3) apart from the keeper's own check every request could use the budget to 0, background reads included,
@@ -100,7 +125,8 @@ longer than 29 minutes expired at the reset.
 
 The meter of ADR-370 stays and counts two new outcomes, `fresh` (answered from a fresh kept answer, section 4) and
 `coalesced` (answered by the same read on its way, section 4); the reads of the pull requests' outcome count as type of
-work `outcomes`. The figures of the Context are the platform's operation journal and the code paths counted against the
+work `outcomes`.
+The figures of the Context are the platform's operation journal and the code paths counted against the
 double; the production split by endpoint comes from the query above after the release, and section 6 is built against
 it.
 
@@ -108,23 +134,31 @@ it.
 
 `github.commit` sends every changed file that is UTF-8 text without a NUL byte inline in `POST /git/trees`
 (`content` instead of `sha`, decided per path, up to 2 MiB per commit, `commit.INLINE_BYTES`); every other file, and
-every text beyond those 2 MiB, is posted as a blob, each content once. A commit then writes the tree and the commit,
-plus one blob per file that is no text or does not fit. The tree SHA GitHub answers must still equal the local one; if
+every text beyond those 2 MiB, is posted as a blob, each content once.
+A commit then writes the tree and the commit,
+plus one blob per file that is no text or does not fit.
+The tree SHA GitHub answers must still equal the local one; if
 GitHub refuses the tree that carries texts inline (a retryable failure aside) or builds another one, the texts are
-posted as blobs and the tree is built again from the SHAs, so neither fails a commit. The
+posted as blobs and the tree is built again from the SHAs, so neither fails a commit.
+The
 keeper's merge commit and `github.rebase` kept their blobs (follow-up 4; inline as well since ADR-809).
 
 ### 3. One budget scheduler per quota owner
 
 Every request is admitted by the budget of its quota owner (the gate of ADR-370 section 3: the GitHub account, an App's
-installation, an App's JWT) before it is sent (`quota.Budget.hold`). Its lane comes from the method and the type of work
+installation, an App's JWT) before it is sent (`quota.Budget.hold`).
+Its lane comes from the method and the type of work
 (`quota.lane_of`):
 
-| Lane | What | Goes while the budget's share left is |
-|---|---|---|
-| `write` | every `POST`, `PATCH`, `PUT`, `DELETE`, and every further request of a step (a pre-check or an executor's attempt) that sent a write to a repository or a GraphQL mutation (not the mint of an App token) - a step that began writing finishes, such as the verification reads after a push (`Note.wrote`) | always (until GitHub's own 0, where the gate waits for the reset as before) |
-| `read` | the reads of operations and of everything a person waits for | at least 5 % (`FLOOR_READ`) |
-| `background` | the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`) | at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised) |
+- Lane: `write`
+  - What: every `POST`, `PATCH`, `PUT`, `DELETE`, and every further request of a step (a pre-check or an executor's attempt) that sent a write to a repository or a GraphQL mutation (not the mint of an App token) - a step that began writing finishes, such as the verification reads after a push (`Note.wrote`)
+  - Goes while the budget's share left is: always (until GitHub's own 0, where the gate waits for the reset as before)
+- Lane: `read`
+  - What: the reads of operations and of everything a person waits for
+  - Goes while the budget's share left is: at least 5 % (`FLOOR_READ`)
+- Lane: `background`
+  - What: the branch keeper with the conflict watch and the moved-target check (`keeper`), the outcome reads (`outcomes`)
+  - Goes while the budget's share left is: at least 30 % (`RESERVE_SHARE`, ADR-370's 20 % raised)
 
 Below 50 % (`FAIR_FROM`), and only while the budget is used faster than its window passes - less of it left than of
 the hour (`Budget.behind`), so that at this pace it would end before the reset - a read of a session that spent more
@@ -132,17 +166,22 @@ than its even part of the window waits too: the limit without the last 5 %, spli
 request of their own in it (`Budget.fair`; what the keeper and the outcome reads do for a session is not counted) - and
 only until the window has passed as far as the budget, when it is on pace again (`Budget.left`), not until the reset.
 One session cannot use up what the others need, and nobody waits while the budget lasts to the reset (Review 2: with 30
-sessions, six of them working, 2 502 requests spent at minute 38 nobody is held; at minute 27.8 the six wait 134 s). A held request fails `rate_limited` with the seconds of its wait and writes them into the
+sessions, six of them working, 2 502 requests spent at minute 38 nobody is held; at minute 27.8 the six wait 134 s).
+A held request fails `rate_limited` with the seconds of its wait and writes them into the
 step's note (ADR-370 section 4): a pre-check is held, an executor waits, the keeper skips its round - all go on by
-themselves at the reset, nobody is asked. The central executor runs one daemon (ADR-538), so its gates are the one
+themselves at the reset, nobody is asked.
+The central executor runs one daemon (ADR-538), so its gates are the one
 scheduler per quota owner of the platform; a device of an organization keeps its own until D-538-1.
 
 ### 4. Ask once: fresh answers and one request for the same read
 
 - **Fresh answers** (`quota.fresh_for`): a kept answer of the repository (`GET /repos/{r}`) is given again without
-  asking for 5 minutes, the check runs and the combined status of a commit named by its SHA for 60 seconds. A write of
+  asking for 5 minutes, the check runs and the combined status of a commit named by its SHA for 60 seconds.
+  A write of
   the platform to the repository ends this at once (`ResponseCache.written`, a write generation per repository; an
-  answer that was on its way during the write is stale). The gates of `github.merge` always ask (`UNFRESH_KINDS`). A
+  answer that was on its way during the write is stale).
+  The gates of `github.merge` always ask (`UNFRESH_KINDS`).
+  A
   session waiting for CI sees a check at most a minute late; the brief `github.get_pull_request` reads the checks the
   same way.
 - **One request for the same read** (`quota.Flights`): while a `GET` is on its way, the same read of the same token
@@ -150,8 +189,10 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   nothing, each caller then asks itself.
 - Kept answers stay keyed by the token's digest (ADR-370 section 2; an App's installation tokens by installation,
   repository and permission set since ADR-809): an answer is only ever given to the token GitHub gave
-  it to. Only successful answers are kept, so a refusal is never fresh; access that GitHub withdraws within the 5
-  minutes of a fresh repository answer is met by the executor's own requests, which are refused as before. A
+  it to.
+  Only successful answers are kept, so a refusal is never fresh; access that GitHub withdraws within the 5
+  minutes of a fresh repository answer is met by the executor's own requests, which are refused as before.
+  A
   repository answer that does not grant push is never fresh (`quota.keeps`): a right a person grants after
   `repo_read_only` is seen by the next pre-check at once.
 
@@ -161,10 +202,12 @@ scheduler per quota owner of the platform; a device of an organization keeps its
   (`Pipeline._accepted_age`); a held operation runs at the reset.
 - Every path goes through the pipeline's hold and wait of ADR-370 section 4 - review comments and check reads included,
   since both are operations - and the scheduler's refusals are `rate_limited` failures like GitHub's own, so they are
-  held, never rejected. The task list shows „Wartet auf GitHub-Kontingent – weiter um {time}" as built by ADR-370 stage 3.
+  held, never rejected.
+  The task list shows „Wartet auf GitHub-Kontingent – weiter um {time}" as built by ADR-370 stage 3.
 - Monitoring: the alarm `agent-runner-github-quota-low` (below 20 %, warning, routed like every platform alarm) and
   the panels "GitHub quota" and "GitHub requests by type of work" of ADR-370 stage 2 stay; the new outcomes show in the
-  panel. The alarm now means: the reserve of the background work is already in use.
+  panel.
+  The alarm now means: the reserve of the background work is already in use.
 
 ### 6. Events instead of polling (decided, the next step)
 
@@ -172,19 +215,24 @@ GitHub's webhooks of the organization's App (`check_run`, `check_suite`, `workfl
 `pull_request_review`, `push`, `issue_comment`) reach the hub at `POST /v1/github/webhooks`, verified with the App's
 webhook secret (`X-Hub-Signature-256`, HMAC SHA-256 of the raw body; a delivery that does not verify is refused and
 counted); the hub keeps each delivery's kind, repository, head SHA, number and action (append-only, rule E-66) and hands
-them to the central executor through a device feed. The executor (a) ends the fresh answers of what an event touched,
+them to the central executor through a device feed.
+The executor (a) ends the fresh answers of what an event touched,
 so its windows can grow to 15 minutes while the feed is live (the slow fallback poll), and (b) tells the sessions that
-wait for the checks of a head when they finished, so "waiting for checks" costs no request. Not built in this pull
+wait for the checks of a head when they finished, so "waiting for checks" costs no request.
+Not built in this pull
 request: it is a change of its own through the hub (route, store, feed), the executor and the notice to sessions, and
 after sections 2-4 it saves the remaining check reads of changing CI (the burst below: 404 of 1 210 requests left).
 
 ### 7. A quota of its own: the organization's GitHub App (ADR-681, carried out)
 
 ADR-681 decided that a team organization acts through its own GitHub App; the code is in place, the DFX organization
-does not use it yet. An installation token has its installation's own quota: 5 000 per hour, plus 50 per repository and
+does not use it yet.
+An installation token has its installation's own quota: 5 000 per hour, plus 50 per repository and
 50 per user of the organization above 20 each, at most 12 500 (15 000 for an organization on GitHub Enterprise Cloud),
-apart from any person's account. The person's account is then used only where a person's identity is required (a
-private organization, ADR-113 section 1; a task's explicit choice). What an admin of DFX does once (the guide is
+apart from any person's account.
+The person's account is then used only where a person's identity is required (a
+private organization, ADR-113 section 1; a task's explicit choice).
+What an admin of DFX does once (the guide is
 `docs/github-app-company-identity.md`):
 
 1. Create the App under the GitHub organization DFXswiss with the permissions of the guide, section 1.
@@ -214,12 +262,15 @@ files after a checkout: eight requests before, five after - the repository was f
 
 ## Rejected alternatives
 
-- **`git` over HTTPS for commits and pushes.** A Git push (`git-receive-pack`) does not count against the REST quota,
+- **`git` over HTTPS for commits and pushes.**
+  A Git push (`git-receive-pack`) does not count against the REST quota,
   and the runner already speaks Git's smart HTTP without the `git` binary for fetches (HOT-58, `gitwire`), so ADR-015's
-  reason - no binary, nothing of the repository runs - would hold for a native push as well. Not taken now: with
+  reason - no binary, nothing of the repository runs - would hold for a native push as well.
+  Not taken now: with
   section 2 a commit of text files costs two writes, so the gain is small, a second write path doubles what branch protections, fork
   routing and the verification of commits must be proven against, and a commit of a GitHub App is only signed by
-  GitHub when GitHub creates it through the API (ADR-681 section 4). To be looked at again if the meter shows commits
+  GitHub when GitHub creates it through the API (ADR-681 section 4).
+  To be looked at again if the meter shows commits
   and pushes on top after this release.
 - **More accounts in turn** (round robin over several personal tokens): acts as people who did not act (ADR-628) and
   breaks GitHub's terms; the App of section 7 is the account of its own that is meant for it.
@@ -245,18 +296,24 @@ files after a checkout: eight requests before, five after - the repository was f
 1. Webhooks into the hub, the device feed, the executor's consumer and the "checks finished" notice (section 6) -
    carried out by addendum 1.
 2. The DFX GitHub App (section 7, the owner's checklist), then the per-hour figure of the meter per quota owner.
-3. Kept answers of an App keyed by installation, repository and permission set (section 7). Done: ADR-809.
-4. Inline texts for the keeper's merge commit, `github.merge_base` commits and `github.rebase` (section 2). Done: ADR-809
+3. Kept answers of an App keyed by installation, repository and permission set (section 7).
+Done: ADR-809.
+4. Inline texts for the keeper's merge commit, `github.merge_base` commits and `github.rebase` (section 2).
+Done: ADR-809
    (a `github.merge_base` merge is committed by `github.commit`, inline since this decision).
-5. GraphQL batch reads for the keeper's and the watch's rounds over many pull requests. Done: ADR-809.
+5. GraphQL batch reads for the keeper's and the watch's rounds over many pull requests.
+Done: ADR-809.
 6. The production split by endpoint (section 1's query) for an hour of normal load after the release, added to this ADR.
 
 ## Addendum 1 (2026-12-08): events instead of polling, carried out
 
-Carries out section 6 and follow-up 1 (pull request #808). GitHub tells the hub when something changes; the hub keeps
-each delivery's routed fields and hints the central executors, which read a feed. An event ends exactly the kept
+Carries out section 6 and follow-up 1 (pull request #808).
+GitHub tells the hub when something changes; the hub keeps
+each delivery's routed fields and hints the central executors, which read a feed.
+An event ends exactly the kept
 answers it can change and wakes whoever waits for the checks of its commit; while an owner's webhooks are live the
-fresh windows of section 4 grow to 10 minutes, the slow fallback. `github.get_checks` gets `wait_seconds`: an agent
+fresh windows of section 4 grow to 10 minutes, the slow fallback.
+`github.get_checks` gets `wait_seconds`: an agent
 waits for CI with one operation and learns the result with `operation.finished` instead of polling.
 
 What was left after sections 2-4: every session that waits for CI still asks every minute, every head whose CI changes
@@ -267,7 +324,8 @@ costs two counted requests per minute and session, and an agent has no way to wa
 `POST /v1/github/webhooks` (anonymous; body at most 1 MiB - a larger `push` of many commits is refused and the slow
 fallback covers it -, its HMACs and parse in a worker thread, not on the event loop; a rate class of its own, `webhook`, 3 000 per minute and
 source, because a CI run of many jobs sends dozens of deliveries from a few of GitHub's addresses - the anonymous 30
-per minute would refuse them). In this order, the first failure refused and counted by reason
+per minute would refuse them).
+In this order, the first failure refused and counted by reason
 (`hub.github_delivery_count`):
 
 1. the headers `X-GitHub-Event`, `X-GitHub-Delivery` and `Content-Type: application/json` (`headers`, `400`);
@@ -277,30 +335,41 @@ per minute would refuse them). In this order, the first failure refused and coun
 4. the GitHub owner the delivery speaks for is the hook's owner (`owner`, `403`): with a repository the owner part of
    `repository.full_name` - the name the delivery is stored and routed by -, and only when `repository.owner.login`
    names the same owner (a delivery whose two fields differ speaks for nobody); without a repository
-   `organization.login`, else `sender.login`. Whoever holds one owner's secret cannot announce events of another
+   `organization.login`, else `sender.login`.
+   Whoever holds one owner's secret cannot announce events of another
    owner's repositories;
-5. its delivery ID was not stored before (`replay`, `409`): the replay guard. GitHub's own redelivery of a delivery the
+5. its delivery ID was not stored before (`replay`, `409`): the replay guard.
+GitHub's own redelivery of a delivery the
    hub kept is answered the same way; the hub has it already.
 
 Section 6 names the events: `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`,
 `pull_request_review`, `issue_comment`, `push`, and `ping` (GitHub's test of a new hook); any other is answered
-`ignored`. A delivery is stored with its event, action and the time the payload names, never the payload
+`ignored`.
+A delivery is stored with its event, action and the time the payload names, never the payload
 (`hub.github_delivery`, append-only, rule E-66), and every active platform device gets the content-free hint
-`github_events`. What the platform routes by - repository, head commit, pull request number, state - the hub keeps
+`github_events`.
+What the platform routes by - repository, head commit, pull request number, state - the hub keeps
 only sealed for the platform key (A1.3a): it stores no repository, commit or pull request in the clear (04-crypto.md
-section 7), as the hub keeps pull-request links only as opaque tags (ADR-608). The route's audit is the generic row
+section 7), as the hub keeps pull-request links only as opaque tags (ADR-608).
+The route's audit is the generic row
 (`agent_hub.audit.generic_routes`): the delivery table is its record.
 
 ### A1.2 Hooks and their secrets
 
-A hook belongs to one GitHub owner (an organization, or a user account). The hub makes its secret itself - 32 random
+A hook belongs to one GitHub owner (an organization, or a user account).
+The hub makes its secret itself - 32 random
 bytes - and answers it once to the platform operator who asked (`POST /v1/platform/github-hooks {owner}`, right
-`platform:operator`, audit `github_hook.create`); the operator pastes it into GitHub's form. It is stored only in the
+`platform:operator`, audit `github_hook.create`); the operator pastes it into GitHub's form.
+It is stored only in the
 hub's database (`hub.github_hook`), like the hub's push key: it never reaches a device (rule E-62), never the
-repository, and nobody can read it back. A second hook of the same owner is a rotation: the older ones stay valid for
-one more day, then end. `POST /v1/platform/github-hooks/{id}/retire` ends one at once; `GET /v1/platform/github-hooks`
-lists the newest 100 with their deliveries (`truncated` when older ones were left out; never a secret). At most 20 are
-active. The CLI is `agent-platform github webhook
+repository, and nobody can read it back.
+A second hook of the same owner is a rotation: the older ones stay valid for
+one more day, then end.
+`POST /v1/platform/github-hooks/{id}/retire` ends one at once; `GET /v1/platform/github-hooks`
+lists the newest 100 with their deliveries (`truncated` when older ones were left out; never a secret).
+At most 20 are
+active.
+The CLI is `agent-platform github webhook
 create --owner <login>`, `list` and `retire --id <id>`.
 
 The same endpoint and secret serve an organization webhook today and the webhook of the organization's GitHub App
@@ -309,8 +378,10 @@ The same endpoint and secret serve an organization webhook today and the webhook
 ### A1.3 The feed to the central executor
 
 `GET /v1/device/github-events?after=<seq>` gives a platform device the deliveries after `seq` (at most 500 per page,
-oldest first) and the owners of the active hooks with their last delivery. `seq` is one above the highest, taken under
-a transaction lock, so a reader that went past a `seq` never misses an earlier one committed later. Only platform
+oldest first) and the owners of the active hooks with their last delivery.
+`seq` is one above the highest, taken under
+a transaction lock, so a reader that went past a `seq` never misses an earlier one committed later.
+Only platform
 devices read it: the central executors run the GitHub steps of every organization (ADR-538); an organization's device
 gets `403` and keeps polling as before (until D-538-1).
 
@@ -319,25 +390,33 @@ gets `403` and keeps polling as before (until D-538-1).
 The hub reads a delivery in memory while it verifies it - it terminates GitHub's request - but stores only the
 ciphertext of the routed fields: `canonical({head_sha, number, repo, state})` sealed by HPKE to the newest certified
 epoch of the platform key (ADR-470; label `platform-github-delivery`, bound to the epoch and the delivery's `seq`,
-04-crypto.md section 4.15). The feed serves `epoch` and `sealed`; a platform device opens them with the platform key
-it holds. Before the first epoch is certified the hub keeps nothing routed, and a device that does not hold the epoch
+04-crypto.md section 4.15).
+The feed serves `epoch` and `sealed`; a platform device opens them with the platform key
+it holds.
+Before the first epoch is certified the hub keeps nothing routed, and a device that does not hold the epoch
 of a delivery (or whose ciphertext does not open) applies nothing for it: the fallback poll of ADR-798's windows
-covers both, as for a delivery that never came - the owner is not live then (below). So an organization's
+covers both, as for a delivery that never came - the owner is not live then (below).
+So an organization's
 repositories, commits and pull requests are known to the platform devices that already serve them, never to the hub's
-database or a copy of it. The deliveries `0100_github_webhooks` stored in the clear lose those fields in
+database or a copy of it.
+The deliveries `0100_github_webhooks` stored in the clear lose those fields in
 `0102_github_delivery_sealed`, which drops the columns and rewrites the table, so its files keep no dropped value; the
-write-ahead log and the physical backups of before age out on their own. Removing those received values is a one-time
+write-ahead log and the physical backups of before age out on their own.
+Removing those received values is a one-time
 data change of a migration against E-66 (the hub does not delete): the owner decided it on 2026-12-09 with option A
 ("the hub stores no repository, SHA, number or state in plaintext"), and
 [KONZEPT's list of such changes](../KONZEPT.md#d-offen) names it.
 
 The executor (`agent_runner.github.events`) reads the feed on every hint and at least every minute (a hint may be lost:
-the hub never queues one). Its first read starts at the current end: what happened before is in no kept answer of the
-new daemon. Each answer marks the webhooks live for three minutes of the named owners whose hook GitHub delivered to
+the hub never queues one).
+Its first read starts at the current end: what happened before is in no kept answer of the
+new daemon.
+Each answer marks the webhooks live for three minutes of the named owners whose hook GitHub delivered to
 at least once (`delivered_at`; a hook not yet set up at GitHub, or set up with a wrong secret, never makes its owner
 live) - but only
 while the device can route what comes: the answer names the epoch the hub seals for (`epoch`, absent while none is
-certified), the device holds that epoch's key, and every event of the answer opened. Otherwise deliveries arrive that
+certified), the device holds that epoch's key, and every event of the answer opened.
+Otherwise deliveries arrive that
 route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of a commit), not the slow fallback.
 
 ### A1.4 Routing events: what an event ends, who it wakes
@@ -353,29 +432,41 @@ route nothing here, and the fresh windows stay ADR-798's (60 s for the checks of
 
 The response cache of section 4 keeps an event generation per repository and per commit's checks (`sha:<commit>`); an
 answer is fresh only while neither changed since its request (at most 100 000 scopes are counted; a dropped one counts
-as an event of its repository). While an owner's webhooks are live, the fresh window of the repository and of the
+as an event of its repository).
+While an owner's webhooks are live, the fresh window of the repository and of the
 checks of a commit is `FRESH_LIVE_S` = 10 minutes: every event that can change such an answer ends it, so the window is
-only the fallback for a delivery that never came. The state a session reads (`pending`, `failure`, `success`) is never
-older than the event that changed it; a single run's details may lag by up to the window. A pull request gets no fresh
+only the fallback for a delivery that never came.
+The state a session reads (`pending`, `failure`, `success`) is never
+older than the event that changed it; a single run's details may lag by up to the window.
+A pull request gets no fresh
 window: its `mergeable_state` changes with every check or status of its head, and the events of a status or of a pull
-request from a fork do not name it. Without live webhooks (an owner without a hook, or the feed silent for three
-minutes) the windows of section 4 apply unchanged. The gates of `github.merge` always ask, as before.
+request from a fork do not name it.
+Without live webhooks (an owner without a hook, or the feed silent for three
+minutes) the windows of section 4 apply unchanged.
+The gates of `github.merge` always ask, as before.
 
 The branch keeper's reads use the same cache, and a `push` or `pull_request` event starts its next round early (at
-least 15 s after the last one), so a moved base is merged sooner. How the keeper's remaining reads are made (GraphQL
+least 15 s after the last one), so a moved base is merged sooner.
+How the keeper's remaining reads are made (GraphQL
 batches) and how an App's answers are keyed stay follow-ups 5 and 3, a task of their own.
 
 ### A1.5 Waiting for checks is one operation
 
-`github.get_checks` takes `wait_seconds` (up to 1 800). While the checks are `pending` the executor waits for an event
+`github.get_checks` takes `wait_seconds` (up to 1 800).
+While the checks are `pending` the executor waits for an event
 of the commit's checks, reads again after it - or after the fallback time without one (10 minutes while live, else the
 minute of section 4) - and answers once they are no longer `pending` (`wait_ended: finished`), the wait ran out
-(`timed_out`) or a planned restart's drain began. It follows the commit the last read named, so a waited branch whose
-head moves is followed. A commit without any check yet (`none`: right after a push GitHub has not created its suites)
+(`timed_out`) or a planned restart's drain began.
+It follows the commit the last read named, so a waited branch whose
+head moves is followed.
+A commit without any check yet (`none`: right after a push GitHub has not created its suites)
 is waited for the same way, until a read after the fallback time still finds none (`no_checks`: the commit runs no
-CI). A planned restart ends the wait (`restart`; checked at least every 30 s, so a release never waits for
-it). Its session's MCP call answers `pending` after 20 s as for every long operation, and the notice
-`operation.finished` tells the agent when the checks finished, green or red. The harness tells agents to wait this way.
+CI).
+A planned restart ends the wait (`restart`; checked at least every 30 s, so a release never waits for
+it).
+Its session's MCP call answers `pending` after 20 s as for every long operation, and the notice
+`operation.finished` tells the agent when the checks finished, green or red.
+The harness tells agents to wait this way.
 The wait costs one read at its start and one after each event that changed the commit's checks; an event only says
 that something changed - the executor reads the checks themselves, so a forged or partial event never makes a session
 believe CI is green.
@@ -395,7 +486,8 @@ believe CI is green.
 Once, by an owner of the GitHub organization DFXswiss who is also a platform operator (or the two together):
 
 1. `agent-platform github webhook create --owner DFXswiss` - prints the payload URL, the content type, the secret and
-   the events. The secret is shown only this once and is stored only in the hub's database.
+   the events.
+   The secret is shown only this once and is stored only in the hub's database.
 2. GitHub: organization DFXswiss → Settings → Webhooks → Add webhook:
    - Payload URL: the printed URL (`https://<hub>/v1/github/webhooks`, reached through the existing tunnel);
    - Content type: `application/json`;
@@ -413,7 +505,8 @@ Once, by an owner of the GitHub organization DFXswiss who is also a platform ope
 
 `test_adr798_webhooks.py::test_ten_tasks_waiting_for_ci_cost_almost_no_requests_with_webhooks` against the GitHub double
 on a virtual clock: ten tasks, each head with a CI of 60 jobs, one job of every head finishing every 20 s (with its
-`check_run` delivery), the last one with the `check_suite` and `workflow_run` deliveries. The figures the test prints:
+`check_run` delivery), the last one with the `check_suite` and `workflow_run` deliveries.
+The figures the test prints:
 
 | | Counted requests | When the task learns the result |
 |---|---:|---|
@@ -427,7 +520,8 @@ runs (the test asserts at most 60 and at least four times fewer than polling).
 ### A1.9 Rejected alternatives
 
 - **The hub reads the secret from its environment** (`AGENT_HUB_*`): a person would copy a secret onto the hub's host
-  (rule E-50), and a rotation would need a restart. The hub makes and keeps it.
+  (rule E-50), and a rotation would need a restart.
+  The hub makes and keeps it.
 - **One secret for every owner**: whoever holds it could announce events of any repository; a hook per owner binds the
   secret to that owner's repositories.
 - **Pushing the payload to the devices**: the feed carries only routed fields; a device never sees comments, diffs or
@@ -443,10 +537,12 @@ runs (the test asserts at most 60 and at least four times fewer than polling).
 
 ### A1.10 Consequences and follow-ups
 
-- Waiting for CI costs no request while nothing changes. A missed or late delivery leaves a session at most 10 minutes
+- Waiting for CI costs no request while nothing changes.
+  A missed or late delivery leaves a session at most 10 minutes
   behind; a feed that stops answering ends the long windows within three minutes, and so does a feed whose deliveries
   a device cannot open (no certified epoch, an epoch it does not hold yet): the windows are then ADR-798's.
-- Rollout: the hub first, as always (ADR-758 section 6). A runner of before reads the sealed deliveries as events that
+- Rollout: the hub first, as always (ADR-758 section 6).
+  A runner of before reads the sealed deliveries as events that
   name nothing; the feed names a hook's last delivery `delivered_at`, not the `last_delivery_at` such a runner goes
   live on, so it keeps ADR-798's windows until it is updated instead of waiting on events it cannot route.
 - The hub keeps one more append-only table, about one row per CI job; its size shows in `agent_hub_table_bytes`.

@@ -8,12 +8,15 @@ Status: Accepted (2026-12-02)
 
 ## Context
 - The control process of the guest (`agent-guest-control`) walked every session's workspace every `SCAN_SECONDS`
-  (5 s, unchanged since GST-05), idle sessions once after their turn (HOT-55). A walk lists and stats every entry of
+  (5 s, unchanged since GST-05), idle sessions once after their turn (HOT-55).
+  A walk lists and stats every entry of
   the tree; in production a runner VM with 37 sessions and 88 workspace trees (736 829 entries) spent 1.9 cores in
   the control process, 52.9 % of it in that walk and about 80 % of it in system time.
-- The walk finds nothing in normal operation. Every workspace change of a session arrives through its own reports
+- The walk finds nothing in normal operation.
+  Every workspace change of a session arrives through its own reports
   (PostToolUse `capture.file_written` at once, the file hints of `FILE_HINTS`) or through a platform import, which is
-  the scanner's baseline (ADR-057). Only what bypasses `Write`/`Edit` - a background job the agent started, a tool of
+  the scanner's baseline (ADR-057).
+  Only what bypasses `Write`/`Edit` - a background job the agent started, a tool of
   a later Claude Code - and what changed while the control process was down needs the walk; with the tools of
   05 §5.3 that is rare.
 - The walk is still the control process's own check: it must not rely only on the session's reports, and it is what
@@ -22,28 +25,39 @@ Status: Accepted (2026-12-02)
   of other sessions on the one scanner thread.
 
 ## Decision
-1. **Full walks only at four points.** The start (baseline, or a first pass 5 s after a start from the index file:
+1. **Full walks only at four points.**
+   The start (baseline, or a first pass 5 s after a start from the index file:
    a restart of the control process, a resumed session), a reconciliation every `AGENT_GUEST_RECONCILE_SECONDS`
    (guest configuration, default 300, 5–86400), the last pass at `agent_ended`, and the pre-scan of an import
-   (ADR-057, unchanged). A session waiting for a prompt is reconciled once after its turn and then only when its
+   (ADR-057, unchanged).
+   A session waiting for a prompt is reconciled once after its turn and then only when its
    transcript grew or it works again (HOT-55, unchanged); a long walk still stretches the interval to ten times its
    CPU time.
-2. **Hints have their own tick.** One job of the control process checks the file hints of all sessions every
-   `SCAN_SECONDS` on a thread of its own (`agent-guest-hints`). A scanner that a walk or an import holds is not waited
-   for: its hints stay queued for the next tick (`WorkspaceScanner.check_hints`). A session's last pass waits for a
+2. **Hints have their own tick.**
+One job of the control process checks the file hints of all sessions every
+   `SCAN_SECONDS` on a thread of its own (`agent-guest-hints`).
+   A scanner that a walk or an import holds is not waited
+   for: its hints stay queued for the next tick (`WorkspaceScanner.check_hints`).
+   A session's last pass waits for a
    check of its hints that runs at its end, so the hints that check could not check are queued for that pass.
    `capture.file_written` reports at once as before.
-3. **One walk at a time.** The reconciliations of all sessions are jobs of the one scan worker, run in the order they
-   are due (no session is starved: a job that ran is due again only after the interval). Baselines and last passes
+3. **One walk at a time.**
+The reconciliations of all sessions are jobs of the one scan worker, run in the order they
+   are due (no session is starved: a job that ran is due again only after the interval).
+   Baselines and last passes
    run on the thread of their event and take the same turn (`WalkTurn`); they go before every reconciliation that
-   waits, and a reconciliation of the ending session that waits gives up. So a session's last pass waits at most for
+   waits, and a reconciliation of the ending session that waits gives up.
+   So a session's last pass waits at most for
    the one walk running at that moment (with an import into that walk's session, which holds the session's scanner
    for its pre-scan and move) and for the last passes and baselines of sessions that end or start at the same time.
    Until its last pass is done, an ending session's index belongs to that pass: a start or an import of the session
-   meanwhile waits for it. A start waits for its turn outside the capture lock: the events and ops of other sessions never wait
-   for a walk. The pre-scan of an import (ADR-057) belongs to the import the platform requested and takes no turn;
+   meanwhile waits for it.
+   A start waits for its turn outside the capture lock: the events and ops of other sessions never wait
+   for a walk.
+   The pre-scan of an import (ADR-057) belongs to the import the platform requested and takes no turn;
    the baseline of an import into a session without capture does.
-4. **The records do not change.** `session.file`, deletions only after a complete walk, bulk and window rules of
+4. **The records do not change.**
+`session.file`, deletions only after a complete walk, bulk and window rules of
    ADR-057, the index file and `materializing` keep their behaviour; only when the walk runs changed.
 
 ## Consequences

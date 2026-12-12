@@ -1,6 +1,7 @@
 # ADR-006: Passkey-based key management (KONZEPT §14.1)
 
-Status: Accepted (2026-11-21); amended by [ADR-055](055-registration-without-recovery-code-step.md) (2026-11-23): the recovery slot stays mandatory, the code is no longer shown and confirmed at every registration, and a new passkey must deliver PRF. Amended by [ADR-563](563-one-account-model.md) (2026-12-04, rule E-55; built by AUTH-06): a passkey without PRF is kept and opens the identity with a passphrase; the unlock without PRF is the device key, then the passphrase, then the recovery code; the identity bundle gains the slots of every sign-in method.
+Status: Accepted (2026-11-21); amended by [ADR-055](055-registration-without-recovery-code-step.md) (2026-11-23): the recovery slot stays mandatory, the code is no longer shown and confirmed at every registration, and a new passkey must deliver PRF.
+Amended by [ADR-563](563-one-account-model.md) (2026-12-04, rule E-55; built by AUTH-06): a passkey without PRF is kept and opens the identity with a passphrase; the unlock without PRF is the device key, then the passphrase, then the recovery code; the identity bundle gains the slots of every sign-in method.
 
 - [KONZEPT](../KONZEPT.md): §5, §14.1
 - Deviates from DESIGN.md: no
@@ -21,7 +22,8 @@ The hierarchy and formats of `04-crypto.md`:
 ## Consequences
 - One user gesture logs in, certifies the session key and unlocks the identity.
 - Loss of all passkeys and the recovery code loses the personal identity; org data survive through other holders; a single-member private org is lost (UI warns).
-- Open risk: PRF support on real platforms (iCloud Keychain, Google Password Manager, Windows Hello, 1Password, Bitwarden, security keys) is not verified; a manual device matrix is part of M3. The more platforms lack PRF, the more users depend on the recovery code.
+- Open risk: PRF support on real platforms (iCloud Keychain, Google Password Manager, Windows Hello, 1Password, Bitwarden, security keys) is not verified; a manual device matrix is part of M3.
+  The more platforms lack PRF, the more users depend on the recovery code.
 
 ## Alternatives considered
 - Password-derived keys: weak, extra secret.

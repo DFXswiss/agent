@@ -15,7 +15,8 @@ and in the bar chart "Token use per hour"
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: `GET /v1/me/subscriptions` also gives, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner; the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`; the hub's summary counts them in every figure (ADR-091 §3e) (amended by ADR-754: one shared with an organization names its owner, and both group them by organization)
+- Summary: `GET /v1/me/subscriptions` also gives, as `shared`, every subscription of another owner the caller's sessions may use (the operator's pool, an organization's share) - named by its ID only, with its reading, the hub's states, the caller's own use and tasks, never its owner;
+  the page "My subscriptions" counts them in "DFX Workspace" and lists them apart, `agent-platform subscriptions list` shows them under `shared`; the hub's summary counts them in every figure (ADR-091 §3e) (amended by ADR-754: one shared with an organization names its owner, and both group them by organization)
 
 Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count) and
 [ADR-103](103-subscription-usage-per-person.md) (the use per person) on the use of
@@ -23,11 +24,15 @@ Extends [ADR-091](091-subscriptions-at-a-glance.md) (the page and its one count)
 
 ## Context
 
-A user saw on "My subscriptions" and in `agent-platform subscriptions list` only the subscriptions they own. Their
+A user saw on "My subscriptions" and in `agent-platform subscriptions list` only the subscriptions they own.
+Their
 sessions mostly run on subscriptions owned by somebody else: the operator's pool and the shares of their
-organizations. On 2026-12-03 a user saw "1 subscription, usable now: 1 of 1, net 20% free" for their own subscription,
-while `subscriptions usage` showed their sessions on about twenty subscriptions of the operator. Where their quota
-comes from and how much of it is left was not visible. ADR-091 §5 ("Only the owner") and ADR-103 §3 (another person's
+organizations.
+On 2026-12-03 a user saw "1 subscription, usable now: 1 of 1, net 20% free" for their own subscription,
+while `subscriptions usage` showed their sessions on about twenty subscriptions of the operator.
+Where their quota
+comes from and how much of it is left was not visible.
+ADR-091 §5 ("Only the owner") and ADR-103 §3 (another person's
 subscription only when the caller used it in the span) were the reasons.
 
 The user decided (2026-12-03):
@@ -42,7 +47,8 @@ The user decided (2026-12-03):
 
 ## Decision
 
-1. **Scope: the rule of the use, on the hub's mirror** (`agent_hub.subscriptions.shared.usable_by`). A further
+1. **Scope: the rule of the use, on the hub's mirror** (`agent_hub.subscriptions.shared.usable_by`).
+   A further
    `claude_subscription` record of another owner is listed when its use mirror (`hub.subscription_use`) names an
    organization the caller is an active member of and the owner is an active member of as well (amended 2026-12-07
    after the second review of #703: the owner's client writes the mirror, so without this an outsider could name any
@@ -53,30 +59,39 @@ The user decided (2026-12-03):
    ADR-788 on 2026-12-08, see below), or puts it into the
    operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
-   there - the rule the runner applies to the sealed use (ADR-090 §3). The hub knows only the mirror. (Amended by
+   there - the rule the runner applies to the sealed use (ADR-090 §3).
+   The hub knows only the mirror.
+   (Amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
    `shared.released_in`, the one rule of the list and of the placement; the device state, `store.shared_for`, asks it
    with the device's organizations and names per record the organizations it is released for, keeping only the
-   device's key eligibility as its own condition - where a subscription runs, not whether.) The runner's check
+   device's key eligibility as its own condition - where a subscription runs, not whether.)
+   The runner's check
    (`Pool.allowed` of `agent_runner.model.operator`) has another job: on one device it decides whether one session may
    bind one opened record, by the sealed use - on top of the organizations the hub names for it -, which the hub does
-   not have; so the hub cannot call it. A mirror that claims more than the sealed use lists a subscription the runner
-   then refuses. Nothing is listed that no session of
+   not have; so the hub cannot call it.
+   A mirror that claims more than the sealed use lists a subscription the runner
+   then refuses.
+   Nothing is listed that no session of
    the caller could use: no primary record of another person, no record "measure only", no use of another
-   organization. The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
-   order, not what may be used. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §5,
+   organization.
+   The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
+   order, not what may be used.
+   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §5,
    2026-12-08: the hub applies that order and chooses, among the subscriptions of the scope, the one with the most
    free quota; the runner's check stays what the sentences above say - whether one session may use one opened
    record, by the sealed use - and no longer includes a choice.)
    The answer lists them, the newest changes first (amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: every one, no longer at most
    100 with `shared_truncated` - what a session may be placed on is shown), and so do `subscriptions list` and the
-   counts. The page shows them grouped (amended by ADR-754: one list per organization they are usable through, the
+   counts.
+   The page shows them grouped (amended by ADR-754: one list per organization they are usable through, the
    operator's pool last), each group a windowed list (ADR-086 §1, list `subscriptions.shared`).
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
    the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the
-   operator's pool stays without owner). `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
+   operator's pool stays without owner).
+   `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
    main line of a screen; since [ADR-796](796-calm-pages.md) the ID is not on the page at all: a copy control beside
@@ -88,39 +103,54 @@ The user decided (2026-12-03):
    use first - only tasks whose workgroup the caller reads (as `readable` of ADR-103 §5: a task of a workgroup the
    caller left is not named, its use still counts in `mine`), at most 100 sessions with `tasks_truncated` when that
    bound left some out (ADR-086 §2; the agent tool gives the flag - the page links to "Who used how much" instead,
-   §4). No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together (amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): the use of everybody of the caller's organizations is on "Who used how much", `mine` here stays the caller's own). The record itself
+   §4).
+   No owner ID (amended by ADR-754: `owner_id` of an organization share), no name, no note, no address, no device, nothing of other people but the measured percentage of the whole subscription, which the provider reports for everybody together (amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md):
+   the use of everybody of the caller's organizations is on "Who used how much", `mine` here stays the caller's own).
+   The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
-3. **The figures count them.** Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
+3. **The figures count them.**
+Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
    [ADR-091](091-subscriptions-at-a-glance.md) §3e): its answer lists the same subscriptions with the source
    `shared`, by their ID, in "DFX Workspace", and counts them in the totals, the orders of "Sorted by", the
    preview and - from their samples - the course, so the chart "net free" (ADR-091 §3c) stays the figure the page
-   shows. The course covers the whole requested span, also the time before the subscription was shared with the
+   shows.
+   The course covers the whole requested span, also the time before the subscription was shared with the
    caller (2026-12-07): its samples are the measured percentages of the whole subscription, the same figure the
-   list gives now, and the hub keeps no history of the use mirror to cut them by. The answer holds figures only: no
-   reading, no device, no owner. (As decided on 2026-12-03 the raw route
+   list gives now, and the hub keeps no history of the use mirror to cut them by.
+   The answer holds figures only: no
+   reading, no device, no owner.
+   (As decided on 2026-12-03 the raw route
    `GET /v1/me/subscriptions/history` gave their samples as `shared`, in pages with the own records; that route is
    gone with ADR-091 §3e, and its paging with it.)
-4. **Web.** The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
-   y" and the next release count them like the own ones (ADR-091 §3b stays the one count). On level 2 they follow the
+4. **Web.**
+The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
+   y" and the next release count them like the own ones (ADR-091 §3b stays the one count).
+   On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others" (amended by ADR-754: grouped by organization,
    an organization share named "Subscription of <owner>"); level 3 shows their windows as for every
    subscription and a link to "Who used how much" (`/subscriptions/usage`), the one place of the user's own use of
    them and the user's sessions with their tasks (rule E-61, ADR-642; amended 2026-12-07 after the second review of
    #703: level 3 first repeated the user's use per window and the tasks, which "Who used how much" shows already).
-   The web reads `mine`, `tasks` and `tasks_truncated` of the list no more; the agent tool keeps them (§5). Nothing
+   The web reads `mine`, `tasks` and `tasks_truncated` of the list no more; the agent tool keeps them (§5).
+   Nothing
    is shown twice (06-web.md §12.3b).
-5. **Agent tool.** `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
+5. **Agent tool.**
+`subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions summary` and `subscriptions history` show the hub's figures, which
-   count them in `workspace`, as the page (each under its label, `shared` true). (Amended by ADR-754: `shared` of
+   count them in `workspace`, as the page (each under its label, `shared` true).
+   (Amended by ADR-754: `shared` of
    `subscriptions list` is a list of groups `{org_id, org, subscriptions}`, the operator's pool last, and an
    organization share carries `owner_id` and `owner`.)
-6. **Named the same everywhere.** A further record of another owner can serve the user's sessions only as one of
+6. **Named the same everywhere.**
+A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
    "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared
    subscription" with its ID), never by its owner, also when the list does not hold it (no longer shared; amended by
-   ADR-788 §2 l: the list is no longer cut). The clients decide this from the record's `primary` flag alone, without
-   reading the list. Another person's own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
+   ADR-788 §2 l: the list is no longer cut).
+   The clients decide this from the record's `primary` flag alone, without
+   reading the list.
+   Another person's own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
    decided.
 
 ## Consequences
@@ -131,20 +161,24 @@ The user decided (2026-12-03):
   [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): on "Who used how much" also the use of every
   person of the person's organizations on it, with the total).
 - A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
-  organization hold and how full they are. That is the information the decision asks for; it names no person
+  organization hold and how full they are.
+  That is the information the decision asks for; it names no person
   (amended by ADR-754: a share of the organization names its owner to the organization's members).
 - The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
   record ID to label them by, and they are being replaced by records (ADR-091 §3b).
 - A known limit while both exist: a second holder of the role `operator`, who does not own a pool record, may see one
   account twice - as another operator's pool record in `shared` and as the token file of the same account - and count
-  it twice in "DFX Workspace". The hub's summary drops a token file only when it is named like one of the user's own
+  it twice in "DFX Workspace".
+  The hub's summary drops a token file only when it is named like one of the user's own
   records (by the keys of the names the client sends, ADR-091 §3b and §3e; until 2026-12-04 the browser did), and a
   shared record carries no name (its name stays sealed), so the two cannot be matched.
-  Leaving the pool's shared records out for such a person would hide the pool records that have no token file. The
+  Leaving the pool's shared records out for such a person would hide the pool records that have no token file.
+  The
   overlap ends with the token files.
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
 - The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
-  contract requires it and older clients read it. That is no new information (ADR-103 §3 gave it before this decision);
+  contract requires it and older clients read it.
+  That is no new information (ADR-103 §3 gave it before this decision);
   the page and the tool show every further subscription of another owner by its ID (§6).
 
 ## Alternatives considered

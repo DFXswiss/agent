@@ -5,13 +5,16 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
-- Summary: Subscriptions logged in side by side: an own mailbox in each subscription record, logins keyed by subscription (`slot` at the hub, the decrypted `subscription_id` at the runner), every login in its own browser sandbox (a login VM, `LOGIN_SANDBOX`), the real pages recognised by structure, a check for humans paused and done by the owner's click into the sealed picture (never circumvented, else link and code), registration with the consents given explicitly, several subscriptions added at once with progress each
+- Summary: Subscriptions logged in side by side: an own mailbox in each subscription record, logins keyed by subscription (`slot` at the hub, the decrypted `subscription_id` at the runner), every login in its own browser sandbox (a login VM, `LOGIN_SANDBOX`), the real pages recognised by structure, a check for humans paused and done by the owner's click into the sealed picture (never circumvented,
+  else link and code), registration with the consents given explicitly, several subscriptions added at once with progress each
 
 ## Context
 - Rule [E-33](../KONZEPT.md#e-33) (the client, 2026-11-26): platform operations run side by side, each in its own
-  sandbox, no single slots; every subscription has its own mailbox. To five new subscriptions: "die 5 personen haben
+  sandbox, no single slots; every subscription has its own mailbox.
+  To five new subscriptions: "die 5 personen haben
   noch kein abo, also man muss nicht nur anmelden sondern auch registrieren, und
-  ich will dass du alles erledigst". Also [E-31](../KONZEPT.md#e-31) (every subscription logged in centrally, measured,
+  ich will dass du alles erledigst".
+  Also [E-31](../KONZEPT.md#e-31) (every subscription logged in centrally, measured,
   used where the owner switches it on), [E-04](../KONZEPT.md#e-04)/[E-27](../KONZEPT.md#e-27) (everything without a
   browser too), [E-25](../KONZEPT.md#e-25) (no protection layers nobody ordered).
 - Built before: further subscriptions as `claude_subscription` records ([ADR-090](090-every-subscription-logged-in-centrally.md))
@@ -33,12 +36,14 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 ### 1. An own mailbox per subscription
 - The sealed body of a further subscription gains `mailbox` (the body of `credentials/mailbox.json`: IMAP host, port,
-  user, password, address). It is written by the owner's client like name, note and use (sealed under the owner's
+  user, password, address).
+  It is written by the owner's client like name, note and use (sealed under the owner's
   `CK`, never seen by the hub) – so a user holds as many mailboxes as subscriptions (at most `MAX_SUBSCRIPTIONS`).
 - **Adding with a mailbox** creates the record first: the client writes the new record without a token (`kind`
   `oauth_login`, `email` = the address to sign in with, `name`, `note`, `mailbox`, `use`) with `PUT
   /v1/subscriptions/{id}` (`expected_version` 0, the plaintext mirror of `use`), then sends `claude.login`
-  `{mode:"automatic", subscription_id}`. The device reads the record and signs in with its mailbox; the login keeps
+  `{mode:"automatic", subscription_id}`.
+  The device reads the record and signs in with its mailbox; the login keeps
   `mailbox` like name, note and use (runner `KEPT`), and so does every renewal (it changes only the token fields).
 - **Order of the mailbox** of an automatic login: the record's `mailbox`, else the user's single `mailbox` credential
   (transition: records and the single mailbox from before stay valid; a record without `mailbox` behaves as before).
@@ -55,10 +60,12 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 ### 2. Logins side by side
 - **Hub:** `POST /v1/device-requests` takes an optional plaintext `slot` (a UUID; for `claude.login` the
-  subscription record it fills – the hub sees record IDs anyway). An active root is replaced only by a new root of
+  subscription record it fills – the hub sees record IDs anyway).
+  An active root is replaced only by a new root of
   the same user, device, kind **and slot** (`device_request.slot`, hub migration); roots without slot behave as
   before (the primary record's login stays one at a time; a root without slot never replaces one with a slot and vice
-  versa). The hub sets no further limit.
+  versa).
+  The hub sets no further limit.
 - **Shared mailboxes** (aliases of one IMAP account): the sign-in mail is matched by sender and time only, so logins
   that share a mailbox take turns from entering the address to `mail_turn_hold` (11 s) after reading the mail (one lock
   per mailbox on the device), so the next login's mail window, which starts 5 s before its address, begins after the
@@ -71,20 +78,26 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   `subscription_id` of the **decrypted** body, never the hub's plaintext (a hub that lies about the slot can only make
   the owner's own logins replace or not replace each other, which it can do anyway by not delivering).
 - Every login has its own working directory (`tmp/login-<request>`, PTY, `HOME`, `CLAUDE_CONFIG_DIR`; 05-runner
-  §11.2) and its own browser sandbox (§3). Nothing of one login is visible to another.
+  §11.2) and its own browser sandbox (§3).
+  Nothing of one login is visible to another.
 - **Adding several subscriptions** is one action for the owner: the client sends one `claude.login` per entry (each
   with its own record and slot) and shows the progress of each from that request's responses as soon as it started –
-  in the web ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04. Since
+  in the web ("Mehrere Abos hinzufügen") and with the agent tool (`subscriptions add-many --file`), E-04.
+  Since
   2026-12-04 a batch holds at most 200 entries (the subscriptions a user may hold) and its requests are planned at
   half of the hub's rate limit per browser session or agent (600 a minute): the web starts one login every
   `START_SPACING_MS` (2 s: five requests a start, the row's first read included, 150 a minute), its rows' fallback
   reads together stay at 150 a minute (`watchRequest`) and the list is read again at most every 5 s after finished
   rows; the agent tool starts one every `START_REQUESTS * 60 / REQUESTS_PER_MINUTE` s and follows the logins in
-  rounds within 300 a minute. The other half carries what is not planned (reads of pushed responses, other pages). A
+  rounds within 300 a minute.
+  The other half carries what is not planned (reads of pushed responses, other pages).
+  A
   web start the hub still refuses for the rate waits its `Retry-After` (1 s without one) and is tried again, three
   attempts in all; a web row's read refused for the rate shows "read failed" and is read again on its next fallback
-  tick or pushed response. The agent tool waits the `Retry-After` of a refused following-up read (1 s without one)
-  and reads it again; its starts alone stay well within the limit. How many logins run at once is the device's
+  tick or pushed response.
+  The agent tool waits the `Retry-After` of a refused following-up read (1 s without one)
+  and reads it again; its starts alone stay well within the limit.
+  How many logins run at once is the device's
   capacity (§3).
 
 ### 3. Every login in its own sandbox
@@ -92,19 +105,26 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   - **`vm`** – a **login VM**: a `runner.workvm` row of the new scope `login` (runner migration), one per login,
     obtained like a browser VM of ADR-085 §2 (warm pool, FIFO capacity queue, slot, RAM, disk, the outside boundary
     of the work VMs) and driven through the same helper (`workvm-browser call`: navigate, evaluate, type, click –
-    also at a viewport point –, every answer with the page's picture). It belongs to no session, task or organization:
+    also at a viewport point –, every answer with the page's picture).
+    It belongs to no session, task or organization:
     no per-organization or per-owner limit applies (the device's capacity does), it is not billed (a login is the
-    device's own work for the owner and lasts minutes) and no `workvm.state` event is written. It is deleted on
+    device's own work for the owner and lasts minutes) and no `workvm.state` event is written.
+    It is deleted on
     every path of the login (`login_ended`, shielded from cancellation); a runner restart deletes it like every VM
-    (`restart`). The login's request ID is its `session_id` column.
+    (`restart`).
+    The login's request ID is its `session_id` column.
   - **`process`** – a headless Chromium of the device (the `login` extra) with its own profile directory below the
-    login's working directory, one process per login, removed with that directory. For devices without work VMs and
-    for the hermetic end-to-end topology, whose doubles a VM cannot reach (the VM's boundary). Only when set
+    login's working directory, one process per login, removed with that directory.
+    For devices without work VMs and
+    for the hermetic end-to-end topology, whose doubles a VM cannot reach (the VM's boundary).
+    Only when set
     explicitly: it is a separate browser process, not a VM (a deviation from the package's "one VM per browser
-    session", accepted for devices without work VMs and the hermetic tests). A device with `vm` but without work VMs
+    session", accepted for devices without work VMs and the hermetic tests).
+    A device with `vm` but without work VMs
     gives the automation up (`no_sandbox`, the relay).
 - Both sandboxes answer the same four calls (`goto`, `evaluate`, `type`, `click` at a target or a point) with the
-  page's URL and, on request, its picture (JPEG, at most 100 KiB, the ladder of ADR-085 §4). The automation (§4) is
+  page's URL and, on request, its picture (JPEG, at most 100 KiB, the ladder of ADR-085 §4).
+  The automation (§4) is
   one code path over both.
 
 ### 4. The real pages, honestly
@@ -113,29 +133,36 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   challenge titles), `email` (an e-mail input and a continue button), `check_email` (the "check your e-mail" state;
   with a code input when the provider offers the code), `register` (inputs for the full name and/or the date of birth
   or consent boxes of a new account), `authorize` (the OAuth authorize page with its allow button), `code` (the code
-  page of the callback), `error` or `unknown`, and marks the elements to act on (`data-agent-login`). The double
+  page of the callback), `error` or `unknown`, and marks the elements to act on (`data-agent-login`).
+  The double
   (DBL-03) is extended to the real shapes (e-mail page with a "Continue with email" button, a code input on the
   check-email page, the registration page, a page with a check for humans) and the automation never reads its
   markers.
 - The sign-in mail: its link (`<origin>/magic-link#…`) is opened in the sandbox; without a link, the code of the mail
-  (six digits after "code") is typed into the code input. Both are read under the mail rules and limits of
+  (six digits after "code") is typed into the code input.
+  Both are read under the mail rules and limits of
   05-runner §11.3: INBOX only, a sender address at exactly the provider's sender domain, received by the mail server
   after the address was sent (with 5 s tolerance for the mail server's clock).
 - **A check for humans is never circumvented**: no disguise of the automated browser (no change of the user agent,
   of `navigator.webdriver`, of the automation flags), no solver, no third-party service, no repetition to wear the
-  check down. When the classification says `challenge`, the login **pauses** and hands the check to its owner:
+  check down.
+  When the classification says `challenge`, the login **pauses** and hands the check to its owner:
   - the device answers `verify {frame, image}` – the sandbox's picture, sealed to the requester like every response
     (the hub sees neither picture nor address) – and keeps the picture live: every `VERIFY_TICK` (2 s) it looks at the
     sandbox and sends a new picture when it changed, and after each click at once when the page settled; at most
     `VERIFY_FRAMES` (80) pictures per login, so a login stays within the hub's 100 responses per request (the rest is
-    progress and the end). When the pictures are used up, the automation gives up (`human_check`). This is the live
+    progress and the end).
+    When the pictures are used up, the automation gives up (`human_check`).
+    This is the live
     picture of the login, not the frame route of ADR-085 §6: a login has no workgroup and no session, and the
     responses are already sealed to the owner;
   - the owner clicks into the picture; the client sends the follow-up `{click: {x, y}}` (fractions of the picture)
     and the device clicks that point of the sandbox's viewport – the owner does the check, the platform only carries
-    the click (like a remote screen). **Only the user's own identity may click** (the passkey browser, or the agent
+    the click (like a remote screen).
+    **Only the user's own identity may click** (the passkey browser, or the agent
     tool signing as the user): a click of the user's agent (ADR-082 own identity) is ignored and logged
-    (`click_refused`) and gives the check no further time; `{relay: true}` may come from either. Limit: the device
+    (`click_refused`) and gives the check no further time; `{relay: true}` may come from either.
+    Limit: the device
     cannot tell a person from a program that holds the user's own key; the agent tool refuses `--click` for an
     own-identity agent and says in its answer that a person clicks, never a model – a rule for the tool's users,
     not something the platform can prove;
@@ -146,7 +173,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - Without the owner nothing waits longer than `VERIFY_WAIT`; every other unexpected state falls back to the relay at
   once with its `reason` (`unknown_page`, `mail_timeout`, `browser_failed` – also a missing extra or a code of the
   wrong form –, `no_sandbox`, `disabled`).
-- **Older clients**: the web parser and the agent tool from before accept only the known steps, stages and fields. A
+- **Older clients**: the web parser and the agent tool from before accept only the known steps, stages and fields.
+  A
   client that understands `verify`, `reason` and the new stages says so with `extended: true` in the root body; to
   any other request the device sends none of them (the new stages are left out, `reason` is omitted) and a check for
   humans falls back to the relay at once.
@@ -155,35 +183,47 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
     click in the picture passes, because the click is a human's;
   - not possible: a check that refuses the automated browser itself (Turnstile also scores the browser, not only the
     click) stays unsolved by any click – then the login ends in the relay after `VERIFY_WAIT` or the owner's `relay`,
-    and the owner signs in in the own browser (link and code; the device still creates the token). How often the
+    and the owner signs in in the own browser (link and code; the device still creates the token).
+    How often the
     provider asks, and whether a click passes, depends on the provider and on the sandbox's network; it is measured in
-    operation, not promised here. The suite has no live test against the provider (PROJECT.md).
+    operation, not promised here.
+    The suite has no live test against the provider (PROJECT.md).
 
 ### 5. Registration
 - `claude.login` (automatic) takes `account {name, birth_date?, consents?}` – data of a new account, used only when
-  the provider asks for it on the `register` page, never stored, never logged. `consents` lists only what was given
+  the provider asks for it on the `register` page, never stored, never logged.
+  `consents` lists only what was given
   explicitly: `terms` (terms of use and privacy policy), `age` (the minimum age), `marketing` (product e-mails).
 - Consents in a request of the user's agent (own identity) are dropped (`consents_ignored`): only the user declares
-  them. A box is ticked exactly when its consent was given – a pre-ticked box without consent is unticked.
-- **Whose consent:** the account belongs to the person whose address it is, who may not be the platform user. The
+  them.
+  A box is ticked exactly when its consent was given – a pre-ticked box without consent is unticked.
+- **Whose consent:** the account belongs to the person whose address it is, who may not be the platform user.
+  The
   clients ask for each consent with the statement that the account holder gave it (unticked by default), and the
   signed request is the record of who declared it and when; the platform user acts as that person's agent and is
-  responsible for having the consent, as with every account created for someone else. Whether the provider allows
+  responsible for having the consent, as with every account created for someone else.
+  Whether the provider allows
   accounts to be created for another person is the provider's terms; the platform neither checks nor promises it.
 - On the `register` page the automation fills the name and the date of birth (a date input, or day, month and year
-  inputs) and ticks **only** the boxes whose consent the owner gave (classified by their label text). A box it must
+  inputs) and ticks **only** the boxes whose consent the owner gave (classified by their label text).
+  A box it must
   tick for the page to continue but cannot classify, or whose consent is missing, ends the automation
-  (`consent_missing`); a registration without `account` ends it with `account_missing`. Both fall back to the relay
-  (the owner registers in the own browser). After the registration the login continues (`progress registered`); a
+  (`consent_missing`); a registration without `account` ends it with `account_missing`.
+  Both fall back to the relay
+  (the owner registers in the own browser).
+  After the registration the login continues (`progress registered`); a
   check for humans there is handled as in §4.
-- No payment data, ever. A **team seat** (invitation, premium seat) is not part of this: the team's admin invites the
+- No payment data, ever.
+  A **team seat** (invitation, premium seat) is not part of this: the team's admin invites the
   address in the provider's admin settings (Members → invite, the seat type chosen there); the invitation reaches
   the subscription's mailbox and is accepted with that account; until then the account has no plan and the
-  measurement shows no windows or "not readable". After the seat is given, "log in again" fetches a token with the
+  measurement shows no windows or "not readable".
+  After the seat is given, "log in again" fetches a token with the
   plan.
 
 ### 6. Use and measurement
-- A new subscription is measured as every logged-in further subscription (ADR-090 §4, ADR-092 §3). The organizations
+- A new subscription is measured as every logged-in further subscription (ADR-090 §4, ADR-092 §3).
+  The organizations
   that may use it are named at adding time (`use.orgs` of the record written before the login, with the mirror, E-31);
   without them it is measured only.
 
@@ -205,7 +245,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   the needed consent; the check for humans (picture, click, continue; no click → relay; an agent's click ignored);
   slots in the request service and at the hub; the login VM (scope, capacity, teardown, no billing).
 - Web: adding several subscriptions with progress per subscription, the check for humans and the relay fallback
-  (Playwright). Agent tool: `add` with mailbox, `add-many`, `mailbox`, `check`.
+  (Playwright).
+  Agent tool: `add` with mailbox, `add-many`, `mailbox`, `check`.
 - No live test against the provider in the suite.
 
 ## Consequences
@@ -213,15 +254,19 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   many logins run at once; never a mailbox, address, name, picture or click position.
 - **Deviation from ADR-085 §2/§6:** a login VM holds, for the minutes of one login, the sign-in link and the
   session of one provider account (ADR-085: a browser VM holds no credential) and takes clicks into its picture
-  (ADR-085: the live view has no input path). Both end with the login: the VM is deleted, the token is created by the
+  (ADR-085: the live view has no input path).
+  Both end with the login: the VM is deleted, the token is created by the
   login program on the device, never in the VM.
 - The login VM is a work VM without an organization limit: a user who starts many logins fills the device's capacity queue
-  like many browser sessions; the queue's time limit applies. Each login VM lives from the start of the automation to
+  like many browser sessions; the queue's time limit applies.
+  Each login VM lives from the start of the automation to
   its end (typically one to three minutes; at most the request's 15 minutes).
-- The picture of a check page reaches the owner's browser or agent tool only, sealed like every response. It shows
+- The picture of a check page reaches the owner's browser or agent tool only, sealed like every response.
+  It shows
   what the sandbox shows (the provider's page, the address typed in).
 - A record with `mailbox` is refused by a web client from before (its closed field list); web and hub are deployed
-  together. The agent tool keeps unknown fields (ADR-092 §1).
+  together.
+  The agent tool keeps unknown fields (ADR-092 §1).
 - Roll-out: hub with the web first (the hub accepts `slot`; the web uses it only with a device that announced the
   feature), then runners, then the agent tool.
 
