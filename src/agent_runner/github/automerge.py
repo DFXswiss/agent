@@ -116,7 +116,8 @@ the pull request itself, read with the merge account: `merged` when GitHub repor
 while the order names no merge account (`identity_id` null), or the device cannot open the link, it is reported only
 once the account is valid again and the link opens, and nothing merges meanwhile - unless the hub answers that it no
 longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows until each is reported
-(`agent_runner.taskwipe.wipe`, gate `auto_merge`).
+(`agent_runner.taskwipe.wipe`, gate `auto_merge`), unless the device recorded the task `gone`: the hub never ends an
+attempt of a task the device may no longer read, so those rows go with the wipe.
 
 Nothing is logged with a repository, branch or path.
 """

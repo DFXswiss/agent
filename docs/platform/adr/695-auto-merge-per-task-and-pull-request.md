@@ -214,7 +214,11 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    awaits the attempt (`POST /v1/device/auto-merge-attempts`: the device names its unreported rows after each round,
    and the hub names those no link is `merging` with any more - it took their outcomes although the answer was lost, or
    the link waits for them no more), so a row of a link the hub no longer assigns to the device ends by the hub's
-   answer, never by a time of the device's own. Such a closed task is never reopened or woken, and its report stores
+   answer, never by a time of the device's own. Only a task the device still may read waits so: of a task it recorded
+   `gone` (unassigned from the task's workgroup, ADR-776 section 1) the hub never ends an attempt - it assigns links
+   only in workgroups the device serves and answers no report from outside them -, so the wipe does not wait for its
+   rows and they go with it (`taskwipe.wipe.GATES`, gate `auto_merge`). Such a closed task is never reopened or
+   woken, and its report stores
    nothing but that outcome and the link's place in the assignment order (no merge state, notice, session or audit of
    the conflict watch).
 3. **Facts (device, measured).** For an item with `auto_merge` the watching device reads the pull request's facts on

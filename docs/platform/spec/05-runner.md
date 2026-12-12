@@ -2074,7 +2074,9 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   (`auto_merge`, ADR-695 §10: an outcome the hub has not taken, or none yet; the watch reports it with the link's next
   report, and after each round it names its unreported rows to the hub, `POST /v1/device/auto-merge-attempts`, and
   marks reported those the hub answers it no longer awaits - their outcomes taken although the answer was lost, or no
-  link waiting for them any more; only a row the hub still awaits holds the wipe) (`taskwipe.wipe.GATES`).
+  link waiting for them any more; only a row the hub still awaits holds the wipe, and only of a task recorded
+  `closed`: of a task recorded `gone` the hub never ends an attempt, it assigns links only in workgroups the device
+  serves, so its rows hold nothing and go with the wipe) (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
@@ -3167,7 +3169,8 @@ cannot open the link, it is not reported, and nothing merges meanwhile. After ea
 unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
 without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
 more); a refusal (an older hub without the route) or an unreachable hub changes nothing. The wipe of a closed task
-waits while one of its attempt rows is not reported (§6.8, gate `auto_merge`). Its report item carries `auto_merge
+waits while one of its attempt rows is not reported, unless the device recorded the task `gone` (§6.8, gate
+`auto_merge`). Its report item carries `auto_merge
 {facts, attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it

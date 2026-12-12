@@ -1791,6 +1791,27 @@ def test_the_sweep_wipes_the_attempt_of_an_unopened_link_of_a_task_the_device_ho
     run(store_dsn, tmp_path / "home", body)
 
 
+def test_an_unreported_attempt_of_a_task_learned_gone_holds_no_wipe(store_dsn: str, tmp_path: Path) -> None:
+    """Finding of Review 1 on 54e161e: the hub never ends an attempt of a task the device may no longer read (it
+    assigns links only in workgroups the device serves), so the gate `auto_merge` does not hold a task learned `gone`:
+    its unreported row goes with the wipe. The same row of a task learned `closed` still waits on `auto_merge`."""
+
+    async def body(rig: Rig) -> None:
+        gone, closed, attempt, held = uuid7(), uuid7(), uuid7(), uuid7()
+        for ident, owner in ((attempt, gone), (held, closed)):
+            await rig.execute(automerge.UNBEGUN, ident, owner, uuid7(), 1, "t" * 43)
+        await wiper(rig).note([gone], [], learned="gone")
+        await wiper(rig).note([closed], [])
+        assert await wiper(rig).attempt(await rig.row(closed), frozenset()) == "waiting"
+        assert (await rig.row(closed)).reason == "auto_merge"
+        assert await wiper(rig).attempt(await rig.row(gone), frozenset()) == "done"
+        assert await rig.rows("SELECT id::text, reported_at FROM runner.auto_merge_attempt") == [(held, None)]
+        [audit] = await rig.audits()
+        assert (audit["result"], audit["target_id"], "task_id" in audit) == ("ok", gone, False)
+
+    run(store_dsn, tmp_path / "home", body)
+
+
 def test_a_checkpoint_that_holds_the_blob_store_holds_the_wipe(store_dsn: str, tmp_path: Path) -> None:
     """A checkpoint or restore holds the blob store's shared lock: the wipe removes no blob under it and waits."""
     home = tmp_path / "home"

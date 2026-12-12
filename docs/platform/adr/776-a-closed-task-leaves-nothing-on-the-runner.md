@@ -53,7 +53,8 @@ Status: Accepted (2026-12-07)
   hub holds a newer one); usage not yet written to the outbox; an outbox item of the task (`outbox`, by its
   `task_tag`: one the hub has not acknowledged, one held for a newer key epoch, and one the hub acknowledged until the
   retention prunes it, at most an hour later - a restored hub may ask for it again, and only the task's key opens it);
-  a pull-request link or involvement not registered at the hub; a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
+  a pull-request link or involvement not registered at the hub; an auto-merge attempt not reported (`auto_merge`,
+  ADR-695 section 10; not for a task recorded `gone`, whose attempts the hub never ends); a session a guest still holds (`guest`, §2). Each of them is ended by its existing path; the wipe only
   waits. The preconditions are checked again inside the deleting transaction, so a session that started meanwhile
   keeps everything.
 

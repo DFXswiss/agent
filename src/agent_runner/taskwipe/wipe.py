@@ -19,7 +19,8 @@ listed and none recorded, in turn by task ID: an open task is
 asked again only after every other candidate was, so the requests stay at `SWEEP_BATCH` per `SWEEP_S` however many
 tasks the device holds rows of. `closed` records the task, and so does `gone` - the hub does not let the device read
 it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
-longer read, it no longer keeps. `open` and an unreachable hub change nothing. This covers a task whose sessions all
+longer read, it no longer keeps (also its unreported auto-merge attempts: the gate `auto_merge` holds no task learned
+`gone`). `open` and an unreachable hub change nothing. This covers a task whose sessions all
 ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a task
 the device holds only the auto-merge attempts of, a device unassigned from the workgroup, and the tasks closed before
 this change. The row keeps
@@ -45,7 +46,11 @@ involvement of its operations is not registered at the hub, and while an auto-me
 section 10). The watch ends such a row: it reports the outcome with the link's next report, and it names its
 unreported rows to the hub after each round (`github.watch.settled`), which answers those it no longer awaits - their
 outcomes taken although the report's answer was lost, or no link waiting for them any more (no auto-merge any more,
-another device, the link removed) -, and marks those reported. Only a row the hub still awaits holds the wipe. Ending
+another device, the link removed) -, and marks those reported. Only a row the hub still awaits holds the wipe, and only
+of a task learned `closed`: of a task learned `gone` the hub never ends the attempt (it assigns links only in workgroups
+the device serves and answers no report of another), so its rows hold nothing and go with the wipe - what the device
+may no longer read, it no longer keeps. A task learned `closed` whose workgroup the device left meanwhile is held until
+the failure `held_auto_merge` asks about it again (`naming`) and records it `gone`. Ending
 those is the work of the existing paths (the reconcile step `workvm` deletes the task's VMs at once, the sessions stop,
 the checkpoint and its upload run, the registrations retry, the retention prunes the outbox, the watch reports the
 auto-merge outcomes and asks which the hub no longer awaits); the wipe only waits for them. It also waits (`guest`,
@@ -234,8 +239,15 @@ GATES: tuple[tuple[str, str], ...] = (
         f"SELECT 1 FROM runner.context_pr_involvement WHERE state = 'pending' AND operation_id IN {_OPERATIONS}",
     ),
     # an auto-merge attempt not reported yet (`github.automerge`, ADR-695 section 10): the row is the only record of a
-    # merge the device may have made; it is reported once the hub took its outcome or answered it no longer awaits it
-    ("auto_merge", "SELECT 1 FROM runner.auto_merge_attempt WHERE task_id = %(task)s AND reported_at IS NULL"),
+    # merge the device may have made; it is reported once the hub took its outcome or answered it no longer awaits it.
+    # Not for a task learned `gone`: the hub never ends an attempt of a task the device may no longer read (it assigns
+    # links only in workgroups the device serves), so the row would hold the wipe for ever - what it may not read, the
+    # device no longer keeps
+    (
+        "auto_merge",
+        "SELECT 1 FROM runner.auto_merge_attempt WHERE task_id = %(task)s AND reported_at IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM runner.task_wipe w WHERE w.task_id = %(task)s AND w.learned = 'gone')",
+    ),
 )
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
 GUEST_GATE = "guest"
