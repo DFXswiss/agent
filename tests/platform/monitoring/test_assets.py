@@ -27,7 +27,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
-    "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device",
+    "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device", "identity",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -192,6 +192,8 @@ SPEC_RULES = {
     "agent-runner-task-wipe-failed": "0m",  # ADR-776: the runner retries at least hourly; the window is two hours
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
+    "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
+    "agent-hub-github-budget-person-held": "0m",  # ADR-1051: one hold of a step a person waits for is enough
 }
 
 
@@ -465,6 +467,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-github-identity-foreign",
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
+        "agent-hub-github-budget-low",
+        "agent-hub-github-budget-person-held",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

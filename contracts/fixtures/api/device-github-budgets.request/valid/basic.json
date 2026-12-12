@@ -1,0 +1,30 @@
+{
+  "budgets": [
+    {
+      "identity": "installation:31",
+      "resource": "core",
+      "limit": 6750,
+      "remaining": 4000,
+      "reset": 1797000436,
+      "seen": 1797000000,
+      "counted": {
+        "write": 1,
+        "read": 2,
+        "background": 3
+      },
+      "held": {
+        "write": 0,
+        "read": 0,
+        "background": 0
+      },
+      "longest": {
+        "write": 0,
+        "read": 0,
+        "background": 0
+      },
+      "sessions": [
+        "01930099-0000-7000-8000-0000000000a1"
+      ]
+    }
+  ]
+}

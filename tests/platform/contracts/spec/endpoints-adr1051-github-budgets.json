@@ -1,0 +1,29 @@
+{
+  "description": "Endpoints of ADR-1051: the GitHub budgets the central executors report and the hub's shared view, for the executors and for the platform's admins (03-api.md sections 4.17 and 6.1).",
+  "rights": [
+    "device",
+    "platform:admin"
+  ],
+  "auth": [
+    "device",
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/github-budgets",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-budgets",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.17"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "budgets": [
+    {
+      "identity": "installation:31",
+      "resource": "core",
+      "limit": 6750,
+      "remaining": 3500,
+      "reset": 1797000436,
+      "sessions": 2,
+      "following": {
+        "read": 3000,
+        "background": 6000
+      },
+      "low": false
+    }
+  ],
+  "valid_for": 60,
+  "next": 10
+}

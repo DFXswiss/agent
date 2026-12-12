@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-github-budgets.response.json",
+  "title": "GET /v1/platform/github-budgets response",
+  "description": "Every GitHub budget a central executor reported within the last two minutes, merged across the executors (03-api.md section 4.17, ADR-1051): limit, remaining, reset, the sessions and executors of the window, the requests per hour and the floors of the lanes, the holds and the longest hold (seconds) per lane of the last 15 minutes, and the two alarms - `low` (less than 30 % left more than 15 minutes before the reset) and `person_held` (a read or a write was held).",
+  "type": "object",
+  "properties": {
+    "budgets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+          },
+          "resource": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reset_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "devices": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "rates": {
+            "$ref": "#/$defs/lanes"
+          },
+          "floors": {
+            "type": "object",
+            "properties": {
+              "read": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "background": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "read",
+              "background"
+            ],
+            "additionalProperties": false
+          },
+          "held": {
+            "$ref": "#/$defs/lanes"
+          },
+          "longest": {
+            "$ref": "#/$defs/lanes"
+          },
+          "low": {
+            "type": "boolean"
+          },
+          "person_held": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity",
+          "resource",
+          "limit",
+          "remaining",
+          "reset_at",
+          "sessions",
+          "devices",
+          "rates",
+          "floors",
+          "held",
+          "longest",
+          "low",
+          "person_held"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "budgets"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "lanes": {
+      "type": "object",
+      "properties": {
+        "write": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "background": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "write",
+        "read",
+        "background"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

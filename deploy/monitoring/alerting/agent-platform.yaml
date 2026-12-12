@@ -77,6 +77,19 @@
 # (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
 # hub gives no new work there while another device can take it.
 #
+# agent-hub-github-budget-low (warning, 0m). Less than 30 % of a GitHub
+# budget is left more than 15 minutes before its reset
+# (agent_hub_github_budget_remaining over agent_hub_github_budget_limit of
+# agent_hub.prom: the view across the central executors, ADR-1051). Background
+# work already waits; the panel of the platform's view (GET
+# /v1/platform/github-budgets) names the rates and floors of the lanes.
+#
+# agent-hub-github-budget-person-held (critical, 0m). A read or a write - a
+# step a person waits for - was held for a GitHub budget in the last 15
+# minutes (agent_hub_github_budget_held of the lane read or write, ADR-1051).
+# The executor's log line runner.alert github_person_held and the audit row
+# runner.alert of target github_budget name the identity and the longest hold.
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -2206,3 +2219,113 @@ groups:
                 - evaluator: { type: gt, params: [2] }
                   operator: { type: and }
                   query: { params: [C] }
+
+      - uid: agent-hub-github-budget-low
+        title: GitHub budget below 30 % early in its window
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Less than 30 % of a GitHub budget is left more than 15 minutes before its reset
+          description: >-
+            agent_hub_github_budget_remaining over agent_hub_github_budget_limit
+            is below 0.3 for an identity and a resource while the reset is more
+            than 15 minutes away: the view across the central executors
+            (ADR-1051). Background work already waits; reads and writes keep
+            their floors. GET /v1/platform/github-budgets names the rates and
+            floors of the lanes.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                min by (server, identity, resource) ((agent_hub_github_budget_remaining / agent_hub_github_budget_limit)
+                and on (server, identity, resource) ((agent_hub_github_budget_reset_timestamp_seconds - time()) > 900))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.3] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+      - uid: agent-hub-github-budget-person-held
+        title: A step a person waits for waited for GitHub's quota
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A read or a write was held for a GitHub budget
+          description: >-
+            agent_hub_github_budget_held of the lane read or write is above 0:
+            within the last 15 minutes a request of a step a person waits for
+            was held for the quota of a GitHub identity (ADR-1051). The
+            executor's log line runner.alert github_person_held and the audit
+            row runner.alert of target github_budget name the identity and the
+            longest hold; GET /v1/platform/github-budgets shows the budget.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"})
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query

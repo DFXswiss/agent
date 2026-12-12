@@ -1,0 +1,179 @@
+# ADR-1051: One GitHub budget across the central executors; writes never meet GitHub's 0
+
+Status: Accepted (2026-12-12)
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
+- Deviates from DESIGN.md: no
+- Summary: On 2026-12-12 the hourly `core` budget of the DFX App installation (6 750) reached GitHub's own 0 35 minutes into its hour; three central executors each scheduled on their own figures, and a Review 1 comment waited 171.7 s. The executors now report their budgets to the hub every ten seconds; the hub merges them into one view per identity and resource and decides the floors of the lanes from the measured rates - reads never use what the writes need until the reset plus a margin, background work only what the steps a person waits for leave over. Every request of an operation type that writes is in the write lane, and a write is sent once even at a closed rate gate. The hub shows every budget to the platform's admins and the operator and alarms below 30 % early in the window and on every hold of a step a person waits for. Amends ADR-798 section 3.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner's requirement: no step a person waits for - comments, reviews, pushes, pull requests created, made ready or
+merged, CI reads - ever waits for GitHub's quota.
+
+### Observed (2026-12-12)
+
+- The DFX organization acts through the GitHub App `dfx-agent` (ADR-681, ADR-798 section 7). Its installation's `core`
+  budget is shared by every DFX task; GitHub named a limit of 6 750 per hour.
+- 16 of 55 working tasks got `operation_waiting reason=github_quota` between 14:42 and 15:07:16 UTC. All 27 waits had
+  the same `until`, GitHub's `x-ratelimit-reset` 15:07:16: the primary limit, used up 35 minutes into the window that
+  began at 14:07:16 - not a secondary limit.
+- A Review 1 comment (a write) waited 171.7 s. `client._ask` held every request at the rate gate, writes included:
+  `blocked_until` was 165 s away, more than `RATE_WAIT_MAX_S`, so it failed `rate_limited` and the pipeline held it to
+  the reset. The comment's own A38 guard reads before it were in the read lane and held as well.
+- At least three central executors (daemons) served the hour. Each kept its own `RateGate` keyed
+  `installation:<id>` with its own `Budget`, reserve and fair share and no view of the others: the 30 % background
+  reserve and the 5 % read floor of ADR-798 acted on each daemon's last own answer from GitHub, and the fair share
+  counted one daemon's sessions. ADR-798 section 3 had assumed one central executor per quota owner.
+
+### Measured load of the hour 14:07-15:07
+
+The platform's operation journal by type (all devices): `get_pull_request` 302, `bundle` 146, `commit` 135, `push`
+122, `checkout` 110, `comment` 111, `get_checks` 75, `update_pull_request` 75, `get_issue` 61, `list_commits` 35,
+`merge_base` 45, others about 126 - 1 343 operations. 6 750 counted requests in 35 minutes is about 11 550 an hour,
+some 8.6 per operation with the background work (the keeper, the conflict watch, the outcome reads); about 600 of
+them were write methods in the busiest hour, about 3 100 an hour in the write lane once every request of a writing
+operation counts there (section 3). The split the replay uses (`tests/platform/runner/github/replay.py`, `MEASURED`):
+write lane 3 103, read lane 3 893, background 4 554 per hour.
+
+## Options and their effect
+
+| Option | Effect on the hour | Taken |
+|---|---|---|
+| A budget shared across the executors, lanes decided by the hub from the measured rates (this decision) | No write meets GitHub's 0 at any load the writes alone fit into; reads a person waits for keep everything the writes do not need; background work gets only the rest | yes |
+| One read token per installation and repository (instead of per permission set) | about 800-1 500 fewer counted requests an hour (conditional reads keep their `ETag`) | second pull request |
+| GraphQL for the brief `get_pull_request` and `get_checks` reads | about 1 000-1 500 fewer | second pull request |
+| Webhooks live for the DFX App (ADR-798 A1) | about 350-450 fewer | second pull request |
+| The keeper's and the watch's reads after a moved base | about 500-1 000 fewer | second pull request |
+| A read cache of the A38 guard | about 200-300 fewer | second pull request |
+| A second App installation (an own budget for part of the tasks) | +6 750 an hour | open, owner |
+| GitHub Enterprise Cloud | 15 000 an hour per installation | open, owner (paid: team rule of ADR-798) |
+
+The cuts of the second pull request add up to about 2 850-4 750 an hour; the replay takes the middle, 3 796
+(`replay.CUT`): write lane 2 504, read lane 2 150, background 3 100.
+
+## Decision
+
+### 1. Measure what each executor spends, per lane
+
+Every counted request is counted per lane (`quota.Budget.spend`), every hold - by the scheduler, by the rate gate or by
+GitHub's own `403` at 0 - per lane with its longest wait (`quota.Budget.waited`), and the time of GitHub's last word
+is kept (`quota.Budget.seen`).
+
+### 2. One view per identity and resource at the hub
+
+Every central executor reports every `view.NEXT_S` (10 s) `POST /v1/device/github-budgets` (`agent_runner.github.
+budgets`): per identity (`account:<id>`, `installation:<id>`, `app:<id>`, any other rate gate's key only as a digest)
+and resource GitHub's last word to it, what it counted, held and held longest per lane since its last report, and the
+sessions that spent a request of their own in the window. Only platform devices report (`403` for an organization's
+device: the view is the platform identities', and an organization's device schedules on its own word until D-538-1).
+
+The hub (`agent_hub.github_budgets`) keeps each executor's newest word (`hub.github_budget_word`), adds the counts up per
+minute (`hub.github_budget_count`) and the sessions per window (`hub.github_budget_window`) - no row is deleted (E-66) -
+and answers the merged view of each reported budget: of the words younger than `view.FRESH_S` (2 minutes) of a window
+that has not ended, the earliest reset, the lowest remaining of that window and the highest limit; the sessions of
+every executor; the floors of the lanes (section 3), the floors of the next window (`following`: the operations held
+to a reset go on all at once, before the next report brings the new window's view), and the low alarm.
+
+The executor goes by the view for `view.VALID_FOR_S` (60 s): the scheduler takes the lower remaining and the earlier
+reset of GitHub's word to it and the view (less what it counted since, `quota.Budget.current`), the hub's floors
+(`quota.Budget.floors`) and the sessions of all executors for the fair share (`quota.Budget.fair`). A hub out of reach
+never blocks a request: once the view has run out the executor goes by its own word and its own floors (40 % and 15 %,
+`quota.RESERVE_SHARE`, `quota.FLOOR_READ`). A report the hub did not take gives its counts to the next one.
+
+The hub decides; the executor measures, reports and carries out the floors it was sent (E-76, ADR-820): the floors are
+the hub's (`agent_hub.github_budgets.view.floors`); the executor's own shares are only the fallback while it holds no
+view, as before this decision.
+
+### 3. Lanes: writes never meet GitHub's 0
+
+- **Write** - every write method, every further request of a step that wrote (ADR-798), and now every request of an
+  operation type that writes (`quota.WRITE_KINDS`: comment, commit, push, create branch or pull request, update a pull
+  request or an issue, create an issue, merge, merge base, rebase, re-run): a comment's guard reads and a push's
+  pre-check reads no longer hold the write a person waits for. A write never waits for the scheduler, and it is sent
+  once even while the executor's rate gate is closed (`client.GitHubClient._gate_wait`): the gate is a daemon's last
+  word, GitHub's own refusal decides. When GitHub refuses it at 0, the step is held to the reset as before.
+- **Read** (a step a person waits for) waits below the **write reserve**: what the write lane needs until the reset at
+  its rate of the last hour, plus a margin of `view.WRITE_RESERVE_SHARE` (15 %) of the limit at the start of the
+  window, falling with the time left to `view.WRITE_RESERVE_END_SHARE` (5 %) at the reset - for what the rate does not
+  foresee, such as the operations held to a reset. 15 % is the measured write rate's size: about 600 write methods in
+  the busiest hour are 9 % of 6 750, and the margin covers them twice before the measured rate itself is added.
+- **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
+  `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
+- The rates are measured over a whole window (`view.RATE_S`): a burst of held operations at a reset is real demand and
+  must not become the rate of the hour.
+- The fair share of ADR-798 stays: the limit without the write reserve, split between the sessions of every executor.
+
+**When the shared budget is nonetheless at 0.** The write is still sent once (above). Another identity of the task is
+not tried: an operation acts with the identity its resolution chose (`github.identity.resolve`, KOR-47, ADR-078,
+ADR-628), and a default that cannot act holds the operation, it never falls through to another account - a write in
+the name of another account would act as someone who did not act (ADR-798, "More accounts in turn"). More capacity is
+a second identity chosen for tasks on purpose (a second App installation), not a fallback at 0.
+
+### 4. Replay
+
+`tests/platform/runner/github/test_adr1051_replay.py` replays the hour: the journal's operations by type, evenly over
+the hour, round robin over three executors and 55 sessions; their requests through the real `quota.Budget` and the
+hub's real `view.merge` every ten seconds; GitHub as a counter of `limit` per hour, refused at 0. Two hours of the same
+load come first, so the rates and the held operations settle. The longest wait of an operation a person waits for in
+the measured hour:
+
+| Cost | Load | Budget | Write | Read | GitHub at 0 |
+|---|---|---:|---:|---:|---|
+| measured (this decision alone) | 1x | 6 750 | 0 s | 2 060 s (443 of 855 reads) | never (lowest 335) |
+| with the cuts | 1x | 6 750 | 0 s | 0 s | never (lowest 637) |
+| with the cuts, the hub out of reach | 1x | 6 750 | 0 s | 558 s (132 of 855) | never |
+| with the cuts | 2x | 6 750 | 0 s | 3 600 s (1 540 of 1 710) | never |
+| with the cuts | 3x | 6 750 | 1 188 s (484 of 1 464) | 3 600 s | yes: the writes alone are 7 512 an hour |
+| with the cuts, a second installation | 2x | 13 500 | 0 s | 0 s | never |
+| with the cuts, Enterprise Cloud | 2x | 15 000 | 0 s | 0 s | never |
+| with the cuts, Enterprise Cloud | 3x | 15 000 | 0 s | 0 s | never |
+| with the cuts, three installations | 3x | 20 250 | 0 s | 0 s | never |
+
+So: with this decision no write meets GitHub's 0 while the writes alone fit into the budget; the measured hour's reads
+need more than 6 750 and wait until the second pull request's cuts are in; with them nobody waits at today's load.
+Twice today's load needs a second installation (or Enterprise Cloud), three times needs Enterprise Cloud or a third
+installation - no scheduler makes 7 512 writes an hour fit into 6 750.
+
+### 5. Monitoring and alarm
+
+- Hub textfile (`agent_hub.storage.textfile`): per identity and resource `agent_hub_github_budget_limit`,
+  `_remaining`, `_reset_timestamp_seconds`, and per lane `_floor`, `_rate`, `_held`, `_held_longest_seconds`.
+- Rules (`deploy/monitoring/alerting/agent-platform.yaml`): `agent-hub-github-budget-low` (warning) while less than
+  30 % is left more than 15 minutes before the reset; `agent-hub-github-budget-person-held` (critical) on any hold of a
+  read or a write in the last 15 minutes.
+- The platform: `GET /v1/platform/github-budgets` (platform admins) shows every budget with its rates, floors, holds
+  and both alarms; the executor writes the outbox audit `runner.alert` (target `github_budget`, alerts
+  `github_person_held` and `github_budget_low`), once per identity, resource and window, where the platform's other
+  operator alarms already are.
+
+## Rejected alternatives
+
+- **Leases of requests per executor** (the hub hands each executor a number of requests per lane): a burst on one
+  executor would wait for the next lease while another executor's lease lies unused; the floors on a shared remaining
+  need no split.
+- **A device-side estimate of the rates**: a decision on the device (E-76); the hub measures across the executors.
+- **Holding writes below a floor**: a write a person waits for would wait; GitHub's own 0 is the only limit of a write.
+- **Falling back to another identity at 0**: acts as another account (ADR-628, ADR-798).
+- **Overwriting the per-minute counts**: the hub does not delete (E-66); they only add up.
+
+## Consequences
+
+- Writes never wait for the scheduler or a daemon's closed gate; they meet GitHub's 0 only when the writes alone exceed
+  the budget, which the alarm shows long before.
+- Reads wait only while the writes' need until the reset and the margin are all that is left; with the second pull
+  request's cuts that does not happen at today's load.
+- Background work stops earlier (40 %, or earlier when the steps a person waits for need the rest).
+- Each executor sends one report every ten seconds; the hub keeps a row per executor and budget, a row per budget and
+  minute and a row per budget and window.
+- ADR-798 section 3's floors (30 %, 5 %) are the executor's fallback no more; its "one scheduler per quota owner" is the
+  hub's view now.
+
+## Follow-ups
+
+1. The second pull request: the consumption cuts of "Options".
+2. The owner's decision on capacity: a second App installation or Enterprise Cloud before the load doubles.
+3. The replay's cost per operation is an estimate from the journal and the code paths; the production split by lane
+   (`agent_hub_github_budget_rate`) replaces it after the release.

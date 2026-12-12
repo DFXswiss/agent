@@ -1,0 +1,335 @@
+"""U-RUN-github ADR-1051: the executor's budgets to the hub and the hub's shared view back (`github.budgets`).
+
+Red on the old state: no executor told the hub its budgets, none went by a view across the executors, and a step a
+person waited for raised no alarm. A hub out of reach or refusing never blocks anything and loses no count.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+from collections.abc import Mapping
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.github import budgets, events, quota
+from agent_runner.github.client import GitHubSettings, RateGate
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+SESSION = "01930099-0000-7000-8000-0000000000a1"
+NOW = 1000.0
+
+
+class Conn:
+    @asynccontextmanager
+    async def transaction(self) -> Any:
+        yield self
+
+
+class Pool:
+    def __init__(self, broken: bool = False) -> None:
+        self.broken = broken
+
+    @asynccontextmanager
+    async def connection(self) -> Any:
+        if self.broken:
+            raise OSError("store down")
+        yield Conn()
+
+
+class Hub:
+    """The hub's device route as the executor sees it: the reports it got, its next answer or refusal."""
+
+    def __init__(self) -> None:
+        self.reports: list[Mapping[str, Any]] = []
+        self.answer: Mapping[str, Any] | Exception = {"budgets": [], "valid_for": 60, "next": 10}
+        self.audits: list[Mapping[str, Any]] = []
+
+    async def request(self, method: str, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        assert (method, target) == ("POST", budgets.TARGET)
+        self.reports.append(body)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    async def enqueue(self, _conn: Any, kind: str, body: Mapping[str, Any]) -> int:
+        assert kind == "audit"
+        self.audits.append(body)
+        return 1
+
+
+def context(hub: Hub | None, *, broken: bool = False) -> Any:
+    settings = GitHubSettings(
+        api_url="https://api.example", web_url="https://example", client_id=None, wall=lambda: NOW, sleep=asyncio.sleep
+    )
+    made = SimpleNamespace(
+        log=io.StringIO(), pool=Pool(broken), stopping=asyncio.Event(), github_settings=settings, hub=hub
+    )
+    return made
+
+
+@pytest.fixture(autouse=True)
+def runtime(monkeypatch: pytest.MonkeyPatch) -> None:
+    def found(ctx: Any) -> Any:
+        hub = ctx.hub
+        return None if hub is None else SimpleNamespace(client=hub, enqueue=hub.enqueue)
+
+    monkeypatch.setattr(budgets, "runtime", found)
+
+
+def gate(ctx: Any, key: str = "installation:31") -> RateGate:
+    settings: GitHubSettings = ctx.github_settings
+    return settings.gate(key)
+
+
+def seen(budget: quota.Budget, remaining: int = 4000, *, reset: float = 3600.0) -> quota.Budget:
+    budget.limit, budget.remaining, budget.reset, budget.seen = 6750, remaining, reset, 990.0
+    budget.opened(reset)
+    return budget
+
+
+def answer(identity: str = "installation:31", **fields: Any) -> dict[str, Any]:
+    entry = {
+        "identity": identity,
+        "resource": "core",
+        "limit": 6750,
+        "remaining": 3000,
+        "reset": 3600,
+        "sessions": 4,
+        "floors": {"read": 1500, "background": 4000},
+        "following": {"read": 3000, "background": 6000},
+        "low": False,
+        **fields,
+    }
+    return {"budgets": [entry], "valid_for": 60, "next": 5}
+
+
+def test_an_identity_is_named_by_number_or_by_a_digest() -> None:
+    assert budgets.identity_of("installation:31") == "installation:31"
+    assert budgets.identity_of("account:7") == "account:7"
+    assert budgets.identity_of("app:9") == "app:9"
+    hidden = budgets.identity_of("label:Alice's token")
+    assert hidden.startswith("key:")
+    assert len(hidden) == 36
+    assert "Alice" not in hidden
+    assert budgets.identity_of("account:x") != "account:x"
+
+
+def test_a_report_names_every_budget_github_named_and_what_was_counted() -> None:
+    ctx = context(Hub())
+    budget = seen(gate(ctx).budget("core"))
+    budget.spend("github.comment", SESSION, "write")
+    budget.spend("github.get_checks", "not-a-uuid", "read")
+    budget.waited("read", 12.6)
+    gate(ctx).budget("graphql")  # GitHub named nothing of it: not reported
+    items, taken = budgets.collect(ctx.github_settings)
+    assert items == [
+        {
+            "identity": "installation:31",
+            "resource": "core",
+            "limit": 6750,
+            "remaining": 4000,
+            "reset": 3600,
+            "seen": 990,
+            "counted": {"write": 1, "read": 1, "background": 0},
+            "held": {"write": 0, "read": 1, "background": 0},
+            "longest": {"write": 0, "read": 12, "background": 0},
+            "sessions": [SESSION],
+        }
+    ]
+    assert [(item.key, item.resource) for item in taken] == [("installation:31", "core")]
+    assert budget.drained() == ({}, {}, {})  # taken by the report
+    nameless = seen(gate(ctx, "account:8").budget("core"))
+    nameless.seen = None
+    assert budgets.collect(ctx.github_settings)[0][0]["seen"] == 3600
+
+
+def test_a_report_takes_at_most_64_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(budgets, "MAX_BUDGETS", 2)
+    ctx = context(Hub())
+    for number in range(3):
+        seen(gate(ctx, f"installation:{number}").budget("core"))
+    assert len(budgets.collect(ctx.github_settings)[0]) == 2
+
+
+def test_the_answer_is_kept_and_the_scheduler_goes_by_it() -> None:
+    hub = Hub()
+    hub.answer = answer(remaining=900)
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    assert asyncio.run(budgets.report(ctx)) == 5.0
+    assert budget.shared is not None
+    assert (budget.shared.remaining, budget.shared.sessions, budget.shared.until) == (900, 4, NOW + 60)
+    assert budget.shared.floors == {"read": 1500, "background": 4000}
+    assert budget.shared.following == {"read": 3000, "background": 6000}
+    assert budget.hold("read", SESSION, NOW) == 2600.0  # 900 left, the hub's read floor is 1 500
+    assert budget.hold("write", SESSION, NOW) is None
+    assert ctx.log.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"identity": "installation:99"},
+        {"limit": "6750"},
+        {"remaining": -1},
+        {"reset": True},
+        {"sessions": None},
+        {"floors": {"read": 1}},
+        {"floors": None},
+        {"following": {"read": 1, "background": -2}},
+        {"low": "no"},
+    ],
+)
+def test_an_item_of_the_answer_that_breaks_the_form_is_left_out(entry: dict[str, Any]) -> None:
+    hub = Hub()
+    hub.answer = answer(**entry)
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    asyncio.run(budgets.report(ctx))
+    assert budget.shared is None
+    assert "answer_partial taken=1 kept=0" in ctx.log.getvalue()
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {"budgets": [], "next": 7},
+        {"budgets": {}, "valid_for": 60},
+        {"budgets": ["x"], "valid_for": 60, "next": 0},
+        {"budgets": [], "valid_for": 60, "next": 900},
+    ],
+)
+def test_an_answer_without_its_form_keeps_nothing_and_bounds_the_period(found: dict[str, Any]) -> None:
+    hub = Hub()
+    hub.answer = found
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    period = asyncio.run(budgets.report(ctx))
+    assert budget.shared is None
+    assert 1.0 <= period <= 300.0
+    expected = {7: 7.0, 0: 1.0, 900: 300.0}.get(found.get("next"), budgets.PERIOD_S)  # type: ignore[arg-type]
+    assert period == expected
+
+
+@pytest.mark.parametrize(
+    ("failure", "line"),
+    [
+        (HubRefusal(403, "forbidden"), "report_refused status=403"),
+        (HubTransportError("hub_unreachable"), "report_failed"),
+    ],
+)
+def test_a_hub_out_of_reach_or_refusing_loses_no_count_and_blocks_nothing(failure: Exception, line: str) -> None:
+    hub = Hub()
+    hub.answer = failure
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    budget.spend("github.comment", SESSION, "write")
+    budget.waited("write", 3.0)
+    budget.waited("write", 1.0)
+    assert asyncio.run(budgets.report(ctx)) == budgets.PERIOD_S
+    assert line in ctx.log.getvalue()
+    budget.waited("write", 2.0)
+    assert budget.drained() == ({"write": 1}, {"write": 3}, {"write": 3.0})  # given back, the next report carries them
+    assert budget.shared is None
+    assert budget.hold("read", SESSION, NOW) is None  # the daemon's own word: 4 000 of 6 750
+
+
+def test_nothing_to_report_and_no_hub_send_nothing() -> None:
+    hub = Hub()
+    assert asyncio.run(budgets.report(context(hub))) == budgets.PERIOD_S
+    assert hub.reports == []
+    unenrolled = context(None)
+    seen(gate(unenrolled).budget("core"))
+    assert asyncio.run(budgets.report(unenrolled)) == budgets.PERIOD_S
+
+
+def test_a_held_step_a_person_waits_for_raises_the_alarm_once_per_window() -> None:
+    hub = Hub()
+    hub.answer = answer()
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    budget.waited("background", 900.0)
+    asyncio.run(budgets.report(ctx))
+    assert hub.audits == []  # background work waited: no person did
+    budget.waited("write", 171.7)
+    budget.waited("read", 30.0)
+    asyncio.run(budgets.report(ctx))
+    assert hub.audits == [
+        {
+            "action": "runner.alert",
+            "result": "failed",
+            "target_kind": "github_budget",
+            "target_id": "installation:31.core",
+            "detail": {"alert": "github_person_held", "value": 171},
+        }
+    ]
+    assert "runner.alert github_person_held identity=installation:31 resource=core lanes=write,read seconds=171" in (
+        ctx.log.getvalue()
+    )
+    budget.waited("read", 50.0)
+    asyncio.run(budgets.report(ctx))
+    assert len(hub.audits) == 1  # once per window
+    seen(budget, reset=7200.0)
+    budget.waited("read", 5.0)
+    asyncio.run(budgets.report(ctx))
+    assert [audit["detail"] for audit in hub.audits] == [
+        {"alert": "github_person_held", "value": 171},
+        {"alert": "github_person_held", "value": 5},
+    ]
+
+
+def test_the_hub_s_low_alarm_is_raised_once_per_window() -> None:
+    hub = Hub()
+    hub.answer = answer(remaining=1350, low=True)
+    ctx = context(hub)
+    seen(gate(ctx).budget("core"))
+    asyncio.run(budgets.report(ctx))
+    asyncio.run(budgets.report(ctx))
+    assert [audit["detail"] for audit in hub.audits] == [{"alert": "github_budget_low", "value": 20}]
+    assert "runner.alert github_budget_low identity=installation:31 resource=core remaining=1350 limit=6750" in (
+        ctx.log.getvalue()
+    )
+    hub.answer = answer(remaining=0, limit=1, low=True, reset=7200)
+    seen(gate(ctx).budget("core"), reset=7200.0)
+    asyncio.run(budgets.report(ctx))
+    assert hub.audits[-1]["detail"] == {"alert": "github_budget_low", "value": 0}
+
+
+def test_an_alarm_the_store_cannot_take_is_logged() -> None:
+    hub = Hub()
+    hub.answer = answer(low=True)
+    ctx = context(hub, broken=True)
+    seen(gate(ctx).budget("core"))
+    asyncio.run(budgets.report(ctx))
+    assert "runner.alert github_budget_low_unrecorded error=OSError" in ctx.log.getvalue()
+
+
+def test_the_daemon_task_reports_until_it_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = context(Hub())
+    periods: list[float] = []
+    calls = 0
+
+    async def report(_ctx: Any) -> float:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("boom")
+        if calls == 3:
+            ctx.stopping.set()
+        return 0.0
+
+    async def until(_ctx: Any, _event: asyncio.Event, seconds: float) -> bool:
+        periods.append(seconds)
+        return False
+
+    monkeypatch.setattr(budgets, "report", report)
+    monkeypatch.setattr(events, "until", until)
+    asyncio.run(budgets.run(ctx))
+    assert calls == 3
+    assert periods == [0.0, budgets.PERIOD_S, 0.0]
+    assert "report_crashed error=RuntimeError" in ctx.log.getvalue()
+    assert budgets.reporter_for(ctx) is budgets.reporter_for(ctx)

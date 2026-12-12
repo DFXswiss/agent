@@ -886,3 +886,55 @@ tests:
       - eval_time: 200m
         alertname: agent-runner-task-wipe-failed
         exp_alerts: []
+
+  # GitHub budget across the central executors (ADR-1051): installation:1 falls to 20 % at minute 2 with 50 minutes to
+  # its reset and fires; 20 % ten minutes before the reset, or 35 % early, never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_budget_limit{server="hub-host", identity="installation:1", resource="core"}'
+        values: '6750x40'
+      - series: 'agent_hub_github_budget_remaining{server="hub-host", identity="installation:1", resource="core"}'
+        values: '5000x7 1350x32'
+      - series: 'agent_hub_github_budget_reset_timestamp_seconds{server="hub-host", identity="installation:1", resource="core"}'
+        values: '3000x40'
+      - series: 'agent_hub_github_budget_limit{server="hub-host", identity="installation:2", resource="core"}'
+        values: '6750x40'
+      - series: 'agent_hub_github_budget_remaining{server="hub-host", identity="installation:2", resource="core"}'
+        values: '1350x40'
+      - series: 'agent_hub_github_budget_reset_timestamp_seconds{server="hub-host", identity="installation:2", resource="core"}'
+        values: '600x40'
+      - series: 'agent_hub_github_budget_limit{server="hub-host", identity="installation:3", resource="core"}'
+        values: '6750x40'
+      - series: 'agent_hub_github_budget_remaining{server="hub-host", identity="installation:3", resource="core"}'
+        values: '2400x40'
+      - series: 'agent_hub_github_budget_reset_timestamp_seconds{server="hub-host", identity="installation:3", resource="core"}'
+        values: '3000x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-github-budget-low
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-budget-low
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }
+
+  # A read or a write held for a GitHub budget (ADR-1051): one hold of a write fires at once; holds of background work
+  # never do.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="write"}'
+        values: '0x7 1x32'
+      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="read"}'
+        values: '0x40'
+      - series: 'agent_hub_github_budget_held{server="hub-host", identity="installation:1", resource="core", lane="background"}'
+        values: '50x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-github-budget-person-held
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-budget-person-held
+        exp_alerts:
+          - exp_labels:
+              { severity: critical, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }

@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-budgets.request.json",
+  "title": "POST /v1/device/github-budgets request",
+  "description": "A central executor's GitHub budgets (03-api.md section 6.1, ADR-1051): per identity (`account:<id>`, `installation:<id>`, `app:<id>`, or `key:` and a digest of any other rate gate's key) and resource GitHub's last word to the executor - limit, remaining, reset and when it was seen, in Unix seconds as GitHub names them - and what it counted, held and held longest (seconds) per lane since its last report, and the sessions that spent a request of their own in the window. Platform devices only.",
+  "type": "object",
+  "properties": {
+    "budgets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+          },
+          "resource": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000000
+          },
+          "remaining": {
+            "$ref": "#/$defs/count"
+          },
+          "reset": {
+            "$ref": "#/$defs/seconds"
+          },
+          "seen": {
+            "$ref": "#/$defs/seconds"
+          },
+          "counted": {
+            "$ref": "#/$defs/lanes"
+          },
+          "held": {
+            "$ref": "#/$defs/lanes"
+          },
+          "longest": {
+            "$ref": "#/$defs/lanes"
+          },
+          "sessions": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          }
+        },
+        "required": [
+          "identity",
+          "resource",
+          "limit",
+          "remaining",
+          "reset",
+          "seen",
+          "counted",
+          "held",
+          "longest",
+          "sessions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "budgets"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1099511627776
+    },
+    "lanes": {
+      "type": "object",
+      "properties": {
+        "write": {
+          "$ref": "#/$defs/count"
+        },
+        "read": {
+          "$ref": "#/$defs/count"
+        },
+        "background": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "write",
+        "read",
+        "background"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
