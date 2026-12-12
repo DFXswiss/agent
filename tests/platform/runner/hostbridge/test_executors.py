@@ -25,6 +25,7 @@ from agent_runner.crypto.log import vectors as v
 from agent_runner.hostbridge import answer, executors
 from agent_runner.hostbridge.executors import request
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.orgs.book import book_for
 from agent_runner.sessions.records import LocalSession
 
 from ..credentials.kit import ALICE, Env, kit_env
@@ -63,6 +64,15 @@ def serve(hub: PlatformHub, answers: list[tuple[int, Json]]) -> list[Json]:
 
     hub.route = route  # type: ignore[method-assign]
     return seen
+
+
+def answering(hub: PlatformHub, found: Any) -> None:
+    """Let the hub answer every request with `found`."""
+
+    def route(method: str, target: str, body: Any) -> tuple[int, Any]:
+        return 200, found
+
+    hub.route = route  # type: ignore[method-assign]
 
 
 def operation(op_type: str = "host.exec", org: str = ORG) -> Any:
@@ -217,7 +227,7 @@ def test_only_the_task_owners_answer_to_this_operation_is_opened(store_dsn: str)
     async def body(env: Env, op_env: OpEnv) -> None:
         op = operation()
         for label, envelope in _broken_cases(env, op):
-            env.hub.route = lambda method, target, body, envelope=envelope: (200, {"outcome": "ok", "answer": envelope})  # type: ignore[method-assign]
+            answering(env.hub, {"outcome": "ok", "answer": envelope})
             failed = await _fails(context(env, op_env, {"command": "ls"}, op=op))
             assert (failed.code, failed.message) == ("upstream_error", answer.BROKEN), label
         tampered = sealed(env, op, EXEC_RESULT)
@@ -241,7 +251,7 @@ def test_an_organization_the_device_does_not_hold_is_not_opened(
         op = operation()
         good = sealed(env, op, EXEC_RESULT)
         env.hub.route = lambda method, target, body: (200, {"outcome": "ok", "answer": good})  # type: ignore[method-assign]
-        book = answer.book_for(env.context)
+        book = book_for(env.context)
         monkeypatch.setattr(book, "log", lambda org: None)
         assert (await _fails(context(env, op_env, {"command": "ls"}, op=op))).message == answer.BROKEN
         monkeypatch.undo()

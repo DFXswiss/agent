@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -83,7 +83,10 @@ class Scene:
 
     def release(self, enabled: bool = True, wg: str | None = None, actor: Actor | None = None) -> httpx.Response:
         who = actor or self.owner
-        return who.client.put(f"/v1/workgroups/{wg or self.wg}/host", json={"enabled": enabled})
+        response: httpx.Response = cast(Any, who.client).put(
+            f"/v1/workgroups/{wg or self.wg}/host", json={"enabled": enabled}
+        )
+        return response
 
     def poll(self) -> Json:
         response = self.bridge.post("/v1/me/host/poll", json={})
@@ -115,10 +118,13 @@ class Scene:
         return {"header": fields, "ct": "c2VhbGVkLWFuc3dlci1vZi10aGUtYnJpZGdl", "sig": "B" * 85 + "A"}
 
     def answer(self, operation: str, *, attempt: int = 1, checked: bool = True, **body: Any) -> httpx.Response:
-        return self.bridge.post(
-            "/v1/me/host/answer",
-            json={"operation_id": operation, "attempt": attempt, **body},
-            extensions={"contract": checked},
+        return cast(
+            httpx.Response,
+            self.bridge.post(
+                "/v1/me/host/answer",
+                json={"operation_id": operation, "attempt": attempt, **body},
+                extensions={"contract": checked},
+            ),
         )
 
     def requests(self) -> list[tuple[Any, ...]]:
@@ -419,14 +425,15 @@ def test_the_answer_is_checked_against_the_request(scene: Scene) -> None:
     broken = scene.envelope(operation)
     broken["ct"] = 7
     assert scene.answer(operation, answer=broken, checked=False).status_code == 400
-    for body in ({}, {"reason": "denied", "answer": scene.envelope(operation)}):
+    bodies: list[dict[str, Any]] = [{}, {"reason": "denied", "answer": scene.envelope(operation)}]
+    for body in bodies:
         response = scene.answer(operation, checked=False, **body)
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     assert scene.answer(uuid7(), reason="denied").status_code == 404
     # another agent of the owner did not take it
     scene.desk.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.agents_alongside')")
     second = own_agent(scene.desk.hub, scene.owner, [scene.draft], gen=2)
-    response = second.actor.client.post(
+    response = cast(Any, second.actor.client).post(
         "/v1/me/host/answer", json={"operation_id": operation, "attempt": 1, "reason": "denied"}
     )
     assert response.json() == {"recorded": False}
@@ -434,7 +441,7 @@ def test_the_answer_is_checked_against_the_request(scene: Scene) -> None:
 
 
 def test_only_the_owners_agent_tool_is_the_bridge(scene: Scene) -> None:
-    browser = scene.owner.client
+    browser = cast(Any, scene.owner.client)
     for method, path, body in (
         ("PUT", "/v1/me/host", {"enabled": True}),
         ("POST", "/v1/me/host/poll", {}),
@@ -467,16 +474,16 @@ def test_the_release_needs_the_owners_private_workgroup(scene: Scene) -> None:
 
 
 def test_the_owner_reads_the_bridge_as_the_hub_holds_it(scene: Scene) -> None:
-    view = scene.owner.client.get("/v1/me/host")
+    view = cast(Any, scene.owner.client).get("/v1/me/host")
     assert view.json() == {"enabled": False, "seen_at": None, "online": False, "releases": []}
     _ready(scene)
-    found = scene.owner.client.get("/v1/me/host").json()
+    found = cast(Any, scene.owner.client).get("/v1/me/host").json()
     assert (found["enabled"], found["online"]) == (True, True)
     assert [(item["wg_id"], item["org_id"], item["enabled"]) for item in found["releases"]] == [
         (scene.wg, scene.draft.id, True)
     ]
     scene.desk.hub.clock.advance(service.ONLINE.total_seconds() + 1)
-    assert scene.owner.client.get("/v1/me/host").json()["online"] is False
+    assert cast(Any, scene.owner.client).get("/v1/me/host").json()["online"] is False
     # the read log keeps the first read of a key and counts its repeats in their window
     assert scene.desk.world.rows("SELECT count(*) FROM hub.audit WHERE action = 'read.me.host'") == [(1,)]
 

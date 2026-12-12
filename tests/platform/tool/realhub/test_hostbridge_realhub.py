@@ -12,7 +12,7 @@ import secrets
 import stat
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -142,7 +142,7 @@ class Bench:
     def opened(self, envelope: Json) -> Json:
         """The device's view: the answer opens with the workgroup key under the owner agent's key."""
         assert envelope["header"]["author"] == self.owner.agent_id
-        return dict(parse_json(open_event(self.draft.key("wg", self.wg, 1), envelope, self.owner.agent_sig)))
+        return cast(Json, parse_json(open_event(self.draft.key("wg", self.wg, 1), envelope, self.owner.agent_sig)))
 
     def serve(self, confirm: bool = True, *argv: str) -> Json:
         tool = self.owner.tool

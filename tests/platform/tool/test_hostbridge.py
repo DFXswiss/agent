@@ -83,9 +83,12 @@ def view(enabled: bool = True) -> Json:
 def test_the_parameters_come_only_from_the_session_devices_sealed_event(
     home: Home, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    account = FakeAccount(home)
+    account: Any = FakeAccount(home)
     asked: list[Any] = []
-    good = {"task": TASK, "body": {"operation_id": OP, "type": "host.exec", "params": {"command": "ls"}}}
+    good: dict[str, Any] = {
+        "task": TASK,
+        "body": {"operation_id": OP, "type": "host.exec", "params": {"command": "ls"}},
+    }
     events: list[Any] = [None, {"task": TASK, "locked": True}, {**good, "task": "other"}, good]
 
     def pull(account: Any, scope: str, query: Any, after: int = 0) -> tuple[list[Any], int]:
@@ -207,7 +210,7 @@ def test_a_shell_that_does_not_start(
     def popen(*args: Any, **kwargs: Any) -> Any:
         raise error
 
-    monkeypatch.setattr(hostbridge.subprocess, "Popen", popen)
+    monkeypatch.setattr("agent_platform.hostbridge.subprocess.Popen", popen)
     with pytest.raises(Refusal) as refused:
         hostbridge.run_command(home, {"command": "ls"}, user_home)
     assert refused.value.reason == reason
@@ -318,7 +321,7 @@ def _answers(account: FakeAccount) -> list[Any]:
 def test_an_allowed_command_is_answered_sealed(
     home: Home, user_home: Path, tmp_path: Path, requested: dict[str, Any]
 ) -> None:
-    account = FakeAccount(home)
+    account: Any = FakeAccount(home)
     allow = tmp_path / "allow"
     allow.write_text("#!/bin/sh\nexit 0\n")
     allow.chmod(0o700)
@@ -330,7 +333,7 @@ def test_an_allowed_command_is_answered_sealed(
 
 
 def test_the_gate_decides_on_the_laptop(home: Home, user_home: Path, tmp_path: Path, requested: dict[str, Any]) -> None:
-    account = FakeAccount(home)
+    account: Any = FakeAccount(home)
     deny = tmp_path / "deny"
     deny.write_text("#!/bin/sh\nexit 1\n")
     deny.chmod(0o700)
@@ -355,7 +358,7 @@ def test_the_gate_decides_on_the_laptop(home: Home, user_home: Path, tmp_path: P
 def test_a_refusal_is_answered_with_its_reason_and_off_with_nothing(
     home: Home, user_home: Path, tmp_path: Path, requested: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    account = FakeAccount(home)
+    account: Any = FakeAccount(home)
     assert hostbridge.handle(account, {}, {**REQUEST, "type": "host.browser"}, user_home) == "invalid"
     requested["params"] = {"command": "ssh somewhere"}
     assert hostbridge.handle(account, {}, REQUEST, user_home) == "refused_tool"  # never asked
@@ -396,7 +399,7 @@ def test_the_bridge_serves_until_it_is_switched_off(
         {"enabled": True, "request": {**REQUEST, "attempt": 2}},
         {"enabled": False, "request": None},
     ]
-    account = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls})
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls})
     hostgate.off_marker(home).touch()  # an earlier `host off`
     # the LaunchAgent's start (`--respect-off`) leaves the bridge off and switches nothing on
     assert hostbridge.serve(account, {}, respect_off=True, user_home=user_home) == {
@@ -416,7 +419,7 @@ def test_the_bridge_serves_until_it_is_switched_off(
 
 def test_one_poll_and_its_failures(home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hostbridge, "handle", lambda *args: "denied")
-    account = FakeAccount(
+    account: Any = FakeAccount(
         home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): {"enabled": True, "request": REQUEST}}
     )
     assert hostbridge.serve(account, {}, once=True, user_home=user_home) == {
@@ -453,8 +456,8 @@ def _args(**fields: Any) -> Any:
 
 
 def test_the_commands(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
-    context = SimpleNamespace(environ={})
-    account = FakeAccount(
+    context: Any = SimpleNamespace(environ={})
+    account: Any = FakeAccount(
         home,
         {
             ("PUT", "/v1/me/host"): view(False),
@@ -483,10 +486,11 @@ def test_the_commands(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PlatformError):
         hostbridge._revoke(account, _args(task="nope"), context)
     seen: list[Any] = []
-    monkeypatch.setattr(
-        hostbridge,
-        "serve",
-        lambda account, environ, once, respect_off: seen.append((once, respect_off)) or {"stopped": "once"},
-    )
+
+    def serve(account: Any, environ: Any, once: bool, respect_off: bool) -> dict[str, Any]:
+        seen.append((once, respect_off))
+        return {"stopped": "once"}
+
+    monkeypatch.setattr(hostbridge, "serve", serve)
     assert hostbridge._on(account, _args(once=True, respect_off=False), context) == {"stopped": "once"}
     assert seen == [(True, False)]
