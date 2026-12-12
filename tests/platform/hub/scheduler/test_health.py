@@ -41,13 +41,21 @@ def test_the_attempt_after_a_failed_start_goes_to_another_device() -> None:
     assert found.detail.endswith(f" avoided={A}")
 
 
-def test_an_eligible_chosen_device_is_taken_before_avoid_applies() -> None:
-    """An operator's chosen device that is eligible takes the attempt even when its failed start was there; once it
-    is not eligible, the decision among all candidates avoids it as for any other attempt."""
+def test_a_chosen_device_whose_start_failed_is_avoided() -> None:
+    """Rule E-78 point 6, work placed by hand too: the operator's chosen device the start failed on is no preference
+    for the attempt - another eligible device takes it, and the chosen device only when no other can. A chosen device
+    that is not the avoided one keeps its preference; when it is not eligible, `avoid` applies as for any attempt."""
     found = choose([dev(A, load=10), dev(B, load=60)], now=NOW, preferred=A, avoid=A)
     assert isinstance(found, Placement)
-    assert found.device_id == A
-    assert "avoided=" not in found.detail
+    assert found.device_id == B
+    assert found.detail.endswith(f" avoided={A}")
+    assert f"preferred={A}:avoided" in found.detail
+    only = choose([dev(A, load=10), dev(B, load=60, online=False)], now=NOW, preferred=A, avoid=A)
+    assert isinstance(only, Placement)
+    assert only.device_id == A
+    kept = choose([dev(A, load=60), dev(B, load=10)], now=NOW, preferred=A, avoid=B)
+    assert isinstance(kept, Placement)
+    assert kept.device_id == A
     gone = choose([dev(A, load=10, online=False), dev(B, load=60), dev(C, load=30)], now=NOW, preferred=A, avoid=C)
     assert isinstance(gone, Placement)
     assert gone.device_id == B

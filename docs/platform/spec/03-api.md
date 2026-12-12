@@ -483,9 +483,8 @@ avoids that session's device - it is left out of the devices points (1)-(8) foun
 another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`). A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
-that already worked and whose resume failed is neither avoided nor counted, and the attempt of a task an operator placed on a device stays on that device while it is eligible (the scheduler
-takes an eligible chosen device before it avoids one, `core.choose(preferred=..., avoid=...)`; KONZEPT part D, row
-E-78). The targets of ADR-631 (a move, a child, a
+that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
+avoid=...)`, the log names `preferred=<device>:avoided`). The targets of ADR-631 (a move, a child, a
 handed run) are judged without point (7): their own room test decides. The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.

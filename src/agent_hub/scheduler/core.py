@@ -622,11 +622,16 @@ def choose(
     it is eligible among all candidates, else the eligible device with the lowest stored score, the smallest device ID
     among equal scores; `avoid`: a device the session's failed start was on, left out of the devices the whole
     judgment found eligible while another one is (module docstring): points 7 and 8 are judged over all candidates
-    first, so avoiding a device never makes a strained or failing one eligible. An eligible chosen device is taken
-    before `avoid` applies (the attempt of a task an operator placed stays on that device)."""
+    first, so avoiding a device never makes a strained or failing one eligible. A chosen device the session's failed
+    start was on is no preference for that attempt: it is avoided like any other device (rule E-78 point 6, the log
+    names `preferred=<device>:avoided`)."""
     items = list(candidates)
     left = ""
-    if any(item.device_id == preferred for item in items):
+    if preferred is not None and preferred == avoid and any(item.device_id == preferred for item in items):
+        left = f"preferred={preferred}:avoided"
+        # without its chosen VM the chosen device is judged like every other one
+        items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
+    elif any(item.device_id == preferred for item in items):
         judged = judge(items, now, strain=True)
         for row in judged.eligible:
             if row[1].device_id == preferred:

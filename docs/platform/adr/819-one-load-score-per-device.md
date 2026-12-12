@@ -214,8 +214,8 @@ score:
 
 **An attempt after a failed start** (the same addendum): the platform's attempt of ADR-371 whose session failed to
 start avoids that session's device - it is left out of the devices points 1-9 found eligible while another of them
-remains (`core.choose(avoid=...)`) - and takes it again only when none remains. A chosen device (below) that is
-eligible is taken before the avoided device is left out.
+remains (`core.choose(avoid=...)`) - and takes it again only when none remains. A chosen device (below) on which
+the session failed to start is no preference for that attempt: it is avoided like any other device.
 
 **A chosen device** (`placement`, a pinned task): it is taken while it is eligible among all candidates (strain counts against it while another device is not strained); its score is logged
 and decides nothing. With a chosen VM only that VM's room counts. Otherwise the decision is made among all candidates
