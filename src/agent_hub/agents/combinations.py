@@ -96,7 +96,7 @@ family cannot reach its model through the relay without its token reaching the V
 a record and a login of them are refused with `UNAVAILABLE` and the reason `OWNER_DECISION_OPEN` (`refuse_open`)."""
 OWNER_DECISION_OPEN = "owner_decision_open"
 REASON = "reason"
-"""The one key of the detail of an error `409 combination_unavailable` of the hub's API (03-api.md section 4.6.7):
+"""The one key of the detail of an error `409 combination_unavailable` of the hub's API (03-api.md section 4.6.8):
 `{"reason": "feature_off" | "owner_decision_open"}`; a session names its detail in `combination_detail`."""
 FIELDS = ("agent_program", "provider_family", "access_kind")
 """The request fields of a combination, in the order of `Combination`."""

@@ -202,7 +202,7 @@ export function failureDetail(value: unknown): FailureDetail | null {
 }
 
 /** The detail of a refused send `combination_unavailable`: the error body's `detail.reason` (`common.json#/$defs/error`,
- *  03-api.md section 4.6.7), else null. */
+ *  03-api.md section 4.6.8), else null. */
 export function sendErrorDetail(failure: unknown): FailureDetail | null {
   if (!(failure instanceof HubError) || failure.code !== COMBINATION_UNAVAILABLE) return null;
   return isRecord(failure.detail) ? failureDetail(failure.detail.reason) : null;

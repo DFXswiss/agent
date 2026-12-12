@@ -316,7 +316,7 @@ describe('the detail of combination_unavailable', () => {
   });
 
   it('reads it from a refused send as the contract names it: the error body detail.reason', () => {
-    // the refusal of 03-api.md section 4.6.7, an error body the contract allows, parsed as the client parses every one
+    // the refusal of 03-api.md section 4.6.8, an error body the contract allows, parsed as the client parses every one
     const body = { error: 'combination_unavailable', detail: { reason: 'feature_off' } };
     const valid = contractAjv().compile(contract('api/error.response.json'));
     expect(valid(body), JSON.stringify(valid.errors)).toBe(true);

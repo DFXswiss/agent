@@ -80,6 +80,7 @@ import psycopg
 
 from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
+from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
@@ -142,15 +143,18 @@ TASK_COLUMNS = (
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
     " (SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
-    " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id)"
+    " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id),"
+    " t.status_id, t.resolution_id, t.status_at"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), and
-the combination the task is pinned to (ADR-1027, `agent_hub.agents.pinning`; `combination` only for a pinned task:
-a task without a pin runs as before and names none)."""
+merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), the
+combination the task is pinned to (ADR-1027, `agent_hub.agents.pinning`; `combination` only for a pinned task: a task
+without a pin runs as before and names none), and the task's own status, resolution and the time of its last status
+change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while the feature `work_management` is on,
+`bind`)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -277,13 +281,25 @@ def task_actions(state: str, analysis: object, main_session_id: object, agent_pr
     return found
 
 
+_state: dict[str, bool] = {}
+
+
+def bind(switches: Switches) -> None:
+    """Keep whether this hub process serves work management (ADR-906 section 11): while it does, a task row carries
+    `status_id`, `resolution_id` and `status_at`. The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app answers the row of a hub with the feature off."""
+    _state["work_management"] = switches.enabled(WORK_MANAGEMENT)
+
+
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
     state, state_at, activity, created, closed = (row[TASK_FIELDS.index(name)] for name in _TASK_TIMES)
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
-    device, vm, modes, completed_by, first_change, links, unended, combination = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended, combination, status, resolution, status_at = row[
+        len(TASK_FIELDS) :
+    ]
     if combination is not None:
         found["combination"] = combination
     if device is not None:
@@ -298,6 +314,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     if action is not None:
         found["waiting_action"] = action
     found["pr_links"], found["pr_open"] = links, unended
+    if _state.get("work_management", False):
+        found["status_id"], found["resolution_id"] = as_json(status), as_json(resolution)
+        found["status_at"] = as_json(status_at)
     return found
 
 

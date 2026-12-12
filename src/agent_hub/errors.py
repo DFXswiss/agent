@@ -126,6 +126,7 @@ DETAIL_KEYS = frozenset(
         "paging_required",
         "reason",
         "modes",
+        "conditions",
     }
 )
 INTERNAL_ERROR = "unavailable"

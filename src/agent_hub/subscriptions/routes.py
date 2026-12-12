@@ -44,6 +44,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
+from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
@@ -107,6 +108,17 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
+async def _encoded(body: dict[str, Any]) -> Response:
+    """`body` (plain JSON values only) as the JSON response FastAPI would write for it, encoded off the event loop: the
+    list and the figures of a user with hundreds of subscriptions are answers of hundreds of KB, and their encoding on
+    the loop held every other request of the page (owner rule 2026-12-12: the page loads within 100 ms)."""
+
+    def encode() -> bytes:
+        return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
+
+    return Response(await asyncio.to_thread(encode), media_type="application/json")
+
+
 def _path(text: str, *, write: bool = False) -> UUID:
     found = parse_id(text)
     if found is None:
@@ -134,18 +146,21 @@ def _primary(connection: Any, record_id: UUID) -> bool:
 
 
 @router.get("/v1/me/subscriptions", auth="browser", right="user", read_resource="me.subscriptions")
-async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, shared: str | None = None) -> Response:
     user = user_id(principal)
     now = context.clock()
+    # SUB-SHARED-BRIEF: the page reads no use and no tasks of the subscriptions of other owners
+    if shared not in (None, "brief"):
+        raise HubError("request_invalid", detail={"pointers": ["/shared"]})
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
         return {
             "subscriptions": store.rows_for(connection, user, now),
-            **usage.shared_rows(connection, user, now, platform),
+            **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
         }
 
-    return await _in_transaction(context, work)
+    return await _encoded(await _in_transaction(context, work))
 
 
 @router.get("/v1/me/subscriptions/usage", auth="browser", right="user", read_resource="me.subscriptions.usage")
@@ -203,7 +218,7 @@ async def get_subscriptions_summary(
     until: str | None = None,
     step: str | None = None,
     ahead: str | None = None,
-) -> dict[str, Any]:
+) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
     # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
     del skip, unloaded
@@ -221,9 +236,10 @@ async def get_subscriptions_summary(
         platform = platform_state(connection, context.config.platform_root_key)
         return summary.read(connection, user, query, platform, now)
 
-    # the reads in the transaction; the computation (the course of up to 400 steps) after it, off the event loop
+    # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the
+    # event loop
     inputs = await _in_transaction(context, work)
-    return await asyncio.to_thread(summary.compute, inputs, query, now)
+    return await _encoded(await asyncio.to_thread(summary.compute, inputs, query, now))
 
 
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")

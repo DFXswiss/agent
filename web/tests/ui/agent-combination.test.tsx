@@ -262,7 +262,7 @@ describe('the field "Agent" of a new task', () => {
     expect(await send(failing.t)).not.toHaveProperty('agent_program');
   });
 
-  it("shows the hub's refusal of another program, with what is missing (03-api.md section 4.6.7)", async () => {
+  it("shows the hub's refusal of another program, with what is missing (03-api.md section 4.6.8)", async () => {
     const { t } = await composer({
       answer: () => {
         // the error body {error, detail: {reason}} of the contract, as the client parses it

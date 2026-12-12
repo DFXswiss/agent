@@ -159,7 +159,7 @@ Every other triple is refused (`400 request_invalid`).
 - For `openai` and `google` the access order of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 has
   exactly one route: `relay`, with the pinned access kind and the owner's credential record of the matching kind. No
   own key on a device, no organization subscription, no operator pool, no platform access.
-- The fields and the route are part of the API contract in [03-api.md](../spec/03-api.md) §4.6.7.
+- The fields and the route are part of the API contract in [03-api.md](../spec/03-api.md) §4.6.8.
 - **The relay is built in this task, in three pull requests before this one** (owner decision 12.12.2026: the scope
   of the closed pull requests #944 and #945 is part of this task; they are not continued):
   - #1028 (branch `adr-538-p2-central-executor-live`): package P2 of ADR-538, the central executor live;
