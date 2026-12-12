@@ -279,6 +279,29 @@ def test_the_responsible_person(costs: Costs) -> None:
     assert (nobody["tasks"], nobody["totals"]["computed_micro_usd"], nobody["totals"]["tasks"]) == ([], 0, 0)
 
 
+def test_the_market_prices_are_an_admins(costs: Costs, world_of_costs: dict[str, str]) -> None:
+    """`rates.market_prices` (review 2, defect 1): the market price list with its sources is the admins' (ADR-477
+    section 7, `GET /v1/orgs/{org}/market-prices` is `org:admin`); the overview of another member leaves it out and
+    keeps the rest of the rates, its figures are the same."""
+    scene = costs.scene
+    assert costs.rows(
+        "SELECT role FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
+        costs.org,
+        scene.reader.id,
+    ) == [("member",)]
+    as_admin = costs.overview(scene.admin)
+    as_member = costs.overview(scene.reader)
+    assert {entry["resource"] for entry in as_admin["rates"]["market_prices"]} == {"vcpu", "memory"}
+    sources = [set(entry["source"]) for entry in as_admin["rates"]["market_prices"]]
+    assert sources == [{"provider", "product", "region", "url"}] * 2
+    assert "market_prices" not in as_member["rates"]
+    assert as_member["rates"] == {key: value for key, value in as_admin["rates"].items() if key != "market_prices"}
+    assert as_member["totals"] == as_admin["totals"]
+    # the market price route itself stays the admins' (the one place of the list)
+    response = scene.reader.browser.get(f"/v1/orgs/{costs.org}/market-prices")
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+
 def test_who_reads_the_costs(costs: Costs) -> None:
     """Every active member reads the whole organization (ADR-896); a task of a workgroup the caller does not read is
     listed without its state; anyone else, an unknown or a malformed organization is `404 not_found`."""

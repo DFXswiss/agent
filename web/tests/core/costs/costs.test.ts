@@ -132,7 +132,7 @@ describe('the overview', () => {
     ]);
     expect(found.series.computed.tokens).toEqual([10_000_000, 20_000_000]);
     expect(found.series.real.tokens).toEqual([6_000_000, 6_340_000]);
-    expect(found.rates!.marketPrices.map((price) => [price.priceId, price.resource, price.unit])).toEqual([
+    expect(found.rates!.marketPrices!.map((price) => [price.priceId, price.resource, price.unit])).toEqual([
       [1, 'vcpu', 'vcpu_hour'],
       [2, 'memory', 'gib_hour'],
     ]);
@@ -144,7 +144,16 @@ describe('the overview', () => {
     const body = overview();
     const prices = body.rates.market_prices as unknown[];
     const found = parseOverview({ ...body, rates: { ...body.rates, market_prices: [{ price_id: 'bad' }, ...prices] } });
-    expect(found.rates!.marketPrices.map((price) => price.priceId)).toEqual([1, 2]);
+    expect(found.rates!.marketPrices!.map((price) => price.priceId)).toEqual([1, 2]);
+  });
+
+  it("reads no market prices from a member's answer, which leaves them out (they are an admin's)", () => {
+    const body = overview();
+    const { market_prices: _admins, ...rates } = body.rates;
+    const found = parseOverview({ ...body, rates });
+    expect(found.rates).toEqual({ marketPrices: null, tokenBases: ['provider', 'list_price'], priceListVersions: [3] });
+    // an admin's answer in a span without a price in force: an empty list, not none
+    expect(parseOverview({ ...body, rates: { ...rates, market_prices: [] } }).rates!.marketPrices).toEqual([]);
   });
 
   it('takes an empty period as zeros and empty lists', () => {
@@ -205,7 +214,8 @@ describe('the overview', () => {
     expect(
       parseOverview({ ...overview(), rates: { token_bases: ['provider', 4, ''], price_list_versions: [2, -1] } }).rates,
     ).toEqual({
-      marketPrices: [],
+      // no market prices: the answer of a member who is no admin
+      marketPrices: null,
       tokenBases: ['provider'],
       priceListVersions: [2],
     });

@@ -34,7 +34,12 @@ function schema(path: string) {
 describe('the answers of the page tests', () => {
   it('are overviews the contract allows', () => {
     const check = schema('api/org-costs.response.json');
-    for (const body of [overview(), overview({ real: 0, computed: 0, people: [], topTasks: [] })])
+    const { market_prices: _admins, ...memberRates } = overview().rates;
+    for (const body of [
+      overview(),
+      overview({ real: 0, computed: 0, people: [], topTasks: [] }),
+      overview({ extra: { rates: memberRates } }),
+    ])
       expect(check(body), JSON.stringify(check.errors)).toBe(true);
   });
 
@@ -88,8 +93,9 @@ describe('the shared fixtures of the contract', () => {
       types.computed!.length,
       types.real!.length,
     ]);
-    const rates = body.rates as Record<string, unknown[]>;
-    expect(found.rates!.marketPrices).toHaveLength(rates.market_prices!.length);
+    // a member's answer has no market prices (they are an admin's): the client reads none, not an empty list
+    const rates = body.rates as Record<string, unknown[] | undefined>;
+    expect(found.rates!.marketPrices?.length ?? null).toBe(rates.market_prices?.length ?? null);
   });
 
   it.each(valid('org-costs-person.response'))("reads one person's page %s with every task", (_name, body) => {

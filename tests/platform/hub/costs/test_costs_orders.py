@@ -298,6 +298,6 @@ def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> N
         for statement in (read._BASES, read._VERSIONS):
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + base + statement, params))
             assert "HashAggregate" in plan, plan
-        rates = read._rates(connection, base, params)
+        rates = read._rates(connection, base, params, admin=True)
     assert rates["token_bases"] == sorted(BASES)
     assert rates["price_list_versions"] == sorted(VERSIONS)

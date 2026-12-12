@@ -417,7 +417,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "the market prices in force in the span (ADR-477 section 7)"
+          "description": "the market prices in force in the span (ADR-477 section 7); only for an org:admin, absent for every other member (the rule of GET /v1/orgs/{org}/market-prices)"
         },
         "token_bases": {
           "type": "array",
@@ -442,7 +442,6 @@
         }
       },
       "required": [
-        "market_prices",
         "token_bases",
         "price_list_versions"
       ],

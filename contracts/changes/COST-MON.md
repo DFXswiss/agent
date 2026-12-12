@@ -35,6 +35,10 @@ reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11),
   (fixtures `org-costs.response/valid/empty-truncated.json`, `org-costs-person.response/valid/models-truncated.json`,
   `invalid/models-truncated-false.json`). There is no search parameter: the hub reads no
   name and no title, so a client searches the rows it holds (`#q=`, D-796-4).
+- `rates.market_prices` of the overview (the market price list with its sources) is optional: the hub sends it only to
+  an `org:admin`, the rule of `GET /v1/orgs/{org}/market-prices` (ADR-477 section 7), and leaves it out for every other
+  member (fixture `org-costs.response/valid/member-without-market-prices.json`). Absent, not empty: an empty list means
+  that no market price was in force in the span.
 - Errors are existing codes: `400 request_invalid` with the pointer of the parameter, `404 not_found` for a caller who
   is no active member, an unknown or a malformed organization.
 - Audit: `read.org.costs`, `read.org.costs.person` (empty detail, `audit/read.org.costs*.json`).

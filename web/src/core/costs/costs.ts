@@ -113,7 +113,9 @@ export interface CostSeries {
 }
 
 export interface CostRates {
-  readonly marketPrices: readonly MarketPrice[];
+  /** The market prices in force in the span; null where the hub sends none - it sends them to an admin of the
+   *  organization only (ADR-477 section 7: the market price list is the admins'), and the page then shows no list. */
+  readonly marketPrices: readonly MarketPrice[] | null;
   readonly tokenBases: readonly string[];
   readonly priceListVersions: readonly number[];
 }
@@ -351,11 +353,12 @@ function rates(value: unknown): CostRates | null {
   if (!isRecord(value)) return null;
   const found = value;
   return {
-    // each entry as the market price list checks it (`core/consumption/prices.ts`); a malformed one is left out
-    marketPrices: rows(
-      found.market_prices,
-      (item) => marketPrices({ prices: [item], in_force: {} })?.prices[0] ?? null,
-    ),
+    // each entry as the market price list checks it (`core/consumption/prices.ts`); a malformed one is left out; an
+    // answer without the field (a member who is no admin) has none
+    marketPrices:
+      found.market_prices === undefined
+        ? null
+        : rows(found.market_prices, (item) => marketPrices({ prices: [item], in_force: {} })?.prices[0] ?? null),
     tokenBases: rows(found.token_bases, textOf),
     priceListVersions: rows(found.price_list_versions, amount),
   };

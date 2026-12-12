@@ -314,12 +314,13 @@ def test_person_without_costs_answers_zeros_and_an_empty_cursor_ends(tool: Tool,
 # --- the shared contract ---
 
 
-@pytest.mark.parametrize("fixture", ["basic", "empty-truncated"])
+@pytest.mark.parametrize("fixture", ["basic", "empty-truncated", "member-without-market-prices"])
 def test_overview_of_the_shared_fixtures_and_queries_of_the_contract(
     tool: Tool, on: HubFake, account: User, fixture: str
 ) -> None:
     """The hub's answers of `contracts/fixtures/api/org-costs.response/valid` pass unchanged (besides the tool's
-    additions), and every query the tool sends matches `contracts/api/org-costs.request.json`."""
+    additions), and every query the tool sends matches `contracts/api/org-costs.request.json`. The answer of a member
+    who is no admin has no `rates.market_prices` (they are an admin's): the tool adds none."""
     org = private_org(on, account)
     answer = {**json.loads((FIXTURES / "org-costs.response" / "valid" / f"{fixture}.json").read_text()), "org_id": org}
     route = Served(on, f"/v1/orgs/{org}/costs", (200, copy.deepcopy(answer)))
@@ -338,6 +339,7 @@ def test_overview_of_the_shared_fixtures_and_queries_of_the_contract(
         }
         assert [{k: v for k, v in row.items() if k != "name"} for row in shown["by_person"]] == answer["by_person"]
         assert [{k: v for k, v in r.items() if k != "responsible"} for r in shown["top_tasks"]] == answer["top_tasks"]
+        assert ("market_prices" in shown["rates"]) is ("market_prices" in answer["rates"])
     for query in route.queries:
         SCHEMAS.validate("api/org-costs.request.json", query)
 

@@ -1591,7 +1591,8 @@ both totals as USD text (display only); every amount is the hub's, in micro-USD.
 `models_truncated: true` when the period has more; `models_count` all of them), `limits` (the caps the answer cut its
 lists at), `by_person` (each with
 the `name` of the member list; top 10, `--all-people` every person), `series` (the course per `bucket`, stacked by
-type), `top_tasks` (`--all-tasks`: up to 1000) and `rates`. `costs person` lists one person's tasks (the assignee's,
+type), `top_tasks` (`--all-tasks`: up to 1000) and `rates` (the token bases and price list versions of the period;
+`market_prices` with their sources only for an admin, as `market-prices --org`). `costs person` lists one person's tasks (the assignee's,
 else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot
 read has `readable: false` and its figures only. `--period` is `today` (default), `7d`, `30d` or `range` with
 `--from`/`--to` (at most 92 days; any ISO-8601 instant with a time zone, sent as UTC with milliseconds; `--to` is

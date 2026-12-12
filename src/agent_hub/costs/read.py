@@ -1,7 +1,9 @@
 """The answers of the cost monitoring (ADR-1010 section 5, 03-api.md section 4.11b).
 
 `overview(...)` is `GET /v1/orgs/{org}/costs`, `person(...)` is `GET /v1/orgs/{org}/costs/people/{user}`. The caller
-checked `org:member` and runs both in one `REPEATABLE READ` transaction, so every statement sees the same commits.
+checked `org:member` and runs both in one `REPEATABLE READ` transaction, so every statement sees the same commits. The
+overview's `rates.market_prices` (the market price list with its sources) is an admin's only (`org:admin`, the rule of
+`GET /v1/orgs/{org}/market-prices`, ADR-477 section 7); another member's answer leaves it out.
 
 Two kinds of cost, never added together (ADR-1010 section 1):
 
@@ -36,6 +38,7 @@ from agent_hub.costs.attribution import RESPONSIBLE
 from agent_hub.costs.periods import Span
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 MIGRATION = 20261212093011
@@ -336,12 +339,17 @@ def _split(values: Sequence[Any]) -> tuple[dict[str, int], dict[str, int]]:
     return computed, real
 
 
-def _rates(connection: Connection, base: str, params: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "market_prices": [prices.entry_json(row) for row in connection.execute(_IN_FORCE, params).fetchall()],
+def _rates(connection: Connection, base: str, params: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
+    """`rates` of the overview; `market_prices` only for an `admin` of the organization (ADR-477 section 7: the market
+    price list with its sources is the admins', as `GET /v1/orgs/{org}/market-prices`), left out for every other
+    member."""
+    found: dict[str, Any] = {
         "token_bases": [row[0] for row in connection.execute(base + _BASES, params).fetchall()],
         "price_list_versions": [int(row[0]) for row in connection.execute(base + _VERSIONS, params).fetchall()],
     }
+    if admin:
+        found["market_prices"] = [prices.entry_json(row) for row in connection.execute(_IN_FORCE, params).fetchall()]
+    return found
 
 
 def overview(
@@ -410,7 +418,7 @@ def overview(
         "series": _series(connection, base, params, span),
         "top_tasks": top_tasks,
         "tasks_more": figures.tasks - len(top_tasks),
-        "rates": _rates(connection, base, params),
+        "rates": _rates(connection, base, params, admin=rights.can(connection, caller, rights.ORG_ADMIN, org_id=org)),
         # the caps this answer cut its lists at, so a client copies no constant
         "limits": {"people": people_limit, "tasks": tasks_limit, "models": MODELS_MAX},
     }

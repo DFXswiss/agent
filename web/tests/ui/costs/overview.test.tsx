@@ -115,17 +115,37 @@ describe('the overview of the costs', () => {
       // the bases in the words of the task's tab "Consumption"
       'Bases of the token values in this period: provider price, list price.',
     );
-    expect(
-      within(computed)
-        .getAllByTestId('costs.rates.price')
-        .map((item) => item.textContent),
-    ).toEqual([
-      'vCPU: 0.0400 USD per vCPU hour, valid from 12/01/2026, 00:00 – Hetzner, CCX vcpu, fsn1, read on 2026-12-01. Price list',
-      'Memory: 0.0400 USD per GiB hour, valid from 12/01/2026, 00:00 – Hetzner, CCX memory, fsn1, read on 2026-12-01. Price list',
-    ]);
+    // an admin (the hub sent the market prices): the link to the one place of the list with its sources, no list here
+    expect(within(computed).queryByTestId('costs.rates.price')).toBeNull();
+    const link = within(computed).getByTestId('costs.rates.link');
+    expect(link).toHaveTextContent('Market prices with their sources (Credit and usage)');
+    expect(link).toHaveAttribute('href', `/o/${ORG}/billing#billing-market`);
     expect(within(computed).getByTestId('costs.egress-through')).toHaveTextContent(
       'Network egress after 12/11/2026, 18:00 is not in the figures yet.',
     );
+  });
+
+  it('shows a member who is no admin the formulas alone: the hub sends them no market prices', async () => {
+    const body = overview();
+    const { market_prices: _admins, ...rates } = body.rates;
+    open(OPEN, () => ({ ...body, rates }));
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('costs.computed.info'));
+    const computed = screen.getByTestId('costs.computed.info.text');
+    expect(within(computed).getByTestId('costs.formula.computed')).toBeVisible();
+    expect(within(computed).getByTestId('costs.rates.bases')).toBeVisible();
+    for (const id of ['costs.rates.market', 'costs.rates.link', 'costs.rates.none', 'costs.rates.price'])
+      expect(within(computed).queryByTestId(id)).toBeNull();
+    fireEvent.click(screen.getByTestId('costs.computed.info.close'));
+    // the info sheet of a type: its formula alone, also for a resource without a price in force
+    for (const type of ['vcpu', 'egress']) {
+      fireEvent.click(screen.getByTestId(`costs.type.info.computed.${type}`));
+      const sheet = screen.getByTestId(`costs.type.info.computed.${type}.text`);
+      expect(within(sheet).getByTestId('costs.type.formula')).toBeVisible();
+      expect(within(sheet).queryByTestId('costs.rates.link')).toBeNull();
+      expect(within(sheet).queryByTestId('costs.rates.none')).toBeNull();
+      fireEvent.click(screen.getByTestId(`costs.type.info.computed.${type}.close`));
+    }
   });
 
   it('keeps the split by type and the course closed until asked for, and opens each in the address', async () => {
@@ -166,11 +186,7 @@ describe('the overview of the costs', () => {
     expect(within(vcpu).getByTestId('costs.type.formula')).toHaveTextContent(
       'vCPUs reserved × the hours they were held × the price per vCPU hour.',
     );
-    expect(
-      within(vcpu)
-        .getAllByTestId('costs.rates.price')
-        .map((item) => item.dataset.resource),
-    ).toEqual(['vcpu']);
+    expect(within(vcpu).getByTestId('costs.rates.link')).toHaveAttribute('href', `/o/${ORG}/billing#billing-market`);
     fireEvent.click(screen.getByTestId('costs.type.info.computed.vcpu.close'));
     // egress has no price in force in this span
     fireEvent.click(screen.getByTestId('costs.type.info.computed.egress'));
@@ -289,9 +305,6 @@ describe('the overview of the costs', () => {
     );
     fireEvent.click(screen.getByTestId('costs.computed.info'));
     const computed = screen.getByTestId('costs.computed.info.text');
-    expect(normal(within(computed).getAllByTestId('costs.rates.price')[0]!.textContent)).toBe(
-      'vCPU: 0.0400 USD per vCPU hour, valid from 12/01/2026, 05:30 – Hetzner, CCX vcpu, fsn1, read on 2026-12-01. Price list',
-    );
     expect(normal(within(computed).getByTestId('costs.egress-through').textContent)).toBe(
       'Network egress after 12/11/2026, 23:30 is not in the figures yet.',
     );
@@ -307,7 +320,7 @@ describe('the overview of the costs', () => {
   });
 
   it('draws hours when the hub sums hours, and names no rate the span has none of', async () => {
-    open(OPEN, () => ({ ...overview(), bucket: 'hour', rates: {}, egress_through: null }));
+    open(OPEN, () => ({ ...overview(), bucket: 'hour', rates: { market_prices: [] }, egress_through: null }));
     await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
     const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
     expect(within(charts[1]!).getByRole('heading')).toHaveTextContent('Real costs per hour');

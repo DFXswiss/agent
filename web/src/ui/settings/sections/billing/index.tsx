@@ -25,6 +25,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { ActiveOrg } from '../../ActiveOrg';
+import { MARKET_ANCHOR } from '../../pages';
 import { PeopleUsage } from '../../../task-tabs/people';
 import { useReason } from '../github/reason';
 
@@ -175,7 +176,8 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
     .filter(([, id]) => id === null)
     .map(([resource]) => t(`billing.market.resource.${resource}`));
   return (
-    <section data-testid="billing.market">
+    // the anchor the info sheets of the cost monitoring link to: the one place of the market price list
+    <section id={MARKET_ANCHOR} data-testid="billing.market">
       <h3 className="font-semibold">{t('billing.market.title')}</h3>
       <p className="text-sm text-gray-600">{t('billing.market.intro')}</p>
       {prices.length === 0 ? (

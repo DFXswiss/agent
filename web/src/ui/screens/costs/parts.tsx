@@ -31,6 +31,7 @@ import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useI18n } from '../../i18n';
 import { useTaskTitle } from '../../pulls/hooks';
 import { Explain } from '../../responsive/Explain';
+import { MARKET_ANCHOR, pagePath } from '../../settings/pages';
 import { useReason } from '../../settings/sections/github/reason';
 import { useUnits } from '../monitoring/units';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -225,20 +226,20 @@ const typeName = (t: (key: string) => string, type: string): string =>
     ? t(`billing.market.resource.${type}`)
     : t(`costs.type.${type}`);
 
-/** The units of the hub's quantities and prices (contracts/api/org-costs.response.json). */
+/** The units of the hub's quantities (contracts/api/org-costs.response.json). */
 const UNITS: readonly string[] = ['tokens', 'vcpu_hour', 'gib_hour', 'gib_month', 'hour', 'gib'];
 
-/** A unit in words: `many` for a quantity ("vCPU hours"), else one of it for a price ("per vCPU hour"); a unit this
- *  client has no word for is shown as the hub names it. */
-export const unitText = (t: (key: string) => string, unit: string, many: boolean): string =>
-  UNITS.includes(unit) ? t(`costs.${many ? 'unit' : 'per'}.${unit}`) : unit;
+/** The unit of a quantity in words ("vCPU hours"); a unit this client has no word for is shown as the hub names it. */
+export const unitText = (t: (key: string) => string, unit: string): string =>
+  UNITS.includes(unit) ? t(`costs.unit.${unit}`) : unit;
 
-/** The market prices of the span, of one resource or of all. */
+/** The market prices of the span, of one resource or of all: the hub sends them to an admin only (ADR-477 section 7),
+ *  and the one place of the list with its sources is the section "Credit and usage" - an admin gets the link to it (or
+ *  the line that no market price was in force), anyone else the formula alone. */
 function MarketPrices({ view, resource }: { readonly view: CostView; readonly resource: string | null }) {
   const { t } = useI18n();
-  const time = useTimeText(view);
-  // one person's page names no rates: they are the overview's
-  if (view.rates === null) return null;
+  // one person's page names no rates (they are the overview's), and a member who is no admin gets no market prices
+  if (view.rates === null || view.rates.marketPrices === null) return null;
   const prices = view.rates.marketPrices.filter((price) => resource === null || price.resource === resource);
   if (prices.length === 0)
     return (
@@ -247,25 +248,11 @@ function MarketPrices({ view, resource }: { readonly view: CostView; readonly re
       </p>
     );
   return (
-    <ul className="flex flex-col gap-1" data-testid="costs.rates.prices">
-      {prices.map((price) => (
-        <li key={price.priceId} data-testid="costs.rates.price" data-resource={price.resource}>
-          {t('costs.rates.price', {
-            resource: typeName(t, price.resource),
-            price: price.priceUsd,
-            unit: unitText(t, price.unit, false),
-            provider: price.provider,
-            product: price.product,
-            region: price.region,
-            day: price.readOn,
-            from: time(Date.parse(price.validFrom)),
-          })}{' '}
-          <a className="underline" href={price.url} target="_blank" rel="noreferrer noopener">
-            {t('costs.rates.source')}
-          </a>
-        </li>
-      ))}
-    </ul>
+    <p data-testid="costs.rates.market">
+      <Link className={LINK} to={`${pagePath('billing', view.orgId)!}#${MARKET_ANCHOR}`} data-testid="costs.rates.link">
+        {t('costs.rates.market')}
+      </Link>
+    </p>
   );
 }
 
@@ -446,13 +433,13 @@ function Quantities({ view }: { readonly view: CostView }) {
       cell: ({ row }) => (
         <span className="flex flex-col">
           <span data-testid="costs.type.quantity">
-            {t('costs.quantity', { quantity: formatNumber(row.quantity, locale), unit: unitText(t, row.unit, true) })}
+            {t('costs.quantity', { quantity: formatNumber(row.quantity, locale), unit: unitText(t, row.unit) })}
           </span>
           {row.unpricedQuantity > 0 && (
             <span className={QUIET} data-testid="costs.type.unpriced">
               {t('costs.unpriced', {
                 quantity: formatNumber(row.unpricedQuantity, locale),
-                unit: unitText(t, row.unit, true),
+                unit: unitText(t, row.unit),
               })}
             </span>
           )}
