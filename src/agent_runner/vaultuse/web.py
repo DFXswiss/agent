@@ -54,7 +54,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import ipaddress
 import json
 import logging
 import re
@@ -70,6 +69,7 @@ import httpx
 
 from agent_runner.httpshare import tls_context
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.vaultuse.address import public
 from agent_runner.vaultuse.item import Opened
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
@@ -120,13 +120,6 @@ stored, so the read bound holds), hop-by-hop headers are not end to end."""
 DEFAULT_HEADER = "Authorization"
 BEARER = "Bearer "
 IDENTITY = "identity"
-EMBEDDING_NETS = (
-    ipaddress.IPv6Network("64:ff9b::/96"),
-    ipaddress.IPv6Network("64:ff9b:1::/48"),
-    ipaddress.IPv6Network("2002::/16"),
-    ipaddress.IPv6Network("::/96"),
-)
-"""IPv6 networks that embed an IPv4 address (NAT64, local NAT64, 6to4, IPv4-compatible): never public here."""
 
 PLACE_KIND = "A vault item of kind {kind} goes only as {place}; choose place {place}."
 PLACE_ITEM = "The vault item's owner named only {places} for its key; choose one of them or leave place out."
@@ -317,16 +310,6 @@ def prepare(params: Mapping[str, Any], item: Opened) -> Prepared:
     body = str(params.get("body", "")).encode()
     timeout = float(params.get("timeout_seconds", DEFAULT_TIMEOUT))
     return Prepared(Target(wanted.host, wanted.port, path), method, headers, body, secrets, timeout)
-
-
-def public(address: str) -> bool:
-    """A public internet address (module docstring)."""
-    found = ipaddress.ip_address(address)
-    if isinstance(found, ipaddress.IPv6Address) and found.ipv4_mapped is not None:
-        found = found.ipv4_mapped
-    if isinstance(found, ipaddress.IPv6Address) and any(found in net for net in EMBEDDING_NETS):
-        return False
-    return found.is_global and not found.is_multicast
 
 
 async def resolve(host: str, port: int) -> list[str]:

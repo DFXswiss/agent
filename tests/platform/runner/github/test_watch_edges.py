@@ -1039,8 +1039,11 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
         reported.extend(items)
         return []
 
+    async def settled(_deliverer: Any) -> None:
+        return None  # step 8 asks the hub like `report`; this test has no hub
+
     patched = (("assignment", assignment), ("local_links", local_links), ("own_forks", own_forks), ("_one", one))
-    for name, value in (*patched, ("report", report)):
+    for name, value in (*patched, ("report", report), ("settled", settled)):
         monkeypatch.setattr(watch, name, value)
     deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(), log=lambda _l: None))
     assert asyncio.run(watch.run_once(deliverer)) == count - 1

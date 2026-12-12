@@ -49,6 +49,14 @@ EXCEPTIONS = {
     "mcp": "a server on stdin and stdout for a chat program (test_mcp, test_realhub_mcp)",
     "install-connector": "writes the connector into the chat program's configuration of this computer (test_mcp)",
     "passkey add": "opens the user's browser for the new passkey (test_security)",
+    "mailbox signin": "opens the user's browser for the sign-in at the mail provider and waits for its answer "
+    "(test_mailsignin)",
+    "workflow save": "reads the admin's workflow file of this computer (test_workflows)",
+    "task move": "names a status of a workflow of its own, which no topic of the prepared account uses: under the "
+    "built-in default workflow every status name is unknown (test_workflows, test_workflows_realhub)",
+    "host on": "serves the laptop bridge until it is switched off (test_hostbridge)",
+    "vault telegram": "signs in at Telegram on this computer with the app's ID, the phone number and the code Telegram "
+    "sends (test_vault_telegram)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
     "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
@@ -228,6 +236,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     entry = run_ok(ada, "whiteboard", "add", "--org", org, "--wg", wg, "--text", "A note")
     invited = run_ok(ada, "org", "invite", "--org", org)
     assert run_ok(bob, "org", "join", stdin=str(invited["invite_link"]))["org_id"] == org
+    # the second member reads the workgroup, as a watcher another person adds must (`task watchers --add`, ADR-906 §9)
+    run_ok(ada, "wg", "grant", "--wg", wg, "--user", bob_id, "--access", "read")
     second = run_ok(ada, "org", "invite", "--org", org)
     bot = make_tool(real.root / "bot")
     moved = run_ok(bot, "register", "--own-account", "--display-name", "Bot", stdin=platform_invitation(real))

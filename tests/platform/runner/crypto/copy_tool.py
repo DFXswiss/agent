@@ -10,6 +10,7 @@
 | `src/agent_hub/agents/vectors.py`| `src/agent_runner/crypto/agents/vectors.py`   |
 | `src/agent_hub/contexts/vectors.py`| `src/agent_runner/crypto/contexts/vectors.py` |
 | `src/agent_hub/methods/vectors.py` | `src/agent_runner/crypto/methods/vectors.py`  |
+| `src/agent_hub/vault/vectors.py` | `src/agent_runner/crypto/vaultitems/vectors.py` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
 
@@ -55,10 +56,12 @@ SOURCE_DIRS = (
 # Single reference modules of other hub areas: their vector sections (KOR-24, `contracts/vectors/agent.json`).
 # KOR-33: the vector section of the context checkpoints (`contracts/vectors/context.json`).
 # AUTH-02: the vector sections of the sign-in methods (`opaque.json`, `access-key.json`, `method.json`, ADR-563).
+# ADR-904 S1e: the vector section of the vault item record (`vault.json`), in `vaultitems` beside the module `vault`.
 SOURCE_FILES = (
     ("src/agent_hub/agents/vectors.py", "src/agent_runner/crypto/agents/vectors.py"),
     ("src/agent_hub/contexts/vectors.py", "src/agent_runner/crypto/contexts/vectors.py"),
     ("src/agent_hub/methods/vectors.py", "src/agent_runner/crypto/methods/vectors.py"),
+    ("src/agent_hub/vault/vectors.py", "src/agent_runner/crypto/vaultitems/vectors.py"),
 )
 TEST_DIRS = (
     ("tests/platform/hub/crypto", "tests/platform/runner/crypto"),
@@ -66,6 +69,7 @@ TEST_DIRS = (
 )
 # Longest prefix first; the copy side is matched the same way when a copy is normalised.
 MODULE_NAMES = (
+    ("agent_hub.vault.vectors", "agent_runner.crypto.vaultitems.vectors"),
     ("agent_hub.methods.vectors", "agent_runner.crypto.methods.vectors"),
     ("agent_hub.methods", "agent_runner.crypto.methods"),
     ("agent_hub.contexts.vectors", "agent_runner.crypto.contexts.vectors"),

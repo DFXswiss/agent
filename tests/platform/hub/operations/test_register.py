@@ -440,11 +440,18 @@ def test_no_pull_request_table(ops: Ops) -> None:
     )
     # `pr_link` holds only an opaque HMAC tag of a pull request and its task (KOR-33, ADR-072 section 8); its watch
     # state and kept notice (ADR-608) only that tag, an HMAC conflict key and a sealed notice body;
-    # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650)
-    assert sorted(tables) == [("pr_involvement",), ("pr_link",), ("pr_link_notice",), ("pr_link_watch",)]
+    # `pr_involvement` the same tag with the task, session and role of an operation that touched it (ADR-650);
+    # `pr_link_auto_merge` the same tag with the link's auto-merge setting and its extra conditions (ADR-695 section 10)
+    assert sorted(tables) == [
+        ("pr_involvement",),
+        ("pr_link",),
+        ("pr_link_auto_merge",),
+        ("pr_link_notice",),
+        ("pr_link_watch",),
+    ]
     watched = ops.desk.rows(
         "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
-        " AND table_name IN ('pr_link_watch', 'pr_link_notice')"
+        " AND table_name IN ('pr_link_watch', 'pr_link_notice', 'pr_link_auto_merge')"
     )
     assert not any(word in name for (name,) in watched for word in ("url", "title", "repo", "path", "number"))
     columns = ops.desk.rows(

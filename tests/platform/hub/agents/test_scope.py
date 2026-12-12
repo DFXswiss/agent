@@ -27,6 +27,14 @@ WEBAUTHN = {
     ("POST", "/v1/me/recovery/begin"),
 }
 EXCEPTED = WEBAUTHN
+AGENT_ONLY = {
+    ("PUT", "/v1/me/host"),
+    ("POST", "/v1/me/host/poll"),
+    ("POST", "/v1/me/host/answer"),
+}
+"""The laptop bridge's routes (ADR-904 section 4, stage S4a; 03-api.md section 4.1): the route admits both, and its
+handler refuses every browser session with `403 forbidden` (`agent_only`), as the bridge is a part of the agent tool.
+The agent never gets less than the browser there; the browser gets less on purpose."""
 BROWSER_CLASSES = {"browser", "anon_or_browser", "anon"}
 NO_CONTRACT = {"contract": False}
 
@@ -116,8 +124,10 @@ def answer(response: Any) -> tuple[int, object]:
 
 def test_an_agent_gets_the_answer_of_a_browser_session_on_every_browser_route(hub: HubHarness) -> None:
     """A fresh user's browser session and a fresh user's agent send the same request to every browser route (path
-    IDs nobody knows, an empty JSON body): the status and error code are equal, except for the exceptions."""
+    IDs nobody knows, an empty JSON body): the status and error code are equal, except for the exceptions and the
+    browser's refusal on the laptop bridge's routes (`AGENT_ONLY`)."""
     compared = 0
+    agent_only: set[tuple[str, str]] = set()
     for method, path, spec in routes(hub):
         if spec.auth != "browser" or spec.streaming:
             continue
@@ -130,6 +140,14 @@ def test_an_agent_gets_the_answer_of_a_browser_session_on_every_browser_route(hu
         if (method, path) in EXCEPTED:
             assert agent == (403, "forbidden"), path
             continue
+        if (method, path) in AGENT_ONLY and browser == (403, "forbidden"):
+            # the handler's refusal of a browser (`agent_only`); the agent passes it and gets the route's own answer
+            assert agent != browser, (method, path, agent)
+            agent_only.add((method, path))
+            continue
         assert agent == browser, (method, path, browser, agent)
         compared += 1
     assert compared > 50
+    # the empty body of PUT /v1/me/host and POST /v1/me/host/answer fails the validation before the handler, equal for
+    # both; the poll's empty body is valid, so its handler's refusal shows
+    assert ("POST", "/v1/me/host/poll") in agent_only

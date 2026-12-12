@@ -271,6 +271,12 @@
       "source": "src/agent_hub/crypto/vault.py"
     },
     {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/vaultitems/vectors.py",
+      "sha256": "9842fe92960cf77aa07b7af75c670350f8b49c2cd483da794c2c0e3b446be713",
+      "source": "src/agent_hub/vault/vectors.py"
+    },
+    {
       "adaptations": [
         {
           "copy": "- `agent_runner/crypto/<area>/vectors.py` with a module attribute `SECTIONS` (e.g.\n  `agent_runner.crypto.log.vectors`), and\n",

@@ -103,6 +103,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/bundles/recovery": ONE,
     # ADR-904 stage S4a: the user's switch of the laptop bridge and one release per workgroup it was ever released to
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
+    # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
+    "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
@@ -215,6 +217,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}": "structural: the members and devices of one workgroup (administrative actions)",
     "/v1/workgroups/{wg}/charges": "paged",
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
+    # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
+    "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
