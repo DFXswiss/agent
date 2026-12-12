@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -136,6 +137,8 @@ describe('the landing page of the tasks', () => {
     expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent('Show all 1,245');
     expect(screen.getByTestId('tasks.summary.show-all')).toHaveAttribute('href', all);
     expect(screen.getByTestId('tasks.summary.show-all')).toHaveAttribute('data-total', '1245');
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
     // "Capture task" leads to the capture form of the full list
     expect(screen.getByTestId('tasks.landing.capture')).toHaveTextContent('Capture task');
     expect(screen.getByTestId('tasks.landing.capture')).toHaveAttribute('href', `${all}?capture=1`);
@@ -173,8 +176,39 @@ describe('the landing page of the tasks', () => {
     for (const name of ['total', 'todo', 'inProgress', 'completed', 'urgent']) {
       expect(figure(name)).toHaveTextContent(/^–$/);
     }
-    // no number yet: no "Show all" that would name a wrong one
+    // no number yet: no "Show all {n}" that would name a wrong one, but the plain way to the full list
     expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveTextContent(/^Show all tasks$/);
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `/o/${t.org}/tasks/all`);
+    // not read is not failed
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+  });
+
+  it('says when the counters could not be read, shows dashes and keeps the plain way to the full list', async () => {
+    const t = await world(12);
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return COUNTS;
+    });
+    mount(t);
+    expect(await screen.findByTestId('tasks.summary.error')).toHaveTextContent('The counts could not be loaded.');
+    expect(screen.getByTestId('tasks.summary.error')).toHaveAttribute('role', 'alert');
+    for (const name of ['total', 'todo', 'inProgress', 'completed', 'urgent']) {
+      expect(figure(name)).toHaveTextContent(/^–$/);
+    }
+    // the rows are read on their own; the way on names no number of the browser's own (rule E-58)
+    await waitFor(() => expect(titles()).toHaveLength(10));
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveTextContent(/^Show all tasks$/);
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `/o/${t.org}/tasks/all`);
+    // read again after a reconnect: the figures, "Show all {n}" instead of the plain link, no failure any more
+    fail = false;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(figure('total')).toHaveTextContent(/^1,245$/));
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent('Show all 1,245');
   });
 
   it('explains how to create a task when there is none, in German too', async () => {
@@ -192,7 +226,9 @@ describe('the landing page of the tasks', () => {
     expect(screen.getByTestId('tasks.landing.capture')).toHaveTextContent('Task erfassen');
     expect(screen.queryByTestId('tasks.list')).toBeNull();
     await waitFor(() => expect(figure('total')).toHaveTextContent(/^0$/));
+    // counted, and not more than the rows shown: no way on at all
     expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
     expect(within(situationSelect()).getAllByRole('option')[1]).toHaveTextContent('Wartet auf mich');
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
@@ -233,6 +269,7 @@ describe('the landing page of the tasks', () => {
     // the list of all tasks and its "Show all" give way to the situation's own overview
     expect(screen.queryByTestId('tasks.table')).toBeNull();
     expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
     expect(screen.getByTestId('attention.overview')).toBeInTheDocument();
     // one entry: nothing more to show, so no link
     expect(screen.queryByTestId('attention.overview.show-all')).toBeNull();
