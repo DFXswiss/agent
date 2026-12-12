@@ -68,8 +68,8 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json
-        "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile fs_key",
+        "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
+        " initial_prompt limits profile fs_key",
         "state",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
