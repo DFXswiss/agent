@@ -5,7 +5,8 @@
 //   signed author of its first `task.meta` (`selectOwner`), an agent read as its user through the row's verified org
 //   log (`OrgState.acting`) - the rule of "only mine". A captured task without an agent has its opener too, so every
 //   task has a person; a row whose opener is not read yet waits in the group "not read yet" (`UNKNOWN`), never in a
-//   group "without a person".
+//   group "without a person". A row whose opener can never be known (`attributionOf`: `unresolvable`) is a defect: it
+//   stands in no group, and the screen names it in an alert.
 // - The counts of a group are the hub's (`people=1` of the counters, `agent_hub.tasks.people`): the open tasks of the
 //   person that match every hub filter of the list, and how many of them work now, over the same organizations and
 //   workgroups as the counters (`countsTarget`) - complete, never the rows of the loaded pages (owner rule 2026-12-10:
@@ -18,7 +19,9 @@ import { orgEntry } from '../store/slices/orgs';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { countsTarget } from './counts';
-import { selectOwner } from './directory';
+import { selectMetaAuthors, selectOwner, selectTitle } from './directory';
+import { titleList } from './list';
+import { pagesKey } from './paged-list';
 import type { TasksContext } from './pull';
 import { taskAssignee } from './tickets';
 
@@ -81,13 +84,34 @@ export async function loadPeopleCounts(
   return found;
 }
 
+/** Who a row is attributed to: a person, not known yet, or never - a defect the screen names (module comment). */
+export type Attribution =
+  | { readonly kind: 'person'; readonly person: string }
+  | { readonly kind: 'pending' }
+  | { readonly kind: 'unresolvable' };
+
+const PENDING: Attribution = { kind: 'pending' };
+const UNRESOLVABLE: Attribution = { kind: 'unresolvable' };
+
+/** Whether the `task.meta` pages of workgroup `wg` were read to the start (`titles`): no older title is left. */
+function titlesReadToStart(state: StoreState, org: string, wg: string): boolean {
+  const page = state.pages[pagesKey(titleList(org, wg))];
+  return page !== undefined && page.status === 'ready' && page.before === null;
+}
+
 /**
  * The responsible person of `row` (module comment): its person, else the signed opener, each read through the row's
- * verified org log (an agent as its user); null while the log or the opener is not known yet.
+ * verified org log (an agent as its user). `pending` while the log or the opener is not read yet; `unresolvable` when
+ * it can never be known: verified `task.meta` events of the task are read but none names a user or an agent of the log
+ * as its first author (an author the log does not know, or devices only), or none is verified though its title event
+ * is unverifiable or every title page of the workgroup was read.
  */
-export function responsibleOf(state: StoreState, row: TaskRow): string | null {
+export function attributionOf(state: StoreState, row: TaskRow): Attribution {
   const log = orgEntry(state.orgs, row.org_id).log;
-  if (log === null) return null;
+  if (log === null) return PENDING;
   const subject = taskAssignee(row) ?? selectOwner(row.org_id, row.wg_id, row.task_id)(state);
-  return subject === null ? null : log.state.acting(subject);
+  if (subject !== null) return { kind: 'person', person: log.state.acting(subject) };
+  if (selectMetaAuthors(row.wg_id, row.task_id)(state).length > 0) return UNRESOLVABLE;
+  const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
+  return title.status === 'unverifiable' || titlesReadToStart(state, row.org_id, row.wg_id) ? UNRESOLVABLE : PENDING;
 }

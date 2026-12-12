@@ -1123,16 +1123,25 @@ figures take it alike). The start page links "Open tasks by responsible person" 
 only the open tasks - one click. The responsible person of a task is its person when it has one, else the person who
 opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log - the
 rule of "Only my tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
-row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. Each header names the person, the
-number of open tasks and how many of them are active now (agent state starting or working) - `people` of the hub's
-counters (`people=1`, `agent_hub.tasks.people`: the person else the owner, an agent ID as its user, over the same
-organizations, workgroups and hub filters as the counters, so only readable workgroups count and never a page-capped
-list) - and, when not all of them are loaded, how many are shown (`tasks.group.header.shown`). The groups follow the
-hub: most open tasks first, also a person none of whose rows is loaded yet; then the people of loaded rows the hub
-names no open task for, by name; then "Loading …". An answer without `people` or with an entry without a person is no
+row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
+known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
+no device is no user or agent of the verified log, or only devices wrote them, or none is verified although its title
+event is unverifiable or every title page of the workgroup was read; an alert above the groups names these tasks by
+number (`tasks.group.person.unresolved`). Each header names the person, the number of open tasks and how many of them
+are active now (agent state starting or working) - `people` of the hub's counters (`people=1`,
+`agent_hub.tasks.people`: the person else the owner, an agent ID as its user, over the same organizations, workgroups
+and hub filters as the counters, so only readable workgroups count and never a page-capped list) - and, when not all
+of them are shown, how many of the open tasks are shown: the group's open rows (status to do or begun), never its
+completed ones (`tasks.group.header.shown`). The groups follow the hub: most open tasks first, also a person none of
+whose rows is loaded yet; then the people of loaded rows the hub names no open task for, by name; then "Loading …".
+While a filter of the browser narrows the rows ("Only my tasks", the search, GitHub organisation or repository,
+labels, the table's filters, "Only not unique"), the hub's figures stay those of the hub filters: a person without a
+row that passes is no group then, and a line says that the figures are not narrowed by those filters
+(`tasks.group.person.narrowed`). An answer without `people` or with an entry without a person is no
 figure: the dashboard says "The figures per person could not be read." (`tasks.group.person.failed`) and forms no
-group of it; more than 200 people say that the figures name the 200 with the most open tasks. List and table group so,
-the board does not group; a saved view keeps neither (no `view_group_by` value names it). This is not the start page's
+group of it; more than 200 people say that the figures name the 200 with the most open tasks. List and table group so;
+the board keeps its four status columns and does not group by person, like every other grouping. A saved view keeps
+neither (no `view_group_by` value names it). This is not the start page's
 "By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
 this one every open task by its responsible person.
 

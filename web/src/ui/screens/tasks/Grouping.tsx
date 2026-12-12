@@ -18,6 +18,7 @@ import {
 } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { type PeopleCounts, PERSON, type PersonCount } from '../../../core/tasks/people';
+import type { TaskRow } from '../../../core/store/slices/tasks';
 import { fieldColumn } from '../../../core/tasks/table';
 import { useI18n } from '../../i18n';
 import { topicLabel, usePeopleOf, useTopicsOf } from './tickets';
@@ -42,15 +43,28 @@ export interface GroupProps {
   readonly onToggle: (key: string) => void;
   /** By responsible person (`PERSON`): the hub's counts per person, null while not read or failed (`people.ts`). */
   readonly people?: PeopleCounts | null;
+  /** A filter of the browser narrows the rows (the hub's figures do not know it): no group without rows. */
+  readonly narrowed?: boolean;
 }
 
 /** The groups of `groups` in the order of the grouping `group` (by person: `personGroups`). */
 export function arranged<T>(groups: Group<T>[], group: GroupProps): Group<T>[] {
-  return group.by === PERSON ? personGroups(groups, group.people ?? null) : groups;
+  return group.by === PERSON ? personGroups(groups, group.people ?? null, group.narrowed ?? false) : groups;
 }
 
-/** The hub's figures and the state of a grouping by person above its groups: failed, or not every person named. */
-export function PeopleStatus({ people, failed }: { readonly people: PeopleCounts | null; readonly failed: boolean }) {
+/**
+ * The hub's figures and the state of a grouping by person above its groups: failed, not every person named, or a
+ * filter of the browser that narrows the rows but not the hub's figures (`narrowed`).
+ */
+export function PeopleStatus({
+  people,
+  failed,
+  narrowed = false,
+}: {
+  readonly people: PeopleCounts | null;
+  readonly failed: boolean;
+  readonly narrowed?: boolean;
+}) {
   const { t, locale } = useI18n();
   if (failed) {
     return (
@@ -59,10 +73,36 @@ export function PeopleStatus({ people, failed }: { readonly people: PeopleCounts
       </p>
     );
   }
-  if (people === null || people.complete) return null;
+  if (people === null) return null;
   return (
-    <p role="status" className="text-sm text-gray-700" data-testid="tasks.group.person.incomplete">
-      {t('ticketing.group.person.incomplete', { max: formatNumber(people.order.length, locale) })}
+    <>
+      {!people.complete && (
+        <p role="status" className="text-sm text-gray-700" data-testid="tasks.group.person.incomplete">
+          {t('ticketing.group.person.incomplete', { max: formatNumber(people.order.length, locale) })}
+        </p>
+      )}
+      {narrowed && (
+        <p role="status" className="text-sm text-gray-700" data-testid="tasks.group.person.narrowed">
+          {t('ticketing.group.person.narrowed')}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** How a task is named in the alert of `UnresolvedOpeners`: its number, else its ID. */
+const taskName = (row: TaskRow): string => (typeof row.number === 'number' ? `#${row.number}` : row.task_id);
+
+/**
+ * By person: the tasks whose opener can never be known (`attributionOf`: no user or agent of the verified log opened
+ * them) - a defect, named here and put into no group, never into a group "without a person".
+ */
+export function UnresolvedOpeners({ rows }: { readonly rows: readonly TaskRow[] }) {
+  const { t } = useI18n();
+  if (rows.length === 0) return null;
+  return (
+    <p role="alert" className="text-sm text-red-800" data-testid="tasks.group.person.unresolved">
+      {t('ticketing.group.person.unresolved', { tasks: rows.map(taskName).join(', ') })}
     </p>
   );
 }
@@ -176,7 +216,8 @@ export function useGroupName(
 
 /**
  * The header of a group: its name and count; a click collapses or expands it. By responsible person with the hub's
- * figures of the person (`person`): the open tasks and those active now, and how many of them are loaded when not all.
+ * figures of the person (`person`): the open tasks and those active now, and how many of the open ones are shown
+ * (`shown`: the open rows of the group, `openRows` - never its completed ones) when not all.
  */
 export function GroupHeader({
   group,
@@ -185,6 +226,7 @@ export function GroupHeader({
   collapsed,
   onToggle,
   person = null,
+  shown = count,
 }: {
   readonly group: string;
   readonly name: string;
@@ -192,6 +234,7 @@ export function GroupHeader({
   readonly collapsed: boolean;
   readonly onToggle: () => void;
   readonly person?: PersonCount | null;
+  readonly shown?: number;
 }) {
   const { t, locale } = useI18n();
   const text =
@@ -214,9 +257,9 @@ export function GroupHeader({
     >
       <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
       <span className="min-w-0 break-words">{text}</span>
-      {person !== null && count !== person.open && (
+      {person !== null && shown !== person.open && (
         <span className="text-sm font-normal text-gray-700" data-testid="tasks.group.header.shown">
-          {t('ticketing.group.person.shown', { shown: formatNumber(count, locale) })}
+          {t('ticketing.group.person.shown', { shown: formatNumber(shown, locale) })}
         </span>
       )}
     </button>

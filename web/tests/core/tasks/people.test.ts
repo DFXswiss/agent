@@ -10,9 +10,22 @@ import { type EventEntry, putEvents } from '../../../src/core/store/slices/event
 import { setLog } from '../../../src/core/store/slices/orgs';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import { filterKey, filterParams, matchesFilter, OPEN, OPEN_QUERY, withOpen } from '../../../src/core/tasks/filters';
-import { groupKeys, groupRows, personGroups, UNKNOWN } from '../../../src/core/tasks/grouping';
-import { loadPeopleCounts, parsePeople, peopleTarget, PERSON, responsibleOf } from '../../../src/core/tasks/people';
+import { groupKeys, groupRows, openRows, personGroups, ungrouped, UNKNOWN } from '../../../src/core/tasks/grouping';
+import { titleList } from '../../../src/core/tasks/list';
+import { pagesKey } from '../../../src/core/tasks/paged-list';
+import {
+  attributionOf as responsibleOf,
+  loadPeopleCounts,
+  parsePeople,
+  peopleTarget,
+  PERSON,
+} from '../../../src/core/tasks/people';
+import { setPage } from '../../../src/core/store/slices/pages';
 import { actor } from '../log/world';
+
+const person = (id: string) => ({ kind: 'person', person: id });
+const PENDING = { kind: 'pending' };
+const UNRESOLVABLE = { kind: 'unresolvable' };
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
 const P1 = '01900000-0000-7000-8000-000000000001';
@@ -94,8 +107,8 @@ describe('the responsible person of a row', () => {
     const state = () => t.store.getState();
     // a captured task nobody started: its opener; the person wins over the opener
     putEvents(t.store, t.wg, [meta(t, 1, 'captured', t.me.id), meta(t, 2, 'assigned', t.me.id)]);
-    expect(responsibleOf(state(), row(t, 'captured'))).toBe(t.me.id);
-    expect(responsibleOf(state(), row(t, 'assigned', { assignee_id: t.ada.id }))).toBe(t.ada.id);
+    expect(responsibleOf(state(), row(t, 'captured'))).toEqual(person(t.me.id));
+    expect(responsibleOf(state(), row(t, 'assigned', { assignee_id: t.ada.id }))).toEqual(person(t.ada.id));
     // an opener that is an agent counts for its user (the rule of "only mine", ADR-082)
     const bot = await actor('people bot');
     const pub = bot.identity.public();
@@ -110,11 +123,11 @@ describe('the responsible person of a row', () => {
     });
     setLog(t.store, t.org, t.world.log!);
     putEvents(t.store, t.wg, [meta(t, 3, 'by-agent', bot.id)]);
-    expect(responsibleOf(state(), row(t, 'by-agent'))).toBe(t.me.id);
+    expect(responsibleOf(state(), row(t, 'by-agent'))).toEqual(person(t.me.id));
     // a person that is an agent counts for its user too
-    expect(responsibleOf(state(), row(t, 'captured', { assignee_id: bot.id }))).toBe(t.me.id);
+    expect(responsibleOf(state(), row(t, 'captured', { assignee_id: bot.id }))).toEqual(person(t.me.id));
     // the opener not read yet: no person yet (never a group "without a person")
-    expect(responsibleOf(state(), row(t, 'unread'))).toBeNull();
+    expect(responsibleOf(state(), row(t, 'unread'))).toEqual(PENDING);
     expect(groupKeys(state(), row(t, 'unread'), PERSON)).toEqual([UNKNOWN]);
     expect(groupKeys(state(), row(t, 'by-agent'), PERSON)).toEqual([t.me.id]);
   });
@@ -122,7 +135,63 @@ describe('the responsible person of a row', () => {
   it('is unknown while the organization log is not verified', async () => {
     const t = await taskWorld({ member: true });
     const orphan = row(t, 'x', { org_id: 'another-org', assignee_id: P1 });
-    expect(responsibleOf(t.store.getState(), orphan)).toBeNull();
+    expect(responsibleOf(t.store.getState(), orphan)).toEqual(PENDING);
+  });
+});
+
+describe('a row whose opener can never be known', () => {
+  it('is reported apart from one not read yet and stands in no group', async () => {
+    const t = await taskWorld();
+    const state = () => t.store.getState();
+    // a device of the workgroup: a member of the verified log that is no person
+    const [dev1] = t.devices;
+    await t.world.batch(t.me, [
+      { type: 'device_assign', device: dev1!.id, wg: t.wg, platform_seq: t.platform.seqs.get(dev1!.id)! },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    // the task.meta is read: its author is no member of the log, or only a device wrote one
+    putEvents(t.store, t.wg, [meta(t, 1, 'stranger', P3), meta(t, 2, 'device', dev1!.id)]);
+    expect(responsibleOf(state(), row(t, 'stranger'))).toEqual(UNRESOLVABLE);
+    expect(responsibleOf(state(), row(t, 'device'))).toEqual(UNRESOLVABLE);
+    expect(groupKeys(state(), row(t, 'stranger'), PERSON)).toEqual([]);
+    expect(groupKeys(state(), row(t, 'device'), PERSON)).toEqual([]);
+    // a person given to the task still names it
+    expect(responsibleOf(state(), row(t, 'device', { assignee_id: P1 }))).toEqual(person(P1));
+    // nothing read of it yet: not read yet, "Loading …"
+    expect(responsibleOf(state(), row(t, 'unread'))).toEqual(PENDING);
+    expect(groupKeys(state(), row(t, 'unread'), PERSON)).toEqual([UNKNOWN]);
+    // its title event is unverifiable: never readable
+    putEvents(t.store, t.wg, [
+      { ...meta(t, 3, 'broken', t.me.id), status: 'unverifiable', code: 'sig_invalid', header: null, body: null },
+    ]);
+    expect(responsibleOf(state(), row(t, 'broken', { title_event_id: 'm3' }))).toEqual(UNRESOLVABLE);
+    // every title page of the workgroup read, and still no task.meta: never; an older page left: not yet
+    const key = pagesKey(titleList(t.org, t.wg));
+    setPage(t.store, key, { status: 'ready', before: 7 });
+    expect(responsibleOf(state(), row(t, 'unread'))).toEqual(PENDING);
+    setPage(t.store, key, { status: 'loading', before: null });
+    expect(responsibleOf(state(), row(t, 'unread'))).toEqual(PENDING);
+    setPage(t.store, key, { status: 'ready', before: null });
+    expect(responsibleOf(state(), row(t, 'unread'))).toEqual(UNRESOLVABLE);
+    // the screen names such rows: they are the rows without a group
+    const rows = [row(t, 'stranger'), row(t, 'unread'), row(t, 'device', { assignee_id: P1 })];
+    expect(ungrouped(rows, (found) => groupKeys(state(), found, PERSON)).map((found) => found.task_id)).toEqual([
+      'stranger',
+      'unread',
+    ]);
+  });
+});
+
+describe('the open rows of a group', () => {
+  it('count only the rows that are not completed', async () => {
+    const t = await taskWorld();
+    const rows = [
+      row(t, 'a', { status: 'todo' }),
+      row(t, 'b', { status: 'inProgress' }),
+      row(t, 'c', { status: 'completed', state: 'closed' }),
+    ];
+    expect(openRows(rows)).toBe(2);
+    expect(openRows([])).toBe(0);
   });
 });
 
@@ -159,6 +228,10 @@ describe('the groups by person', () => {
     // without the hub's figures (not read, or failed) the groups of the rows as they are
     expect(personGroups(groups, null)).toEqual(groups);
     expect(personGroups(groups, null)).not.toBe(groups);
+    expect(personGroups(groups, null, true)).toEqual(groups);
+    // a filter of the browser narrows the rows: a person of the hub without a row that passes is no group
+    const narrowed = personGroups(groups, { ...people, complete: true }, true);
+    expect(narrowed.map((group) => group.key)).toEqual([P1, P3, UNKNOWN]);
   });
 });
 

@@ -25,7 +25,7 @@ import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
-import { readableWorkgroups } from '../../../core/tasks/overview';
+import { clientFiltered, readableWorkgroups } from '../../../core/tasks/overview';
 import { PERSON } from '../../../core/tasks/people';
 import { workManagementOn } from '../../../core/work/features';
 import { writableWorkgroups } from '../../../core/tasks/send';
@@ -324,6 +324,16 @@ export function OverviewScreen() {
     wgs,
     scope.excluded,
   );
+  // a filter of the browser ("Only my tasks", the search, GitHub, labels, the table's filters, "Only not unique")
+  // narrows the rows but not the hub's figures: no group by person without rows then, and the page says so
+  const narrowed =
+    clientFiltered({
+      mine: mine ? userId : null,
+      search,
+      githubOrg: tickets.githubOrg,
+      githubRepo: tickets.githubRepo,
+      columns: listFilters,
+    }) || table.notUnique;
   const group: GroupProps | null =
     groupBy === null
       ? null
@@ -333,6 +343,7 @@ export function OverviewScreen() {
           name: groupName,
           onToggle: (item) => setGrouping({ ...grouping, collapsed: toggleCollapsed(grouping.collapsed, item) }),
           people: people.people,
+          narrowed,
         };
   // a saved view's settings applied: its filters, mode, columns, order and grouping (ADR-455 section 6)
   const applySettings = (view: SavedView) => {
@@ -775,7 +786,9 @@ export function OverviewScreen() {
         )}
       </div>
       {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
-      {mode !== 'board' && groupBy === PERSON && <PeopleStatus people={people.people} failed={people.failed} />}
+      {mode !== 'board' && groupBy === PERSON && (
+        <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
+      )}
       {/* the list shows every browser filter here; the table those of a column it does not show (hidden, or a field of
           another topic), which apply all the same */}
       <ActiveFilters

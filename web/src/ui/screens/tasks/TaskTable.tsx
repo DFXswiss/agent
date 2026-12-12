@@ -18,7 +18,7 @@ import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
 import { useNotUnique } from './fieldkit';
-import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
+import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import { type ColumnFilter, sealedColumn } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -33,7 +33,7 @@ import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
-import { arranged, type GroupProps, GroupHeader } from './Grouping';
+import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
@@ -100,10 +100,10 @@ function GroupedRows({
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
-  const groups = arranged(
-    groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name),
-    group,
-  );
+  const keyOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
+  const groups = arranged(groupRows(items, group.by, keyOf, group.name), group);
+  // by person: the tasks no group takes (their opener can never be known) are named, never hidden in a group
+  const unresolved = ungrouped(items, keyOf).map((item) => item.row);
   // the entries in the order shown (collapsed groups have none): one per group and task
   const entries = groups
     .filter((item) => !group.collapsed.includes(item.key))
@@ -112,6 +112,7 @@ function GroupedRows({
   const rendered = new Set(entries.slice(at.first, at.end));
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
+      <UnresolvedOpeners rows={unresolved} />
       {groups.map(({ key, rows: members }) => {
         const collapsed = group.collapsed.includes(key);
         return (
@@ -123,6 +124,7 @@ function GroupedRows({
               collapsed={collapsed}
               onToggle={() => group.onToggle(key)}
               person={group.people?.counts.get(key) ?? null}
+              shown={openRows(members.map((item) => item.row))}
             />
             {!collapsed && (
               <ul className="flex flex-col">

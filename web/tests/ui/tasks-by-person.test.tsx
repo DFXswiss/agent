@@ -22,6 +22,8 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { Overview } from '../../src/ui/screens/home/Overview';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { usePeopleCounts } from '../../src/ui/screens/tasks/usePeopleCounts';
+import { arranged, UnresolvedOpeners } from '../../src/ui/screens/tasks/Grouping';
+import { PERSON } from '../../src/core/tasks/people';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -59,7 +61,15 @@ interface Options {
   readonly on?: boolean;
   /** `people` of the counters' answer (default: the figures below). */
   readonly people?: unknown;
+  /** F: a completed task Ada opened. */
+  readonly completed?: boolean;
+  /** G (#7): a task whose `task.meta` names an author the verified log does not know. */
+  readonly stranger?: boolean;
 }
+
+const F = '0190f000-0000-7000-8000-00000000000f';
+const G = '0190f000-0000-7000-8000-000000000010';
+const STRANGER = '0190f000-0000-7000-8000-0000000000aa';
 
 const PEOPLE = {
   items: [
@@ -84,7 +94,18 @@ async function world(options: Options = {}) {
   }));
   const row = (task: string, overrides: Record<string, unknown> = {}) =>
     taskRow(t, { task_id: task, status: 'todo', main_session_id: null, state: 'idle', ...overrides }) as TaskRow;
-  const rows = [row(A, { assignee_id: t.me.id }), row(C), row(D, { assignee_id: OTHER }), row(E)];
+  const rows = [
+    row(A, { assignee_id: t.me.id }),
+    row(C),
+    row(D, { assignee_id: OTHER }),
+    row(E),
+    ...(options.completed ? [row(F, { status: 'completed', state: 'closed' })] : []),
+    ...(options.stranger ? [row(G, { number: 7 })] : []),
+  ];
+  if (options.completed) putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.meta', task: F }, { title: 'Done' })]);
+  if (options.stranger) {
+    putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.meta', task: G, author: STRANGER }, { title: 'Orphan' })]);
+  }
   putEvents(t.store, t.org, [
     event(t, t.org, { kind: 'org.profile' }, { name: 'Acme' }),
     event(t, t.org, { kind: 'wg.profile', wg: t.wg }, { name: 'Default' }),
@@ -106,7 +127,8 @@ async function world(options: Options = {}) {
     ...(target.includes('people=1') && people !== null && { people: withMe(people, t.me.id) }),
   }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+  // older title pages are left: the opener of E is not read yet (not "never")
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 1 }));
   t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 900 }] }));
   return t;
 }
@@ -136,9 +158,7 @@ const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => 
 const header = (group: string) =>
   screen.getAllByTestId('tasks.group.header').find((item) => item.getAttribute('data-group') === group)!;
 const titlesOf = (group: string) =>
-  within(
-    screen.getAllByTestId('tasks.group.section').find((item) => item.getAttribute('data-group') === group)!,
-  )
+  within(screen.getAllByTestId('tasks.group.section').find((item) => item.getAttribute('data-group') === group)!)
     .queryAllByTestId('tasks.row.title')
     .map((item) => item.textContent);
 const targets = (t: TaskWorld, route: string) => t.client.of(route).map((call) => call.target);
@@ -149,8 +169,8 @@ describe('the dashboard by responsible person', () => {
     mount(t, '?group=person');
     await waitFor(() =>
       expect(headers()).toEqual([
-        '▾Ada: 5 open, 2 active now2 shown',
-        '▾Name not known yet: 3 open, 0 active now0 shown',
+        '▾Ada: 5 open, 2 active now2 of them shown',
+        '▾Name not known yet: 3 open, 0 active now0 of them shown',
         '▾Name not known yet: 1 open, 0 active now',
         '▾Loading … (1)',
       ]),
@@ -171,9 +191,7 @@ describe('the dashboard by responsible person', () => {
     expect(list.every((target) => new URLSearchParams(target.split('?')[1]).get('query') === OPEN_QUERY)).toBe(true);
     const counts = targets(t, `GET /v1/orgs/${t.org}/tasks/counts`);
     expect(counts.some((target) => target.includes('people=1'))).toBe(true);
-    expect(counts.every((target) => new URLSearchParams(target.split('?')[1]).get('query') === OPEN_QUERY)).toBe(
-      true,
-    );
+    expect(counts.every((target) => new URLSearchParams(target.split('?')[1]).get('query') === OPEN_QUERY)).toBe(true);
     // the opener of E arrives: it joins its person
     putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.meta', task: E }, { title: 'Late opener' })]);
     await waitFor(() => expect(titlesOf(t.me.id).sort()).toEqual(['Captured idea', 'Late opener', 'Rotate keys']));
@@ -188,9 +206,7 @@ describe('the dashboard by responsible person', () => {
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(4));
     expect(screen.queryByTestId('tasks.groups')).toBeNull();
     expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked();
-    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).some((target) => target.includes('people=1'))).toBe(
-      false,
-    );
+    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).some((target) => target.includes('people=1'))).toBe(false);
     fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'person' } });
     await waitFor(() => expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now'));
     fireEvent.click(screen.getByTestId('tasks.filter.open'));
@@ -211,6 +227,77 @@ describe('the dashboard by responsible person', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     await waitFor(() => expect(screen.queryByTestId('tasks.group.by')).toBeNull());
     expect(screen.queryByTestId('tasks.group.person.failed')).toBeNull();
+  });
+
+  it('names only the open rows of a group as shown, also with completed rows and "Only open tasks" off', async () => {
+    // Ada's figures: 2 open; her group holds her 2 open rows and her completed one
+    const t = await world({
+      completed: true,
+      people: { items: [{ person_id: '', open: 2, active: 0 }], complete: true },
+    });
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(5));
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'person' } });
+    await waitFor(() => expect(header(t.me.id)).toHaveTextContent('Ada: 2 open, 0 active now'));
+    expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked();
+    expect(titlesOf(t.me.id).sort()).toEqual(['Captured idea', 'Done', 'Rotate keys']);
+    // every open task of Ada is shown: no hint, although the group holds three rows
+    expect(within(header(t.me.id)).queryByTestId('tasks.group.header.shown')).toBeNull();
+  });
+
+  it('names the open rows shown when fewer than the figure, completed rows left out', async () => {
+    const t = await world({ completed: true });
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(5));
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'person' } });
+    // 5 open by the hub, 3 rows loaded of which 2 are open
+    await waitFor(() => expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now2 of them shown'));
+    // the table names it alike
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
+    expect(within(header(t.me.id)).getByTestId('tasks.group.header.shown')).toHaveTextContent('2 of them shown');
+  });
+
+  it('forms no group without rows while "Only my tasks" narrows them, and says the figures are the hub\'s', async () => {
+    const t = await world();
+    mount(t, '?group=person');
+    await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
+    expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    // the third person has no row of Ada's: no group; the other person's task Ada opened stays
+    await waitFor(() =>
+      expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
+    );
+    expect(header(OTHER)).toBeInTheDocument();
+    expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now');
+    expect(screen.getByTestId('tasks.group.person.narrowed')).toHaveTextContent(
+      'The figures per person count the open tasks under the hub\'s filters; "Only my tasks", the search, labels and the table\'s filters narrow only the rows below them.',
+    );
+    // the search narrows alike; without a browser filter the person is a group again
+    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'rotate' } });
+    await waitFor(() =>
+      expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
+    );
+    expect(screen.getByTestId('tasks.group.person.narrowed')).toBeInTheDocument();
+  });
+
+  it('names a task whose opener can never be known and puts it into no group', async () => {
+    const t = await world({ stranger: true });
+    mount(t, '?group=person');
+    await waitFor(() =>
+      expect(screen.getByTestId('tasks.group.person.unresolved')).toHaveTextContent(
+        'Nobody can be named as the opener of these tasks, so they stand in no group (a defect, please report it): #7',
+      ),
+    );
+    // not in "Loading …" (that is E alone, whose opener is not read yet), and in no other group
+    expect(header('unknown')).toHaveTextContent('Loading … (1)');
+    expect(screen.queryAllByTestId('tasks.row.title').map((item) => item.textContent)).not.toContain('Orphan');
+    // the table names it alike
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
+    expect(screen.getByTestId('tasks.group.person.unresolved')).toHaveTextContent('#7');
   });
 
   it('says when the figures fail or name not every person, and forms no group of a broken answer', async () => {
@@ -251,10 +338,26 @@ describe('the dashboard by responsible person', () => {
     expect(screen.queryByTestId('tasks.groups')).toBeNull();
     expect(screen.queryByTestId('tasks.filter.open')).toBeNull();
     expect(within(screen.getByTestId('tasks.group.by')).queryByText('Responsible person')).toBeNull();
-    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).some((target) => target.includes('people=1'))).toBe(
-      false,
-    );
+    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).some((target) => target.includes('people=1'))).toBe(false);
     expect(targets(t, `GET /v1/workgroups/${t.wg}/tasks`).some((target) => target.includes('query='))).toBe(false);
+  });
+});
+
+describe('the building blocks of the grouping by person', () => {
+  it('names a task without a number by its ID, and arranges without a browser filter by default', async () => {
+    const t = await taskWorld();
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <UnresolvedOpeners
+          rows={[taskRow(t, { task_id: G }) as TaskRow, taskRow(t, { task_id: F, number: 9 }) as TaskRow]}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('tasks.group.person.unresolved')).toHaveTextContent(`: ${G}, #9`);
+    const people = { order: [OTHER], counts: new Map([[OTHER, { open: 1, active: 0 }]]), complete: true };
+    const group = { by: PERSON, collapsed: [], name: () => '', onToggle: () => undefined, people };
+    expect(arranged([], group).map((found) => found.key)).toEqual([OTHER]);
+    expect(arranged([], { ...group, narrowed: true })).toEqual([]);
   });
 });
 
@@ -262,10 +365,15 @@ describe('the figures of chosen workgroups and of several organizations', () => 
   it('asks the counters of the same scope as the dashboard counters, and nothing while one address cannot carry it', async () => {
     const t = await world();
     const asked: string[] = [];
-    t.client.on('GET /v1/me/tasks/counts', (_body, target) => (asked.push(target), { people: withMe(PEOPLE, t.me.id) }));
+    t.client.on(
+      'GET /v1/me/tasks/counts',
+      (_body, target) => (asked.push(target), { people: withMe(PEOPLE, t.me.id) }),
+    );
     const app = { store: t.store, tasks: t.context } as never;
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
-      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>{children}</AppEnvProvider>
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        {children}
+      </AppEnvProvider>
     );
     const chosen = renderHook(() => usePeopleCounts(true, ['a', 'b'], null, ['w1', 'w2'], ['w1', 'w2'], []), {
       wrapper,
