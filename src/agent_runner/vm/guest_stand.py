@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -50,35 +50,48 @@ def below(guest_version: str | None) -> bool:
     return not guest_features.knows(guest_version, MIN_GUEST)
 
 
+MIN_CHANGES = frozenset({"ADR-538-P3-relay"})
+"""The guest changes the minimum stand requires besides `MIN_GUEST` (ADR-538 section 4, step P3): a guest with a boot
+key that opens the session grant of the central model relay. A VM of an older golden keeps the former provisioning
+until it is replaced (`vm replace` as it becomes idle) - but only on a device whose newest ready golden has them."""
+
+
 @dataclass(frozen=True)
 class Stand:
-    """The guest versions of the goldens of the store and the newest `ready` golden."""
+    """The guest versions and changes of the goldens of the store and the newest `ready` golden."""
 
     guests: Mapping[str, str]
     """Golden version -> guest version."""
     ready: str | None
+    changes: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    """Golden version -> the guest changes of its guest (`runner.golden.guest_changes`)."""
 
     def guest(self, golden_version: str) -> str | None:
         return self.guests.get(golden_version)
 
+    def _below(self, golden_version: str) -> bool:
+        return below(self.guest(golden_version)) or not self.changes.get(golden_version, frozenset()) >= MIN_CHANGES
+
     @property
     def enforced(self) -> bool:
         """The newest ready golden reaches the minimum: a VM below it can be replaced by a supported one."""
-        return self.ready is not None and not below(self.guest(self.ready))
+        return self.ready is not None and not self._below(self.ready)
 
     def unsupported(self, golden_version: str) -> bool:
         """A VM of `golden_version` runs a guest below the minimum while a supported golden is ready."""
-        return self.enforced and below(self.guest(golden_version))
+        return self.enforced and self._below(golden_version)
 
 
 async def load(db: Any) -> Stand:
     """The stand of the store (`db`: the daemon's pool)."""
     async with db.connection() as conn:
-        cursor = await conn.execute("SELECT version, guest_version FROM runner.golden")
-        guests = {str(version): str(guest) for version, guest in await cursor.fetchall()}
+        cursor = await conn.execute("SELECT version, guest_version, guest_changes FROM runner.golden")
+        rows = await cursor.fetchall()
         cursor = await conn.execute(_READY)
         row = await cursor.fetchone()
-    return Stand(guests=guests, ready=None if row is None else str(row[0]))
+    guests = {str(version): str(guest) for version, guest, _changes in rows}
+    changes = {str(version): frozenset(str(name) for name in found or ()) for version, _guest, found in rows}
+    return Stand(guests=guests, ready=None if row is None else str(row[0]), changes=changes)
 
 
 # -- figures (status, doctor) --------------------------------------------------------------------------------------

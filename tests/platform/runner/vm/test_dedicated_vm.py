@@ -233,7 +233,7 @@ def test_the_golden_switch_and_the_minimum_leave_vms_of_test_tasks_to_their_task
     own, session = start(harness, task)
     harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (session,))
     harness.sql("UPDATE runner.golden SET guest_version = '0.2.0'")
-    harness.add_golden("g2", minute=5, guest="0.12.0")
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=("ADR-538-P3-relay",))  # the minimum of step P3
     switched = harness.run(lambda manager: manager.golden_switch.run_pass())
     assert own.id not in switched  # never switched: it goes with its task
     assert own.id in [row["id"] for row in harness.live()]

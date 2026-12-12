@@ -568,6 +568,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
             " (20261210111730_central_executor, central/store.py)",
         ),
+        "central_secret": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new version of a secret adds rows"
+            " (20261212130514_central_secrets, central/secrets.py)",
+        ),
+        "relay_key": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new boot key adds a row"
+            " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "relay_grant": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new grant adds a row"
+            " (20261212130513_relay_grants, central/relay.py)",
+        ),
         "renewal_handover": (
             "kept",
             "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
