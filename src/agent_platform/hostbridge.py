@@ -172,15 +172,14 @@ def relayed(account: Account, request: Mapping[str, Any]) -> dict[str, Any]:
 def params_of(account: Account, request: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
     """The parameters of the request's operation: the whole parameters the device sealed for this request (`relayed`),
     run only when their stored form (`agent_runner.operations.contentfree.params`: sizes and SHA-256 instead of a
-    standard input or a content, the command's first line with its size and SHA-256) is exactly the `params` of the
-    operation's sealed `operation.params` event, verified as the session device's (`unverified` when there is none, it
-    does not verify, it names another operation or type, the forms differ, or the device signed it more than
-    `MAX_PARAMS_AGE` ago or more than `MAX_SKEW` ahead of this computer's clock: an old operation handed over again is
-    never run). The hub stores no file contents (owner decision of 2026-12-12), so the event alone no longer carries
-    them. A failure to
-    ask the hub - out of reach, a server error, the rate limit, a refusal or an answer that does not verify, while
-    reading the events or the keys and logs that open them - is no verdict on the parameters: `hub_error` (Review 2 of
-    #998 at 4652180, defect 3), and the session learns it at once."""
+    standard input or a content, the program name with the command's size, SHA-256 and line count) is exactly the
+    `params` of the operation's sealed `operation.params` event, verified as the session device's (`unverified` when
+    there is none, it does not verify, it names another operation or type, the forms differ, or the device signed it
+    more than `MAX_PARAMS_AGE` ago or more than `MAX_SKEW` ahead of this computer's clock: an old operation handed over
+    again is never run). The hub stores no file contents (owner decision of 2026-12-12), so the event alone no longer
+    carries them. A failure to ask the hub - out of reach, a server error, the rate limit, a refusal or an answer that
+    does not verify, while reading the events or the keys and logs that open them - is no verdict on the parameters:
+    `hub_error` (Review 2 of #998 at 4652180, defect 3), and the session learns it at once."""
     moment = _now() if now is None else now
     org, wg = str(request["org_id"]), str(request["wg_id"])
     whole = relayed(account, request)

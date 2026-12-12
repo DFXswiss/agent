@@ -416,7 +416,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
         t,
         'workvm.run',
         (({ output: _, ...stored }) => stored)(
-          job({ job_id: 'j-0123456789af', state: 'killed', exit_code: null, output_bytes: 40 }),
+          job({ job_id: 'j-0123456789af', state: 'killed', exit_code: null, output_bytes: 40, command: '' }),
         ),
       ),
       event(t, 'workvm.run', { odd: true }),
@@ -446,6 +446,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[3]!).queryByTestId('chat.workvm.run.text')).toBeNull();
     // a job as the hub stores it since 2026-12-12: no output kept
     expect(within(runs[4]!).getByTestId('chat.workvm.run.not-stored')).toBeInTheDocument();
+    expect(within(runs[4]!).getByTestId('chat.workvm.run.command')).toHaveTextContent('(command not stored)');
     expect(within(runs[4]!).queryByTestId('chat.workvm.run.no-output')).toBeNull();
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
   });
@@ -521,7 +522,14 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
         t,
         'test.run',
         (({ tail: _, ...stored }) => stored)(
-          run({ run_id: 'tr-0123456789af', state: 'error', summary: null, reason: 'start_failed', exit_code: null }),
+          run({
+            run_id: 'tr-0123456789af',
+            state: 'error',
+            summary: null,
+            reason: 'start_failed',
+            exit_code: null,
+            command: '',
+          }),
         ),
       ),
       event(
@@ -559,6 +567,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[1]!).queryByTestId('chat.test.run.summary')).toBeNull();
     // a run as the hub stores it since 2026-12-12: no tail kept
     expect(within(runs[4]!).getByTestId('chat.test.run.not-stored')).toBeInTheDocument();
+    expect(within(runs[4]!).getByTestId('chat.test.run.command')).toHaveTextContent('(command not stored)');
     expect(within(runs[4]!).queryByTestId('chat.test.run.no-tail')).toBeNull();
     // a running run without stored tail says nothing about it yet
     expect(within(runs[5]!).queryByTestId('chat.test.run.not-stored')).toBeNull();

@@ -104,7 +104,7 @@ export function TestRunView({
         <EventTime at={at} />
       </div>
       <code className="break-all font-mono text-xs" data-testid="chat.test.run.command">
-        {run.command}
+        {run.command === '' ? t('testrun.command.not_stored') : run.command}
       </code>
       {run.resources !== undefined && <ResourcesLine resources={run.resources} />}
       {summary !== null && (

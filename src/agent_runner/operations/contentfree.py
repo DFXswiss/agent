@@ -7,14 +7,14 @@ Every event the runner writes leaves the device for the hub's tables, so the con
 them:
 
 - `params(op_type, params)` is the body of the `operation.params` event (`register.build`): the parameters with every
-  content field replaced by its size and SHA-256 (`CONTENT_PARAMS`) and a command reduced to `command_line` (with
-  its size and SHA-256);
+  content field replaced by its size and SHA-256 (`CONTENT_PARAMS`) and a command reduced to its program name
+  (`program`, with the whole command's size, SHA-256 and line count);
 - `result(op_type, result)` is the `result` of the `operation.result` event (`pipeline._finish`): the result with
   every content field replaced by its size and SHA-256 (`CONTENT_RESULTS`), the patches of `github.get_pull_request`
   and the log excerpts of `github.get_job_logs` left out;
-- `command_line(command)` is what a `test.run`, `workvm.run` or `operation.params` keeps of a command: its first line
-  only (a heredoc's body and every later line are content), at most `COMMAND_KEPT` characters, with ` ...` when
-  something was left out.
+- `program(command)` is what a `test.run`, `workvm.run` or `operation.params` keeps of a command: the program name
+  only - its first whitespace-separated word, at most `PROGRAM_KEPT` characters and only when it is a plain word, else
+  nothing - because already a command's first line can be code (owner decision of 2026-12-12).
 
 The session still gets everything: its answer is the whole result, given to the session's pending MCP call by the
 device that ran the operation (`pipeline._deliver`) and kept only in the device's store, sealed with the task's key
@@ -32,13 +32,14 @@ excerpts and outputs are file contents.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
-COMMAND_KEPT = 120
-"""Characters of a command's first line that are kept."""
-MORE = " ..."
-"""Appended to a command of which something was left out."""
+PROGRAM_KEPT = 64
+"""Characters of a command's first word that are kept (`program`)."""
+PLAIN_WORD = re.compile(r"[A-Za-z0-9._/+-]+")
+"""A program name that is no code: letters, digits and `. _ / + -` only."""
 
 
 def digest(text: str) -> str:
@@ -51,12 +52,18 @@ def size(text: str) -> int:
     return len(text.encode("utf-8", "replace"))
 
 
-def command_line(command: str) -> str:
-    """The command's first line, at most `COMMAND_KEPT` characters, with `MORE` when anything was left out."""
-    first = command.replace("\r", "\n").split("\n", 1)[0]
-    if len(first) > COMMAND_KEPT:
-        return first[:COMMAND_KEPT] + MORE
-    return first if first == command else first + MORE
+def program(command: str) -> str:
+    """What is kept of a command: its first whitespace-separated word, cut to `PROGRAM_KEPT` characters, only when it
+    is a plain word (`PLAIN_WORD`) - else nothing (`""`). Already a command's first line can be code (`python3 -c`,
+    `echo '...' >> f.py`, `sed -i`, `printf`), so nothing after the program name is kept."""
+    words = command.split(None, 1)
+    first = words[0][:PROGRAM_KEPT] if words else ""
+    return first if PLAIN_WORD.fullmatch(first) else ""
+
+
+def lines(text: str) -> int:
+    """The number of lines of `text` (0 for an empty text)."""
+    return len(text.splitlines())
 
 
 def _measured(found: dict[str, Any], name: str, value: Any) -> None:
@@ -76,14 +83,18 @@ def _without(source: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, Any
 
 
 def _command(source: Mapping[str, Any]) -> dict[str, Any]:
-    """`source` with its `command` reduced (`command_line`), its full size and SHA-256 beside it."""
+    """`source` with its `command` reduced to its program name (`program`, left out when that is no plain word), the
+    whole command's size, SHA-256 and line count beside it."""
     found = dict(source)
     command = source.get("command")
     if "command" in source:
         del found["command"]
     if isinstance(command, str):
-        found["command"] = command_line(command)
+        name = program(command)
+        if name:
+            found["command"] = name
         _measured(found, "command", command)
+        found["command_lines"] = lines(command)
     return found
 
 

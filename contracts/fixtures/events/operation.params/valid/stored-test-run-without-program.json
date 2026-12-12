@@ -1,0 +1,10 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "test.run",
+  "params": {
+    "kind": "unit",
+    "command_bytes": 40,
+    "command_sha256": "70722fa9427fa00163632660df1d3fc18761a95249ec18678f343faa958c88fa",
+    "command_lines": 1
+  }
+}

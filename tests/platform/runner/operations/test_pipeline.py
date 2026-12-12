@@ -967,7 +967,7 @@ def test_the_result_event_carries_no_file_contents_and_the_answer_the_whole_resu
 
 
 def test_the_params_event_carries_the_stored_form_of_a_command(rig: Rig) -> None:
-    """Owner decision of 2026-12-12: the `operation.params` event of a `test.run` keeps the command's first line with
+    """Owner decision of 2026-12-12: the `operation.params` event of a `test.run` keeps the command's program name with
     its size and SHA-256, never a heredoc's body; the executor gets the whole command."""
 
     async def body(env: Any) -> None:
@@ -983,7 +983,7 @@ def test_the_params_event_carries_the_stored_form_of_a_command(rig: Rig) -> None
         await kit_.run(sid, "test.run", {"kind": "unit", "command": command})
         _, opened = kit_.hub.params_event()
         assert opened["params"] == contentfree.params("test.run", {"kind": "unit", "command": command})
-        assert opened["params"]["command"] == "cat > conftest.py <<'EOF' ..."
+        assert opened["params"]["command"] == "cat"
         assert "SECRET_FIXTURE" not in json.dumps(opened)
         assert seen == [command]
 

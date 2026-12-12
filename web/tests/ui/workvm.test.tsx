@@ -201,8 +201,10 @@ describe('chat item workvm.run', () => {
       ended_at: '2026-11-21T12:00:02.000Z',
       duration_ms: 1000,
       output_bytes: 40,
+      command: '',
     });
     renderItem(runItem, stored);
+    expect(screen.getByTestId('chat.workvm.run.command')).toHaveTextContent('command not stored');
     expect(screen.getByTestId('chat.workvm.run.not-stored')).toHaveTextContent(
       'Output not stored: the platform keeps no file contents, and the session got the output.',
     );

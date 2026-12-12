@@ -124,7 +124,7 @@ export function RunView({
         <EventTime at={at} />
       </div>
       <code className="break-all font-mono text-xs" data-testid="chat.workvm.run.command">
-        {run.command}
+        {run.command === '' ? t('workvm.run.command.not_stored') : run.command}
       </code>
       {run.resources !== undefined && <ResourcesLine resources={run.resources} />}
       {/* the output is said not to be stored only once the run ended (while it runs it simply has none yet) */}

@@ -4,7 +4,7 @@ The session's runner registers `host.exec` or `host.file` as usual (rights, prof
 executes it, asks the hub with the operation, its session, the attempt and the session's `wait_seconds`, and with its
 first ask the whole parameters sealed by the device (kind `host.params`). The hub stores no content (owner decision
 of 2026-12-12): the sealed `operation.params` event holds the parameters' stored form only (sizes and SHA-256 of a
-standard input or a content, the command's first line), and the sealed parameters and the bridge's sealed answer pass
+standard input or a content, the command's program name), and the sealed parameters and the bridge's sealed answer pass
 through the hub's memory only (`relay`), never a table. **Admission** (`admit`, one transaction) - the hub decides
 every use, the device decides nothing (rule E-76):
 

@@ -2,11 +2,12 @@
   "operation_id": "0193002d-0000-7000-8000-0000000000d1",
   "type": "host.exec",
   "params": {
-    "command": "cat > notes.txt <<'EOF' ...",
+    "command": "cat",
     "command_bytes": 36,
     "command_sha256": "43b757fc6fa9541bbc96154bdc7a881bb85a2a6f24531a56adf3764415841634",
     "cwd": "~/",
     "stdin_bytes": 5,
-    "stdin_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    "stdin_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    "command_lines": 3
   }
 }

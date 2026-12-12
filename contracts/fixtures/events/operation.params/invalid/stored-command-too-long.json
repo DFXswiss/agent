@@ -3,8 +3,9 @@
   "type": "test.run",
   "params": {
     "kind": "unit",
-    "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "command": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "command_bytes": 125,
-    "command_sha256": "102be737ac85a61677e72a0a2d641cd4c15dcb3545822ec92f12be002bca5c6b"
+    "command_sha256": "102be737ac85a61677e72a0a2d641cd4c15dcb3545822ec92f12be002bca5c6b",
+    "command_lines": 1
   }
 }

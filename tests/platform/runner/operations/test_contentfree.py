@@ -42,17 +42,30 @@ def contract(name: str) -> Contract:
 @pytest.mark.parametrize(
     ("command", "kept"),
     [
-        ("pytest -q", "pytest -q"),
-        ("cat > a.py <<'EOF'\nprint(1)\nEOF", "cat > a.py <<'EOF' ..."),
-        ("make\r\nsecond", "make ..."),
-        ("x" * 121, "x" * 120 + " ..."),
-        ("x" * 120, "x" * 120),
+        ("pytest -q", "pytest"),
+        ("  /usr/bin/python3.12 -m pytest", "/usr/bin/python3.12"),
+        ("cat > a.py <<'EOF'\nprint(1)\nEOF", "cat"),
+        ("make\r\nsecond", "make"),
+        ("python3 -c 'print(1)'", "python3"),
+        ("x" * 65 + " -q", "x" * 64),
+        ("x" * 64, "x" * 64),
+        ("FOO=1 make", ""),  # an assignment is no plain word
+        ("echo$(cat f) x", ""),
+        ("'quoted' a", ""),
         ("", ""),
+        ("   \n  ", ""),
     ],
 )
-def test_a_command_keeps_its_first_line_within_the_limit(command: str, kept: str) -> None:
-    assert contentfree.command_line(command) == kept
-    assert len(contentfree.command_line(command)) <= contentfree.COMMAND_KEPT + len(contentfree.MORE)
+def test_a_command_keeps_only_its_program_name(command: str, kept: str) -> None:
+    """Owner decision of 2026-12-12: already a first line can be code, so only the first word stays, and only when it
+    is a plain word of at most 64 characters."""
+    assert contentfree.program(command) == kept
+    assert len(contentfree.program(command)) <= contentfree.PROGRAM_KEPT
+
+
+def test_lines_count_the_lines_of_a_text() -> None:
+    counted = [contentfree.lines(text) for text in ("", "a", "a\nb\n", "a\r\nb")]
+    assert counted == [0, 1, 2, 2]
 
 
 def test_digest_and_size_count_utf8() -> None:
@@ -70,9 +83,10 @@ def test_host_exec_params_keep_the_first_line_and_the_measures() -> None:
         "host.exec", {"command": command, "cwd": "~/", "stdin": SECRET, "timeout_seconds": 5, "wait_seconds": 0}
     )
     assert found == {
-        "command": "cat > a.py <<'EOF' ...",
+        "command": "cat",
         "command_bytes": len(command.encode()),
         "command_sha256": sha(command),
+        "command_lines": len(command.splitlines()),
         "cwd": "~/",
         "stdin_bytes": len(SECRET.encode()),
         "stdin_sha256": sha(SECRET),
@@ -99,11 +113,20 @@ def test_test_run_and_web_request_params() -> None:
     found = contentfree.params("test.run", {"kind": "unit", "command": "pytest -q\n" + SECRET})
     assert found == {
         "kind": "unit",
-        "command": "pytest -q ...",
+        "command": "pytest",
         "command_bytes": len(("pytest -q\n" + SECRET).encode()),
         "command_sha256": sha("pytest -q\n" + SECRET),
+        "command_lines": 3,
     }
     contract("stored_params_test_run").check(found)
+    # a first word that is code itself: the command is left out, its measures stay
+    code = "printf 'x' >> f.py"
+    assert contentfree.params("test.run", {"kind": "unit", "command": "'" + code + "'"}) == {
+        "kind": "unit",
+        "command_bytes": len(code) + 2,
+        "command_sha256": sha("'" + code + "'"),
+        "command_lines": 1,
+    }
     item = "0193002d-0000-7000-8000-0000000000c3"
     web = contentfree.params(
         "web.request", {"item": item, "url": "https://a.example/f", "method": "PUT", "body": SECRET}
@@ -123,9 +146,10 @@ def test_workvm_request_params_keep_the_first_line_of_the_script() -> None:
     command = "cat > ci.sh <<'EOF'\n# agent-resources: cpus=8 memory=16GiB\n" + SECRET + "EOF"
     found = contentfree.params("workvm.request", {"command": command, "cwd": "/workspace", "size": "large"})
     assert found == {
-        "command": "cat > ci.sh <<'EOF' ...",
+        "command": "cat",
         "command_bytes": len(command.encode()),
         "command_sha256": sha(command),
+        "command_lines": len(command.splitlines()),
         "cwd": "/workspace",
         "size": "large",
     }

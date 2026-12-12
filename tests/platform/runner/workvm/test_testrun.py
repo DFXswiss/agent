@@ -170,7 +170,7 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
 
 
 def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> None:
-    """Owner decision of 2026-12-12: the `test.run` events keep the command's first line (with ` ...`), never a
+    """Owner decision of 2026-12-12: the `test.run` events keep the command's program name, never a
     heredoc's body or a later line."""
     command = "cat > conftest.py <<'EOF'\nSECRET_FIXTURE = 1\nEOF\npytest -q"
     world.scripts[command] = (PYTEST_FAIL, "exited", 1)
@@ -180,7 +180,7 @@ def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> N
 
     result = world.run(body)
     assert result["tail"].endswith("in 1.20s ====\n")
-    assert {event["command"] for event in events(world)} == {"cat > conftest.py <<'EOF' ..."}
+    assert {event["command"] for event in events(world)} == {"cat"}
     assert "SECRET_FIXTURE" not in json.dumps(events(world))
 
 

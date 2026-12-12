@@ -54,7 +54,7 @@ cannot be read while a fresh look does not find the volume in place or a look fo
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner. The tail reaches only the session, with the operation's
-answer: the `test.run` event carries no output and only the command's first line (`operations.contentfree.command_line`;
+answer: the `test.run` event carries no output and only the command's program name (`operations.contentfree.program`;
 the hub keeps no file contents, owner decision of 2026-12-12).
 
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
@@ -973,13 +973,13 @@ class TestRuns:
     async def _event(self, run: Run, state: str) -> None:
         final = state in FINAL_STATES
         result = run.result if final else {}
-        # no output (`tail`) and only the command's first line: the hub keeps no file contents, the session got the
+        # no output (`tail`) and only the program name: the hub keeps no file contents, the session got the
         # output with its answer (`operations.contentfree`, owner decision of 2026-12-12)
         body = {
             "run_id": run.run_id,
             "operation_id": run.operation_id,
             "kind": run.kind,
-            "command": contentfree.command_line(run.command),
+            "command": contentfree.program(run.command),
             "cwd": run.cwd[:RUN_COMMAND_LIMIT],
             "size": run.size,
             "state": state,

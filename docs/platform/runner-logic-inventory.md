@@ -1286,7 +1286,7 @@ covers that.
 | `src/agent_runner/operations/checks.py` | SE-40 |
 | `src/agent_runner/operations/cli.py` | SE-51 |
 | `src/agent_runner/operations/consumers.py` | SE-41, SE-48 |
-| `src/agent_runner/operations/contentfree.py` | none - format: the stored form of an operation's parameters and result without file contents (sizes, SHA-256, a command's first line; owner decision of 2026-12-12) and its answer form; `COMMAND_KEPT` is the contract's bound (format, bound) |
+| `src/agent_runner/operations/contentfree.py` | none - format: the stored form of an operation's parameters and result without file contents (sizes, SHA-256, a command's program name; owner decision of 2026-12-12) and its answer form; `PROGRAM_KEPT` is the contract's bound (format, bound) |
 | `src/agent_runner/operations/dedupe.py` | SE-50 |
 | `src/agent_runner/operations/drain.py` | SE-51 |
 | `src/agent_runner/operations/executors.py` | SE-48 |

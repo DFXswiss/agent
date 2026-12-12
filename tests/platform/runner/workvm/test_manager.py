@@ -1013,7 +1013,7 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
     assert not any(operation == "delete" for operation, _ in world.calls)
     lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
     assert len(lost) == 1
-    assert lost[0]["command"] == "sleep 100"
+    assert lost[0]["command"] == "sleep"  # the program name only (owner decision of 2026-12-12)
 
 
 def test_the_base_of_a_retired_image_is_deleted_unless_a_vm_still_names_it(world: World) -> None:
@@ -1477,7 +1477,7 @@ def test_runs_are_recorded_when_they_start_and_end(world: World) -> None:
 
 def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> None:
     """Owner decision of 2026-12-12: a heredoc's body is file content; the `workvm.run` event keeps the command's
-    first line with ` ...` and no output, while the session's own answer keeps both."""
+    program name and no output, while the session's own answer keeps both."""
     command = "cat > secret.py <<'EOF'\nprint('the file content')\nEOF"
     world.scripts[command] = (b"the output\n", "exited", 0)
 
@@ -1489,7 +1489,7 @@ def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> N
     assert answer["command"] == command
     assert answer["output"] == "the output\n"
     runs = [body for _identity, kind, body in world.events if kind == "workvm.run"]
-    assert {run["command"] for run in runs} == {"cat > secret.py <<'EOF' ..."}
+    assert {run["command"] for run in runs} == {"cat"}
     assert all("output" not in run for run in runs)
     stored = json.dumps(runs)
     assert "the file content" not in stored

@@ -101,7 +101,7 @@
 - **logs**: a job whose output is longer than `RUN_OUTPUT_LIMIT` is captured as an encrypted log object in the
   background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its VM waits for
   the capture (at most `CAPTURE_TIMEOUT`). The `workvm.run` event itself carries no output and only the command's
-  first line (`operations.contentfree.command_line`; the hub keeps no file contents, owner decision of 2026-12-12).
+  program name (`operations.contentfree.program`; the hub keeps no file contents, owner decision of 2026-12-12).
 - **memory timeline** (JOB-TIMELINE): every job that ends - also one that is `lost` at teardown - sends the memory
   timeline its job helper sampled in the VM to the hub in the background (`jobmemory.remember`, injected
   `report_memory`); the teardown waits for it like for a log capture.
@@ -2584,13 +2584,13 @@ class WorkVms:
         final: bool,
         log: dict[str, Any] | None = None,
     ) -> None:
-        # no output and only the command's first line: the hub keeps no file contents, the session reads the output
+        # no output and only the program name: the hub keeps no file contents, the session reads the output
         # with workvm_exec and workvm_output from this device (`operations.contentfree`, owner decision of 2026-12-12)
         body: dict[str, Any] = {
             "workvm_id": run.workvm_id,
             "job_id": job_id,
             "kind": run.kind,
-            "command": contentfree.command_line(run.command),
+            "command": contentfree.program(run.command),
             "state": state or view.state,
             "exit_code": view.exit_code,
             "started_at": _iso(run.started_at),

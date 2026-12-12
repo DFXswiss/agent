@@ -50,7 +50,7 @@ function Run({ item }: ChatItemProps) {
       <Meta at={at} who={null} />
       <Bullet color={running ? CLAUDE.inactive : failed ? CLAUDE.error : CLAUDE.success}>
         <b>{t(`workvm.run.kind.${run.kind}`)}</b>
-        <span data-testid="chat.workvm.run.command">{`(${run.command})`}</span>
+        <span data-testid="chat.workvm.run.command">{`(${run.command === '' ? t('workvm.run.command.not_stored') : run.command})`}</span>
       </Bullet>
       <Branch color={CLAUDE.inactive} testId="chat.workvm.run.state">
         <span data-failed={failed}>{facts.join(' · ')}</span>

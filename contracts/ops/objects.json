@@ -5771,12 +5771,13 @@
     },
     "stored_command": {
       "type": "string",
-      "description": "what the hub stores of a command (owner decision of 2026-12-12): its first line, at most 120 characters, followed by ' ...' when anything was left out - a heredoc's body and every later line are content",
-      "maxLength": 124
+      "description": "what the hub stores of a command (owner decision of 2026-12-12): its program name only - the first whitespace-separated word, at most 64 characters, only when it is a plain word; already a first line can be code. Empty in a run event when the first word is no plain word; left out of stored parameters then",
+      "pattern": "^[A-Za-z0-9._/+-]{0,64}$",
+      "maxLength": 64
     },
     "stored_params_host_exec": {
       "type": "object",
-      "description": "host.exec as the operation.params event stores it (owner decision of 2026-12-12, 03-api.md section 10 'Stored forms'): the command's first line with the whole command's size and SHA-256, the size and SHA-256 of the standard input instead of it; the laptop bridge gets the whole parameters sealed by the session's device through the hub's memory (ADR-904 addendum 2026-12-12)",
+      "description": "host.exec as the operation.params event stores it (owner decision of 2026-12-12, 03-api.md section 10 'Stored forms'): the command's program name with the whole command's size, SHA-256 and line count, the size and SHA-256 of the standard input instead of it; the laptop bridge gets the whole parameters sealed by the session's device through the hub's memory (ADR-904 addendum 2026-12-12)",
       "properties": {
         "cwd": {
           "type": "string",
@@ -5810,12 +5811,15 @@
         },
         "stdin_sha256": {
           "$ref": "#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
-        "command",
         "command_bytes",
-        "command_sha256"
+        "command_sha256",
+        "command_lines"
       ],
       "additionalProperties": false
     },
@@ -5892,16 +5896,19 @@
         },
         "command_sha256": {
           "$ref": "#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
         "kind",
-        "command",
         "command_bytes",
-        "command_sha256"
+        "command_sha256",
+        "command_lines"
       ],
       "additionalProperties": false,
-      "description": "test.run as the operation.params event stores it (owner decision of 2026-12-12): the command's first line with the whole command's size and SHA-256"
+      "description": "test.run as the operation.params event stores it (owner decision of 2026-12-12): the command's program name with the whole command's size, SHA-256 and line count"
     },
     "stored_params_web_request": {
       "type": "object",
@@ -5992,10 +5999,18 @@
         },
         "command_sha256": {
           "$ref": "#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "additionalProperties": false,
-      "description": "workvm.request as the operation.params event stores it (owner decision of 2026-12-12): the first line of the script the VM is for with the whole script's size and SHA-256"
+      "description": "workvm.request as the operation.params event stores it (owner decision of 2026-12-12): the program name of the script the VM is for with the whole script's size, SHA-256 and line count",
+      "required": [
+        "command_lines",
+        "command_bytes",
+        "command_sha256"
+      ]
     },
     "stored_actions_job": {
       "type": "object",

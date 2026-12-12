@@ -474,13 +474,14 @@ code or of a file's content in any form, also not sealed. What the hub needs to 
 
 1. **Operations.** The `operation.params` and `operation.result` events carry a stored form
    (`agent_runner.operations.contentfree`, 03-api.md section 10 "Stored forms"): a standard input, a content to write, a
-   request body, an output, a content read, a response body by its size and SHA-256; a command by its first line (at
-   most 120 characters, ` ...` when anything was left out - a heredoc's body and every later line are content) with
-   the whole command's size and SHA-256 (`host.exec`, `test.run`, and `workvm.request`, whose script sizes the VM); the patches of `github.get_pull_request` and the log excerpts of
+   request body, an output, a content read, a response body by its size and SHA-256; a command by its program name only (its
+   first whitespace-separated word, at most 64 characters, and only when it is a plain word `[A-Za-z0-9._/+-]`, else
+   nothing - already a first line can be code: `python3 -c`, `echo '...' >> f.py`, `sed -i`, `printf`) with the whole
+   command's size, SHA-256 and line count (`host.exec`, `test.run`, and `workvm.request`, whose script sizes the VM); the patches of `github.get_pull_request` and the log excerpts of
    `github.get_job_logs` are left out (with the number of excerpts). The session gets the whole result with its
    answer from the device that ran the operation, which keeps it only in its own store sealed with the task's key.
 2. **Runs.** `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's
-   first line as above. A longer output is still kept as the run's `log` object; that object is outside this addendum.
+   program name as above. A longer output is still kept as the run's `log` object; that object is outside this addendum.
 3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
    through the hub's memory only.
 4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on

@@ -158,8 +158,10 @@ describe('chat item test.run', () => {
   });
 
   it('says the output is not stored for a run the hub keeps without its tail (2026-12-12)', () => {
-    const { tail: _, ...stored } = testRun();
+    // nor its command when its first word was no plain word (the hub keeps only a program name)
+    const { tail: _, ...stored } = testRun({ command: '' });
     renderAlone(testItem, stored);
+    expect(screen.getByTestId('chat.test.run.command')).toHaveTextContent('command not stored');
     expect(screen.getByTestId('chat.test.run.not-stored')).toHaveTextContent(
       'Output not stored: the platform keeps no file contents, and the session got the output.',
     );

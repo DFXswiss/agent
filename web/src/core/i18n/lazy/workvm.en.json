@@ -11,6 +11,7 @@
   "run.output": "Output",
   "run.output.empty": "No output.",
   "run.output.not_stored": "Output not stored: the platform keeps no file contents, and the session got the output.",
+  "run.command.not_stored": "command not stored",
   "run.output.tail": "Last part of {bytes} bytes",
   "state.created": "Work VM created",
   "state.deleted": "Work VM deleted ({reason})",

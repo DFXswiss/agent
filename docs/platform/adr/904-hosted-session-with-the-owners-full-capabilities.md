@@ -545,7 +545,7 @@ Rows 2d and 2e, decisions 8 and 13. (Section 8 is stage S2a's, writing mail, bui
 The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git" (ADR-111 addendum 2026-12-12).
 
 - **Stage S4a.** The `operation.params` event of `host.exec` and `host.file` holds the stored form: the command's
-  first line with the whole command's size and SHA-256, the sizes and SHA-256 of a standard input and of a content to
+  program name with the whole command's size, SHA-256 and line count, the sizes and SHA-256 of a standard input and of a content to
   write. The session's device sends the whole parameters, sealed under the workgroup key and signed by the device
   (kind `host.params`), with the first ask of an attempt (`POST /v1/device/host/request`, `params`); the hub keeps them
   in its memory only (`agent_hub.hostbridge.relay`, at most 20 minutes) and hands them to the bridge with the request

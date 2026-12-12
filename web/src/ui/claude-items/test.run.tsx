@@ -51,7 +51,7 @@ function Item({ item }: ChatItemProps) {
       <Meta at={at} who={null} />
       <Bullet color={shown.state === 'running' ? CLAUDE.inactive : failed ? CLAUDE.error : CLAUDE.success}>
         <b>{t(`testrun.kind.${run.kind}`)}</b>
-        <span data-testid="chat.test.run.command">{`(${run.command})`}</span>
+        <span data-testid="chat.test.run.command">{`(${run.command === '' ? t('testrun.command.not_stored') : run.command})`}</span>
       </Bullet>
       {summary !== null && (
         <Branch color={failed ? CLAUDE.error : undefined} testId="chat.test.run.summary">
