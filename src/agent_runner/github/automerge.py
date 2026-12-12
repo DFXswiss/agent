@@ -10,11 +10,15 @@ with no other identity.
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key}`). An order that misses a field or holds
 one out of form is no order: its facts are reported null (ADR-820 section 4, `decision_missing`), never filled with a
-default of the device's own, and its attempt is not carried out. So is an `identity_id` null, which the hub sends only
-for a link whose attempt's outcome it has not taken while the workgroup holds the link (switch off, no valid merge
-account): the device reads nothing with it. For such a link, and for every link whose outcome is pending and that is
-no candidate any more, `attempt` is null: the device carries nothing out - an attempt it has no row for is never
-begun - and only reports the oldest outcome it stored that the hub has not taken (`outcome_of`, also without facts).
+default of the device's own, and its attempt is not carried out. An `identity_id` null, which the hub sends only for a
+link whose attempt's outcome it has not taken while the workgroup holds the link (switch off, no valid merge account),
+names no account: the device reads nothing and carries nothing out (with an `attempt` such an order is out of form).
+
+**Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that is no candidate any
+more the hub sends `attempt` null and only the attempt's ID. The device carries nothing out for it and reads no facts;
+an ID it has no row for it never began, so it writes the row as `outdated` - the fact of its records, written as
+`begin` writes a row, so a later order of the same ID is never carried out either - and a row it has stays as it is.
+The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts.
 
 **Facts** (`read_facts`), every one a flag, a state word, a count or a time - no name, path or text of the repository
 reaches the hub; the head and the facts only as opaque keys (`crypto.prnotice.head_key`, `facts_key`). A fact that
@@ -183,11 +187,13 @@ class Attempt:
 class Order:
     """The hub's `auto_merge` of an assignment item (module docstring, "Order")."""
 
-    identity_id: str
+    identity_id: str | None
     protected_paths: tuple[str, ...]
     release_bases: frozenset[str]
     checks: tuple[str, ...]
     attempt: Attempt | None
+    pending: str | None = None
+    """The ID of `pending_attempt`: reported, never carried out (module docstring, "Pending attempt")."""
 
 
 @dataclass(frozen=True)
@@ -249,22 +255,36 @@ def attempt_of(value: object) -> Attempt | None:
     return Attempt(ident, head, facts) if KEY_RE.fullmatch(facts) else None
 
 
+def pending_of(value: object) -> str | None:
+    """The ID of a `pending_attempt` `{id}` in its form, else None."""
+    if not isinstance(value, Mapping) or set(value) != {"id"}:
+        return None
+    ident = value["id"]
+    return ident if isinstance(ident, str) and UUID_RE.fullmatch(ident) else None
+
+
 def order_of(value: object) -> Order | None:
-    """The order of an item's `auto_merge` (module docstring), None when a field is missing or out of form."""
+    """The order of an item's `auto_merge` (module docstring), None when a field is missing or out of form: also an
+    `attempt` without a merge account, or with a `pending_attempt`."""
     if not isinstance(value, Mapping):
         return None
-    identity, attempt = value.get("identity_id"), value.get("attempt", ...)
+    identity, attempt = value.get("identity_id", ...), value.get("attempt", ...)
     paths = _names(value.get("protected_paths"), 1, 64)
     bases = _names(value.get("release_bases"), 1, 16)
     checks = _names(value.get("checks"), 0, 20)
-    if not isinstance(identity, str) or not UUID_RE.fullmatch(identity) or attempt is ...:
+    if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    if paths is None or bases is None or checks is None:
+    if attempt is ... or paths is None or bases is None or checks is None:
         return None
     ordered = attempt_of(attempt)
-    if attempt is not None and ordered is None:
+    if attempt is not None and (ordered is None or identity is None):
         return None
-    return Order(identity, paths, frozenset(bases), checks, ordered)
+    pending = None
+    if "pending_attempt" in value:
+        pending = pending_of(value["pending_attempt"])
+        if pending is None or ordered is not None:
+            return None
+    return Order(identity, paths, frozenset(bases), checks, ordered, pending)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -1063,6 +1083,10 @@ BEGIN = (
     "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (id) DO NOTHING RETURNING id"
 )
+UNBEGUN = (
+    "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at)"
+    " VALUES (%s, %s, %s, %s, %s, 'outdated', now()) ON CONFLICT (id) DO NOTHING RETURNING id"
+)
 FINISH = "UPDATE runner.auto_merge_attempt SET outcome = %s, code = %s, done_at = now() WHERE id = %s"
 UNREPORTED = (
     "SELECT id::text, outcome, code FROM runner.auto_merge_attempt WHERE wg_id = %s AND epoch = %s AND tag = %s"
@@ -1078,6 +1102,15 @@ async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
     """Write the attempt's row; False when it has one already (carried out before: never again)."""
     async with env.transaction() as conn:
         cur = await conn.execute(BEGIN, (attempt.id, target.task_id, target.wg_id, target.epoch, target.tag))
+        return await cur.fetchone() is not None
+
+
+async def unbegun(env: SessionEnv, target: Target, attempt_id: str) -> bool:
+    """A pending attempt this device has no row for was never begun here: its row is written `outdated` (module
+    docstring, "Pending attempt"), so `begin` refuses the ID ever after; True when it was written, False when the
+    device has a row for it (kept as it is)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(UNBEGUN, (attempt_id, target.task_id, target.wg_id, target.epoch, target.tag))
         return await cur.fetchone() is not None
 
 
@@ -1124,7 +1157,9 @@ async def merger_client(
     env: SessionEnv, target: Target, order: Order, op_type: str, reads: tuple[str, ...] = ()
 ) -> AsyncIterator[tuple[GitHubClient, WorkgroupSettings]]:
     """A client of the merge account scoped to the link's repository (`op_type`, with `reads` to read), and the
-    workgroup's settings; `ops.NotConnected` when there is none."""
+    workgroup's settings; `ops.NotConnected` when there is none (also when the order names no merge account)."""
+    if order.identity_id is None:
+        raise ops.NotConnected
     scope = await scope_of(env, target)
     data = None if scope is None else await identity_data(env.context, order.identity_id)
     if scope is None or data is None:
@@ -1298,11 +1333,15 @@ async def outcome_of(env: SessionEnv, target: Target, order: Order | None) -> di
 
 async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
     """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the facts of the head as
-    it is now, and the outcome the hub has not taken yet (module docstring)."""
+    it is now, and the outcome the hub has not taken yet (module docstring); for a pending attempt nothing is carried
+    out or read, an attempt without a row is recorded `outdated` (`unbegun`), and the outcome is reported."""
     order = order_of(raw)
     found = None
     if order is not None:
-        if order.attempt is not None:
+        if order.pending is not None:
+            await unbegun(env, target, order.pending)
+        elif order.attempt is not None:
             await carry_out(env, target, order, order.attempt)
-        found = await facts_of(env, target, order)
+        if order.pending is None and order.identity_id is not None:
+            found = await facts_of(env, target, order)
     return {"facts": None if found is None else found.facts, "attempt": await outcome_of(env, target, order)}

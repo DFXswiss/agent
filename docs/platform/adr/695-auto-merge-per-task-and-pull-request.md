@@ -197,8 +197,10 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    its field, also once its pull request has an outcome, its task is closed, nothing wants it any more, the switch is
    off or the merge account is no longer valid, until the hub took the device's report of that attempt, so the hub's
    own merge is never lost. Only a candidate's field carries the `attempt` as an order (and names the merge account
-   only while the workgroup holds nothing); for any other link it is null, so a device that has not begun the attempt
-   never carries it out after auto-merge was stopped, and only reports an outcome it stored. Such a closed task is
+   only while the workgroup holds nothing); for any other link it is null and the field names only the attempt's ID to
+   report (`pending_attempt`), so a device that has not begun the attempt never carries it out after auto-merge was
+   stopped: it reports the outcome it stored, or records an attempt it never began as `outdated`, which ends the
+   pending state (no link stays `merging` for ever; a later candidate gets a new attempt). Such a closed task is
    never reopened or woken, and its report stores nothing but that outcome (no merge state, notice, session or audit
    of the conflict watch).
 3. **Facts (device, measured).** For an item with `auto_merge` the watching device reads the pull request's facts on

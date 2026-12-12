@@ -75,9 +75,9 @@ class World:
     head: str = HEAD
     facts: dict[str, Any] = field(default_factory=lambda: dict(FACTS))
     unread: bool = False
-    reads: list[tuple[str, int, str]] = field(default_factory=list)
+    reads: list[tuple[str, int, str | None]] = field(default_factory=list)
     merges: list[tuple[str, str, Any]] = field(default_factory=list)
-    opened: list[tuple[str, str]] = field(default_factory=list)
+    opened: list[tuple[str, str | None]] = field(default_factory=list)
 
     def read(self, target: automerge.Target) -> automerge.Read:
         keys = {
@@ -316,6 +316,38 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         assert merged_part(hub) == {"facts": None, "attempt": None}
         assert len(state.merges) == 1
         assert await attempts(r) == [(ordered["id"], "merged", None, True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
+
+
+def test_a_pending_attempt_the_device_never_began_is_reported_outdated_and_never_carried_out(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`pending_attempt` of an attempt this device has no row for (the ordering answer was lost): reported `outdated`
+    until the hub's answer took it, and the same ID ordered later - in the assignment or in an answer - is never
+    carried out."""
+    github = start_github(world=world())
+    hub = MergeHub()
+    with_hub(monkeypatch, hub)
+    state = World()
+    state.install(monkeypatch)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        ident = str(uuid7())
+        tag = await candidate(r, hub, sid, order(identity_id=None, pending_attempt={"id": ident}))
+        await watch.run_once(deliverer)
+        assert merged_part(hub) == {"facts": None, "attempt": {"id": ident, "outcome": "outdated", "code": None}}
+        await watch.run_once(deliverer)  # the hub took it with the last answer
+        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert await attempts(r) == [(ident, "outdated", None, True)]
+        key = "A" * 43
+        full = {"id": ident, "head_key": key, "facts_key": key}
+        hub.items[0]["auto_merge"] = order(attempt=full)
+        hub.orders[tag] = full
+        await watch.run_once(deliverer)
+        assert (state.merges, state.opened) == ([], [])
+        assert await attempts(r) == [(ident, "outdated", None, True)]
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 

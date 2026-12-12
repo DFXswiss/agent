@@ -22,9 +22,11 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   outcome is decided as always, but a link that is no candidate gets no new order.
 - **Carried out** (`Link.may_carry_out`): the assignment hands the attempt to the device as an order (`attempt`) only
   while the link is a candidate (above, with the merge account as `candidate` decides it); for every other link whose
-  outcome is pending `attempt` is null, so a device that has not begun the attempt never carries it out, and
-  `identity_id` names the merge account only while the workgroup holds nothing (`Link.blocker` None), else it is null
-  (the device then reads nothing and only reports an outcome it stored).
+  outcome is pending `attempt` is null and `pending_attempt` names only the attempt's ID, for the report: the device
+  never carries it out, reports the outcome it stored for it, and records an attempt it has no row for as `outdated`
+  (it never began it, so it never will), which ends the pending state like any `outdated` - no link stays `merging`
+  and assigned for ever, and a later candidate gets a new attempt. `identity_id` names the merge account only while
+  the workgroup holds nothing (`Link.blocker` None), else it is null (the device then reads nothing).
 - **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
   `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
   one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
@@ -329,17 +331,20 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
 
 def assignment(link: Link) -> dict[str, Any] | None:
     """The `auto_merge` of an assignment item, None for a link that is no candidate and whose outcome is not pending;
-    the attempt only for a candidate (`may_carry_out`), the merge account only while the workgroup holds nothing
-    (module docstring, "Carried out")."""
+    the attempt only for a candidate (`may_carry_out`), else the pending attempt's ID only (`pending_attempt`), the
+    merge account only while the workgroup holds nothing (module docstring, "Carried out")."""
     if not (link.candidate or link.outcome_pending):
         return None
-    return {
+    found: dict[str, Any] = {
         "identity_id": str(link.identity_id) if link.blocker is None else None,
         "protected_paths": list(PROTECTED_PATHS),
         "release_bases": list(RELEASE_BASES),
         "checks": list(link.conditions.checks),
         "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
     }
+    if link.outcome_pending and not link.may_carry_out:
+        found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
+    return found
 
 
 def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[str, Any]]:

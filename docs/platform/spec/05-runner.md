@@ -3148,8 +3148,10 @@ behind the others in the hub's order.
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
 candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link nothing
 wants any more, with the workgroup switch off or without a valid merge account, ADR-695 §10 point 2): for such a link
-that is no candidate the hub sends `attempt` null (and `identity_id` null while the workgroup holds it), so the device
-carries nothing out and only reports an outcome it stored; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+that is no candidate the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
+while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
+ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
+being carried out) and reports that; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
 attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it

@@ -63,8 +63,8 @@ request is no longer assigned; the least recently reported links come first (`po
 Amended by [ADR-695](695-auto-merge-per-task-and-pull-request.md) §10 point 2: a link whose auto-merge outcome is
 pending (state `merging`: the hub ordered an attempt and has not taken its outcome) stays assigned, also with an
 outcome, a merged report, a closed task, nothing that wants it, the switch off or no valid merge account, until the hub
-took the report of that attempt; it carries the attempt as an order only while it is a candidate (§4 and §5 below hold
-with this exception).
+took the report of that attempt; it carries the attempt as an order only while it is a candidate, else only its ID to
+report, which a device that never began it reports `outdated` (§4 and §5 below hold with this exception).
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
 has no link of its own: its device also watches every pull request the task brought its base into with

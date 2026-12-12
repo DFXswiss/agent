@@ -76,8 +76,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   outcome, is reported merged, its task is closed, nothing wants it any more, the workgroup switch is off or the merge
   account is no longer valid: the device merges right after the report that ordered it, and these may come before its
   next report. Such an item carries `auto_merge` with `attempt` null unless the link is still a candidate
-  (`automerge.assignment`), so only an outcome the device stored is reported; the hub takes it then (`merged`, audit
-  and metric) and orders nothing new for a link that is no candidate.
+  (`automerge.assignment`), and then `pending_attempt` with the attempt's ID only: the device reports the outcome it
+  stored, or `outdated` for an attempt it never began; the hub takes it then (`merged`, audit and metric; `outdated`
+  ends the pending state) and orders nothing new for a link that is no candidate.
 """
 
 from __future__ import annotations
