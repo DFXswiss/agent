@@ -39,6 +39,7 @@ from agent_platform.eventio import open_all, post_event, pull, rows_of, seal, uu
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import metas, task_row
+from agent_platform.taskkeys import Keys
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import WG
 
@@ -135,6 +136,7 @@ def main_agents(account: Account, org: str, owner: str, before: str | None, limi
     rows = [found for found in (_item(org, item) for item in listed) if found is not None]
     names = Names(account, org)
     agents: list[dict[str, Any]] = []
+    keys = Keys(account)
     for task, attention in rows:
         wg, task_id = str(task["wg_id"]), str(task["task_id"])
         name = names.agent(wg, task_id)
@@ -142,6 +144,7 @@ def main_agents(account: Account, org: str, owner: str, before: str | None, limi
             {
                 "task_id": task_id,
                 "handle": handle(task["number"]),
+                **keys.of(org, task),
                 "name": name.name,
                 "name_source": name.source,
                 "agent": shown(name, task["number"]),
@@ -254,6 +257,7 @@ def agent_show(account: Account, task: str) -> dict[str, Any]:
         "workgroup": names.workgroups.get(wg),
         "number": number if handle(number) is not None else None,
         "handle": handle(number),
+        **Keys(account).of(org, row),
         "name": name.name,
         "name_source": name.source,
         "agent": shown(name, number),

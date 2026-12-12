@@ -106,6 +106,7 @@ from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
+from agent_platform.taskkeys import Keys
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.attachment import MAX_ATTACHMENTS
@@ -706,6 +707,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
             **{key: row.get(key) for key in keys},
             "model_id": model_of(row.get("model_id")),
             **agent_fields(agents, row),
+            **Keys(account).of(org, row),
             **ticket,
         },
         "runtime_s": runtime_seconds(row, time.time()),
@@ -813,6 +815,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         rows, before = _rows(account, wg, {"state": query.state} if query.state else {}, extra)
         truncated = isinstance(before, str)
     topic_names = tickets.topics(account, org) if any(isinstance(r, dict) and r.get("topic_id") for r in rows) else {}
+    keys = Keys(account)
     tasks = [
         {
             "task_id": row.get("task_id"),
@@ -822,6 +825,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
             "title": named.titles.get(str(row.get("task_id"))),
             "model_id": model_of(row.get("model_id")),
             **agent_fields(named.agents, row),
+            **keys.of(org, row),
             **tickets.row_fields(row, topic_names),
             "created_at": row.get("created_at"),
             "last_activity_at": row.get("last_activity_at"),
