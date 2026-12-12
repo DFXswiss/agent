@@ -4,12 +4,13 @@ A mailbox is a `mailbox` credential record (`agent_hub.credentials.records`, kin
 is the mailbox of the automatic login that the endpoints from before address; a user's first mailbox becomes primary,
 further ones never do. Every record of the owner is read, written and deleted by its ID here.
 
-- `mailbox_meta(identity, use)`: the `mailbox_meta` object (no owner kind: the owner is always a user).
+- `mailbox_meta(identity, use, write)`: the `mailbox_meta` object (no owner kind: the owner is always a user), with the
+  owner's settings of the writing operations (`writing.Write`, ADR-904 stage S2a).
 - `answer(identity)`: the body of `GET /v1/mailboxes/{id}`.
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
 - `rows_for(connection, user)`: `GET /v1/me/mailboxes` - every record of the user, newest change first (then ID
-  descending), each with its release mirror (null when it is released nowhere).
+  descending), each with its release mirror (null when it is released nowhere) and its writing settings.
 - `set_use(...)`: the plaintext mirror of the sealed release: replaced, or removed when it names no workgroup. Every
   named workgroup must be one where the owner has access now (`403 forbidden` otherwise; the runner checks the
   explicit access again at every read, ADR-099 section 3).
@@ -34,6 +35,7 @@ from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.credentials.records import IDENTITY_COLUMNS, MAILBOX, Identity, identity_of, load_identity, record_json
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.mailboxes.writing import Write, writes_of
 from agent_hub.orgs.rights import wg_access
 
 Connection = psycopg.Connection[Any]
@@ -41,7 +43,7 @@ MAX_RELEASED = 200
 """At most this many records answered to a device for one workgroup (the contract's bound)."""
 
 
-def mailbox_meta(identity: Identity, use: list[str] | None) -> dict[str, Any]:
+def mailbox_meta(identity: Identity, use: list[str] | None, write: Write | None = None) -> dict[str, Any]:
     """The `mailbox_meta` object."""
     return {
         "id": str(identity.id),
@@ -52,6 +54,7 @@ def mailbox_meta(identity: Identity, use: list[str] | None) -> dict[str, Any]:
         "created_at": format_time(identity.created_at),
         "updated_at": format_time(identity.updated_at),
         "use": None if use is None else {"wgs": use},
+        "write": (write or Write()).as_json(),
     }
 
 
@@ -86,11 +89,13 @@ def rows_for(connection: Connection, user: UUID) -> list[dict[str, Any]]:
         (user, MAILBOX),
     ).fetchall()
     found = [identity_of(row) for row in rows]
-    return [mailbox_meta(identity, uses.get(identity.id)) for identity in found]
+    writes = writes_of(connection, user)
+    return [mailbox_meta(identity, uses.get(identity.id), writes.get(identity.id)) for identity in found]
 
 
 def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[str], now: datetime) -> None:
-    """The mirror of a mailbox's sealed release (module docstring)."""
+    """The mirror of a mailbox's sealed release (module docstring). Every write of the record sends the mirror again:
+    the same workgroups change nothing, so `set_at` stays the time they were released (rule E-66, task 01a2699c)."""
     if not wgs:
         connection.execute("DELETE FROM hub.mailbox_use WHERE credential_id = %s", (record_id,))
         return
@@ -98,7 +103,8 @@ def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[s
         raise HubError("forbidden")
     connection.execute(
         "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (credential_id) DO UPDATE SET wgs = EXCLUDED.wgs, set_at = EXCLUDED.set_at",
+        " ON CONFLICT (credential_id) DO UPDATE SET wgs = EXCLUDED.wgs, set_at = EXCLUDED.set_at"
+        " WHERE hub.mailbox_use.wgs IS DISTINCT FROM EXCLUDED.wgs",
         (record_id, owner, Jsonb(sorted(set(wgs))), now),
     )
 

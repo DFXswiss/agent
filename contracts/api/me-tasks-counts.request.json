@@ -93,6 +93,11 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$",
       "description": "query parameter text: a hub field of the query language that counts are grouped by (contracts/query/fields.json, group true: workgroup, topic, status, priority, assignee, reporter, state); the answer then holds groups; only while the feature work_management is on"
+    },
+    "people": {
+      "type": "string",
+      "const": "1",
+      "description": "query parameter text: 1 adds people to the answer, the open tasks per responsible person over the same workgroups and filters (orgs-tasks-counts.request.json); only while the feature work_management is on"
     }
   },
   "anyOf": [
@@ -109,7 +114,8 @@
         "situation": {},
         "query": {},
         "tz": {},
-        "group": {}
+        "group": {},
+        "people": {}
       },
       "additionalProperties": false
     },
@@ -126,7 +132,8 @@
         "situation": {},
         "query": {},
         "tz": {},
-        "group": {}
+        "group": {},
+        "people": {}
       },
       "additionalProperties": false
     }

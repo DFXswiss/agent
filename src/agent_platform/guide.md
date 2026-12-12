@@ -1187,6 +1187,21 @@ for a sign-in mail and read its link:
 The answer is `{mailbox, messages: [{id, folder, from, to, subject, date, size, text, links}], waited_seconds,
 timed_out}`; the sign-in link is in `messages[0].links`.
 
+**Write with a mailbox** (ADR-904 stage S2a): `mail.draft` (a plain-text draft in the drafts folder), `mail.send` (a
+plain-text mail as the mailbox's owner, with a copy in the sent folder) and `mail.label` (flags of one mail of a
+`mail.find` answer, a move to inbox, spam, archive or trash). No attachments. A mailbox sends only with an SMTP server
+in its record, and it is personal unless its owner marks it business: a personal mailbox writes only in the owner's
+own tasks in a workgroup of the owner's private organization where the owner alone writes. With `--confirm` every
+send waits (at most 15 minutes) until the owner confirmed it - in the same list as held Telegram messages, with
+recipients, subject and body first:
+
+```sh
+agent-platform mailbox change --id <mailbox_id> --smtp-host smtp.example.com          # port 465, implicit TLS
+agent-platform mailbox write --id <mailbox_id> --business --confirm
+agent-platform vault held                                        # held mails and messages, with their content
+agent-platform vault decide --operation <operation_id>           # send it (or --deny)
+```
+
 **DFX debug endpoint**
 
 ```sh
