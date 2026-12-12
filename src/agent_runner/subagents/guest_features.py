@@ -262,6 +262,12 @@ its restored context (`X-Folder-Key`), ADR-776 section 4 (`taskwipe.folders`).""
 APP_LOGINS = Change("ADR-681")
 """The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of
 `github.list_identities` (`contracts/changes/ADR-681.md`)."""
+
+NO_WORKSPACE = Change("CONTEXT-NO-WORKSPACE")
+"""The guest change whose context export carries no workspace and takes the repositories' `trees` to count what of
+the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contexts.checkpoint`). An older guest gets
+the former request and still exports its workspace, which the runner leaves out before it seals anything
+(`contexts.gitpart.strip`)."""
 BOT_SUFFIX = "[bot]"
 
 

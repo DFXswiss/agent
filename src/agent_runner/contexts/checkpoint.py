@@ -13,9 +13,11 @@ coalesced:
 1. the session's VM must run. A VM that exists but does not run (stopped, stopping) keeps the request due without
    counting an attempt until it runs again or is deleted (`store.due` leaves such requests out); a session that is
    unknown here, a subagent, or whose VM is deleted ends the request (`dropped`);
-2. the guest streams the archive (`POST /v1/sessions/{id}/context/export` with the workspace and transcript limits)
-   into a scratch file of the runner's `tmp/` (0700, removed afterwards). The file is written in the threads of
-   `bulkio` (HOT-49): a blocking write in the event loop's thread held the whole daemon for seconds;
+2. the guest streams the archive (`POST /v1/sessions/{id}/context/export` with the workspace and transcript limits
+   and, for a guest with `CONTEXT-NO-WORKSPACE`, the trees of the session's repositories, `gittree.tips`, against
+   which it counts what git does not hold) into a scratch file of the runner's `tmp/` (0700, removed afterwards).
+   The file is written in the threads of `bulkio` (HOT-49): a blocking write in the event loop's thread held the
+   whole daemon for seconds;
 3. `archive.inspect` checks it with the untrusted-archive rules - in a worker process (`offload`, HOT-40: in a thread
    its pure-Python walk over tens of thousands of members held the interpreter lock the event loop needs), the other
    CPU or disk bound steps - sealing, reading cached chunks, removing the scratch directory and evicted objects - in
@@ -31,12 +33,14 @@ coalesced:
    so the instructions that wait for the session are delivered. Only this shape of a missed end is noticed: a turn
    whose conversation ends with a prompt or a tool result is left to the watchdogs, and subagents are not
    checkpointed;
-4. only what git does not hold (HOT-37, ADR-111 section 1): for the repository directories whose pushed commit the
-   runner knows (`gittree.bases`) `gitpart.reduce` leaves out the files of that commit and the untracked
-   rebuildable directories (`gitpart.REBUILDABLE`) and names both in `git.json`; the committed content left out is
-   kept encrypted on the device (`env.blobs`) for a restore here. Every archive passes `reduce`, also one without a
-   base: it never keeps Claude Code's file history (`gitpart.HISTORY`, ADR-072 addendum 2026-12-08). The log line
-   `checkpoint_taken` carries the measurement (`workspace_bytes`, `stored_bytes`, `history_bytes`, ...);
+4. no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12, ADR-111 section 1):
+   `gitpart.strip` writes every archive again without any `work/` member (an older guest still exports its workspace;
+   its unsaved files are counted from it first) and without Claude Code's file history (`gitpart.HISTORY`), with
+   `git.json` v2, the reference of the session's repositories (`gittree.tips`: repository, branch, the newest pushed
+   commit and an unpushed one after it). Nothing goes into the device's blob store any more. The checkpoint's state
+   is `git` when git holds the whole workspace and `git_unsaved` otherwise (`archive.git_state`; a paused session
+   with unsaved work holds a switch of its VM to a new golden, `store.checkpoint_holds`). The log line
+   `checkpoint_taken` carries the measurement (`workspace_bytes`, `history_bytes`, `unsaved`, ...);
 5. gzip, 2 MiB pieces, each sealed with `k_ctx` of a new object (UUIDv7, random salt) under the **current** epoch key
    of the workgroup (`runner.scope_key`), written to the cache; the manifest is signed with the device key and the
    object recorded `sealed` together with the content hash (one transaction); the upload task is woken.
@@ -100,7 +104,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from agent_runner import bulkio, sealfile
-from agent_runner.contexts import archive, gittree, offload, store
+from agent_runner.contexts import archive, gitpart, gittree, offload, store
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import DueSession, StoredObject
 from agent_runner.crypto import context as crypto
@@ -108,6 +112,7 @@ from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.kdf import SALT_BYTES
 from agent_runner.errors import RunnerError
+from agent_runner.github import gitobj
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.sessions import records
@@ -204,6 +209,19 @@ class _Sealed:
     size: int = 0
 
 
+def _reference(tip: gittree.Tip) -> gitpart.Reference:
+    """The reference a checkpoint carries of one repository directory (`gitpart.Reference`)."""
+    base, head = tip.base, None if tip.head is None else tip.head.commit
+    return gitpart.Reference(base.dir, base.repo, base.branch, base.commit, head)
+
+
+async def _strip(tar: Path, target: Path, tips: list[gittree.Tip], limits: Any) -> gitpart.Stripping:
+    """`gitpart.strip` of the exported archive `tar` into `target` with the session's references (in a worker)."""
+    references = [_reference(tip) for tip in tips]
+    trees = {tip.base.dir: tip.tree for tip in tips}
+    return await offload.strip(tar, target, references, trees, limits, seal=sealfile.seal_for(tar))
+
+
 def _expired(refused: HubRefusal, *, commit: bool, started: bool) -> bool:
     """Whether a refusal means the hub expired an interrupted upload (see the module docstring)."""
     if refused.code == "not_found":
@@ -261,12 +279,13 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
+        tips, trees = await self._trees(sid, vm.id)
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
             # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
-            await self._export(due, vm, tar, await folders.folder_key(env.db, session))
+            await self._export(due, vm, tar, await folders.folder_key(env.db, session), trees)
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
                 found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
@@ -278,27 +297,22 @@ class Checkpointer:
                 raise _Stop("archive_invalid code=context_invalid")
             await self._watch_turn(session, vm, found)
             if found.content_sha256 == due.archive_sha256:
+                # the state of the checkpoint it equals stays (an older guest's is known only after `strip`)
+                state = found.workspace_state if found.workspace == gitpart.WORKSPACE_NONE else None
                 async with env.sessions.transaction() as conn:
                     await store.taken(
-                        conn,
-                        sid,
-                        due_at=due.due_at,
-                        sha256=found.content_sha256,
-                        workspace=found.workspace_state,
-                        at=env.now(),
+                        conn, sid, due_at=due.due_at, sha256=found.content_sha256, workspace=state, at=env.now()
                     )
                 env.line(f"checkpoint_identical session_id={sid}")
                 return None
             async with env.sessions.transaction() as conn:
                 key = await current_key(conn, env.sessions.storage_key, session.wg_id)
-                bases = await gittree.bases(conn, sid)
-                if bases:  # before the reduction: the wipe of another task keeps these blobs (ADR-776 section 4)
-                    await gittree.record_blobs(conn, session.task_id, bases)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            # only what git does not hold (HOT-37), never the file history - also without a base (ADR-072 addendum)
-            sealed_tar = scratch / "reduced.tar"
-            reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits, seal=sealfile.seal_for(tar))
+            # no workspace, no file history, the reference of the repositories (ADR-072 addendum 2026-12-12)
+            sealed_tar = scratch / "stripped.tar"
+            stripping = await _strip(tar, sealed_tar, tips, limits)
+            state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
@@ -315,17 +329,33 @@ class Checkpointer:
                     sid,
                     due_at=due.due_at,
                     sha256=found.content_sha256,
-                    workspace=found.workspace_state,
+                    workspace=state,
                     at=env.now(),
                 )
         finally:
             await bulkio.run(bulkio.remove_scratch, scratch)
         env.line(
             f"checkpoint_taken session_id={sid} object_id={stored.object_id} chunks={stored.manifest['chunks']}"
-            f" bytes={stored.bytes} workspace={found.workspace_state} omitted={found.workspace_omitted}"
-            f" {reduction.line()}"
+            f" bytes={stored.bytes} workspace={state} {stripping.line()}"
         )
         return stored
+
+    async def _trees(self, sid: str, vm_id: str) -> tuple[list[gittree.Tip], list[dict[str, Any]] | None]:
+        """The session's repositories (`gittree.tips`) and, for a guest with `CONTEXT-NO-WORKSPACE`, the trees of the
+        export request it counts the unsaved files against (None for an older guest: `strip` counts them)."""
+        async with self.env.sessions.transaction() as conn:
+            tips = await gittree.tips(conn, sid)
+            counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
+        if not counts:
+            return tips, None
+        return tips, [
+            {
+                "dir": tip.base.dir,
+                "files": dict(tip.tree),
+                "format": gitobj.object_format((tip.head or tip.base).commit),
+            }
+            for tip in tips
+        ]
 
     async def _watch_turn(self, session: records.LocalSession, vm: Any, found: archive.Context) -> None:
         """A `working` session whose conversation ends with a final answer and did not change since its export before
@@ -365,10 +395,18 @@ class Checkpointer:
             return
         env.line(f"turn_end_missed session_id={sid}")
 
-    async def _export(self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None) -> None:
-        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`);
-        `_Stop` when the guest refuses or fails."""
+    async def _export(
+        self,
+        due: DueSession,
+        vm: Any,
+        tar: Path,
+        folder_key: str | None = None,
+        trees: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`, and the
+        repositories' `trees` for a guest with `CONTEXT-NO-WORKSPACE`); `_Stop` when the guest refuses or fails."""
         env = self.env
+        extra: dict[str, Any] = {} if trees is None else {"trees": trees}
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
                 await guest.export_context(
@@ -377,6 +415,7 @@ class Checkpointer:
                     workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
                     folder_key=folder_key,
+                    **extra,
                 )
         except GuestRefused as refused:
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"

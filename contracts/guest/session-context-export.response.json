@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/guest/session-context-export.response.json",
   "title": "guest POST /v1/sessions/{id}/context/export response",
-  "description": "context.json, the first member of the application/x-tar answer of POST /v1/sessions/{id}/context/export (ADR-072 section 2, context archive v1); transcript/<path> and work/<path> members follow.",
+  "description": "context.json, the first member of the application/x-tar answer of POST /v1/sessions/{id}/context/export (ADR-072 section 2, context archive v1); transcript/<path> members follow, never a member of the workspace since the addendum of 2026-12-12 (the hub stores no copies of code): workspace none with unsaved for a runner that sends trees, empty for one that does not; included and omitted_too_large only from a guest before CONTEXT-NO-WORKSPACE, which also sent work/<path> members.",
   "type": "object",
   "properties": {
     "v": {
@@ -53,16 +53,51 @@
     "workspace": {
       "type": "string",
       "enum": [
+        "none",
         "included",
         "omitted_too_large",
         "empty"
       ]
     },
     "workspace_files": {
-      "$ref": "../common.json#/$defs/count"
+      "$ref": "../common.json#/$defs/count",
+      "description": "the regular files the workspace holds (a count, never content)"
     },
     "workspace_bytes": {
       "$ref": "../common.json#/$defs/count"
+    },
+    "unsaved": {
+      "type": "object",
+      "description": "what of the workspace git does not hold (only with workspace none): changed or untracked files of the repository directories, paths of their newest commit the workspace no longer has, files outside them; at most 50 paths (sorted), never content",
+      "properties": {
+        "changed": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "deleted": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "outside": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/rel_path"
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "changed",
+        "deleted",
+        "outside",
+        "paths"
+      ],
+      "additionalProperties": false
+    },
+    "workspace_omitted": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "workspace entries a guest before CONTEXT-NO-WORKSPACE left out of its workspace members"
     }
   },
   "required": [
