@@ -327,7 +327,9 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    directories such as `node_modules` excepted); `deleted` - paths of that commit the directory no longer has;
    `outside` - files outside every repository directory (notes, build output, `.env`; the bundles of `github.bundle`
    and rebuildable directories excepted); `unread` - entries the walk could not read (special files, files of another
-   owner, unreadable files or directories; of an older guest the entries its export left out), with their paths. A
+   owner, unreadable files or directories; of an older guest the entries its export left out), with their paths -
+   except a file or directory whose name the path rules refuse (a control character, DEL, a backslash, a name that
+   is no UTF-8, a path over 4096 characters): it is counted without its path, which no `rel_path` can carry. A
    link counts like a file whose content is its target, as git keeps it, so a tracked link is never reported deleted.
    An unreadable file never fails the checkpoint. The note names them ("Lost because git did not hold them ..."), or
    says that they could not be counted. The checkpoint's state is `git` (nothing unsaved) or `git_unsaved`

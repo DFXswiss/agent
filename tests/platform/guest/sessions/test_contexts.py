@@ -535,6 +535,52 @@ def test_links_unreadable_files_and_directories_are_counted(
     assert again["deleted"] == 1
 
 
+@pytest.mark.parametrize("where", ["", REPO_DIR])
+def test_names_the_path_rules_refuse_are_counted_without_their_path(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, where: str
+) -> None:
+    """Review 1 of #1042 at a524d39a: a file or directory whose name ``files.path_ok`` refuses (a backslash, a name
+    that is no UTF-8) is neither read nor entered, but counted as ``unread`` - without its path, which the contract's
+    ``rel_path`` cannot carry - so the state is never ``git`` over it; a protected name is not counted."""
+    base = build_session(manager, context)
+    work = base / "work" / where if where else base / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    session = context.state.session(OLD)
+    assert session is not None
+    trees = contexts.trees_of([{"dir": REPO_DIR, "files": {}}])
+    before, _count, _size = contexts.unsaved(session, str(tmp_path), trees)
+    assert before is not None
+    raw = os.fsencode(str(work))
+    (work / "back\\slash.txt").write_bytes(b"a\n")
+    (work / "back\\dir").mkdir()
+    (work / "back\\dir" / "inner.txt").write_bytes(b"b\n")
+    with open(raw + b"/latin\xff.txt", "wb") as handle:
+        handle.write(b"c\n")
+    os.mkdir(raw + b"/latin\xffdir")
+    with open(raw + b"/latin\xffdir/inner.txt", "wb") as handle:
+        handle.write(b"d\n")
+    protected = sorted(files.PROTECTED)[0]
+    os.mkdir(raw + b"/" + os.fsencode(protected))
+    with open(raw + b"/" + os.fsencode(protected) + b"/inner\\x.txt", "wb") as handle:
+        handle.write(b"e\n")
+    found, _count, _size = contexts.unsaved(session, str(tmp_path), trees)
+    assert found is not None
+    assert found["unread"] == before["unread"] + 4  # two files, two directories; the protected name is not counted
+    assert found["paths"] == before["paths"]  # no path the contract cannot carry
+    assert all(files.path_ok(path) for path in found["paths"])
+    json.dumps(found).encode("utf-8")  # the export can write it
+    os.symlink("back\\slash.txt", work / "seen")
+    walk = contexts._UnsavedWalk(session, str(tmp_path), cast(tarfile.TarFile, None), counter=contexts.Unsaved(trees))
+    walk.added.add("seen")
+    parent = os.open(work, os.O_RDONLY)
+    try:
+        walk.entry(parent, "seen", "seen", 0)  # an entry the walk has already counted is not counted twice
+    finally:
+        os.close(parent)
+    assert walk.counter is not None
+    assert (walk.counter.unread, walk.counter.outside, walk.counter.paths) == (0, 0, [])
+
+
 def test_an_entry_that_vanishes_and_a_directory_too_deep(
     manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -421,7 +421,8 @@ class _UnsavedWalk(files._Export):
     read once to count what git does not hold (``Unsaved``), nothing of it is kept (see the module docstring). A
     symbolic link counts like a file whose content is its target (git keeps a link that way); an entry the walk cannot
     read - a special file, a file of another owner, an unreadable file or directory, a directory deeper than
-    ``files.MAX_DEPTH`` - is counted as ``unread`` with its path, so nothing is lost silently."""
+    ``files.MAX_DEPTH`` - is counted as ``unread`` with its path, and one whose path ``files.path_ok`` refuses as
+    ``unread`` without it (``unnamed``), so nothing is lost silently."""
 
     counter: Unsaved | None = None
 
@@ -431,7 +432,10 @@ class _UnsavedWalk(files._Export):
         self.counter.unread_entry(path)
 
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
-        if files.path_ok(path) and path not in self.added:
+        if not files.path_ok(path):
+            self.unnamed(path)
+            return
+        if path not in self.added:
             try:
                 info = os.stat(name, dir_fd=parent, follow_symlinks=False)
             except FileNotFoundError:
@@ -440,6 +444,16 @@ class _UnsavedWalk(files._Export):
                 self.link(parent, name, path)
                 return
         super().entry(parent, name, path, depth)
+
+    def unnamed(self, path: str) -> None:
+        """An entry whose path breaks the rules of ``files.path_ok`` (a control character, DEL, a backslash, a name
+        that is no UTF-8, a path longer than ``files.MAX_PATH``): the walk neither reads it nor enters it, so it is
+        counted as ``unread`` - without its path, which no ``rel_path`` of the contract can carry. A path with a
+        protected name (``files.PROTECTED``) is never counted, like everywhere else."""
+        if any(part.casefold() in files.PROTECTED for part in path.split("/")):
+            return
+        assert self.counter is not None
+        self.counter.unread_entry(path, named=False)
 
     def link(self, parent: int, name: str, path: str) -> None:
         """A symbolic link: its target is its content (the blob git keeps of it)."""
@@ -535,9 +549,9 @@ class Unsaved:
         self.changed = self.outside = self.unread = 0
         self.paths: list[str] = []
 
-    def unread_entry(self, path: str) -> None:
-        """An entry the walk could not read (``_UnsavedWalk.skip``): unsaved as far as anyone can tell, never
-        deleted."""
+    def unread_entry(self, path: str, *, named: bool = True) -> None:
+        """An entry the walk could not read (``_UnsavedWalk.skip``, ``_UnsavedWalk.unnamed``): unsaved as far as anyone
+        can tell, never deleted; ``named`` False counts it without adding its path to ``paths``."""
         owned = self._owner(path)
         if owned is not None:
             self.found.add(owned[0])
@@ -545,7 +559,8 @@ class Unsaved:
             prefix = owned[1] + "/"  # an unreadable directory: the tracked paths below it are not deleted either
             self.seen[owned[0]].update(rel for rel in self.trees[owned[0]].files if rel.startswith(prefix))
         self.unread += 1
-        self.paths.append(path)
+        if named:
+            self.paths.append(path)
 
     def _owner(self, path: str) -> tuple[str, str] | None:
         for directory in self.trees:
