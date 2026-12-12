@@ -387,7 +387,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     const t = await tab();
     put(
       t,
-      event(t, 'workvm.run', job()),
+      event(t, 'workvm.run', (({ output: _, ...running }) => running)(job())),
       event(
         t,
         'workvm.run',
@@ -412,6 +412,13 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
         'workvm.run',
         job({ job_id: 'j-0123456789ae', state: 'killed', exit_code: null, output: '\n', output_bytes: 1 }),
       ),
+      event(
+        t,
+        'workvm.run',
+        (({ output: _, ...stored }) => stored)(
+          job({ job_id: 'j-0123456789af', state: 'killed', exit_code: null, output_bytes: 40, command: '' }),
+        ),
+      ),
       event(t, 'workvm.run', { odd: true }),
     );
     const runs = screen.getAllByTestId('chat.workvm.run');
@@ -420,9 +427,13 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
       rgb(CLAUDE.success),
       rgb(CLAUDE.error),
       rgb(CLAUDE.error),
+      rgb(CLAUDE.error),
     ]);
     expect(within(runs[0]!).getByTestId('chat.workvm.run.command')).toHaveTextContent('(make test)');
     expect(within(runs[0]!).getByTestId('chat.workvm.run.state')).toHaveTextContent('Running');
+    // a running job without stored output says nothing about it yet
+    expect(within(runs[0]!).queryByTestId('chat.workvm.run.not-stored')).toBeNull();
+    expect(within(runs[0]!).queryByTestId('chat.workvm.run.no-output')).toBeNull();
     expect(within(runs[1]!).getByTestId('chat.workvm.resources').style.color).toBe(rgb(CLAUDE.inactive));
     expect(within(runs[2]!).getByTestId('chat.workvm.resources').style.color).toBe(rgb(CLAUDE.warning));
     expect(within(runs[2]!).getByTestId('chat.workvm.run.tail')).toBeInTheDocument();
@@ -433,6 +444,10 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     // output of white space only is no output, as Claude Code shows it
     expect(within(runs[3]!).getByTestId('chat.workvm.run.no-output')).toBeInTheDocument();
     expect(within(runs[3]!).queryByTestId('chat.workvm.run.text')).toBeNull();
+    // a job as the hub stores it since 2026-12-12: no output kept
+    expect(within(runs[4]!).getByTestId('chat.workvm.run.not-stored')).toBeInTheDocument();
+    expect(within(runs[4]!).getByTestId('chat.workvm.run.command')).toHaveTextContent('(command not stored)');
+    expect(within(runs[4]!).queryByTestId('chat.workvm.run.no-output')).toBeNull();
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
   });
 
@@ -503,6 +518,34 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
           summary: { passed: 2, failed: 0, skipped: null, errors: null },
         }),
       ),
+      event(
+        t,
+        'test.run',
+        (({ tail: _, ...stored }) => stored)(
+          run({
+            run_id: 'tr-0123456789af',
+            state: 'error',
+            summary: null,
+            reason: 'start_failed',
+            exit_code: null,
+            command: '',
+          }),
+        ),
+      ),
+      event(
+        t,
+        'test.run',
+        (({ tail: _, ...running }) => running)(
+          run({
+            run_id: 'tr-0123456789b0',
+            state: 'running',
+            exit_code: null,
+            ended_at: null,
+            summary: null,
+            log: null,
+          }),
+        ),
+      ),
       event(t, 'test.run', 7),
     );
     const runs = screen.getAllByTestId('chat.test.run');
@@ -511,6 +554,8 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
       rgb(CLAUDE.inactive),
       rgb(CLAUDE.error),
       rgb(CLAUDE.success),
+      rgb(CLAUDE.error),
+      rgb(CLAUDE.inactive),
     ]);
     expect(within(runs[0]!).getByTestId('chat.test.run.summary').style.color).toBe(rgb(CLAUDE.error));
     expect(within(runs[0]!).getByTestId('chat.test.run.state')).toHaveTextContent('Failed');
@@ -520,6 +565,13 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[1]!).getByTestId('chat.test.run.no-tail')).toBeInTheDocument();
     expect(within(runs[1]!).queryByTestId('chat.test.run.text')).toBeNull();
     expect(within(runs[1]!).queryByTestId('chat.test.run.summary')).toBeNull();
+    // a run as the hub stores it since 2026-12-12: no tail kept
+    expect(within(runs[4]!).getByTestId('chat.test.run.not-stored')).toBeInTheDocument();
+    expect(within(runs[4]!).getByTestId('chat.test.run.command')).toHaveTextContent('(command not stored)');
+    expect(within(runs[4]!).queryByTestId('chat.test.run.no-tail')).toBeNull();
+    // a running run without stored tail says nothing about it yet
+    expect(within(runs[5]!).queryByTestId('chat.test.run.not-stored')).toBeNull();
+    expect(within(runs[5]!).queryByTestId('chat.test.run.no-tail')).toBeNull();
     expect(within(runs[2]!).getByTestId('chat.test.run.reason')).toBeInTheDocument();
     expect(within(runs[3]!).getByTestId('chat.test.run.summary').style.color).toBe('');
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();

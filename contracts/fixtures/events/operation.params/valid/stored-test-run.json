@@ -1,0 +1,11 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "test.run",
+  "params": {
+    "kind": "unit",
+    "command": "pytest",
+    "command_bytes": 9,
+    "command_sha256": "c3b206874e8a7a233c1954889847b7d584a619e7ae1a29c44cfa2f1b06214867",
+    "command_lines": 1
+  }
+}
