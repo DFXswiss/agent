@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import http.client
 import json
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -39,11 +38,12 @@ def post(port: int, target: str, body: object, headers: dict[str, str] | None = 
 
 
 def error(raw: bytes) -> dict[str, Any]:
-    return json.loads(raw)["error"]
+    found: dict[str, Any] = json.loads(raw)["error"]
+    return found
 
 
 @pytest.fixture
-def recorded(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[Any, ...]]]:
+def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     calls: list[tuple[Any, ...]] = []
 
     def record(call: relay_gateway.RelayCall) -> Response:

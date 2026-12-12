@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-
 import pytest
 
 from agent_guest import relay
 
 
 @pytest.fixture
-def upstream(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def upstream(monkeypatch: pytest.MonkeyPatch) -> None:
     """A gateway whose relay upstream #1030 connected."""
     monkeypatch.setattr(relay, "relay_upstream", lambda: True)
-    return
 
 
 def test_programs_map_to_their_families_and_only_the_further_ones_are_relay_only() -> None:

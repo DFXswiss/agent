@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.agents import combinations, defaults, orchestrator, pinning, relay
 from agent_hub.agents.combinations import ALLOWED, Combination
+from agent_hub.capacity import room as capacity_room
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
@@ -633,7 +634,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # a subagent on another device: only a device that runs the program, else it stays with its parent
     # (every candidate eligible, and only a device other than the parent's with room)
     monkeypatch.setattr(child_placement, "room", lambda _connection, item, _now: item.device_id != keys.device.id)
-    monkeypatch.setattr(child_placement.capacity_room, "eligible", lambda found, _now: [(item, 0) for item in found])
+    monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, 0) for item in found])
     parent = UUID(keys.device.id)
 
     def child_device() -> UUID:

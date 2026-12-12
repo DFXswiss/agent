@@ -155,7 +155,7 @@ def choose(
     kept = [item for item in items if org is None or item["org_id"] == org]
     if purpose == MODEL_ACCESS:
         return _central_only(kept, central)
-    in_wg ={item["device_id"] for item in kept if wg is not None and wg in item["wg_ids"]}
+    in_wg = {item["device_id"] for item in kept if wg is not None and wg in item["wg_ids"]}
 
     def serves(device: str, capable: list[str]) -> bool:
         if purpose in (REQUEST, CREDENTIAL_CHECK):

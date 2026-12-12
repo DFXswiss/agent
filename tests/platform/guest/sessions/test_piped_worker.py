@@ -162,13 +162,13 @@ def test_the_prompt_loop_ends_with_the_process_or_the_session(
     created(manager)
     found = running(manager)
     protocol = Protocol()
-    assert manager._codex_prompt_loop(SESSION, found, Process(0), protocol) is True  # exited while waiting
+    assert manager._codex_prompt_loop(SESSION, found, Process(0), protocol) is True  # type: ignore[arg-type]  # exited while waiting
     found.prompts.put(None)
-    assert manager._codex_prompt_loop(SESSION, found, Process(None), protocol) is False  # told to stop
+    assert manager._codex_prompt_loop(SESSION, found, Process(None), protocol) is False  # type: ignore[arg-type]  # told to stop
     found.prompts.put(("p", "x"))
     found.stop.set()
-    assert manager._codex_prompt_loop(SESSION, found, Process(None), protocol) is False
-    assert manager._codex_prompt_loop(SESSION, found, Process(None), protocol) is False  # stopped before a prompt
+    assert manager._codex_prompt_loop(SESSION, found, Process(None), protocol) is False  # type: ignore[arg-type]
+    assert manager._codex_prompt_loop(SESSION, found, Process(None), protocol) is False  # type: ignore[arg-type]  # stopped before a prompt
 
 
 def test_after_a_turn_the_loop_follows_the_session_and_the_process(
@@ -180,14 +180,14 @@ def test_after_a_turn_the_loop_follows_the_session_and_the_process(
     found = running(manager)
     found.queued.add("p1")
     found.prompts.put(("p1", "x"))
-    assert manager._codex_prompt_loop(SESSION, found, Process(0), Protocol()) is True  # exited after the turn
+    assert manager._codex_prompt_loop(SESSION, found, Process(0), Protocol()) is True  # type: ignore[arg-type]  # exited after the turn
     assert turns == [("p1", "x")]
     assert found.queued == set()
     session = context.state.session(SESSION)
     assert session is not None
     context.state.save_session(replace(session, state="stopped"))
     found.prompts.put(("p2", "y"))
-    assert manager._codex_prompt_loop(SESSION, found, Process(None), Protocol()) is False  # the session ended
+    assert manager._codex_prompt_loop(SESSION, found, Process(None), Protocol()) is False  # type: ignore[arg-type]  # the session ended
 
 
 def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_protocol_failure(
@@ -210,7 +210,9 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
     for double in (Refusing, Broken):
         monkeypatch.setattr(sessions, "PromptRegistry", double)
         manager._codex_turn(
-            SESSION, Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))), ("p", "x")
+            SESSION,
+            Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))),  # type: ignore[arg-type]
+            ("p", "x"),
         )
         assert state_of(context) == "working"
 
@@ -220,20 +222,24 @@ def test_a_turn_is_run_only_for_an_accepted_prompt_and_fails_the_session_on_a_pr
 
     monkeypatch.setattr(sessions, "PromptRegistry", Accepting)
     record = Record("session.output", {"message_id": "m", "role": "assistant", "text": "t", "turn": 1}, "m")
-    manager._codex_turn(SESSION, Protocol(TurnResult("p", record=record)), ("p", "x"))
+    manager._codex_turn(SESSION, Protocol(TurnResult("p", record=record)), ("p", "x"))  # type: ignore[arg-type]
     assert state_of(context) == "idle"
-    manager._codex_turn(SESSION, Protocol(TurnResult("p")), ("p", "x"))  # idle stays idle
+    manager._codex_turn(SESSION, Protocol(TurnResult("p")), ("p", "x"))  # type: ignore[arg-type]  # idle stays idle
     interrupted = TurnResult("p", failure=ProtocolFailure(FailureCode.INTERRUPTED))
-    manager._codex_turn(SESSION, Protocol(interrupted), ("p", "x"))
+    manager._codex_turn(SESSION, Protocol(interrupted), ("p", "x"))  # type: ignore[arg-type]
     assert state_of(context) == "idle"
     with pytest.raises(OSError, match="turn failed"):
         manager._codex_turn(
-            SESSION, Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))), ("p", "x")
+            SESSION,
+            Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))),  # type: ignore[arg-type]
+            ("p", "x"),
         )
     assert state_of(context) == "failed"
     with pytest.raises(OSError, match="turn failed"):  # an ended session is not failed again
         manager._codex_turn(
-            SESSION, Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))), ("p", "x")
+            SESSION,
+            Protocol(TurnResult("p", failure=ProtocolFailure(FailureCode.TURN_FAILED))),  # type: ignore[arg-type]
+            ("p", "x"),
         )
 
 
@@ -330,7 +336,12 @@ def test_the_control_routes_drive_the_worker_and_refuse_a_suspend(
     with pytest.raises(StateError):
         control_routes.suspend(context, SESSION)
     queued: list[Any] = []
-    monkeypatch.setattr(manager, "submit_codex", lambda *args: queued.append(args) or True)
+
+    def submit(*args: Any) -> bool:
+        queued.append(args)
+        return True
+
+    monkeypatch.setattr(manager, "submit_codex", submit)
     reply = control_client.request("POST", f"/v1/sessions/{SESSION}/prompts", {"prompt_id": PROMPT, "text": "x"})
     assert (reply.status, reply.json()) == (200, {"state": "registered"})
     assert queued == [(SESSION, PROMPT, "x")]
@@ -377,7 +388,7 @@ def test_a_turn_that_ends_with_the_stop_leaves_the_loop(
     found = running(manager)
     monkeypatch.setattr(manager, "_codex_turn", lambda session_id, protocol, prompt: found.stop.set())
     found.prompts.put(("p1", "x"))
-    assert manager._codex_prompt_loop(SESSION, found, Process(None), Protocol()) is False
+    assert manager._codex_prompt_loop(SESSION, found, Process(None), Protocol()) is False  # type: ignore[arg-type]
 
 
 def test_the_end_of_a_replaced_worker_leaves_the_current_one(manager: sessions.SessionManager) -> None:
