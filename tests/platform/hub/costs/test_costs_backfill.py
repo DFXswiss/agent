@@ -12,6 +12,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.costs import periods, read, record
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase, uuid7
@@ -19,6 +20,7 @@ from tests.platform.hub.conftest import HubDatabase, uuid7
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 NAME = "_cost_hour.sql"
 ORG, WG = uuid7(), uuid7()
+OWNER, OTHER = uuid7(), uuid7()
 AI = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
 
 
@@ -26,8 +28,15 @@ def _at(text: str) -> datetime:
     return datetime.fromisoformat(text).replace(tzinfo=UTC)
 
 
-def _session(admin: psycopg.Connection[Any], created: str, ended: str | None) -> Any:
+def _session(admin: psycopg.Connection[Any], created: str, ended: str | None, owner: Any = None) -> Any:
+    """A session of a new task; the task's row is written when its `owner` (the responsible person) is given."""
     session, task = uuid7(), uuid7()
+    if owner is not None:
+        admin.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+            (task, ORG, WG, owner, _at(created), _at(created), _at(created)),
+        )
     admin.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, ended_at)"
         " VALUES (%s, %s, %s, %s, %s, 0, %s, %s, %s)",
@@ -74,13 +83,13 @@ def test_the_migration_spreads_the_existing_totals_over_each_sessions_hours(
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
     with hub_db.admin() as admin:
         # 10:30 to 13:15: the hours 10, 11, 12 and 13
-        four = _session(admin, "2026-11-21 10:30", "2026-11-21 13:15")
+        four = _session(admin, "2026-11-21 10:30", "2026-11-21 13:15", OWNER)
         _usage(admin, four, (3, 1000, 10, 0, 0, 5), 13, "2026-11-21 13:15")
         _model(admin, four, "claude-opus-5-5", (2, 1000, 3, 0, 0, 5), 10)  # 7 tokens and 3 micro-USD without a model
         _reserved(admin, four, "vcpu", 0, 10)
         _reserved(admin, four, "held", 0, 9_900_000)
         # ended exactly at 12:00: its last hour is 11
-        whole = _session(admin, "2026-11-21 11:00", "2026-11-21 12:00")
+        whole = _session(admin, "2026-11-21 11:00", "2026-11-21 12:00", OTHER)
         _model(admin, whole, "claude-sonnet-5-5", (1, 5, 0, 0, 0, 0), 4)
         _usage(admin, whole, (1, 5, 0, 0, 0, 0), 4, "2026-11-21 12:00")
         # running: up to its counter's last update
@@ -125,3 +134,19 @@ def test_the_migration_spreads_the_existing_totals_over_each_sessions_hours(
             "SELECT count(*) FROM hub.cost_hour WHERE quantity = 0 AND value_micro_usd = 0"
         ).fetchone() == (0,)
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
+    with hub_db.admin() as admin:
+        # the answers of the span 10:00-14:00 (review 1 at 8b32562): `spread_micro_usd` is the back-filled token value
+        # of the span - 13 of `four` (OWNER), 4 of `whole` (OTHER) - and an exact hour row recorded after the migration
+        # next to it (50 in 13:00 of `four`) counts in the tokens but not as spread
+        record.add(admin, four, hours[3], "tokens", 5, model="claude-opus-5-5", value=50)
+        now = _at("2026-11-22 00:00")
+        span = periods.span(
+            period="range", start="2026-11-21T10:00:00.000Z", end="2026-11-21T14:00:00.000Z", bucket="hour", tz=None,
+            now=now,
+        )  # fmt: skip
+        overview = read.overview(admin, ORG, OWNER, span, now)["totals"]["computed"]
+        mine = read.person(admin, ORG, caller=OWNER, user=OWNER, span=span, now=now)["totals"]["computed"]
+        theirs = read.person(admin, ORG, caller=OWNER, user=OTHER, span=span, now=now)["totals"]["computed"]
+    assert (overview["spread_micro_usd"], overview["tokens_micro_usd"]) == (17, 67)
+    assert (mine["spread_micro_usd"], mine["tokens_micro_usd"]) == (13, 63)
+    assert (theirs["spread_micro_usd"], theirs["tokens_micro_usd"]) == (4, 4)

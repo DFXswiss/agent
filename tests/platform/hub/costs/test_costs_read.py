@@ -352,6 +352,14 @@ def test_every_person_every_task_and_the_pages(costs: Costs, monkeypatch: pytest
         1,
         1,
     )
+    # the same caps, the default lists (review 1 at 8b32562): more people and tasks than `PEOPLE_MAX` / `TASKS_MAX`,
+    # but only `people=all` / `tasks=all` are cut at those caps; the default lists stop at their own length, uncut
+    short = costs.overview()
+    assert not {"people_truncated", "tasks_truncated"} & set(short)
+    assert ([row["user_id"] for row in short["by_person"]], short["people_more"]) == ([scene.writer.id], 1)
+    top = [owned[3], min(owned[1], owned[2])]
+    assert ([row["task_id"] for row in short["top_tasks"]], short["tasks_more"]) == (top, 2)
+    assert short["limits"] == {"people": 1, "tasks": 2, "models": read.MODELS_MAX}
     # the pages of a person's tasks: most computed first, equal figures by the task's ID
     monkeypatch.setattr(read, "PAGE_MAX", 2)
     first = costs.person(scene.writer.id)

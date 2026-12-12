@@ -203,9 +203,10 @@ behind the switch: it only adds rows, and a period switched on later must alread
 
 ### 7. Web and agent tool
 
-- Web: `/o/:org/costs` (overview), `/o/:org/costs/people` (every person), `/o/:org/costs/people/:user` (one person's
-  tasks and every model of that person), `/o/:org/costs/tasks` (every task of the period by cost),
-  `/o/:org/costs/models` (every model); [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
+- Web, six routes: `/o/:org/costs` (overview), `/o/:org/costs/people` (every person), `/o/:org/costs/people/:user`
+  (one person's tasks), `/o/:org/costs/people/:user/models` (every model of that person), `/o/:org/costs/tasks` (every
+  task of the period by cost), `/o/:org/costs/models` (every model);
+  [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
   The overview shows five rows per list (calm page height, C2), the period as radio buttons, the formulas in the
   shared `Explain` sheet, "Charged without a task" once under the real figure, and a task the caller does not read as
   "Task N · not readable for you". Every full list orders by the hub's sort parameters, searches the rows it holds

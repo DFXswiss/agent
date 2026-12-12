@@ -2720,7 +2720,9 @@ an answer across loads and reloads on every visit, period change and every 60 s 
 shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
 task by its number and, where the caller reads it, its title.
 
-- **Feature switch.** The five routes carry `handle: { feature: 'cost_monitoring' }` (`web/src/core/work/features.ts`,
+- **Feature switch.** The six routes (`web/src/ui/screens/costs/routes.tsx`: `/o/:org/costs`, `/o/:org/costs/people`,
+  `/o/:org/costs/tasks`, `/o/:org/costs/models`, `/o/:org/costs/people/:user` and `/o/:org/costs/people/:user/models`)
+  carry `handle: { feature: 'cost_monitoring' }` (`web/src/core/work/features.ts`,
   `COST_ROUTE`); the router leaves them out and the navigation entry "Costs" (below "Monitoring") is hidden while the
   hub has the feature off.
 - **Period.** The shared range switch of the charts (`web/src/ui/charts/RangeSwitch.tsx`: a radio group, the arrow
