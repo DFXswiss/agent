@@ -588,7 +588,7 @@ def test_a_request_of_a_monitor_s_door_acts_for_the_mode_s_chooser(rig: Rig, mon
         assert await turns.request(origin="monitor") is None  # the chooser no longer writes: nobody
 
     run(rig, body)
-    body = {
+    record = {
         "pending_id": uuid7(),
         "operation_id": uuid7(),
         "type": "dfx.debug",
@@ -597,4 +597,4 @@ def test_a_request_of_a_monitor_s_door_acts_for_the_mode_s_chooser(rig: Rig, mon
         "origin": "person",
     }
     with pytest.raises(JournalRecordInvalid):
-        parse(body)
+        parse(record)
