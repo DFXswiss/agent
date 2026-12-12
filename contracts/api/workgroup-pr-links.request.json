@@ -13,6 +13,10 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "state": {
+      "description": "open: only the links the hub keeps as open (no outcome, no kept state merged or closed); absent: every link",
+      "const": "open"
     }
   },
   "required": [],

@@ -790,15 +790,34 @@ def decode_cursor(text: str) -> tuple[datetime, int, str]:
     return found
 
 
+OPEN_FILTER = (
+    " AND outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
+    " AND w.epoch = pr_link.epoch AND w.tag = pr_link.tag AND w.state IN ('merged', 'closed'))"
+)
+"""The links the hub keeps as open (`list_links` with `open_only`): no outcome and no kept state `merged` or `closed`
+(ADR-608); the partial index `pr_link_open` (migration `20261212090638_pr_link_open`) serves them newest first."""
+
+
 def list_links(
-    connection: Connection, wg_id: UUID, *, task_id: UUID | None, cursor: str | None, limit: int, now: datetime
+    connection: Connection,
+    wg_id: UUID,
+    *,
+    task_id: UUID | None,
+    cursor: str | None,
+    limit: int,
+    now: datetime,
+    open_only: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
-    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`)."""
+    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`).
+    `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`), so a client
+    that lists the open pull requests reads one page instead of every link the workgroup ever had."""
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
         where, params = where + " AND task_id = %s", [*params, task_id]
+    if open_only:
+        where += OPEN_FILTER
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]

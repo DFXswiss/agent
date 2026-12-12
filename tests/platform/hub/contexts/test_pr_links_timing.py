@@ -1,0 +1,106 @@
+"""The open pull requests of a workgroup answer within 100 ms (owner order of 2026-12-12: "Das Abrufen der offenen PR
+hat viel zu lange gedauert, das darf nicht mehr als 100 ms benötigen."): `GET /v1/workgroups/{wg}/pr-links?state=open`
+with the volume of the largest organization - thousands of links, most of them ended, a few hundred open across many
+tasks - read page by page as `agent-platform pr list` and the web's "Pull requests" view read it.
+
+The budget is the 95th percentile of `RUNS` reads after `WARMUP` reads, each read the whole open list (every page of
+`LIMIT`): one slow read of a shared CI machine does not fail the test, a slow route does. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+
+LINKS = 6000
+"""Every link the workgroup ever had."""
+OPEN_EVERY = 15
+"""One link in `OPEN_EVERY` is open: 400 of 6000, like the open pull requests of the largest organization."""
+TASKS = 40
+LIMIT = 200
+WARMUP, RUNS = 5, 40
+BUDGET_MS = 100.0
+
+
+def seed(checkpoints: Checkpoints) -> int:
+    """The links of the workgroup with their kept states; the number of open ones. Of every `OPEN_EVERY` links one is
+    open (watched `clean`, every fourth of those `conflict`), one is a person's link whose pull request the watch read
+    `closed` (no outcome), the others ended with an outcome (`merged` or `closed`, watched alike)."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    tasks = [checkpoints.outbox.session()[0] for _ in range(TASKS)]
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome, outcome_at,"
+        " outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 43),"
+        " (%s::uuid[])[1 + i %% %s], CASE WHEN i %% %s = 1 THEN NULL ELSE %s::uuid END,"
+        " CASE WHEN i %% %s = 1 THEN %s::uuid END, now() - make_interval(secs => i),"
+        " CASE WHEN i %% %s IN (0, 1) THEN NULL WHEN i %% 2 = 0 THEN 'merged' ELSE 'closed' END,"
+        " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END, CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END"
+        " FROM generate_series(1, %s) i",
+        scene.wg,
+        tasks,
+        TASKS,
+        OPEN_EVERY,
+        uuid7(),
+        OPEN_EVERY,
+        scene.writer.id,
+        OPEN_EVERY,
+        OPEN_EVERY,
+        OPEN_EVERY,
+        LINKS,
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
+        " SELECT wg_id, epoch, tag, s.state, CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"
+        " CASE WHEN s.state = 'conflict' THEN now() END FROM hub.pr_link,"
+        " LATERAL (SELECT CASE WHEN outcome IS NOT NULL THEN outcome WHEN linked_by IS NOT NULL THEN 'closed'"
+        " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s WHERE wg_id = %s",
+        scene.wg,
+    )
+    desk.execute("ANALYZE hub.pr_link")
+    desk.execute("ANALYZE hub.pr_link_watch")
+    return LINKS // OPEN_EVERY
+
+
+def read_all(client: Any, path: str, query: dict[str, str]) -> list[dict[str, Any]]:
+    """Every row of the list, page by page."""
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        params = {**query, "limit": str(LIMIT), **({"cursor": cursor} if cursor else {})}
+        response = client.get(path, params=params, extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        rows += answer["items"]
+        cursor = answer["next_cursor"]
+        if cursor is None:
+            return rows
+
+
+def p95_ms(read: Any) -> float:
+    for _ in range(WARMUP):
+        read()
+    found = []
+    for _ in range(RUNS):
+        start = time.perf_counter()
+        read()
+        found.append((time.perf_counter() - start) * 1000)
+    found.sort()
+    return found[-(-len(found) * 95 // 100) - 1]
+
+
+@pytest.mark.timing
+def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkpoints: Checkpoints) -> None:
+    scene = checkpoints.scene
+    opened = seed(checkpoints)
+    path = f"/v1/workgroups/{scene.wg}/pr-links"
+    rows = read_all(scene.reader.browser, path, {"state": "open"})
+    assert len(rows) == opened
+    assert {row["outcome"] for row in rows} == {None}
+    assert {row["watch"]["state"] for row in rows} == {"clean", "conflict"}
+    took = p95_ms(lambda: read_all(scene.reader.browser, path, {"state": "open"}))
+    assert took <= BUDGET_MS, f"the open list took {took:.1f} ms at the 95th percentile"

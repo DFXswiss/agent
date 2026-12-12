@@ -374,6 +374,64 @@ def test_the_list_pages_newest_first_and_filters_by_task(checkpoints: Checkpoint
     assert [item["tag"] for item in rest.json()["items"]] == [tags[1]]
 
 
+def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: Checkpoints) -> None:
+    """`state=open`: no outcome and no kept watch state `merged` or `closed` (ADR-608) - a link without a report, a
+    clean, a conflicting and a checking one stay; one with an outcome and one the watch read merged or closed go. The
+    open list pages with its cursor and filters by task like the full list, and every row carries its `watch`."""
+    hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
+    first, _ = checkpoints.outbox.session()
+    second, _ = checkpoints.outbox.session()
+    kinds = ["none", "clean", "conflict", "checking", "outcome", "merged", "closed"]
+    tags = {kind: context.pr_link_tag(context.pr_link_key(WK), "o/r", number) for number, kind in enumerate(kinds, 1)}
+    for kind in kinds:
+        hub.clock.advance(1)
+        task = second if kind in ("clean", "outcome") else first
+        body = sealed(task, f"user:{scene.writer.id}", tag=tags[kind])
+        assert link(checkpoints, task, tag=tags[kind], sealed=body)[0] == 201
+    for kind in ("clean", "conflict", "checking", "merged", "closed"):
+        conflict = "A" * 43 if kind == "conflict" else None
+        desk.execute(
+            "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+            " conflict_since) VALUES (%s, 1, %s, %s, %s, now(), now(), %s)",
+            scene.wg,
+            tags[kind],
+            kind,
+            conflict,
+            conflict and hub.clock(),
+        )
+    desk.execute(
+        "UPDATE hub.pr_link SET linked_by = NULL, session_id = %s, outcome = 'merged', outcome_at = now(),"
+        " outcome_seen_at = now() WHERE tag = %s",
+        new_id(),
+        tags["outcome"],
+    )
+    every = error(scene.reader.browser.get(links(checkpoints), extensions=NOT_CONTRACT))[1]["items"]
+    assert len(every) == len(kinds)
+    status, page = error(scene.reader.browser.get(links(checkpoints), params={"state": "open"}))
+    assert status == 200
+    open_tags = [tags[kind] for kind in ("checking", "conflict", "clean", "none")]
+    assert [item["tag"] for item in page["items"]] == open_tags
+    assert [item["watch"] and item["watch"]["state"] for item in page["items"]] == [
+        "checking",
+        "conflict",
+        "clean",
+        None,
+    ]
+    seen: list[str] = []
+    cursor = None
+    while True:
+        query = {"state": "open", "limit": "1", **({"cursor": cursor} if cursor else {})}
+        found = error(scene.reader.browser.get(links(checkpoints), params=query))[1]
+        seen += [item["tag"] for item in found["items"]]
+        cursor = found["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == open_tags
+    by_task = error(scene.reader.browser.get(links(checkpoints), params={"state": "open", "task": second}))[1]
+    assert [item["tag"] for item in by_task["items"]] == [tags["clean"]]
+    assert error(scene.stranger.browser.get(links(checkpoints), params={"state": "open"}))[0] == 404
+
+
 @pytest.mark.parametrize(
     ("query", "pointer"),
     [
@@ -389,6 +447,8 @@ def test_the_list_pages_newest_first_and_filters_by_task(checkpoints: Checkpoint
         ({"cursor": "eyJhdCI6OTk5OTk5OTk5OTk5OTk5OTk5LCJlcG9jaCI6MSwidGFnIjoieCJ9"}, "/cursor"),  # out of range
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
+        ({"state": "merged"}, "/state"),
+        ({"state": "OPEN"}, "/state"),
     ],
 )
 def test_malformed_list_queries_are_refused(
