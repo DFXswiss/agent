@@ -24,6 +24,7 @@ from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
 from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, push
 from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.queries import device_api
 
 from ..credentials.identity_kit import ORG_A, choose, operation_of
 from ..credentials.kit import ALICE
@@ -31,7 +32,7 @@ from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
-from .test_a38 import review_body
+from .test_a38_models import OPUS, real, record
 from .test_app_pipeline import Kit, app_world
 from .test_app_refs import WORKFLOW, agent_ci_green, gated, with_app, with_base_checks
 from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
@@ -177,8 +178,18 @@ def na_review(*, head: str, earlier: str) -> str:
 # --- every type and parameter variant through the pipeline --------------------------------------------------
 
 
-def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+async def review_hub(_context: object, target: str) -> dict[str, object]:
+    """The platform's record of the task's review subagent (KONZEPT E-80): the model the review record names."""
+    task = target.rsplit("/", 1)[-1]
+    sessions = [{"session_id": "01a26690-0000-7000-8000-000000000001", "depth": 1, "model_id": OPUS}]
+    return {"task": {"task_id": task}, "sessions": sessions}
+
+
+def test_every_type_needs_each_permission_of_its_set(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world_with())
+    monkeypatch.setattr(device_api, "_get", review_hub)
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
 
@@ -219,7 +230,7 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
         mine = {"repo": REPO, "head": "work", "base": "main", "title": "Work", "body": "Closes #17."}
         number = (await exact(r, sid, company, "github.create_pull_request", mine))["number"]
         reviewed = made["commit_sha"]
-        first = {"repo": REPO, "number": number, "body": review_body(head=reviewed)}
+        first = {"repo": REPO, "number": number, "body": record(real(OPUS), head=reviewed)}
         await exact(r, sid, company, "github.comment", first)
         # a markdown-only rebase reviewed `n_a`: counted only when the guard reads the pull request's files and finds it
         # markdown-only (`pull_requests`); without them it is refused as not markdown-only

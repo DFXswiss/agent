@@ -1,0 +1,10 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000ba",
+  "type": "telegram.send",
+  "params": {
+    "item": "0193002d-0000-7000-8000-0000000000c3",
+    "chat": "@alice_example",
+    "text": "Hello"
+  },
+  "idempotency_key": "send-hello-1"
+}

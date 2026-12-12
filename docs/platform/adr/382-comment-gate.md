@@ -6,7 +6,7 @@ session and never a model, and before these rules every text that names a vendor
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
 - Deviates from DESIGN.md: no
-- Summary: Before a `github.comment`, `github.create_pull_request` or `github.update_pull_request` is registered, the runner's comment gate judges its text: one short English summary visible (or the `EN:`/`DE:` summary the repository's `CONTRIBUTING.md` allows), everything else in `<details>`; an A38 review comment goes through the guard's own parser, a local CI report through the parser of its block; a refusal is `params_invalid` with the pointer `/params/body` and the message `comment_rules=<codes>: …`, recorded as a local rejection in the task's operations
+- Summary: Before a `github.comment`, `github.create_pull_request` or `github.update_pull_request` is registered, the runner's comment gate judges its text: one short English summary visible (or the `EN:`/`DE:` summary the repository's `CONTRIBUTING.md` allows), everything else in `<details>`; an A38 review comment goes through the guard's own parser, a local CI report through the parser of its block and, since [KONZEPT E-80](../KONZEPT.md#e-80), the guard's report gate before it is posted; a pull request text and title carry no A38 marker and no review record title; a refusal is `params_invalid` with the pointer `/params/body` and the message `comment_rules=<codes>: …`, recorded as a local rejection in the task's operations
 
 Builds on FIX-02 (the A38 check of `github.comment` `a38_review`, [decisions](../decisions/FIX-02.md)) and
 [E-19](../KONZEPT.md#e-19) (exclude the class, not the case): the rule is enforced where the text leaves the
@@ -77,25 +77,37 @@ nothing in it is refused (`summary_missing`) without a request.
 The **kind** of a comment comes first:
 
 - An A38 review comment: the guard's marker `A38-REVIEW:v1` (`a38_review.looks_like_review`) or `a38_review: true`.
+  Since [KONZEPT E-80](../KONZEPT.md#e-80) the markers of both kinds are read from the raw text as the guard reads
+  them, also inside code (the report's by `a38_guard.looks_like_report`), so no record passes as text in a code block;
+  and every pass lane names the model its review session ran with, checked against the hub's record of the task's
+  subagent sessions (`a38_models`), the one exception of ADR-657.
   Its visible text is fixed by `docs/a38.md` ("Review completion"), so the visible rule does not apply; the
   executor posts it only when the guard's own parser would count it (`a38_review.check_comment`, FIX-02). The marker
   alone now starts that check as well, so a review comment without the flag is no longer posted unchecked. Both runs
   in one comment fail with the guard's reason `review runs must be separate comments`.
 - A local CI report: the marker `DFX-LOCAL-CI:v1`. Its block must pass the existing parser
-  (`agent_cli.local_ci.parse_comment`); the guard judges the block when it reads the comment, as before. The guard
+  (`agent_cli.local_ci.parse_comment`); since [KONZEPT E-80](../KONZEPT.md#e-80) the executor posts it only when the guard's own report gate
+  would accept it as the author's report of the pull request now (`agent_runner.github.a38_report`: the trusted
+  `.github/a38.json` of the base, `verify_report` and the report's facts, in enforce mode its order to the defect-free
+  Review 1 of the head), in every repository; one without `.github/a38.json` is refused with the guard's
+  `not_configured` sentence. The guard
   reads nothing around the block, so the gate keeps that text in the shape `agent a38 run` writes - `EN:`, title,
   one sentence, `DE:`, title, one sentence, everything else in `<details>` - and refuses review results in it like
   in any text: a report block does not carry a comment past the rules.
-- A text that is shaped like an A38 review comment (its titles `First review with <review session>` / `Second review
-  with <review session>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
+- A text that is shaped like an A38 review comment (its titles `First review with <model>` / `Second review
+  with <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
   reports a review result, without the machine block. A review result is a result (`no defects`, `3 findings`,
   `defects = 0`, `approved`, `passed`, `keine Mängel`) that belongs to the review run(s) named right before it
   (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `Reviews 1 and
   2: no defects`, `Review 1/2: no defects`, `First review approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
   review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
-  ("Review 1: 2 findings, fixed in the next commit."). A title names the review session (`First review with
-  Review session <ID>`, ADR-657); an older comment's title names a model, which may contain dots (`First review with
-  Model A 5.5`). Either does not end like a sentence. Such a text is refused with the
+  ("Review 1: 2 findings, fixed in the next commit."). A title names the model its review session ran with
+  ([KONZEPT E-80](../KONZEPT.md#e-80): `First review with <model label>`, which may contain dots); a comment of
+  2026-12-04 to 2026-12-11 names the review session (`First review with Review session <ID>`, ADR-657). Either does
+  not end like a sentence. Since [KONZEPT E-80](../KONZEPT.md#e-80) a line that starts with the guard's title
+  prefix - `First review with`, `Second review with`, `Erster Review mit`, `Zweiter Review mit` - has that shape
+  whatever follows it (`text_rules.titled`; the trigger was `First review with Review session <ID> on head <sha>: no
+  defects (...)`, which ends like a sentence). Such a text is refused with the
   guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
   The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
   refused this way, also when it hides them in `<details>`.
@@ -104,11 +116,13 @@ The **kind** of a comment comes first:
 
 A pull request text is always judged by the visible rule, and it carries no review: the guard reads a review only
 from a comment of its own, so a review block or a review result in a pull request text is refused (`review_unmarked`)
-like an unmarked review in a comment.
+like an unmarked review in a comment. Since [KONZEPT E-80](../KONZEPT.md#e-80) a review record's title and a local CI report marker
+(`local_ci_report_invalid`) are refused there as well, and a given title of `github.create_pull_request` or
+`github.update_pull_request` is judged the same way (pointer `/params/title`).
 
 ### 4. The refusal
 
-`params_invalid` with the pointer `/params/body` (the code the formal checks already use for a broken text, as for a
+`params_invalid` with the pointer `/params/body` (`/params/title` for a pull request title, [KONZEPT E-80](../KONZEPT.md#e-80); the code the formal checks already use for a broken text, as for a
 trailer line in a commit message) and the message `comment_rules=<codes>: <one sentence per broken rule>`: each
 sentence names the rule, where it is written, and the fix. Printable ASCII, at most 1024 characters. The codes:
 
@@ -123,10 +137,11 @@ sentence names the rule, where it is written, and the fix. Printable ASCII, at m
 | `section_too_long` | (ADR-702) at most six sentences or lines per section | keep it short, move the rest into `<details>` |
 | `review_mixed` | the guard: `local CI report and review record must be separate comments` | post them apart |
 | `review_unmarked` | the guard: `review markers missing or duplicated` (and `review runs must be separate comments` for both runs) | post each run as its own comment as docs/a38.md defines it, with `a38_review: true` |
-| `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`) | post the generated report unchanged |
+| `local_ci_report_invalid` | the report block parses (`agent_cli.local_ci.parse_comment`); a pull request text carries no report marker ([KONZEPT E-80](../KONZEPT.md#e-80)) | post the generated report unchanged, as its own comment |
 
 The A38 review check keeps its own refusal (`params_invalid`, `The A38 guard would not count this comment …` with the
-guard's reasons). A failure to read the rule at GitHub is `upstream_error`; the session may request the operation
+guard's reasons), and so does the report check of [KONZEPT E-80](../KONZEPT.md#e-80) (`params_invalid`, `The A38
+guard would not accept this local CI report …` with the guard's reasons). A failure to read the rule at GitHub is `upstream_error`; the session may request the operation
 again. No new error code: an older guest and the web client know `params_invalid`, and the codes travel in the
 message.
 

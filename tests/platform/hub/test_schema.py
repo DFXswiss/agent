@@ -1159,6 +1159,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261211055448_vault_ssh_confirm)
         ("vm_confirm", BOOL),
         ("vm_sessions", A),
+        # the owner's confirmation per message of telegram.send (ADR-904 decision 8, migration
+        # 20261211193612_vault_telegram)
+        ("send_confirm_by", U),
+    ],
+    # the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration)
+    "vault_send": [
+        ("operation_id", U),
+        ("item_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("asked_at", TS),
+        ("confirm_by", U),
+        ("until", TS),
+        ("allow", BOOL),
+        ("decided_at", TS),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1546,6 +1563,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "vault_send": ("operation_id", "item_id"),  # ADR-904 stage S2b, migration 20261211193612_vault_telegram
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
@@ -2177,6 +2195,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "session_access",
             "access_limit",
             "vault_item",
+            "vault_send",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -2185,7 +2204,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
-            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
+            # a monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
             # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
