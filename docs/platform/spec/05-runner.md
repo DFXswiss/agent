@@ -2478,8 +2478,8 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   boot_key}`, a document that is not a grant of this session and grant ID `400 request_invalid` (`/relay/sealed`),
   the relay form on a guest without a boot key `400 request_invalid` (`/relay`) (04-crypto.md §4.15c).
 - **Central executor** (`agent_runner.relay`, settings `RELAY_LISTEN`, `RELAY_URL`): runs only while a central
-  certificate in the desired state names the device and verifies under `PLATFORM_ROOT_KEY` (and, with #1028,
-  `CENTRAL_EXECUTOR=on`); a runner with only the two settings never listens, opens no secret and issues no DFX key. It
+  certificate in the desired state names the device and verifies under `PLATFORM_ROOT_KEY` (with step P2 the role
+  check of `agent_runner.central.role`; no setting names the role); a runner with only the two settings never listens, opens no secret and issues no DFX key. It
   issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
   it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
   carries no list, checks the grant of every request, resolves the credential of the session's current access order,

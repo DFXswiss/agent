@@ -94,9 +94,9 @@ def test_only_a_central_certificate_that_verifies_names_the_executor() -> None:
     unenrolled = context()
     unenrolled.identity = None
     assert not tasks.executor_named(unenrolled, named())
-    switched_off = context()
-    switched_off.config.central_executor = False  # `CENTRAL_EXECUTOR=off` (#1028)
-    assert not tasks.executor_named(switched_off, named())
+    with_a_setting = context()
+    with_a_setting.config.central_executor = False  # a setting names no role: only the root's certificate does
+    assert tasks.executor_named(with_a_setting, named())
 
 
 def test_a_runner_with_the_settings_but_no_certificate_never_listens(monkeypatch: pytest.MonkeyPatch) -> None:

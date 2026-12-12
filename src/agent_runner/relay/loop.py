@@ -1,6 +1,6 @@
 """The central executor's side of the model relay (ADR-538 section 3a, steps 2, 3, 6 and 7 of the session's path).
 
-One `Relay` per central executor (`CENTRAL_EXECUTOR=on` with `RELAY_URL` and `RELAY_LISTEN`); its `run_pass(desired)`
+One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL` and `RELAY_LISTEN`); its `run_pass(desired)`
 runs after every desired state and every `PASS_S` seconds:
 
 0. **No list, no change**: while the desired state carries no `central.relay.sessions` (none yet after a start of

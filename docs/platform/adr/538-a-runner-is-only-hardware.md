@@ -210,7 +210,8 @@ changing the relay). Nothing in it decides an access: the hub's access order of
    the key of the current start, `{grant: "opened" | "stale", boot_key}`: a grant the boot key cannot open is
    `stale`, and the runner reports that key as in step 1 (the renewal after a restart of the control process: a new
    boot key, a new grant).
-6. *Relay.* The relay at the central executor (`CENTRAL_EXECUTOR=on`, listening on `RELAY_LISTEN`, reached at
+6. *Relay.* The relay at the central executor (named by a central certificate it verifies itself, no setting;
+   listening on `RELAY_LISTEN`, reached at
    `RELAY_URL` through the host's TLS front) takes `POST <relay>/<wire>/<path>`, finds the grant by the hash of the
    bearer token, checks that the grant is the hub's newest for a session the hub still lists, that the wire is its
    family's and the path one of the wire's routes, resolves the provider credential of the session's **current

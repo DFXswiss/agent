@@ -1,10 +1,11 @@
 """Daemon task `model_relay` of a central executor (ADR-538 sections 3a and 5; 05-runner.md section 10.2a).
 
-Runs only on a central executor (`executor_named`): an installation with `RELAY_URL` and `RELAY_LISTEN` that is not
-switched off as a central executor (`CENTRAL_EXECUTOR`, step P2, #1028) and that a **central certificate** in the
-desired state names, verified here under `PLATFORM_ROOT_KEY` (04-crypto.md section 4.15a) - never the hub's word
-alone. A plain runner with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never
-issues a DFX key. Once named, the task starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S`
+Runs only on a central executor (`executor_named`): an installation with `RELAY_URL` and `RELAY_LISTEN` that a
+**central certificate** in the desired state names, verified here under `PLATFORM_ROOT_KEY` (04-crypto.md section
+4.15a) - never the hub's word alone and never a setting of its own (the role is the root's signature). With step P2
+(#1028) this check becomes the role of `agent_runner.central.role` (`acting`, `current`: the certificate checked
+against the device's own verified platform log and its own keys); this module then asks only that. A plain runner
+with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never issues a DFX key. Once named, the task starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S`
 seconds and whenever the desired state changed it reads the operator's secrets sealed to this executor
 (`secrets.refresh`), writes the pool's tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`)
 and runs the loop's pass (`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S`
@@ -52,12 +53,11 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
 
 
 def executor_named(context: Any, desired: Mapping[str, Any] | None) -> bool:
-    """This installation is a central executor (module docstring): configured for the relay, not switched off by
-    `CENTRAL_EXECUTOR` (the setting of #1028; absent before it), enrolled, and named in a central certificate of
-    `desired` that verifies under the platform root key."""
-    config = getattr(context, "config", None)
+    """This installation is a central executor (module docstring): configured for the relay, enrolled, and named in a
+    central certificate of `desired` that verifies under the platform root key. No setting: the role is the root's.
+    With #1028 the certificate check is `agent_runner.central.role.acting(context, desired)`."""
     identity = getattr(context, "identity", None)
-    if not configured(context) or identity is None or getattr(config, "central_executor", True) is False:
+    if not configured(context) or identity is None:
         return False
     section = None if desired is None else desired.get("central")
     certificates = section.get("certificates") if isinstance(section, Mapping) else None
