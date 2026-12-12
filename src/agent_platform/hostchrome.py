@@ -551,7 +551,12 @@ class Browser:
         ]
         kept.append({"name": "Content-Security-Policy", "value": NO_WORKERS})
         data = base64.b64encode(b"".join(document.parts)).decode()
-        fulfilled = {"requestId": document.request, "responseCode": document.code, "responseHeaders": kept, "body": data}
+        fulfilled = {
+            "requestId": document.request,
+            "responseCode": document.code,
+            "responseHeaders": kept,
+            "body": data,
+        }
         self.send("Fetch.fulfillRequest", fulfilled, document.session)
 
     def child(self, params: Mapping[str, Any]) -> None:
