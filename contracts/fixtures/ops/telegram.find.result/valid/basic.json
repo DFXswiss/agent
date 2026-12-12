@@ -1,0 +1,23 @@
+{
+  "chat": {
+    "id": "-1001234567890",
+    "kind": "channel",
+    "title": "Example channel",
+    "username": "example_channel",
+    "unread": null,
+    "last_date": "2026-12-11T10:00:00.000Z"
+  },
+  "chats": [],
+  "messages": [
+    {
+      "id": 120,
+      "date": "2026-12-11T10:00:00.000Z",
+      "out": false,
+      "from_id": "1234567",
+      "text": "The invoice is attached.",
+      "media": true,
+      "reply_to": null
+    }
+  ],
+  "truncated": false
+}

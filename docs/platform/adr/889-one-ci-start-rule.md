@@ -81,13 +81,13 @@ pull request that is not a draft or carries `ci` - light, and allowed by rule 3 
 suite can hide a red one on a pull request that carries `ci`. A skipped run arises only on a draft without `ci`.
 `tests/platform/test_ci_start_rule.py` requires exactly this condition, group and type set.
 
-**Leaving draft starts nothing** (decision of 2026-12-10, after Review 2 of DFXswiss/backend#6802). No light workflow
+**Leaving draft starts nothing** (decision of 2026-12-10, after Review 2 of a pull request of a private product repository). No light workflow
 has the type `ready_for_review`; the control signal `a38-pr-event.yml` keeps it (it builds and tests nothing). The
 reason is the shared CI start rule of the organization's repositories: leaving draft must not start CI, and the light
 checks of a draft come from the label `ci`, not from the transition. In this repository the guard (`a38-guard.yml`)
 marks a pull request ready with the workflow's `GITHUB_TOKEN`, and an event caused by that token starts no workflow
 run, so here its own Ready would not start one anyway. Where a guard acts with a GitHub App token (Review 2 of
-DFXswiss/backend#6802), its Ready event did start a light run: at the guard's next pass the newest run of the required
+that pull request), its Ready event did start a light run: at the guard's next pass the newest run of the required
 workflow was queued or in progress, the guard (which holds no write for Triage or fork authors,
 `src/agent_cli/pr_lifecycle.py`) returned the pull request to draft, and once the run was green it marked it ready
 again - without end. The rule is the same in every repository so that switching the guard's token cannot bring that
@@ -249,10 +249,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 
 ### 3. Other repositories with `.agent/ci.json`
 
-- **DFXswiss/backend** (`format`, `checks`, `test`): with the default `heavy` all three become manual-only until its
-  file names kinds; its pull request #6802 adds them and depends on this change (a definition with `kind` is refused
-  by a controller without this change): merge and deploy this one first, then #6802.
-- **DFXswiss/tools**: its checks name no kind, so after this change every check of it is heavy - nothing starts by
+- **A private product repository** (`format`, `checks`, `test`): with the default `heavy` all three become
+  manual-only until its file names kinds; a pull request of it adds them and depends on this change (a definition with
+  `kind` is refused by a controller without this change): merge and deploy this one first, then that pull request.
+- **A private tools repository**: its checks name no kind, so after this change every check of it is heavy - nothing starts by
   itself, the merge gate (if switched on for it) requires nothing until a check ran, and a person starts them with the
   command. It keeps that state until a pull request of it names `kind` for its light checks.
 

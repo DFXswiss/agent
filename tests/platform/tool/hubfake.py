@@ -732,12 +732,16 @@ class HubFake:
         }
 
     def r_settings(self, request: Request, body: Json) -> tuple[int, Any]:
-        """The settings; `fallback` (ADR-081 section 1) is optional and kept when a later body omits it."""
-        if set(body) - {"fallback"} != {"model_access", "model_id", "locale"}:
+        """The settings; `fallback` (ADR-081 section 1) is optional and kept when a later body omits it, and so is
+        `theme` (ADR-906 section 10, WM-04), which the hub refuses while work management is off."""
+        if set(body) - {"fallback", "theme"} != {"model_access", "model_id", "locale"}:
             return 400, {"error": "request_invalid"}
+        if "theme" in body and (self.features or {}).get("work_management") is not True:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/theme"]}}
         user = self.users[cast(str, request.user)]
-        kept = user.settings.get("fallback") if isinstance(user.settings, dict) else None
-        user.settings = {**({"fallback": kept} if kept is not None else {}), **body}
+        stored = user.settings if isinstance(user.settings, dict) else {}
+        kept = {name: stored[name] for name in ("fallback", "theme") if stored.get(name) is not None}
+        user.settings = {**kept, **body}
         return 200, dict(user.settings)
 
     def r_credentials(self, request: Request, body: Any) -> tuple[int, Any]:

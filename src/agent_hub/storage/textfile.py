@@ -19,6 +19,11 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
 | `agent_hub_github_deliveries_refused_total` | counter | `reason` (`headers`, `signature`, `body`, `owner`, `replay`) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
+| `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
+
+The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
+failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
+at it.
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,6 +50,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
 from agent_hub.webhooks.store import Measure
 from agent_hub.webhooks.store import measure as webhook_measure
@@ -125,11 +132,27 @@ def _webhooks(found: Measure | None) -> list[str]:
     ]
 
 
+def _start_failures(found: Mapping[str, int]) -> list[str]:
+    """The start failures per device in the window of `agent_hub.scheduler.health` (rule E-78 point 6); a device
+    without one has no line, so the series of a repaired device ends."""
+    return [
+        "# HELP agent_hub_device_start_failures Starts that failed on a device in the window (sessions, work VMs).",
+        "# TYPE agent_hub_device_start_failures gauge",
+        *(f'agent_hub_device_start_failures{{device="{device}"}} {count}' for device, count in sorted(found.items())),
+    ]
+
+
 def render(
-    sizes: Sizes, active: int, wall: float, webhooks: Measure | None = None, *, data: Volume | None = None
+    sizes: Sizes,
+    active: int,
+    wall: float,
+    webhooks: Measure | None = None,
+    *,
+    data: Volume | None = None,
+    start_failures: Mapping[str, int] | None = None,
 ) -> str:
-    """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries and data volume at Unix
-    time `wall`."""
+    """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume and start
+    failures per device at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -148,6 +171,7 @@ def render(
         f"agent_hub_database_bytes_per_active_task {sizes.database // max(active, 1)}",
         *_volume_lines(data),
         *_webhooks(webhooks),
+        *_start_failures(start_failures or {}),
     ]
     return "\n".join(lines) + "\n"
 
@@ -182,5 +206,6 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             wall,
             webhook_measure(connection, now),
             data=volume(data_dir),
+            start_failures=health.failures(connection, now),
         ),
     )
