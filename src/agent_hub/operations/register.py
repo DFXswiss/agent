@@ -73,10 +73,13 @@ registration runs in one transaction:
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
    while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that
-   access for - the registration's, else the task's, both required, else the owner's default -, so the child's runner
-   starts it on that model and as a required one where the hub says so, also when the request named none (ADR-641
-   section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
-   peer_outdated`, nothing stored).
+   access for - the registration's, else the model of the task owner's setting for subagents (ADR-1032, then with
+   `source` `subagent_setting`), else the task's, all three required, else the owner's default -, so the child's
+   runner starts it on that model and as a required one where the hub says so, also when the request named none
+   (ADR-641 section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first
+   (`409 peer_outdated`, nothing stored); one whose child would take the subagent setting is refused the same way
+   while the requesting device or the child's device has not announced `model.access_order`
+   (`agent_hub.operations.children.require_order`, ADR-1032 section 6).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration

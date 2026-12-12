@@ -553,6 +553,138 @@ def test_switched_off_the_theme_is_refused_and_the_settings_are_as_before(
     assert rows(browser.hub, "SELECT theme FROM hub.user_settings") == [("dark",)]
 
 
+# --- the model of the subagents (ADR-1032) ----------------------------------------------------------------------------
+
+SUBAGENTS = "claude-sonnet-5-5"
+
+
+def _subagent_details(browser: FakeBrowser) -> list[Any]:
+    """`subagent_model_id` of every `settings.put` audit row, oldest first ("absent": the row does not carry it)."""
+    details = rows(browser.hub, "SELECT detail FROM hub.audit WHERE action = 'settings.put' ORDER BY seq")
+    return [detail[0].get("subagent_model_id", "absent") for detail in details]
+
+
+def test_the_subagent_model_is_stored_kept_cleared_and_audited(browser: FakeBrowser, client: SignedClient) -> None:
+    """`subagent_model_id` is optional: a model sets it, a body without it keeps the stored one - so a client from
+    before the setting never resets a person's choice - and `null` clears it (like the main agent)."""
+    base = {**PLAIN, "fallback": DEFAULT_FALLBACK, **DEFAULT_THEME}
+    assert client.put("/v1/me/settings", json={**PLAIN, "subagent_model_id": SUBAGENTS}).json() == {
+        **base,
+        "subagent_model_id": SUBAGENTS,
+    }
+    assert client.get("/v1/me").json()["settings"] == {**base, "subagent_model_id": SUBAGENTS}
+    # a body without the field keeps it, whatever else it changes; the main agent's model is another setting
+    later = {"model_access": "auto", "model_id": "claude-opus-5-5", "locale": "de"}
+    assert client.put("/v1/me/settings", json=later).json() == {
+        **later,
+        "fallback": DEFAULT_FALLBACK,
+        **DEFAULT_THEME,
+        "subagent_model_id": SUBAGENTS,
+    }
+    assert rows(browser.hub, "SELECT model_id, subagent_model_id FROM hub.user_settings") == [
+        ("claude-opus-5-5", SUBAGENTS)
+    ]
+    # `null` clears it: the answer of that request echoes the null, every later answer is the one of before
+    assert client.put("/v1/me/settings", json={**PLAIN, "subagent_model_id": None}).json() == {
+        **base,
+        "subagent_model_id": None,
+    }
+    assert client.get("/v1/me").json()["settings"] == base
+    assert client.put("/v1/me/settings", json=PLAIN).json() == base
+    assert rows(browser.hub, "SELECT subagent_model_id FROM hub.user_settings") == [(None,)]
+    # the audit rows name it while one is set and whenever the request named it
+    assert _subagent_details(browser) == [SUBAGENTS, SUBAGENTS, None, "absent"]
+    # rule E-66: the overwritten model stays readable
+    kept = rows(
+        browser.hub,
+        "SELECT old_values ->> 'subagent_model_id' FROM hub.row_history WHERE table_name = 'user_settings'"
+        " AND old_values ->> 'subagent_model_id' IS NOT NULL",
+    )
+    assert {old for (old,) in kept} == {SUBAGENTS}
+
+
+def test_a_new_settings_row_takes_the_given_subagent_model(browser: FakeBrowser) -> None:
+    body = {**PLAIN, "subagent_model_id": SUBAGENTS}
+    assert browser.hub.browser().put("/v1/me/settings", json=body).json() == {
+        **body,
+        "fallback": DEFAULT_FALLBACK,
+        **DEFAULT_THEME,
+    }
+
+
+@pytest.mark.parametrize(
+    ("access", "model"),
+    [
+        ("auto", "claude-opus-5-5"),
+        ("auto", "deepseek/deepseek-v4-pro"),
+        ("platform", "deepseek/deepseek-v4.1-flash-1017"),
+        ("api_key", "claude-sonnet-5-5"),
+        ("subscription", "claude-haiku-5-5"),
+    ],
+)
+def test_the_subagent_model_takes_what_the_main_agents_model_takes(
+    client: SignedClient, access: str, model: str
+) -> None:
+    """The same list and the same per-access availability as `model_id` (`test_settings_are_stored`)."""
+    body = {"model_access": access, "model_id": None, "locale": "en", "subagent_model_id": model}
+    response = client.put("/v1/me/settings", json=body)
+    assert (response.status_code, response.json()["subagent_model_id"]) == (200, model)
+
+
+@pytest.mark.parametrize(
+    ("access", "model"),
+    [("platform", "claude-opus-5-5"), ("api_key", "deepseek/deepseek-v4-pro"), ("auto", "unknown-model")],
+)
+def test_a_subagent_model_outside_the_catalog_is_refused(
+    browser: FakeBrowser, client: SignedClient, access: str, model: str
+) -> None:
+    """Refused exactly like `model_id` (`test_a_model_outside_the_catalog_is_refused`), with its own pointer."""
+    body = {"model_access": access, "model_id": None, "locale": "en", "subagent_model_id": model}
+    response = client.put("/v1/me/settings", json=body)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "params_invalid", "detail": {"pointers": ["/subagent_model_id"]}},
+    )
+    assert rows(browser.hub, "SELECT subagent_model_id FROM hub.user_settings") == [(None,)]
+    assert rows(browser.hub, "SELECT count(*) FROM hub.audit WHERE action = 'settings.put'") == [(0,)]
+
+
+def test_the_main_agents_model_is_refused_first(client: SignedClient) -> None:
+    body = {"model_access": "auto", "model_id": "unknown-model", "locale": "en", "subagent_model_id": "unknown-too"}
+    assert client.put("/v1/me/settings", json=body).json() == {
+        "error": "params_invalid",
+        "detail": {"pointers": ["/model_id"]},
+    }
+
+
+@pytest.mark.parametrize("model", [" bad", "", 5, ["claude-sonnet-5-5"]], ids=["form", "empty", "number", "list"])
+def test_a_malformed_subagent_model_is_refused(browser: FakeBrowser, client: SignedClient, model: Any) -> None:
+    """The field takes a model ID or null; anything else is refused and leaves the stored model as it is."""
+    assert client.put("/v1/me/settings", json={**PLAIN, "subagent_model_id": SUBAGENTS}).status_code == 200
+    response = client.put("/v1/me/settings", json={**PLAIN, "subagent_model_id": model}, extensions=NO_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert rows(browser.hub, "SELECT subagent_model_id FROM hub.user_settings") == [(SUBAGENTS,)]
+
+
+def test_a_stored_subagent_model_stays_when_only_the_access_changes(browser: FakeBrowser, client: SignedClient) -> None:
+    """ADR-1032 section 1: a stored subagent model is checked when it is given, not again by a request that does
+    not name it - it stays a required model, and a child no access serves fails visibly instead."""
+    assert client.put("/v1/me/settings", json={**PLAIN, "subagent_model_id": SUBAGENTS}).status_code == 200
+    moved = {"model_access": "platform", "model_id": None, "locale": "en"}
+    assert client.put("/v1/me/settings", json=moved).json()["subagent_model_id"] == SUBAGENTS
+    assert rows(browser.hub, "SELECT model_access, subagent_model_id FROM hub.user_settings") == [
+        ("platform", SUBAGENTS)
+    ]
+
+
+def test_the_column_of_the_subagent_model_takes_a_model_id_only(browser: FakeBrowser, client: SignedClient) -> None:
+    assert client.put("/v1/me/settings", json=PLAIN).status_code == 200
+    with pytest.raises(psycopg.errors.CheckViolation), browser.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.user_settings SET subagent_model_id = ''")
+    with pytest.raises(psycopg.errors.CheckViolation), browser.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.user_settings SET subagent_model_id = %s", ("m" * 129,))
+
+
 # --- zero knowledge ---------------------------------------------------------------------------------------------------
 
 

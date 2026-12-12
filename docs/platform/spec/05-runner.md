@@ -2621,7 +2621,14 @@ what the runner does: it carries the order out and reports facts.
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
-  runs on, as a preference.
+  runs on, as a preference. The hub may name the model of such a subagent as the one of its task owner's setting for
+  subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
+  task's, which the runner starts the child on in the same way. It decides nothing about it: when the hub ordered
+  no access for that model, the child fails at its start with the order's reason, and the runner fails the
+  `subagent.request` with a sentence that names the model, the setting, that reason and the two ways on
+  (`model.orders.setting_failure`, the operation's `upstream_error` with that message). The setting is no part of
+  the session environment of §10.3: `CLAUDE_CODE_SUBAGENT_MODEL` and the other model slots stay as they are, and the
+  agent's own helper tools stay disallowed (ADR-1032 §7).
 - **Exhaustion and limits.** The runner keeps none. A gateway `usage` record with status `401`, `403`, `429` or
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
@@ -3986,7 +3993,8 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model. A child that names no model runs the model
-  of the answer: the task's as a required model (ADR-641 §2), else the model of the binding it takes over from its
+  of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
+  a required model (ADR-641 §2), else the model of the binding it takes over from its
   parent (ADR-791 §2), else the owner's default; when nothing of the answer is remembered any more (the device
   state lists the child already, or the daemon restarted) the model of the child's own entry
   (`controller.listed_model`), and only without either the model its parent runs, as a preference. The start then

@@ -25,8 +25,9 @@ The hub decides which model access a session runs on; this device carries the or
   one is dropped (`forget`), and so is the one of a child whose operation ended without a live session (`drop`).
   Neither is left behind to be opened: `records` names the record of every remembered order. With the order the
   answer names the model the hub decided it for and whether that is a required model (`child_model`: `ChildModel`,
-  `parse_model`, `remembered_model`, `model_pref`) - the request's, else the task's, else the owner's default -, kept
-  and dropped with the order: the child starts on that model, as a required one where the hub says so.
+  `parse_model`, `remembered_model`, `model_pref`) - the request's, else the one of the task owner's setting for
+  subagents (ADR-1032; `ChildModel.from_setting`, `setting_failure`), else the task's, else the owner's default -,
+  kept and dropped with the order: the child starts on that model, as a required one where the hub says so.
 - `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
   how many so far, when), so the next try takes the hub's next order without anything waiting for it
   (`model.ordered.attempt`).
@@ -183,29 +184,60 @@ def obeys(desired: Mapping[str, Any] | None) -> bool:
 @dataclass(frozen=True)
 class ChildModel:
     """The model the hub decided the access of a child session for (`child_model` of the registration answer of its
-    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the task's, else the
-    owner's default; None when none of them names one - and whether it is a required model (the request's and the
-    task's are, ADR-641 section 2)."""
+    `subagent.request`, next to `child_access`): `model_id` - the model the request named, else the one of the task
+    owner's setting for subagents (ADR-1032 section 2), else the task's, else the owner's default; None when none of
+    them names one - and whether it is a required model (the request's, the setting's and the task's are, ADR-641
+    section 2). `from_setting`: the hub named the model as the one of the task owner's setting
+    for subagents (`source` `subagent_setting`, ADR-1032 section 3) - a required model like the others, and what the
+    failure of the child's request says when no access serves it (`setting_failure`)."""
 
     model_id: str | None
     required: bool
+    from_setting: bool = False
+
+
+SUBAGENT_SETTING = "subagent_setting"
+"""`source` of `child_model`: the model of the task owner's setting for subagents (the only source the hub names)."""
+MODEL_REASONS = frozenset({"model_access_unavailable", "model_quota_exhausted"})
+"""The session failure reasons of a start without a model access the hub's order names (ADR-818 section 5)."""
+SETTING_FAILURE = (
+    "The subagent did not start ({reason}): its model {model} comes from the personal setting for subagents of the"
+    " task's owner, and no model access of the owner serves that model now. It was not started on another model."
+    " Request the subagent again with an explicit model_id, or the owner changes the setting (web: Model access,"
+    " Subagents; agent tool: agent-platform settings set --subagent-model <model-id|default>)."
+)
+"""The sentence of a failed `subagent.request` whose child took the subagent setting's model (ADR-1032 section 3)."""
 
 
 def parse_model(value: object) -> ChildModel:
-    """`child_model` of a registration answer; `ValueError` for anything the contract does not allow."""
+    """`child_model` of a registration answer; `ValueError` for anything the contract does not allow. A `source`
+    other than `subagent_setting` is read past (a later hub may name more)."""
     found = value if isinstance(value, Mapping) else {}
     model, required = found.get("model_id", ""), found.get("required")
     if not isinstance(required, bool) or not (model is None or isinstance(model, str)):
         raise ValueError("model")
     if model is not None and not _MODEL_RE.fullmatch(model):
         raise ValueError("model")
-    return ChildModel(model, required)
+    return ChildModel(model, required, found.get("source") == SUBAGENT_SETTING)
+
+
+def setting_failure(decided: ChildModel | None, order: Order | None, state: str | None) -> str | None:
+    """The sentence for the parent of a child that took the subagent setting's model (`decided`, as the hub named it)
+    and whose start ended `failed` (`state`) on an order that names no access for lack of one (`order`: the hub's
+    reason, `MODEL_REASONS`); None for every other child, order and end. It reports what the hub named and what
+    happened, nothing else."""
+    if decided is None or not decided.from_setting or state != "failed":
+        return None
+    if order is None or order.kind is not None or order.reason not in MODEL_REASONS:
+        return None
+    return SETTING_FAILURE.format(reason=order.reason, model=decided.model_id)
 
 
 def model_pref(decided: ChildModel | None, fallback: str | None) -> tuple[str | None, bool]:
     """`(model_id_pref, model_required)` of a child the device state does not list (yet): the model the hub decided
-    its access for and whether it is required (`decided`), so the child runs the task's model as a required model
-    also when its request named none (ADR-641 section 2); without a decided model `fallback` as a preference."""
+    its access for and whether it is required (`decided`), so the child runs the model of its task owner's setting
+    for subagents (ADR-1032 section 2), else the task's model, as a required model also when its request named none
+    (ADR-641 section 2); without a decided model `fallback` as a preference."""
     if decided is None or decided.model_id is None:
         return fallback, False
     return decided.model_id, decided.required

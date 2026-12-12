@@ -28,6 +28,17 @@
     "theme": {
       "$ref": "objects.json#/$defs/theme",
       "description": "WM-04 (ADR-906 section 10): optional; without it the stored theme stays; refused with 400 request_invalid and the pointer /theme while the feature work_management is off"
+    },
+    "subagent_model_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "ADR-1032: optional; a model sets the model of the person's subagents (checked like model_id of the same request: 400 params_invalid at /subagent_model_id), null clears it (like the main agent), and without the field the stored value stays"
     }
   },
   "required": [

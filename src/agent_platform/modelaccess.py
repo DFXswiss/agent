@@ -19,6 +19,10 @@ of the page "Model access" (ADR-642) and the card `quota_choice` of the situatio
   and `fallback.operator_to_platform` (default on: from used-up operator subscriptions to DFX access over
   OpenRouter). A hub whose settings carry no `fallback` is of an older release and gets the body it knows unless an
   option asks for the setting.
+- `settings set --subagent-model <model-id|default>` (`subagent_body`, ADR-1032): the model of the user's subagents,
+  `settings.subagent_model_id` - the child sessions of `subagent.request` of the user's tasks that name no model
+  themselves run it, before the task's model; `default` clears it (like the main agent). `status` shows it in
+  `settings` next to `model_id`.
 
 The task's model (ADR-641; twin of the web's model picker):
 
@@ -257,13 +261,29 @@ def model_of(value: object) -> str | None:
     return value if isinstance(value, str) and MODEL_ID.fullmatch(value) else None
 
 
-def model_refusal(error: PlatformError) -> PlatformError:
-    """The hub's refusal of an unknown model (`params_invalid` at `/model_id`) as `invalid_argument` `model_unknown`,
-    whose next step names `agent-platform models`; any other error unchanged."""
+def model_refusal(error: PlatformError, pointer: str = "/model_id") -> PlatformError:
+    """The hub's refusal of an unknown model (`params_invalid` at `pointer`: `/model_id`, or `/subagent_model_id` of
+    the settings) as `invalid_argument` `model_unknown`, whose next step names `agent-platform models`; any other
+    error unchanged."""
     pointers = error.detail.get("pointers")
-    if error.fields.get("hub_error") == "params_invalid" and isinstance(pointers, list) and "/model_id" in pointers:
+    if error.fields.get("hub_error") == "params_invalid" and isinstance(pointers, list) and pointer in pointers:
         return PlatformError("invalid_argument", hub_error="params_invalid", reason="model_unknown")
     return error
+
+
+SUBAGENT_POINTER = "/subagent_model_id"
+"""Where the hub refuses the subagents' model of `PUT /v1/me/settings`."""
+
+
+def subagent_body(value: str | None) -> dict[str, str | None]:
+    """`subagent_model_id` of a `PUT /v1/me/settings` for `settings set --subagent-model <model-id|default>`
+    (ADR-1032): the model of the person's subagents - the child sessions of `subagent.request` of the person's tasks
+    that name no model themselves. `default` clears it (null: like the main agent); without the option the body
+    names no such field and the hub keeps the stored one. Only the form of a model ID is checked here
+    (`model_choice`); which models exist only the hub says (`model_refusal` with `SUBAGENT_POINTER`)."""
+    if value is None:
+        return {}
+    return {"subagent_model_id": None if value == DEFAULT else model_choice(value)}
 
 
 def set_task_model(account: Account, task: str, model: str | None) -> dict[str, Any]:

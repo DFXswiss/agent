@@ -8,6 +8,8 @@ hub, not the runner, sets the binding, with its decision of the session's model 
 family (also for a child session that takes its parent's binding); the runner's walk and its
 `subagents.controller.inherited` are gone. The runner reads a bound session with its bound model, keeps the hub's
 binding with the session and keeps the checks of §5.
+Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): §2 - a subagent that runs the model of its
+task owner's setting for subagents is bound at its own first resolution to that model's family.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -48,6 +50,12 @@ every prompt. The chain in the code (develop at 861a62dd):
    else the hub's; `subagents.controller.inherited`), so a task never mixes families without a model someone chose;
    one that asks for a model (`model_id`) or runs the task's model is bound at its own first resolution to that model's
    family.
+
+   *Amended 2026-12-11 by [ADR-1032](1032-a-personal-model-for-subagents.md) section 4: a subagent that names no
+   model and runs the model of its task owner's setting for subagents (`settings.subagent_model_id`) is a subagent
+   with a chosen model as well: it does not take its parent's binding and is bound at its own first resolution - the
+   hub's first order with an access, ADR-818 §11 - to that model and its family, also when its parent is bound to the
+   other family. One that names nothing while the setting is null takes its parent's binding as before.*
 3. **Kept for the lifetime.** `GET /v1/device/state` names `binding {family, model_id}` for a bound session, and for a
    successor after a device failure or a failed attempt (`failover_of`) the binding of the session it continues. The
    runner takes its own stored binding first, else the hub's. Every resolution of a bound session - a resume after a
@@ -111,6 +119,10 @@ every prompt. The chain in the code (develop at 861a62dd):
    session for a new model (`prompts.deliver`), and the resume runs the bound model. The new task model serves the
    task's next main session (after the former ended) and every subagent started afterwards that names no model of its
    own. The task page says so where the model is changed.
+
+   *Amended 2026-12-11 by [ADR-1032](1032-a-personal-model-for-subagents.md) section 2: a subagent that names no model
+   runs the model of its task owner's setting for subagents when one is set, before the task's model; the new task
+   model then serves only the task's next main session.*
 
 ## Alternatives
 
