@@ -5,6 +5,7 @@ reports of what the provider answered."""
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import threading
@@ -254,7 +255,9 @@ def test_windows_of_a_success_are_reported(rig: Rig, provider: tuple[Provider, s
 def test_an_unknown_or_missing_grant_is_refused(rig: Rig, provider: tuple[Provider, str]) -> None:
     double, upstream = provider
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
-    for bearer in (None, "Bearer " + "B" * 43, "Basic x"):
+    unknown = base64.urlsafe_b64encode(bytes(range(100, 132))).rstrip(b"=").decode()  # well formed, never issued
+    assert grants.bearer("Bearer " + unknown) == bytes(range(100, 132))
+    for bearer in (None, "Bearer " + "B" * 43, "Basic x", "Bearer " + unknown):
         status, _headers, body = rig.post(MESSAGES, BODY, bearer=bearer)
         assert status == 401
         assert json.loads(body)["error"]["type"] == "authentication_error"
@@ -348,6 +351,39 @@ def test_a_provider_that_breaks_off_ends_the_answer(rig: Rig, provider: tuple[Pr
     double.answer = broken
     with pytest.raises(http.client.IncompleteRead):
         rig.post(MESSAGES, BODY)
+
+
+def test_a_provider_that_hangs_up_without_an_answer_is_a_bad_gateway(
+    rig: Rig, provider: tuple[Provider, str]
+) -> None:
+    double, upstream = provider
+    rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
+
+    def silent(handler: BaseHTTPRequestHandler) -> None:
+        handler.close_connection = True
+
+    double.answer = silent
+    status, _headers, body = rig.post(MESSAGES, BODY)
+    assert status == 502
+    assert "upstream_unreachable" in json.loads(body)["error"]["message"]
+    assert reports_of(rig) == []
+
+
+def test_a_broken_stream_keeps_what_was_sent(rig: Rig, provider: tuple[Provider, str]) -> None:
+    double, upstream = provider
+    rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
+
+    def broken(handler: BaseHTTPRequestHandler) -> None:
+        handler.send_response(200)
+        handler.send_header("Transfer-Encoding", "chunked")
+        handler.end_headers()
+        handler.wfile.write(b"5\r\nhello\r\nzz\r\n")  # a chunk size that is no number: the stream breaks
+        handler.close_connection = True
+
+    double.answer = broken
+    status, _headers, body = rig.post(MESSAGES, BODY)
+    assert (status, body) == (200, b"hello")
+    assert reports_of(rig) == []  # a success without windows is no observation
 
 
 def test_an_https_upstream_uses_tls(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

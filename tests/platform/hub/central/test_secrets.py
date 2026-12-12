@@ -190,7 +190,8 @@ def test_the_operator_seals_to_the_certified_central_executors(
     secret_file.write_text("PLATFORMKEY\n")
     good = certificate(desk, executor)
     forged = certificate(desk, runner, root=Ed25519PrivateKey.generate())
-    operator = operator_of([good, forged], [], log)
+    early = certificate(desk, runner, seq=0)  # signed by the root, but before the log certified the device
+    operator = operator_of([good, forged, early], [], log)
     out = io.StringIO()
     cli.put_secret(operator, args(file=str(secret_file)), out)
     [body] = operator.posted

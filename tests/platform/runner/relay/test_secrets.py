@@ -161,6 +161,9 @@ def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519Private
         assert await found.import_pool(store) == 0  # the same version is written once
         found.take([item(kem, "operator_subscription", None, version=2, owner=OWNER)])
         assert await found.import_pool(store) == 1
+        # a token without an end: the record carries none
+        found.take([item(kem, "operator_subscription", "NEWTOKEN", version=3, owner=OWNER)])
+        assert await found.import_pool(store) == 1
 
     asyncio.run(main())
     assert written == [
@@ -177,9 +180,20 @@ def test_the_pool_becomes_further_subscriptions_with_use_pool(kem: X25519Private
             },
         ),
         (OWNER, IDS["operator_subscription"], {"name": "pool-a", "use": {"pool": False, "orgs": []}}),
+        (
+            OWNER,
+            IDS["operator_subscription"],
+            {
+                "name": "pool-a",
+                "use": {"pool": True, "orgs": []},
+                "token": "NEWTOKEN",
+                "kind": "setup_token",
+                "email": None,
+            },
+        ),
     ]
     assert lines[0] == f"pool_import_failed id={IDS['operator_subscription']} error=OSError"
-    assert all("POOLTOKEN" not in line for line in lines)
+    assert all("POOLTOKEN" not in line and "NEWTOKEN" not in line for line in lines)
 
 
 def test_refresh_reads_the_hubs_answer(kem: X25519PrivateKey) -> None:

@@ -9,12 +9,14 @@ import base64
 import secrets
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.central import relay
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
@@ -224,6 +226,45 @@ def test_the_route_stores_and_tells_the_runner(desk: Desk, two: tuple[Actor, Act
     assert answer.json() == {"stored": [grant["grant_id"]], "refused": []}
     told = {str(found.audience.id) for found in published.items() if found.frame == "reconcile"}
     assert runner.id in told
+
+
+def test_the_outbox_handlers_of_the_relay(
+    desk: Desk, two: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_hub.models import outbox as handlers  # noqa: PLC0415
+    from agent_hub.outbox.bodies import RelayKeyBody  # noqa: PLC0415
+
+    runner, executor = two
+    session = session_on(desk, runner)
+    executor_ready(desk, executor, runner)
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        # the runner's `relay_key`: kept for the session on it, at the device's time when it is not ahead
+        pushed = SimpleNamespace(connection=connection, device=UUID(runner.id), now=now)
+        ahead = format_time(now + timedelta(hours=1))
+        handlers.relay_key(pushed, RelayKeyBody(session_id=session, boot_key=KEY, at=ahead))  # type: ignore[arg-type]
+        assert connection.execute(
+            "SELECT reported_at FROM hub.relay_key WHERE session_id = %s", (session,)
+        ).fetchall() == [(now,)]
+        from_executor = SimpleNamespace(connection=connection, device=UUID(executor.id), now=now)
+        with pytest.raises(HubError) as raised:  # a key of a session on another device
+            handlers.relay_key(from_executor, RelayKeyBody(session_id=session, boot_key=KEY, at=ahead))  # type: ignore[arg-type]
+        assert raised.value.code == "forbidden"
+        # a report of the relay: the session of another device is taken only from the executor that serves it
+        owner = handlers.session_of(pushed, session)  # type: ignore[arg-type]
+        assert str(owner[3]) == session
+        monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: None)
+        with pytest.raises(HubError):  # the hub's configuration is not bound yet
+            handlers.session_of(from_executor, session)  # type: ignore[arg-type]
+        monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
+        assert handlers.session_of(from_executor, session) == owner  # type: ignore[arg-type]
+        other, _ = desk.fleet.platform_device()
+        with pytest.raises(HubError) as raised:
+            handlers.session_of(SimpleNamespace(connection=connection, device=UUID(other.id)), session)  # type: ignore[arg-type]
+        assert raised.value.code == "forbidden"
+        with pytest.raises(HubError) as raised:
+            handlers.session_of(from_executor, uuid7())  # type: ignore[arg-type]
+        assert raised.value.code == "not_found"
 
 
 def test_the_relay_serves_only_the_sessions_listed_to_it(desk: Desk, two: tuple[Actor, Actor]) -> None:

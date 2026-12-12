@@ -21,7 +21,6 @@ The token lives in memory only (the hand-off slot, then the API process's creden
 from __future__ import annotations
 
 import base64
-import binascii
 import json
 import re
 from dataclasses import dataclass
@@ -72,10 +71,8 @@ def info(session_id: str) -> bytes:
 def _bytes(text: str) -> bytes:
     if not re.fullmatch(r"[A-Za-z0-9_-]*", text) or len(text) % 4 == 1:
         raise GrantInvalid
-    try:
-        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-    except (binascii.Error, ValueError):
-        raise GrantInvalid from None
+    # the alphabet and the length are checked: the padded text always decodes
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def open_grant(boot_key: Opener, session_id: str, grant_id: str, sealed: str) -> Grant:

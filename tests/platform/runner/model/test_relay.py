@@ -14,10 +14,11 @@ from typing import Any
 
 import pytest
 
-from agent_runner.model import gateways, relay
+from agent_runner.model import gateways, ordered, relay
 from agent_runner.model.access import Stamp, provisions
+from agent_runner.model.orders import Order
 
-from ..sessions.kit import session_id
+from ..sessions.kit import ORG, desired, session_id
 from .fallback_kit import FKit, fallback_kit, listed, order, state
 from .kit import MARKERS, TOKEN, model_env, store_record, subscription_body
 from .test_operator import pool_dir
@@ -32,11 +33,13 @@ def grant(key: str = KEY, grant_id: str = GRANT) -> dict[str, str]:
     return {"grant_id": grant_id, "boot_key": key, "sealed": SEALED}
 
 
-def relay_state(n: int, given: dict[str, Any], *, granted: dict[str, str] | None = None) -> dict[str, Any]:
+def relay_state(
+    n: int, given: dict[str, Any], *, granted: dict[str, str] | None = None, **extra: Any
+) -> dict[str, Any]:
     entry = listed(n, given)
     if granted is not None:
         entry["relay"] = granted
-    return state(entry, central={"functions": ["relay"]})
+    return state(entry, central={"functions": ["relay"]}, **extra)
 
 
 async def relay_golden(found: FKit, changes: tuple[str, ...] = ("ADR-538-P3-relay",)) -> None:
@@ -214,17 +217,186 @@ def test_the_renewal_follows_the_hubs_newest_grant(store_dsn: str, tmp_path: Pat
         count = len(found.credentials())
         await gateways.refresh(env, session)
         assert len(found.credentials()) == count
-        # no grant for the key the guest named last: the gateway keeps what it holds, the key is reported again
-        relay.memory(found.context).reported.pop(sid)
+        # no grant for the key the guest named last: the gateway keeps what it holds, the key stays reported (the
+        # outbox item is written once per key, `relay.report_key`)
         found.set_desired(relay_state(1, given))
         await gateways.refresh(env, session)
         assert len(found.credentials()) == count
+        assert [b["boot_key"] for k, b in await found.kit.outbox() if k == "relay_key"] == [KEY]
         # an order without an access takes the access away as for every session
         found.set_desired(relay_state(1, order(2, None, None, reason="model_access_unavailable")))
         assert await gateways.relay_target(env, session, None) == gateways.KEEP
         no_secret(found, await found.kit.outbox())
 
     case(store_dsn, tmp_path, body)
+
+
+def test_dfx_access_carries_the_budget_and_never_the_platform_key(store_dsn: str, tmp_path: Path) -> None:
+    budget = {"platform_budget": {"usd_per_org_day": 5.0, "spent_today_by_org": {ORG: 1.0}}}
+
+    async def body(found: FKit) -> None:
+        await relay_golden(found)
+        found.guest.create_answer = {"state": "sandbox_ready", "boot_key": KEY}
+        answer_relay(found, {"grant": "opened", "boot_key": KEY})
+        given = order(1, "platform", None)
+        found.set_desired(relay_state(1, given, granted=grant(), **budget))
+        report = await found.start(1, access=None)
+        assert report.started, found.kit.lines
+        [(sid, credential)] = found.credentials()
+        assert credential["access"] == "platform"
+        assert credential["relay"] == {"grant_id": GRANT, "sealed": SEALED}
+        assert credential["budget"]["usd_per_day"] == 5.0
+        assert {"upstream_base_url", "auth_value", "auth_header"}.isdisjoint(credential)
+        # the renewal of DFX access carries the budget of the day with the hub's newest grant
+        await found.state(sid, "idle")
+        session = await found.stored(sid)
+        newer = "01a269d0-0000-7000-8000-0000000000bb"
+        found.set_desired(relay_state(1, given, granted=grant(grant_id=newer), **budget))
+        await gateways.refresh(found.kit.session_env, session)
+        renewed = found.credentials()[-1][1]
+        assert (renewed["relay"]["grant_id"], renewed["budget"]["usd_per_day"]) == (newer, 5.0)
+        # the ordered access of a renewal: the policy only, a spent budget refuses no renewal, no key is taken
+        found.set_desired(
+            relay_state(1, given, platform_budget={"usd_per_org_day": 1.0, "spent_today_by_org": {ORG: 2.0}})
+        )
+        resolved = await ordered.provide(found.kit.session_env, desired(1), Order(1, "platform"), start=False)
+        assert resolved.credential["relay"] is None
+        assert resolved.credential["access"] == "platform"
+        assert {"upstream_base_url", "auth_value", "auth_header"}.isdisjoint(resolved.credential)
+        no_secret(found, await found.kit.outbox())
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_spent_budget_refuses_a_start_on_dfx_access(store_dsn: str, tmp_path: Path) -> None:
+    spent = {"platform_budget": {"usd_per_org_day": 1.0, "spent_today_by_org": {ORG: 2.0}}}
+
+    async def body(found: FKit) -> None:
+        await relay_golden(found)
+        found.guest.create_answer = {"state": "sandbox_ready", "boot_key": KEY}
+        answer_relay(found, {"grant": "opened", "boot_key": KEY})
+        found.set_desired(relay_state(1, order(1, "platform", None), granted=grant(), **spent))
+        report = await found.start(1, access=None)
+        assert (report.started, report.reason) == (False, "budget_exceeded")
+        assert found.credentials() == []
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_session_without_any_boot_key_keeps_its_gateway(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        from agent_runner.model.orders import parse  # noqa: PLC0415
+
+        env = found.kit.session_env
+        found.set_desired(relay_state(1, order(1, "subscription", "own")))
+        session = SimpleNamespace(
+            id="01a269d0-0000-7000-8000-0000000000cc",
+            depth=0,
+            model_access="subscription",
+            org_id=ORG,
+            vm_id=None,
+            owner_id="",
+            boot_key=None,
+        )
+        given = parse(order(1, "subscription", "own"))
+        assert await gateways.relay_target(env, session, given) == gateways.KEEP  # type: ignore[arg-type]
+        assert [kind for kind, _body in await found.kit.outbox()].count("relay_key") == 0
+
+    case(store_dsn, tmp_path, body)
+
+
+class KeyEnv:
+    """A runner env double for `report_key`, `ready` and `answered`: an outbox list, a log list and a clock."""
+
+    def __init__(self, desired: dict[str, Any] | None = None) -> None:
+        self.context = SimpleNamespace()
+        self.desired = desired
+        self.items: list[tuple[str, dict[str, Any]]] = []
+        self.lines: list[str] = []
+        self.now = 0.0
+        self.outbox = SimpleNamespace(enqueue=self._enqueue)
+
+    async def _enqueue(self, _conn: object, kind: str, body: dict[str, Any]) -> None:
+        self.items.append((kind, body))
+
+    def transaction(self) -> Any:
+        class Tx:
+            async def __aenter__(self) -> object:
+                return object()
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+        return Tx()
+
+    def at(self) -> str:
+        return "2026-12-12T12:00:00.000Z"
+
+    def log(self, line: str) -> None:
+        self.lines.append(line)
+
+    def clock(self) -> float:
+        return self.now
+
+
+def test_the_key_is_reported_once_per_session_and_key() -> None:
+    async def main() -> None:
+        env = KeyEnv()
+        await relay.report_key(env, "s1", KEY)
+        await relay.report_key(env, "s1", KEY)
+        await relay.report_key(env, "s1", NEW_KEY)
+        assert [body["boot_key"] for _kind, body in env.items] == [KEY, NEW_KEY]
+        assert relay.current_key(env, "s1", KEY) == NEW_KEY
+        assert relay.current_key(env, "s2", KEY) == KEY
+
+    asyncio.run(main())
+
+
+def test_ready_waits_for_the_grant_of_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def main() -> None:
+        env = KeyEnv({"sessions": []})
+        # no key at all: nothing is reported, no grant can fit
+        with pytest.raises(relay.NoGrant):
+            await relay.ready(env, "s1", {"access": "platform", "relay": None}, None)
+        assert env.items == []
+        slept: list[float] = []
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            if len(slept) == 2:  # the hub lists the grant while the runner waits
+                env.desired = {"sessions": [{"session_id": "s1", "relay": grant()}]}
+            env.now += seconds
+
+        monkeypatch.setattr(relay.asyncio, "sleep", sleep)
+        body = await relay.ready(env, "s1", {"access": "platform", "relay": None}, KEY)
+        assert body == {"access": "platform", "relay": {"grant_id": GRANT, "sealed": SEALED}}
+        assert slept == [relay.POLL_S, relay.POLL_S]
+        # the key the guest named last stands in for a missing key of the answer
+        assert await relay.ready(env, "s1", {"access": "platform", "relay": None}, None) == body
+        # no grant within the wait: NoGrant, logged
+        env.desired, env.now = {"sessions": []}, 0.0
+        with pytest.raises(relay.NoGrant):
+            await relay.ready(env, "s1", {"access": "platform", "relay": None}, KEY)
+        assert env.now >= relay.GRANT_WAIT_S
+        assert env.lines[-1] == "runner.model relay_no_grant session_id=s1"
+
+    asyncio.run(main())
+
+
+def test_the_answers_of_the_guest() -> None:
+    async def main() -> None:
+        env = KeyEnv()
+        assert await relay.answered(env, "s1", {"grant": "opened", "boot_key": KEY})
+        assert env.items == []
+        # an older guest answers nothing: nothing was opened, no key is reported
+        assert not await relay.answered(env, "s1", None)
+        assert not await relay.answered(env, "s1", {"grant": "stale", "boot_key": 7})
+        assert env.items == []
+        assert not await relay.answered(env, "s1", {"grant": "stale", "boot_key": NEW_KEY})
+        assert [body["boot_key"] for _kind, body in env.items] == [NEW_KEY]
+        assert env.lines.count("runner.model relay_grant_stale session_id=s1") == 3
+
+    asyncio.run(main())
 
 
 def test_the_relay_target_of_the_orders() -> None:

@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives import hpke
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_guest import gateway as guest_gateway
+from agent_guest import gateway_credentials, relay_grant
 from agent_guest.control import ControlContext
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, server
@@ -28,6 +29,7 @@ from .conftest import OAUTH_TOKEN, OPUS, Api, all_journal_text, messages
 EXECUTOR = "01a269d0-0000-7000-8000-000000000004"
 DEVICE = "01a269d0-0000-7000-8000-000000000003"
 OWNER = "01a269d0-0000-7000-8000-000000000006"
+SESSION_GRANT = "01a269d0-0000-7000-8000-000000000005"
 
 
 class Boot:
@@ -97,10 +99,13 @@ def serve(book: books.Book, issued: grants.Issued, upstream: str) -> None:
     book.replace({issued.token_digest: (issued.grant_id, SESSION_ID)}, {SESSION_ID: served})
 
 
-def credential_texts() -> str:
-    """Every credential the API processes of this test hold, as text."""
+def credential_texts(guest: Guest) -> str:
+    """Every credential the API processes of this test hold, as text: the gateways registered since the guest of the
+    test was made (those of earlier tests of the same worker stay in the process-wide registry until collected)."""
     found = []
     for gateway in list(guest_gateway._GATEWAYS.values()):
+        if any(gateway is known for known in guest.earlier):
+            continue
         for session in gateway.store.sessions():
             held = gateway.store.lookup(session)
             assert held is not None
@@ -118,12 +123,14 @@ class Guest:
     context: ControlContext
     control: ControlClient
     api: Api
+    earlier: tuple[Any, ...] = ()  # held, so no gateway of the test can take the place of an earlier one
 
 
 @pytest.fixture
 def guest(context: ControlContext, control_client: ControlClient, session: Any, api: Api) -> Guest:
     del session  # the working session the provisioning names
-    return Guest(context, control_client, api)
+    earlier = tuple(guest_gateway._GATEWAYS.values())
+    return Guest(context, control_client, api, earlier)
 
 
 def test_no_provider_credential_reaches_the_runner_or_the_vm(
@@ -148,7 +155,7 @@ def test_no_provider_credential_reaches_the_runner_or_the_vm(
     assert answer.status == 200, answer.body
     assert answer.json()["content"][0]["text"] == "Hello."
     # the VM holds the grant token, never the provider's credential
-    held = credential_texts()
+    held = credential_texts(guest)
     assert OAUTH_TOKEN not in held
     assert base64.urlsafe_b64encode(token).rstrip(b"=").decode() in held
     assert OAUTH_TOKEN not in all_journal_text(context)
@@ -190,13 +197,42 @@ def test_a_grant_of_another_session_is_refused(
     boot = Boot()
     vars(context)["boot_key"] = boot
     issued, _token = grant_for(boot.public_text, relay_url)
-    # a document that names another session, sealed under this session's info: opens, but is refused
-    document = json.loads(json.dumps({"x": 1}))
-    sealed = grants.seal(boot.public_text, SESSION_ID, json.dumps(document).encode())
-    body = {**relay_form(issued), "relay": {"grant_id": issued.grant_id, "sealed": sealed}}
-    reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
-    assert reply.status == 400
-    assert reply.json()["detail"]["pointers"] == ["/relay/sealed"]
+    other = "01a269d0-0000-7000-8000-0000000000dd"
+    # a whole document of another session or of another grant, sealed under this session's info: it opens, but the
+    # guest refuses it; a document that is no grant at all likewise
+    for named_session, named_grant in ((other, issued.grant_id), (SESSION_ID, other), (None, None)):
+        if named_session is None:
+            plaintext = json.dumps({"x": 1}).encode()
+        else:
+            plaintext = grants.document(
+                grant_id=named_grant,
+                session_id=named_session,
+                device_id=DEVICE,
+                executor=EXECUTOR,
+                family="claude",
+                wire="anthropic-messages",
+                relay=relay_url,
+                token=secrets.token_bytes(32),
+                issued_at=datetime.now(UTC),
+            )
+        sealed = grants.seal(boot.public_text, SESSION_ID, plaintext)
+        body = {**relay_form(issued), "relay": {"grant_id": issued.grant_id, "sealed": sealed}}
+        reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
+        assert reply.status == 400, (named_session, named_grant)
+        assert reply.json()["detail"]["pointers"] == ["/relay/sealed"]
+
+
+def test_the_gateway_adds_no_provider_header_to_a_relayed_session() -> None:
+    token = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    grant = relay_grant.Grant(SESSION_GRANT, SESSION_ID, "https://relay.example/relay/v1", "anthropic-messages", token)
+    policy = {"access": "subscription", "models_allowed": [{"model_id": OPUS, "context_window": 1_000_000}]}
+    relayed = gateway_credentials.parse_credential(relay_grant.credential_body(grant, policy))
+    headers = relayed.upstream_headers([("content-type", "application/json")])
+    assert [name for name, _value in headers if name.lower() == "anthropic-beta"] == []
+    assert headers[-1] == ("authorization", f"Bearer {token}")
+    # a beta the client asked for itself goes on unchanged
+    asked = relayed.upstream_headers([("anthropic-beta", "one-beta")])
+    assert ("anthropic-beta", "one-beta") in asked
 
 
 def test_a_guest_without_a_boot_key_refuses_the_relay_form(
