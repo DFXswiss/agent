@@ -81,6 +81,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
+from agent_hub.features import Switches
 from agent_hub.github import identities
 from agent_hub.handling import task as handling_task
 from agent_hub.http.context import HubContext
@@ -102,6 +103,7 @@ from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 from agent_hub.stream import presence
 from agent_hub.tasks import fields
+from agent_hub.watchers import changes as watched
 
 Connection = psycopg.Connection[Any]
 KINDS = ("task.meta", "prompt")
@@ -455,9 +457,10 @@ def create_task(
         handling=handling,
     )
     actor = Actor("user", user)
+    switches = context.config.features
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
     special = orchestrator or analysis is not None
-    named = handling_task.requested(handling, captured=captured, special=special, switches=context.config.features)
+    named = handling_task.requested(handling, captured=captured, special=special, switches=switches)
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -545,6 +548,7 @@ def create_task(
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)
+            watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
             outcome.effects.org_frame(org_id, "task", rows.task_json(connection, task_id) or {})
             outcome.body = {
                 "task": rows.task_json(connection, task_id),
@@ -563,6 +567,7 @@ def create_task(
             effects=outcome.effects,
             triggered_by=user,
         )
+        watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
         outcome.body = {
             "task": rows.task_json(connection, task_id),
             "session": _session_answer(connection, str(session_id)),
@@ -655,15 +660,16 @@ def _start_progress(
     now: datetime,
     *,
     running_only: bool = False,
+    told: tuple[Switches, Effects],
     first: HubContext | None = None,
 ) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
-    change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens. A prompt with
-    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706). `first` (the hub's
-    context) for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012 section 1,
-    `agent_hub.handling.task.on_first_start`)."""
-    if running_only:
+    change is a row `task.fields` of the task's history (ADR-455 section 1) and tells the task's watchers
+    (`told`: the hub's switches and the effects of the request; ADR-906 section 9). True when the task reopens. A
+    prompt with `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706). `first`
+    (the hub's context) for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012
+    section 1, `agent_hub.handling.task.on_first_start`)."""    if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
     if first is not None:
@@ -678,6 +684,7 @@ def _start_progress(
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
+        watched.status_moved(connection, told[0], task, user=cast(UUID, actor.id), now=now, effects=told[1])
     return reopen
 
 
@@ -740,7 +747,13 @@ def add_prompt(
             refresh_task(connection, task, now, actor, outcome.effects)
         elif main is None or main.state in ENDING or task.state == "closed":
             reopen = _start_progress(
-                connection, task, actor, now, running_only=running_only, first=context if main is None else None
+                connection,
+                task,
+                actor,
+                now,
+                running_only=running_only,
+                told=(context.config.features, outcome.effects),
+                first=context if main is None else None,
             )
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)

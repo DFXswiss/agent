@@ -174,6 +174,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
     "/v1/orgs/{org}/topics/{topic}/work": ONE,
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
+    # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/watchers": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     "/v1/orgs/{org}/devices": "paged",
