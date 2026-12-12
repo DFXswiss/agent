@@ -621,9 +621,19 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   commit of `DFXswiss/agent` carries a check run `agent/approval` (the tip of `develop`, `6775b921`, and the open #968
   read): no central executor runs the gate yet (ADR-538 P2, #944, open; section 8 steps 2 and 3). The guard's status
   is no required check of the `develop` ruleset either, so until the gate runs, removing the guard leaves this
-  repository's pull requests without any A38 judgment. This pull request is therefore merged only after the gate has
-  posted `agent/approval` on real pull requests of this repository, red while an A38 rule is unmet and green once all
-  hold (a head on a stale base included), and that evidence is recorded in it.
+  repository's pull requests without any A38 judgment. This pull request was therefore to be merged only after the
+  gate had posted `agent/approval` on real pull requests of this repository, red while an A38 rule is unmet and green
+  once all hold (a head on a stale base included), with that evidence recorded in it.
+- **Merged on the owner's approval, without that evidence (2026-12-12).** The owner approved the merge of #976 before
+  the gate had judged any pull request (no commit of `DFXswiss/agent` carried `agent/approval` on 2026-12-12 either),
+  and it is in `develop` as `e76cfc45`. From then until the gate runs, nothing judges A38 for this repository's pull
+  requests into `develop`: a person who merges one checks its Review 1 and Review 2 comments on its head and its light
+  checks by hand. Auto-merge of this repository waits meanwhile, since its `guard` fact is the gate's check run, which
+  is missing (fail closed). The evidence is recorded here once the gate has judged. Before the gate judges this
+  repository, it needs the rest of section 8 step 2 (follow-up 7: the App's permission Variables read and its active
+  webhook, without which no event reaches the gate), a platform device of DEV that runs as the central executor and
+  reads the webhook feed (ADR-538 P2, #1028) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device; the policy's
+  switch for `dev` is on). The check becomes a merge gate only with the rulesets of step 4.
 - **Fail-closed effects to expect.** A head pushed before the merge may still carry a red `A38 / report` status;
   every failing status of a head keeps `agent/approval` red, so such a head needs a new push. A branch from before the
   merge still carries the two workflow files: until it takes `develop`, the gate refuses it with "unclassified
