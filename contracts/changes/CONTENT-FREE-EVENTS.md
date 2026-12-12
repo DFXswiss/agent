@@ -17,13 +17,15 @@ changed lines of the file). A record with a `patch` no longer validates (`additi
 The keys stay; their content changes:
 
 - `input`: the JSON text of the *facts* of the input by the allow-list of the tool (`contentfree.FACTS`,
-  `PLATFORM_FACTS`, `COUNTS`): paths, patterns, flags, numbers, the first line of a shell command (at most 200
-  characters) and line counts in place of contents (`content_lines`, `old_lines`, `new_lines`, `command_lines`, ...);
-  `{}` for a tool not on the list.
+  `PLATFORM_FACTS`, `COUNTS`): paths, patterns, flags, numbers, of a shell command (`Bash`,
+  `mcp__platform__workvm_exec`) only its program name - the first whitespace-separated word, at most 64 characters,
+  and only when it is a plain word of `[A-Za-z0-9._/+-]`, else nothing - and line counts in place of contents
+  (`content_lines`, `old_lines`, `new_lines`, `command_lines`, ...); `{}` for a tool not on the list.
 - `input_summary`: the first path, pattern, URL, query, type, description or command of the facts; empty without one.
-- `result_summary`: empty for a successful call; the first line of the error (at most 200 characters) for a failed call
-  of a listed tool, only `Exit code <n>` for a shell command, `interrupted` for a call without result. `maxLength` 256
-  (65536 before).
+- `result_summary`: empty for a successful call. For a failed call: the first line of the error (at most 200
+  characters) of a built-in file tool (Claude Code's own message), only `Exit code <n>` of a shell command, only the
+  error code of a platform tool (its message may quote a job's output or a page), nothing for every other tool;
+  `interrupted` for a call without result. `maxLength` 256 (65536 before).
 - new optional `result_lines` (a count): the number of lines of the result, whose text is not kept.
 
 Fixtures: `valid/basic.json` (empty `result_summary`, `result_lines`), `valid/failed.json` (a failed shell command),
@@ -37,17 +39,26 @@ hub cannot read a sealed body (ADR-003); the runner reduces every such body befo
 (`agent_runner.sessions.journal`) and states so with this `ref`. Readers do not check it (the kind matrix of
 `enums/event-kinds.json` is unchanged), so the events stored before stay readable; nothing stored is deleted (E-66).
 
-## `common.json#/$defs/event_ref`: the header `ref` may be the mark
+## `common.json#/$defs/event_ref`: the header `ref` is widened
 
 The `ref` of `event_header`, `event_header_other` and of `events/objects.json` `header_device` and
-`header_operation_params` is `event_ref`: a UUID, empty (as before), or `content-free:1`. The binding of the mark to
-`session.tool` and `session.file` is the hub's check at receipt (above), not part of the schema.
+`header_operation_params` was `uuid_or_empty`; it is now `event_ref`: a UUID, empty (as before), or `content-free:1`.
+The binding of the mark to `session.tool` and `session.file` is the hub's check at receipt (above), not part of the
+schema. The code never needed the change: the E1 check of hub, runner and web takes any `ref` of
+`[A-Za-z0-9._:/-]{1,200}`.
 
-## Compatibility
+## Compatibility and deploy order
 
-- An older guest image in a running VM keeps writing contents into its journal; the runner reduces each record before
-  it seals it, so nothing of it leaves the device and the session goes on.
-- An older runner sends these events without the `ref`: the hub rejects that outbox item (`client_outdated`, the
-  runner logs `item_rejected` and goes on); the session goes on without that tool or file line in the chat.
-- An older web client shows a new `session.tool` with its head line and no result text, and a new `session.file`
-  without the "Show changes" button.
+Deploy the **runners before the hub**.
+
+- **A newer runner, an older hub:** works. The older hub's E1 check takes the mark (its `ref` pattern
+  `[A-Za-z0-9._:/-]{1,200}` accepts `content-free:1`), its kind matrix sets no `ref` rule for these kinds, and it
+  stores the reduced events as any other.
+- **An older runner, a newer hub:** the older runner sends these events without the mark and with contents; the hub
+  rejects each such outbox item (`409 client_outdated`; the runner logs `item_rejected`, raises
+  `outbox_item_rejected` and goes on) until the runner is updated. The session goes on without those tool and file
+  lines in the chat; every other item is stored.
+- **An older guest image in a running VM** keeps writing contents into its journal; the newer runner reduces each record
+  before it seals it, so nothing of it leaves the device and the session goes on.
+- **Readers** (web, runners, an older web client) do not check the `ref` of these kinds: events stored before stay
+  readable, and new ones read on an older web client show their head line without result text or patch.

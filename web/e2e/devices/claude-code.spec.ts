@@ -39,7 +39,8 @@ async function openTask(page: Page, baseURL: string) {
   await expect(page.getByTestId('terminal.start')).toHaveCount(0);
   await sessionEvents(session, [
     { kind: 'session.output', body: { text: 'Reading the expiry check.' } },
-    { kind: 'session.tool', body: { name: 'Bash', input_summary: 'npm test', input: '{"command":"npm test"}' } },
+    // a command keeps its program name only (owner decision of 2026-12-12): `npm test` becomes `npm`
+    { kind: 'session.tool', body: { name: 'Bash', input_summary: 'npm', input: '{"command":"npm test"}' } },
     { kind: 'session.file', body: { path: 'src/session.ts', op: 'edit', sha256: 'a'.repeat(64), size: 9 } },
   ]);
   return { user, task, session };
@@ -100,7 +101,8 @@ test('looks like Claude Code: the text protocol in the page frame and one docked
   await expect(protocol.getByTestId('chat.prompt.text').first()).toContainText('❯');
   await expect(protocol.getByTestId('claude.tools.summary')).toHaveText('Ran 1 shell command');
   await protocol.getByTestId('claude.tools.summary').click();
-  await expect(protocol).toContainText('Bash(npm test)');
+  await expect(protocol).toContainText('Bash(npm)');
+  await expect(protocol).not.toContainText('npm test');
   await expect(protocol).toContainText('Update(src/session.ts)');
   await expect(page.getByTestId('claude.status')).toContainText("don't ask on");
   // no terminal screen of any kind, one input on the whole page

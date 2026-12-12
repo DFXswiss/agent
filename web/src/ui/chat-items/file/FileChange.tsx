@@ -1,12 +1,14 @@
 // One file change (06-web.md section 5.2): "Changed `path`" (or "Deleted") with its size and its time; the chat item
-// `session.file` and each file of a `file-group`. A `session.file` event carries no patch (owner decision of
-// 2026-12-12, ADR-025 addendum: the hub stores no copy of code, git holds the change). An event stored before that
-// decision may still hold a patch: it is drawn the same way and its patch is not read.
+// `session.file` and each file of a `file-group`. A new `session.file` event carries no patch (owner decision of
+// 2026-12-12, ADR-025 addendum: the hub stores no copy of code, git holds the change). The frontend shows what the
+// database holds: an event stored before that decision that holds a patch shows it behind a button (`FilePatch`), as
+// stored.
 import { formatNumber } from '../../../core/i18n';
 import { isRecord } from '../../../core/registry';
 import type { TimelineItem } from '../../../core/chat/timeline';
 import { useI18n } from '../../i18n';
 import { EventTime } from '../../task-tabs/chat/EventTime';
+import { FilePatch } from './FilePatch';
 
 const OPS = new Set(['write', 'edit', 'delete']);
 
@@ -24,6 +26,7 @@ export function FileChange({ item }: { readonly item: TimelineItem }) {
   const op = isRecord(body) && typeof body.op === 'string' && OPS.has(body.op) ? body.op : 'edit';
   const size = sizeOf(body, op);
   const form = size !== null && new Intl.PluralRules(locale).select(size) === 'one' ? 'one' : 'other';
+  const patch = isRecord(body) && typeof body.patch === 'string' ? body.patch : null;
   return (
     <div className="flex flex-col gap-1 text-sm" data-testid="chat.file" data-op={op}>
       <p className="flex flex-wrap items-center gap-2">
@@ -38,6 +41,7 @@ export function FileChange({ item }: { readonly item: TimelineItem }) {
         )}
         <EventTime at={at} />
       </p>
+      {patch !== null && <FilePatch patch={patch} />}
     </div>
   );
 }

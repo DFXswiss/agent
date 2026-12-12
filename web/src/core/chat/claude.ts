@@ -1,8 +1,8 @@
 // How Claude Code draws a conversation, as text (KONZEPT E-46, ADR-105 addendum of 2026-12-02): the pure part of the
 // tab "Claude Code" – the head of a tool call ("Read(app.py)", "platform - get_operation (MCP)(operation_id: "…")"),
 // the lines of its result (a summary such as "Read 12 lines", or the output and the count of the folded lines), the
-// pairing of an edit call with its file change (no diff: an event carries no patch, ADR-025 addendum of 2026-12-12),
-// the runs of tool calls that its normal
+// pairing of an edit call with its file change, the numbered rows of the unified diff an event stored before
+// 2026-12-12 holds (a new event carries no patch, ADR-025 addendum), the runs of tool calls that its normal
 // view folds into one line ("Read 1 file, called platform 2 times · 1 failed") and the end of a turn ("Worked for 12s
 // · done 21:22"). The reference is Claude Code 2.1.330 (the version of `images/versions.json`), as the pull request of
 // this addendum compares it item by item; `web/tests/ui/claude-code-look.txt` holds the expected text.
@@ -516,4 +516,53 @@ export function turns(
 /** When the running turn of the timeline `items` began (`deliveredOrder`, `turns`), for the spinner; null: no prompt. */
 export function turnSince(items: readonly TimelineItem[], withdrawn: ReadonlySet<string> = new Set()): number | null {
   return walkTurns(deliveredOrder(items, withdrawn), true, withdrawn).since;
+}
+
+export type DiffKind = 'add' | 'remove' | 'context' | 'gap';
+
+export interface DiffRow {
+  readonly kind: DiffKind;
+  /** The line number in the new file (removed lines: in the old file); null for a gap between hunks. */
+  readonly number: number | null;
+  readonly text: string;
+}
+
+export interface Diff {
+  readonly rows: readonly DiffRow[];
+  readonly added: number;
+  readonly removed: number;
+}
+
+const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+
+/** A unified diff (the `patch` of a `session.file` stored before 2026-12-12; a new event has none) as the numbered rows
+ * Claude Code shows, with the counts of its summary. */
+export function diffRows(patch: string): Diff {
+  const rows: DiffRow[] = [];
+  let added = 0;
+  let removed = 0;
+  let old = 0;
+  let next = 0;
+  let hunks = 0;
+  for (const line of patch.split('\n')) {
+    const hunk = HUNK.exec(line);
+    if (hunk !== null) {
+      if (hunks > 0) rows.push({ kind: 'gap', number: null, text: '...' });
+      hunks += 1;
+      old = Number(hunk[1]);
+      next = Number(hunk[2]);
+    } else if (hunks === 0 || line.startsWith('\\')) {
+      // the file header (--- a/…, +++ b/…) and "\ No newline at end of file"
+    } else if (line.startsWith('+')) {
+      rows.push({ kind: 'add', number: next++, text: line.slice(1) });
+      added += 1;
+    } else if (line.startsWith('-')) {
+      rows.push({ kind: 'remove', number: old++, text: line.slice(1) });
+      removed += 1;
+    } else if (line.startsWith(' ')) {
+      rows.push({ kind: 'context', number: next++, text: line.slice(1) });
+      old += 1;
+    }
+  }
+  return { rows, added, removed };
 }

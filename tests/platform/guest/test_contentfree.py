@@ -55,7 +55,7 @@ def record(
         (
             "Bash",
             {"command": f"cat > a.py <<'EOF'\n{SECRET}\nEOF", "description": "write the file", "timeout": 600000},
-            {"command": "cat > a.py <<'EOF'", "command_lines": 3, "description": "write the file", "timeout": 600000},
+            {"command": "cat", "command_lines": 3, "description": "write the file", "timeout": 600000},
         ),
         ("TodoWrite", {"todos": [{"content": SECRET, "status": "pending"}]}, {"todos": 1}),
         ("Task", {"description": "review", "prompt": SECRET, "subagent_type": "general"},
@@ -70,7 +70,7 @@ def record(
         (
             "mcp__platform__workvm_exec",
             {"command": f"python - <<'EOF'\n{SECRET}\nEOF", "wait_seconds": 30, "stdin": SECRET},
-            {"command": "python - <<'EOF'", "command_lines": 3, "wait_seconds": 30},
+            {"command": "python", "command_lines": 3, "wait_seconds": 30},
         ),
         ("mcp__platform__browser_type", {"target": "e3", "text": SECRET, "submit": True},
          {"target": "e3", "submit": True}),
@@ -123,15 +123,23 @@ def test_errors_keep_their_first_line_only_where_it_is_no_content() -> None:
     long = "File does not exist: " + "x" * 300 + f"\n{SECRET}"
     assert cf.error_text("Read", long, True) == long[: cf.ERROR_CHARS]
     assert cf.error_text("Read", long, False) == ""  # a successful call keeps no text at all
-    assert cf.error_text("mcp__platform__get_task", "not_found\ndetails", True) == "not_found"
     assert cf.error_text("Bash", f"Exit code 2\n{SECRET}", True) == "Exit code 2"
     assert cf.error_text("Bash", f"{SECRET}\nExit code 2", True) == ""  # output first: nothing
     refusal = "<tool_use_error>Error: No such tool available: Bash.</tool_use_error>\nmore"
     assert cf.error_text("Bash", refusal, True) == refusal.split("\n", maxsplit=1)[0]
-    assert cf.error_text("mcp__platform__workvm_exec", "Exit code -9", True) == "Exit code -9"
     assert cf.error_text("Grep", cf.INTERRUPTED, True) == cf.INTERRUPTED
     assert cf.error_text("Bash", cf.INTERRUPTED, True) == cf.INTERRUPTED
-    assert cf.error_text("UnknownTool", "boom", True) == ""  # an unknown tool keeps no free text
+    # a platform tool keeps its error code only: its message may quote a job's output or a page
+    for tool in ("workvm_output", "workvm_browse", "browser_snapshot", "workvm_exec", "get_task"):
+        failed = json.dumps({"error": "params_invalid", "message": f"output: {SECRET}"})
+        assert cf.error_text(f"mcp__platform__{tool}", failed, True) == "params_invalid"
+        assert cf.error_text(f"mcp__platform__{tool}", "params_invalid", True) == "params_invalid"  # reduced
+        assert cf.error_text(f"mcp__platform__{tool}", f"{SECRET} happened", True) == ""
+    assert cf.error_code(json.dumps({"error": "Not A Code", "message": "x"})) == ""
+    assert cf.error_code(json.dumps(["error"])) == ""
+    # every tool but the built-in file tools keeps no error text: the subagent's answer, a fetched page, an output
+    for tool in ("Task", "Agent", "WebFetch", "WebSearch", "BashOutput", "UnknownTool"):
+        assert cf.error_text(tool, f"{SECRET}\nmore", True) == ""
 
 
 def test_lines_count_texts_and_lists() -> None:
@@ -155,7 +163,7 @@ def test_each_kept_value_is_reduced_by_its_key() -> None:
     }
     facts = cf.input_facts("Bash", tool_input)
     assert facts == {
-        "command": "c" * cf.COMMAND_CHARS,
+        "command": "c" * cf.PROGRAM_CHARS,
         "command_lines": 2,
         "description": "d" * cf.TEXT_CHARS,
         "run_in_background": False,
@@ -168,16 +176,40 @@ def test_each_kept_value_is_reduced_by_its_key() -> None:
     assert cf.input_facts("Grep", odd) == {"-n": True, "offset": -3}
 
 
+@pytest.mark.parametrize(
+    ("command", "kept"),
+    [
+        ("git status --short", "git"),
+        ("./scripts/ci.sh --fast", "./scripts/ci.sh"),
+        ("python3 -c 'import os; print(os.environ)'", "python3"),
+        ("  npm\ttest", "npm"),
+        (f"cat > a.py <<'EOF'\n{SECRET}\nEOF", "cat"),
+        ("x" * 100 + " arg", "x" * 64),
+        ("A=1 make", None),  # an assignment first: no plain program name, nothing kept
+        ("echo $(cat secret.txt)", "echo"),
+        ("$(cat secret.txt)", None),
+        ("'quoted program' arg", None),
+        ("", None),
+        ("   ", None),
+    ],
+)
+def test_a_command_keeps_only_its_program_name(command: str, kept: str | None) -> None:
+    """Owner rule (2026-12-12): no code in any form - a command keeps its program name only, a plain word."""
+    assert cf.program(command) == kept
+    facts = cf.input_facts("Bash", {"command": command})
+    assert facts.get("command") == kept
+    assert facts["command_lines"] == cf.lines(command)
+    assert cf.input_facts("Bash", facts) == facts  # idempotent
+
+
 def test_counts_are_taken_from_the_source_or_kept_from_a_reduced_record() -> None:
     assert cf.input_facts("Write", {"content": "a\nb"}) == {"content_lines": 2}
     assert cf.input_facts("Write", {"content_lines": 7}) == {"content_lines": 7}
     # a valid count wins over its source: a reduced record keeps it (its source is cut or already a count)
     assert cf.input_facts("Write", {"content": "a\nb", "content_lines": 99}) == {"content_lines": 99}
     assert cf.input_facts("MultiEdit", {"edits": 3}) == {"edits": 3}
-    assert cf.input_facts("Bash", {"command": "cat <<EOF", "command_lines": 4}) == {
-        "command": "cat <<EOF",
-        "command_lines": 4,
-    }
+    reduced = cf.input_facts("Bash", {"command": "cat <<EOF", "command_lines": 4})
+    assert reduced == {"command": "cat", "command_lines": 4}
     assert cf.input_facts("Write", {"content": "a\nb", "content_lines": "7"}) == {"content_lines": 2}
     assert cf.input_facts("Write", {"content_lines": "7"}) == {}
     assert cf.input_facts("Write", {"content_lines": True}) == {}

@@ -260,7 +260,8 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
       tool_use_id: `t${n}`,
       name: 'Bash',
       input_summary: `cat ${n}`,
-      input: JSON.stringify({ command: `cat ${n}`, command_lines: 1 }),
+      // a command keeps its program name only; the description names the call
+      input: JSON.stringify({ command: 'cat', command_lines: 1, description: `cat ${n}` }),
       result_summary: '',
       result_lines: lines,
       is_error: false,
@@ -300,7 +301,9 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
   // the last tool call opens with the facts of its input and the line count of its result, nothing to clip
   const last = page.getByTestId('chat.tool').last();
   await last.locator('summary').click();
-  await expect(last.getByTestId('chat.tool.input')).toHaveText(`{"command":"cat ${TOOLS}","command_lines":1}`);
+  await expect(last.getByTestId('chat.tool.input')).toHaveText(
+    `{"command":"cat","command_lines":1,"description":"cat ${TOOLS}"}`,
+  );
   await expect(last.getByTestId('chat.tool.result')).toHaveText('65,536 lines');
   await expect(last.getByTestId('chat.more')).toHaveCount(0);
 }

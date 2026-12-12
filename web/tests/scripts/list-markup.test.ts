@@ -304,6 +304,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the Claude Code form of the operation card (ADR-105 addendum): the labels of one entry (at most 100), one ' +
       'GitHub page of issues or pull requests (per_page at most 100) and the facts of one operation',
   },
+  'src/ui/claude-items/parts/File.tsx': {
+    count: 2,
+    reason:
+      'the two parts of a change summary (added, removed) and the rows of one diff of an event stored with its patch ' +
+      'before 2026-12-12: DIFF_ROWS (50) or WRITE_ROWS (10) until opened, a patch of at most 64 KiB as stored then',
+  },
   'src/ui/claude-items/parts/Hook.tsx': {
     count: 1,
     reason: 'the denials of one run of tool calls (at most RUN_MAX = 50 items, core/chat/claude.ts groupTools)',

@@ -198,12 +198,12 @@
         },
         "input": {
           "type": "string",
-          "description": "JSON text of the facts of the tool input by the allow-list of its tool (agent_guest/contentfree.py FACTS, PLATFORM_FACTS, COUNTS): paths, patterns, flags, numbers, the first line of a command and line counts instead of contents; {} for a tool not on the list",
+          "description": "JSON text of the facts of the tool input by the allow-list of its tool (agent_guest/contentfree.py FACTS, PLATFORM_FACTS, COUNTS): paths, patterns, flags, numbers, only the program name of a shell command (its first word, a plain word of at most 64 characters, else nothing) and line counts instead of contents; {} for a tool not on the list",
           "maxLength": 65536
         },
         "result_summary": {
           "type": "string",
-          "description": "empty for a successful call; for a failed call of a listed tool the first line of the error (at most 200 characters), for a shell command only 'Exit code <n>', 'interrupted' for a call without result",
+          "description": "empty for a successful call; for a failed call of a built-in file tool the first line of the error (at most 200 characters), of a shell command only 'Exit code <n>', of a platform tool only its error code; nothing for every other tool; 'interrupted' for a call without result",
           "maxLength": 256
         },
         "result_lines": {

@@ -16,9 +16,11 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
 
 * ``input`` - the JSON text of the *facts* of the input, by an allow-list per tool (``FACTS``; ``PLATFORM_FACTS`` for
   the platform's own tools ``mcp__platform__<tool>``): only the keys named there, each value reduced by its key
-  (``_value``): a path at most ``PATH_CHARS`` characters, a URL ``URL_CHARS``, a shell command its first line at most
-  ``COMMAND_CHARS`` characters (``command_lines`` counts all its lines, so a heredoc body or a script never travels),
-  any other text its first line at most ``TEXT_CHARS``; a number, a flag, a list of at most ``LIST_ITEMS`` short texts.
+  (``_value``): a path at most ``PATH_CHARS`` characters, a URL ``URL_CHARS``, a shell command only its program name
+  (``program``: the first whitespace-separated word, at most ``PROGRAM_CHARS`` characters, and only when it is a plain
+  word of ``PROGRAM_RE`` - else nothing; ``command_lines`` counts its lines), so no code of a command travels, also not
+  a one-line script; any other text its first line at most ``TEXT_CHARS``; a number, a flag, a list of at most
+  ``LIST_ITEMS`` short texts.
   Content an input carries - ``content`` of ``Write``, ``old_string``/``new_string`` of ``Edit``, ``edits``,
   ``new_source``, ``todos``, a prompt, the ``params`` of an operation - is replaced by a count (``COUNTS``:
   ``content_lines``, ``old_lines``, ``new_lines``, ``edits``, ``source_lines``, ``todos``, ``questions``). A tool not
@@ -26,16 +28,19 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
 * ``input_summary`` - the first path, pattern, URL, query, type, description or command of the facts
   (``SUMMARY_KEYS``), at most ``SUMMARY_CHARS`` characters; empty without one.
 * ``result_summary`` - never the output of a successful call (it is the file read, the lines found, the command's
-  output): empty. For a failed call of a listed tool the first line of the error, at most ``ERROR_CHARS``
-  characters; for a shell command (``EXIT_TOOLS``) only ``Exit code <n>``, since its error is the command's output (or
-  the first line of a refusal of Claude Code itself, ``<tool_use_error>...``, when no command ran);
-  ``interrupted`` for a call without result; nothing for an unknown tool.
+  output): empty. For a failed call it keeps only what cannot quote output, a file or a page: a built-in file tool of
+  ``ERROR_TEXT_TOOLS`` the first line of its error, at most ``ERROR_CHARS`` characters (Claude Code's own messages:
+  "File does not exist.", "String to replace not found in file."); a shell command (``EXIT_TOOLS``) only
+  ``Exit code <n>``, since its error is the command's output (or the first line of a refusal of Claude Code itself,
+  ``<tool_use_error>...``, when no command ran); a platform tool only its error code (``{"error": <code>, ...}`` of
+  ``mcp/objects.json#/$defs/tool_error``; its message may quote a job's output or a page); ``interrupted`` for a call
+  without result; nothing for every other tool (``Task``/``Agent``, ``WebFetch``, ``BashOutput``, unknown tools).
 * ``result_lines`` - the number of lines of the result, a count instead of the text.
 
 The reduction is idempotent - a reduced record reduces to itself - so the guest, its journal and the runner can each
 apply it. A count already in a record as a valid count is kept (a reduced record: its source is gone, already a count
-- ``edits``, ``todos``, ``questions`` - or already cut to its first line - ``command``); otherwise it is taken from the
-source. A count a raw input carries itself is thus kept as given: a number, never content.
+- ``edits``, ``todos``, ``questions`` - or already cut to its program name - ``command``); otherwise it is taken from
+the source. A count a raw input carries itself is thus kept as given: a number, never content.
 """
 
 from __future__ import annotations
@@ -54,7 +59,9 @@ hub refuses such an event without it (``client_outdated``, ``agent_hub.events.st
 MAX_COUNT = 9007199254740991
 PATH_CHARS = 4096
 URL_CHARS = 2048
-COMMAND_CHARS = 200
+PROGRAM_CHARS = 64
+PROGRAM_RE = re.compile(r"[A-Za-z0-9._/+-]+")
+"""A plain program name (``git``, ``npm``, ``./scripts/ci.sh``, ``python3``); anything else of a command is dropped."""
 TEXT_CHARS = 256
 ERROR_CHARS = 200
 SUMMARY_CHARS = 256
@@ -113,7 +120,7 @@ FACTS: Mapping[str, tuple[str, ...]] = {
 """The input keys each tool keeps (module docstring); the counts of ``COUNTS`` come on top."""
 
 PLATFORM_FACTS: Mapping[str, tuple[str, ...]] = {
-    "request_operation": ("type", "idempotency_key"),
+    "request_operation": ("type",),
     "get_operation": ("operation_id", "wait_seconds"),
     "get_subagent_result": ("session_id", "wait_seconds"),
     "get_context": (),
@@ -167,12 +174,35 @@ COUNTS: Mapping[str, Mapping[str, str]] = {
 }
 """Per tool: a count key and the input key it counts (lines of a text, items of a list)."""
 
-EXIT_TOOLS = frozenset({"Bash", f"{PLATFORM_PREFIX}workvm_exec"})
+EXIT_TOOLS = frozenset({"Bash"})
 """Tools whose error is the output of a command: only its exit code is kept, or the first line of a refusal of Claude
 Code itself (``TOOL_ERROR``), which comes before any command ran."""
+ERROR_TEXT_TOOLS = frozenset(
+    {
+        "Read",
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "NotebookRead",
+        "Glob",
+        "Grep",
+        "LS",
+        "KillBash",
+        "KillShell",
+        "TodoWrite",
+        "AskUserQuestion",
+        "ExitPlanMode",
+        "Skill",
+    }
+)
+"""Built-in tools whose error is a message of Claude Code itself (a missing file, a string not found), never the
+content it read: the first line is kept. Every other tool keeps no error text, a platform tool its error code."""
 TOOL_ERROR = "<tool_use_error>"
 SUMMARY_KEYS = ("file_path", "notebook_path", "path", "pattern", "url", "query", "type", "description", "command")
 _EXIT_RE = re.compile(r"Exit code (-?[0-9]{1,10})")
+_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""An error code of ``mcp/objects.json#/$defs/tool_error`` (and of every other closed code list of the platform)."""
 
 
 def facts_of(name: str) -> tuple[str, ...] | None:
@@ -201,13 +231,21 @@ def _count(value: object) -> bool:
     return type(value) is int and 0 <= value <= MAX_COUNT
 
 
-def _text(key: str, value: str) -> str:
+def program(command: str) -> str | None:
+    """The program name of a shell command: its first whitespace-separated word, at most ``PROGRAM_CHARS`` characters,
+    when that is a plain word of ``PROGRAM_RE``; else None (nothing of the command is kept)."""
+    words = command.split(None, 1)
+    word = words[0][:PROGRAM_CHARS] if words else ""
+    return word if PROGRAM_RE.fullmatch(word) else None
+
+
+def _text(key: str, value: str) -> str | None:
     if key in PATH_KEYS:
         return value[:PATH_CHARS]
     if key in URL_KEYS:
         return value[:URL_CHARS]
     if key in COMMAND_KEYS:
-        return first_line(value, COMMAND_CHARS)
+        return program(value)
     return first_line(value, TEXT_CHARS)
 
 
@@ -238,7 +276,7 @@ def input_facts(name: str, tool_input: object) -> dict[str, Any]:
                 facts[key] = fact
     for count, source in COUNTS.get(name, {}).items():
         if _count(values.get(count)):
-            facts[count] = values[count]  # a reduced record: its source is gone or already cut (first line)
+            facts[count] = values[count]  # a reduced record: its source is gone or already cut (program name)
         elif source in values:
             facts[count] = lines(values[source])
     return facts
@@ -253,6 +291,15 @@ def input_summary(facts: Mapping[str, Any]) -> str:
     return ""
 
 
+def _parsed(text: object) -> object:
+    if not isinstance(text, str):
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):  # cut at 64 KiB by an older guest, or nested deeper than the parser takes
+        return None
+
+
 def error_text(name: str, result: str, is_error: bool) -> str:
     """The ``result_summary`` of a call (module docstring): empty unless it failed."""
     if not is_error:
@@ -264,7 +311,19 @@ def error_text(name: str, result: str, is_error: bool) -> str:
             return first_line(result, ERROR_CHARS)
         found = _EXIT_RE.match(result)
         return found.group(0) if found else ""
-    return first_line(result, ERROR_CHARS) if facts_of(name) is not None else ""
+    if name.startswith(PLATFORM_PREFIX):
+        return error_code(result)
+    return first_line(result, ERROR_CHARS) if name in ERROR_TEXT_TOOLS else ""
+
+
+def error_code(result: str) -> str:
+    """The error code of a failed platform tool call (``{"error": <code>, "message": ...}``; the message may quote a
+    job's output or a page and is never kept), or of a reduced record (the code alone); else empty."""
+    if _CODE_RE.fullmatch(result):
+        return result
+    parsed = _parsed(result)
+    code = parsed.get("error") if isinstance(parsed, dict) else None
+    return code if isinstance(code, str) and _CODE_RE.fullmatch(code) else ""
 
 
 def canonical(value: object) -> str:
@@ -287,15 +346,6 @@ def tool_record(
         "is_error": is_error,
         "duration_ms": duration_ms,
     }
-
-
-def _parsed(text: object) -> object:
-    if not isinstance(text, str):
-        return None
-    try:
-        return json.loads(text)
-    except (ValueError, RecursionError):  # cut at 64 KiB by an older guest, or nested deeper than the parser takes
-        return None
 
 
 def tool_body(body: Mapping[str, Any]) -> dict[str, Any]:

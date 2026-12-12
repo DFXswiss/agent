@@ -1,8 +1,8 @@
 {
   "tool_use_id": "toolu_01X",
   "name": "Bash",
-  "input_summary": "npm test",
-  "input": "{\"command\":\"npm test\",\"command_lines\":1}",
+  "input_summary": "Run the tests",
+  "input": "{\"command\":\"npm\",\"command_lines\":1,\"description\":\"Run the tests\"}",
   "result_summary": "Exit code 1",
   "is_error": true,
   "duration_ms": 12,

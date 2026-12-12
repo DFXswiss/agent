@@ -5,6 +5,7 @@
   "files.show": "Dateien anzeigen",
   "files.hide": "Dateien ausblenden",
   "files.more": "Weitere Dateien anzeigen ({count} weitere)",
+  "patch.hide": "Änderungen ausblenden",
   "files.previous": "Vorherige Dateien anzeigen ({count} weitere)",
   "files.first": "Zurück zu den ersten Dateien"
 }

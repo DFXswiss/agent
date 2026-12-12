@@ -1322,11 +1322,15 @@ the look of Claude Code started locally.
     "Interrupted · What should Claude do instead?" for a call without result; a click opens the calls, each
     `● Name(args)` (green, red when it failed) with `⎿` and its result ("Read 2 lines", "12 lines of output" - an event
     keeps a result's line count, not its text, since the owner's decision of 2026-12-12 -, "Error: …" in red; an event
-    stored before shows "Found 1 file" or the output folded after three lines into "… +N lines (ctrl+o to expand)");
+    stored before shows its stored text, as the database holds it: "Found 1 file" or the output folded after three
+    lines into "… +N lines (ctrl+o to expand)");
     every other tool call (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is such a `● Name(args)` of its own;
   - a file change: `● Update(path)` with `⎿ Updated path`, a written file `● Write(path)` with `⎿ Wrote path`, a
-    deleted one `● Delete(path)` with `⎿ Deleted path`; no diff rows, since the event carries no patch (ADR-025
-    addendum of 2026-12-12; a stored event with one is drawn the same way); runs of file changes `● Update(N files)`. The
+    deleted one `● Delete(path)` with `⎿ Deleted path`; a new event carries no patch (ADR-025 addendum of 2026-12-12),
+    so it gets no diff rows. The frontend shows what the database holds: an event stored before that holds a patch is
+    drawn as Claude Code draws it, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
+    green, a new file `⎿ Wrote 3 lines to path`, folded after 50 rows (10 for a new file); runs of file changes
+    `● Update(N files)`. The
     successful edit tool call of a file change is not drawn as well (`withoutFileCalls`; the guest journals it as
     `session.tool` and as `session.file`); one without a file item of the same session (a path outside the workspace)
     stays a `● Update(path)` without result lines;
@@ -1602,12 +1606,15 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     comments; `github.update_issue` shows the new state and reason (KOR-25), `github.update_pull_request` the pull
     request (linked) and its state (HOT-30). Texts from GitHub are untrusted: they are
     rendered only as text (never as Markdown or HTML), and only `https:` URLs become links.
-  - `session.file` – "Changed `path`" (or "Deleted") with its size and time; no patch: the event carries none since the
-    owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git holds the change). An event
-    stored before that still holds a patch is drawn the same way and its patch is not read. Two or more
+  - `session.file` – "Changed `path`" (or "Deleted") with its size and time. A new event carries no patch since the
+    owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git holds the change). The
+    frontend shows what the database holds: an event stored before that decision that holds a patch shows it as stored,
+    behind "Show changes" (monospace, no syntax highlighting dependency, rendered only while expanded and at most
+    20 000 characters at a time, "Show more"); whether such old data is removed is the owner's separate decision
+    (E-66). Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
     expands to the list of files, 50 at a time ("Show more files", at most 200 rendered; beyond that the first files
-    give way behind "Show previous files"), each with its path and size. A link to the commit or pull request of a
+    give way behind "Show previous files"), each with its path, size and, when stored, its patch. A link to the commit or pull request of a
     change is not shown: the event names neither, and the client derives no such link of its own (the frontend shows
     what the database holds).
   - `session.hook` with `deny` – muted row "Blocked: <tool> (<reason>)".

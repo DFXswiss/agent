@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   deliveredOrder,
+  diffRows,
   duration,
   editedFiles,
   groupTools,
@@ -142,6 +143,46 @@ describe('tool results', () => {
     expect(toolResult('Bash', INTERRUPTED, true)).toMatchObject({ interrupted: true, error: true });
     expect(textLines('a\nb\n\n')).toEqual(['a', 'b']);
     expect(textLines('')).toEqual([]);
+  });
+});
+
+describe('diffs of events stored with a patch (before 2026-12-12)', () => {
+  it('numbers the rows of a unified diff and counts its lines', () => {
+    const patch = [
+      '--- a/app.py',
+      '+++ b/app.py',
+      '@@ -1,3 +1,3 @@',
+      ' def add(a, b):',
+      '-    return a - b',
+      '+    return a + b',
+      '\\ No newline at end of file',
+      '@@ -10,2 +10,3 @@',
+      ' x',
+      '+y',
+      '+z',
+      '-w',
+      '',
+    ].join('\n');
+    expect(diffRows(patch)).toEqual({
+      rows: [
+        { kind: 'context', number: 1, text: 'def add(a, b):' },
+        { kind: 'remove', number: 2, text: '    return a - b' },
+        { kind: 'add', number: 2, text: '    return a + b' },
+        { kind: 'gap', number: null, text: '...' },
+        { kind: 'context', number: 10, text: 'x' },
+        { kind: 'add', number: 11, text: 'y' },
+        { kind: 'add', number: 12, text: 'z' },
+        { kind: 'remove', number: 11, text: 'w' },
+      ],
+      added: 3,
+      removed: 2,
+    });
+    expect(diffRows('@@ -0,0 +1 @@\n+only')).toEqual({
+      rows: [{ kind: 'add', number: 1, text: 'only' }],
+      added: 1,
+      removed: 0,
+    });
+    expect(diffRows('')).toEqual({ rows: [], added: 0, removed: 0 });
   });
 });
 
