@@ -370,9 +370,12 @@ def test_an_archived_status_comes_back_but_nothing_leads_to_an_archived_one(desk
     assert refusal(flow.put()) == (400, "request_invalid", {"pointers": ["/transitions/0/archived"]})
     flow.transitions = [move(edge, None, review, archived=True), move(new_id(), flow.todo, review)]
     assert refusal(flow.put()) == (400, "request_invalid", {"pointers": ["/transitions/1/archived"]})
-    # an archived status has no tasks to hand over a second time
+    # an archived status has no tasks to hand over a second time: its stored successor (here the default status of
+    # its category) is taken back as it was read, another one is refused
     flow.transitions = [move(edge, None, review, archived=True)]
     flow.statuses[3] = status(review, "inProgress", archived=True, move_to=flow.doing)
+    assert flow.put().status_code == 200
+    flow.statuses[3] = status(review, "inProgress", archived=True, move_to=flow.todo)
     assert refusal(flow.put()) == (400, "request_invalid", {"pointers": ["/statuses/3/move_to"]})
     # the status first, then its transition
     flow.statuses[3] = status(review, "inProgress")

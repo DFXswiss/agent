@@ -938,7 +938,7 @@ holds IDs, codes, positions and times; the names are the sealed events `workflow
 | `GET /v1/orgs/{org}/topics/work` | org:member | `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects. A topic the list does not name uses the built-in default workflow |
 | `GET /v1/orgs/{org}/topics/{topic}/work` | org:member | → `{topic}`: `topic_work {topic_id, workflow_id\|null}`, what the hub holds about a topic (`404` for an unknown topic) |
 | `PUT /v1/orgs/{org}/topics/{topic}/workflow` | org:admin | `{workflow_id:uuid\|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow. A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise) |
-| `GET /v1/tasks/{task}/transitions` | task:read | → `{task_id, workflow_id\|null, category, status_id\|null, transitions:[{transition_id\|null, to_status_id\|null, category, blocked_by:[{condition, field\|null}]}]}`: the moves the task may take now |
+| `GET /v1/tasks/{task}/transitions` | task:read | → `{task_id, workflow_id\|null, category, status_id\|null, transitions:[{transition_id\|null, to_status_id\|null, category, blocked_by:[{condition, field\|null}]}]}`: the moves the task may take now, from its final status (`status_id`; a task whose move waits for the job is answered in the status the move takes it to) |
 
 **The status of a task.** `task_row.status` keeps its three codes and is the category of the task's status;
 `status_id` is an own status of the workflow of the task's topic, null the default status of the category - its one
@@ -984,11 +984,18 @@ name is taken over by the default status of its category. **A move is bounded:**
 tasks. The request moves its share; the hub job `workflows.moves` (every 5 s, at most five steps of 2000 tasks per
 pass, each step its own transaction) moves the rest from what the rows store, also after a restart and whatever the
 feature switch says. Until its step a task still names the status that went - an archived status, or a status of the
-topic's former workflow -, which takes no new task; a target that is no live status of the same category any more
-when the step runs is the default status. Each moved task gets one audit row `task.fields` `{status_id,
-from_status_id, cause}` (`cause` `status_archived` or `workflow_change`) with the admin of the change as its actor,
-and its `task` frame. The answer names no task and no number of tasks. A task's category never changes by
-configuration.
+topic's former workflow -, which takes no new task. **Where a waiting task goes is fixed by the stored configuration
+alone** and is where a move of every change in one go had taken it, also when further changes come before the job
+(ADR-906 §1, "The invariant of a move that waits"): a status that goes takes over every stored successor and every
+`mapping` value of a topic of its workflow that named it; a topic's new `mapping` is stored carried forward for every
+status its tasks still hold; an archive moves only the tasks of topics that use the workflow, the others go by their
+topic's `mapping`. A status change of a waiting task and the transitions read start from that final status. Two
+changes wait for the job and are `409 conflict` with `detail.reason` `moving` meanwhile: taking back the archive of a
+status whose tasks still wait, and giving a topic back a workflow some of its tasks still wait to leave. A status that
+stays archived may be sent back with its stored `move_to` (the body is the whole workflow); another `move_to` is
+`400`. Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
+`status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame. The answer
+names no task and no number of tasks. A task's category never changes by configuration.
 
 **Bounds.** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization
 (`413 quota_exceeded`, `detail.quota` scope `org`); 30 live statuses and 200 live transitions per workflow

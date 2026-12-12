@@ -192,6 +192,26 @@ the contract changes `contracts/changes/WM-02.md`).
   whatever the switch says (invariant 10). There is no pending state that refuses anything: until its step a task
   names the status that went, which takes no new task and is answered with the workflow's archived statuses; its
   category is unchanged, so the row is valid at every moment. The answer names no task and no number (invariant 2).
+- **The invariant of a move that waits.** At every moment each task that holds a gone status - an archived one, or
+  one of a workflow its topic no longer uses - has exactly one final status, given by the stored configuration
+  alone and the same as a move of every change in one go would give, whatever order requests and steps of the job
+  take (`agent_hub.workflows.store.final_status`): an archived status of the topic's workflow goes to its stored
+  successor (`move_to`), a status of another workflow to what the topic's `mapping` names for it, null and anything
+  else to the default status of the task's category. One step answers, because the writes keep every `move_to` and
+  every value of a `mapping` a live status or null: a status that goes takes over, in the same transaction, every
+  successor and every mapping value of a topic of its workflow that named it; a topic's new `mapping` is carried
+  forward for every status its tasks still hold, through their final status under the old configuration; the
+  request's own move of an archive takes only the tasks of topics that use the workflow. Every move - the
+  request's, the job's (which takes the organization's lock of the configuration first, the first lock of every
+  configuration write, then workflow rows, then task rows) - moves a task to its final status, and a status change
+  and the answer of the moves a task may take start from it. Two changes have no clean rule while tasks wait, and
+  are refused with `409 conflict`, `detail.reason` `moving`, until the job has moved them: taking back the archive of
+  a status whose tasks wait (back, they would stay where a move in one go had taken them away), and giving a topic
+  back a workflow some of its tasks still wait to leave (their status would read as their own again). A seeded
+  property test compares random sequences of these changes and of single steps of the job with a model that moves
+  at once (`tests/platform/hub/workflows/test_final_status.py`).
+- **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
+  again; another successor is refused, because its tasks have theirs already.
 - **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
   100 stored statuses and 200 live and 400 stored transitions per workflow, 8 conditions per transition. The largest
   `workflow.profile` - a name, 100 status names and 400 transition names of 60 characters - stays below the event

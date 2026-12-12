@@ -6,7 +6,9 @@ commands against the real hub are `tests/platform/tool/realhub/test_workflows_re
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
+from random import Random
 from typing import Any
 
 import pytest
@@ -261,7 +263,11 @@ def test_a_resolution_is_saved_whole_or_named(sealed: list[Any], monkeypatch: py
     _refused("name_invalid", workflows.resolution_save, Hub({}), ORG, "\n")
     # a new one stands at the end of the list
     row = {"resolution_id": RESOLUTION, "position": 2}
-    hub = Hub({listing: {"resolutions": [{}, {}]}, ("PUT", path): {"resolution": row}})
+    # a listed resolution without an ID of its form is an answer out of form
+    for odd in ({}, {"resolution_id": "x"}, {"resolution_id": OPEN, "position": "1"}):
+        _refused("response_invalid", workflows.resolution_list, Hub({listing: {"resolutions": [odd]}}), ORG)
+    two = [{"resolution_id": OPEN}, {"resolution_id": DOING}]
+    hub = Hub({listing: {"resolutions": two}, ("PUT", path): {"resolution": row}})
     assert workflows.resolution_save(hub, ORG, "Fixed")["resolution"] == {**row, "name": "Fixed", "names_locked": False}
     assert hub.calls[1] == ("PUT", path, {"position": 2})
     assert [event["body"] for event in sealed] == [{"name": "Fixed"}]
@@ -305,9 +311,15 @@ def test_the_topics_are_read_page_by_page(sealed: list[Any]) -> None:
     )
     found = workflows.topic_work(hub, ORG, None, FLOW)
     assert (len(found["topics"]), found["topics"][-1], found["total"]) == (201, last[0], 201)
-    # a full page whose last row names no topic ends the reading instead of asking for the same page again
-    odd = Hub({("GET", f"{base}?limit=200"): {"topics": [*first[:199], {"topic_id": "x"}], "total": 500}})
+    # a full page whose last row names no topic of this hub's form ends the reading instead of asking for the same
+    # page again; a row that names no topic at all is an answer out of form
+    v4 = {"topic_id": "01930000-0000-4000-8000-000000000001", "workflow_id": None}
+    odd = Hub({("GET", f"{base}?limit=200"): {"topics": [*first[:199], v4], "total": 500}})
     assert len(workflows.topic_work(odd, ORG)["topics"]) == 200
+    broken = Hub({("GET", f"{base}?limit=200"): {"topics": [*first[:199], {"topic_id": "x"}], "total": 500}})
+    _refused("response_invalid", workflows.topic_work, broken, ORG)
+    untotalled = Hub({("GET", f"{base}?limit=200"): {"topics": [], "total": "500"}})
+    _refused("response_invalid", workflows.topic_work, untotalled, ORG)
     one = f"/v1/orgs/{ORG}/topics/{TOPIC}/work"
     for answer in ({}, {"topic": {"topic_id": OPEN}}):
         _refused("response_invalid", workflows.topic_work, Hub({("GET", one): answer}), ORG, TOPIC)
@@ -405,7 +417,8 @@ def test_names_that_cannot_be_opened_are_locked_never_empty(
     names are unknown, and the next version of such a workflow is not written over them."""
     newest: dict[str, Any] = {FLOW: None, RESOLUTION: None}
     monkeypatch.setattr(workflows, "_newest", lambda account, org, kind: newest)
-    stored = {"workflow_id": FLOW, "version": 2, "statuses": [{"status_id": OPEN}], "transitions": []}
+    open_row = {"status_id": OPEN, "category": "todo", "category_default": True, "archived_at": None}
+    stored = {"workflow_id": FLOW, "version": 2, "statuses": [open_row], "transitions": []}
     path = f"/v1/orgs/{ORG}/workflows/{FLOW}"
     shown = workflows.workflow_show(Hub({("GET", path): {"workflow": stored}}), ORG, FLOW)["workflow"]
     assert (shown["name"], shown["names_locked"], shown["statuses"][0]["name"]) == (None, True, None)
@@ -434,8 +447,9 @@ def test_names_that_cannot_be_opened_are_locked_never_empty(
 
 def test_the_names_a_query_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
     """`status_names`: the statuses of the live workflows that are no default status, named by their newest
-    profiles; a default status, a status without a readable name and an entry out of form name nothing. An answer
-    of the hub that is not of its form is not taken. `resolution_names`: every readable resolution."""
+    profiles; a default status and a status without a readable name name nothing. An answer of the hub that is not
+    of its form - also one entry of it - ends the search with `response_invalid`. `resolution_names`: every
+    readable resolution."""
     second = "01930000-0000-7000-8000-0000000000b2"
     newest: dict[str, Any] = {
         FLOW: {"name": "Support", "statuses": {OPEN: "Open", REVIEW: "In review", DONE: "Done"}},
@@ -444,24 +458,33 @@ def test_the_names_a_query_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     monkeypatch.setattr(workflows, "_newest", lambda account, org, kind: newest)
     listing = ("GET", f"/v1/orgs/{ORG}/workflows")
-    statuses = [
-        {"status_id": OPEN, "category_default": True},
-        {"status_id": REVIEW, "category_default": False},
-        {"status_id": DONE},
-        {"status_id": DOING, "category_default": False},
-        "junk",
-        {"status_id": 5, "category_default": False},
-    ]
-    hub = Hub(
+
+    def row(status_id: Any, default: Any, category: str = "inProgress") -> Any:
+        return {"status_id": status_id, "category": category, "category_default": default, "archived_at": None}
+
+    statuses = [row(OPEN, True, "todo"), row(REVIEW, False), row(DONE, True, "completed"), row(DOING, False)]
+
+    def hub_with(found: list[Any]) -> Any:
+        return Hub(
+            {
+                listing: {"workflows": [{"workflow_id": FLOW}, {"workflow_id": second}]},
+                ("GET", f"/v1/orgs/{ORG}/workflows/{FLOW}"): {"workflow": {"workflow_id": FLOW, "statuses": found}},
+                ("GET", f"/v1/orgs/{ORG}/workflows/{second}"): {
+                    "workflow": {"workflow_id": second, "statuses": [row(EDGE, False)]}
+                },
+            }
+        )
+
+    assert workflows.status_names(hub_with(statuses), ORG) == {REVIEW: "In review"}
+    for entry in ("junk", row(5, False), row(REVIEW, None), row(REVIEW, False, "begun")):
+        _refused("response_invalid", workflows.status_names, hub_with([*statuses, entry]), ORG)
+    no_statuses = Hub(
         {
-            listing: {"workflows": [{"workflow_id": FLOW}, {"workflow_id": second}]},
-            ("GET", f"/v1/orgs/{ORG}/workflows/{FLOW}"): {"workflow": {"workflow_id": FLOW, "statuses": statuses}},
-            ("GET", f"/v1/orgs/{ORG}/workflows/{second}"): {
-                "workflow": {"workflow_id": second, "statuses": [{"status_id": EDGE, "category_default": False}]}
-            },
+            listing: {"workflows": [{"workflow_id": FLOW}]},
+            ("GET", f"/v1/orgs/{ORG}/workflows/{FLOW}"): {"workflow": {"workflow_id": FLOW}},
         }
     )
-    assert workflows.status_names(hub, ORG) == {REVIEW: "In review"}
+    _refused("response_invalid", workflows.status_names, no_statuses, ORG)
     assert workflows.status_names(Hub({listing: {"workflows": []}}), ORG) == {}
     odd: list[dict[str, Any]] = [{"workflows": [{"workflow_id": "x"}]}, {"workflows": [{}]}]
     for answer in odd:
@@ -474,6 +497,188 @@ def test_the_names_a_query_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     _refused("response_invalid", workflows.status_names, no_list, ORG)
     assert workflows.resolution_names(Hub({}), ORG) == {RESOLUTION: "Fixed", FLOW: "Support"}
+
+
+# ----------------------------------------------------------------------------------- answers of any shape of the hub
+
+
+def _summary(workflow: str = FLOW) -> dict[str, Any]:
+    return {"workflow_id": workflow, "version": 2, "created_by": ORG, "archived_at": None, "live_statuses": 3}
+
+
+def _full(workflow: str = FLOW) -> dict[str, Any]:
+    return {
+        **_summary(workflow),
+        "statuses": [
+            {"status_id": OPEN, "category": "todo", "category_default": True, "archived_at": None},
+            {"status_id": REVIEW, "category": "inProgress", "category_default": False, "archived_at": None},
+        ],
+        "transitions": [
+            {
+                "transition_id": EDGE,
+                "from_status_id": None,
+                "to_status_id": REVIEW,
+                "conditions": [],
+                "archived_at": None,
+            }
+        ],
+    }
+
+
+def _valid(method: str, path: str) -> Any:  # noqa: PLR0911 - one answer per route
+    """What the hub answers to a request of the commands, by its path."""
+    tail = path.split("?", 1)[0]
+    ref = tail.rstrip("/").split("/")
+    if re.search(r"/workflows$", tail):
+        return {"workflows": [_summary()]}
+    if "/workflows/" in tail:
+        return {"workflow": _full(ref[ref.index("workflows") + 1])}
+    if re.search(r"/resolutions$", tail):
+        return {"resolutions": [{"resolution_id": RESOLUTION, "position": 0, "archived_at": None}]}
+    if "/resolutions/" in tail:
+        return {"resolution": {"resolution_id": ref[ref.index("resolutions") + 1], "position": 1, "archived_at": None}}
+    if tail.endswith("/topics/work"):
+        return {"topics": [{"topic_id": TOPIC, "workflow_id": FLOW}], "total": 1}
+    if "/topics/" in tail:
+        return {"topic": {"topic_id": TOPIC, "workflow_id": FLOW}}
+    if tail.endswith("/transitions"):
+        moves = [{"transition_id": EDGE, "to_status_id": REVIEW, "category": "inProgress", "blocked_by": []}]
+        return {"task_id": TASK, "workflow_id": FLOW, "category": "todo", "status_id": OPEN, "transitions": moves}
+    if tail.endswith("/fields"):
+        return {"task": {"task_id": TASK, "status": "inProgress", "status_id": REVIEW, "resolution_id": None}}
+    raise AssertionError((method, path))
+
+
+def _shape(random: Random, depth: int = 0) -> Any:
+    choice = random.randrange(8 if depth < 3 else 5)
+    scalars: list[Any] = [None, True, 5, -1.5, "x", "", OPEN]
+    if choice < 5:
+        return random.choice(scalars)
+    if choice < 7:
+        return [_shape(random, depth + 1) for _ in range(random.randrange(3))]
+    keys = ("workflow_id", "statuses", "transitions", "status_id", "task_id", "topic_id", "total", "x")
+    return {random.choice(keys): _shape(random, depth + 1) for _ in range(random.randrange(3))}
+
+
+def _mutated(random: Random, value: Any) -> Any:
+    """`value` with one place at any depth replaced by a value of any shape, removed, or one key added."""
+    if isinstance(value, dict) and value and random.random() < 0.8:
+        found = dict(value)
+        key = random.choice(sorted(found))
+        action = random.randrange(3)
+        if action == 0:
+            del found[key]
+        elif action == 1:
+            found[key] = _mutated(random, found[key])
+        else:
+            found["extra"] = _shape(random)
+        return found
+    if isinstance(value, list) and value and random.random() < 0.8:
+        found_list = list(value)
+        index = random.randrange(len(found_list))
+        found_list[index] = _mutated(random, found_list[index])
+        return found_list
+    return _shape(random)
+
+
+class _AnyHub:
+    """A hub that answers every request with its valid answer or, by chance, with that answer changed at one place."""
+
+    def __init__(self, random: Random) -> None:
+        self.random = random
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        valid = _valid(method, path)
+        return _mutated(self.random, valid) if self.random.random() < 0.6 else valid
+
+
+def test_an_answer_of_any_shape_ends_a_command_with_the_tools_own_refusal(
+    sealed: list[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A seeded fuzz over every answer the commands of workflows, resolutions, topics and the status of a task read:
+    each command answers its result or a refusal of the tool (`PlatformError`), never another exception."""
+    monkeypatch.setattr(workflows, "task_row", lambda account, task: {"task_id": task, "wg_id": TOPIC})
+    monkeypatch.setattr(workflows, "find_org", lambda account, wg: ORG)
+    monkeypatch.setattr(
+        workflows,
+        "_newest",
+        lambda account, org, kind: {FLOW: {"name": "Support", "statuses": {OPEN: "Open", REVIEW: "Review"}}},
+    )
+    spec = _spec_file(tmp_path)
+    commands: list[tuple[Any, tuple[Any, ...]]] = [
+        (workflows.workflow_list, (ORG,)),
+        (workflows.workflow_show, (ORG, FLOW)),
+        (workflows.workflow_save, (ORG, spec)),
+        (workflows.workflow_save, (ORG, spec, FLOW)),
+        (workflows.workflow_archive, (ORG, FLOW)),
+        (workflows.workflow_archive, (ORG, FLOW, False)),
+        (workflows.status_names, (ORG,)),
+        (workflows.resolution_list, (ORG,)),
+        (workflows.resolution_save, (ORG, "Fixed")),
+        (workflows.resolution_save, (ORG, None, RESOLUTION, 2)),
+        (workflows.resolution_archive, (ORG, RESOLUTION)),
+        (workflows.topic_work, (ORG, TOPIC)),
+        (workflows.topic_work, (ORG,)),
+        (workflows.topic_workflow, (ORG, TOPIC, FLOW, ["Open=Review"])),
+        (workflows.topic_workflow, (ORG, TOPIC, "default")),
+        (workflows.task_transitions, (TASK,)),
+        (workflows.task_move, (TASK, "Review")),
+    ]
+    random = Random(906_02)
+    outcomes = {"result": 0, "refused": 0}
+    monkeypatch.setattr(workflows, "uuid7", lambda: RESOLUTION)
+    for _round in range(60):
+        for command, args in commands:
+            try:
+                found = command(_AnyHub(random), *args)
+            except PlatformError:
+                outcomes["refused"] += 1
+            else:
+                assert isinstance(found, dict)
+                outcomes["result"] += 1
+    assert outcomes["result"] > 100, outcomes
+    assert outcomes["refused"] > 100, outcomes
+
+
+@pytest.mark.parametrize(
+    ("command", "answer"),
+    [
+        ("save", {"workflow": {**_full(), "transitions": 5}}),
+        ("save", {"workflow": {**_full(), "transitions": [5]}}),
+        ("save", {"workflow": {**_full(), "statuses": [5]}}),
+        ("show", {"workflow": {**_full(), "transitions": [5]}}),
+        ("show", {"workflow": {**_full(), "statuses": [5]}}),
+        ("show", {"workflow": {**_full(), "transitions": [{**_full()["transitions"][0], "conditions": 5}]}}),
+        ("list", {"workflows": [{**_summary(), "statuses": [5]}]}),
+    ],
+)
+def test_the_reviewers_answers_are_refused_as_out_of_form(
+    sealed: list[Any], tmp_path: Path, command: str, answer: dict[str, Any]
+) -> None:
+    path = f"/v1/orgs/{ORG}/workflows/{FLOW}"
+    if command == "save":
+        hub = Hub({("GET", path): answer})
+        _refused("response_invalid", workflows.workflow_save, hub, ORG, _spec_file(tmp_path), FLOW)
+    elif command == "show":
+        _refused("response_invalid", workflows.workflow_show, Hub({("GET", path): answer}), ORG, FLOW)
+    else:
+        _refused("response_invalid", workflows.workflow_list, Hub({("GET", f"/v1/orgs/{ORG}/workflows"): answer}), ORG)
+
+
+def test_a_change_that_waits_for_earlier_moves_says_so(
+    sealed: list[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workflows, "uuid7", lambda: FLOW)
+    waiting = _hub_error(reason="moving")
+    path = f"/v1/orgs/{ORG}/workflows/{FLOW}"
+    refused = _refused(
+        "moves_pending", workflows.workflow_save, Hub({("PUT", path): waiting}), ORG, _spec_file(tmp_path)
+    )
+    assert (refused.code, refused.fields["hub_error"]) == ("hub_refused", "conflict")
+    topic_path = f"/v1/orgs/{ORG}/topics/{TOPIC}/workflow"
+    _refused("moves_pending", workflows.topic_workflow, Hub({("PUT", topic_path): waiting}), ORG, TOPIC, "default")
+    other = _hub_error("forbidden")
+    assert _refused(None, workflows.topic_workflow, Hub({("PUT", topic_path): other}), ORG, TOPIC, "default") is other
 
 
 def test_a_search_reads_the_names_of_statuses_and_resolutions_only_when_asked(monkeypatch: pytest.MonkeyPatch) -> None:

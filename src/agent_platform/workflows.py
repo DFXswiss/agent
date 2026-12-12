@@ -44,7 +44,7 @@ from agent_platform import work
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import open_item, post_event, rows_of, seal, uuid_argument
+from agent_platform.eventio import open_item, post_event, seal, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.orgs import find_org
 from agent_platform.queryplan import UUID_RE
@@ -59,9 +59,9 @@ NAME_RE = re.compile("[^\r\n]{1,60}")
 DEFAULT = "default"
 NONE = "none"
 FILE_MAX = 1024 * 1024
+"""The largest workflow file read (a workflow of the hub's bounds is far below)."""
 LIVE_WORKFLOWS = 50
 """The live workflows of an organization at most (`agent_hub.workflows.store.LIVE_WORKFLOWS`)."""
-"""The largest workflow file read (a workflow of the hub's bounds is far below)."""
 STATUS_KEYS = frozenset({"id", "name", "category", "default", "archived", "move_to"})
 TRANSITION_KEYS = frozenset({"id", "name", "from", "to", "conditions", "archived"})
 REFUSALS = {"transition": "transition_not_allowed", "condition": "condition_failed"}
@@ -82,6 +82,127 @@ def checked_name(value: object, reason: str = "name_invalid") -> str:
 
 def _path(org: str, *parts: str) -> str:
     return "/".join((f"/v1/orgs/{segment(uuid_argument(org))}", *parts))
+
+
+# --- the answers of the hub, checked where they enter ---
+#
+# Every answer of the hub this module reads passes one of these checks before anything of it is used, so an answer
+# of another shape - a hub of another version, a broken answer - ends a command with `response_invalid` and never
+# with a failure of the tool. Each checks what the module reads, and the form of every ID and time it passes on.
+
+
+def _bad() -> PlatformError:
+    return unverified("response_invalid")
+
+
+def _waiting(error: PlatformError) -> PlatformError:
+    """The hub's `409 conflict` with `moving` - tasks still wait for the move of an earlier change - in this tool's
+    words (`moves_pending`); any other refusal as it came."""
+    if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "moving":
+        status = error.fields.get("status")
+        return PlatformError("hub_refused", hub_error="conflict", status=status, reason="moves_pending")
+    return error
+
+
+def _call(account: Account, method: str, path: str, body: Any = None) -> dict[str, Any]:
+    answer = account.call(method, path) if body is None else account.call(method, path, body)
+    if not isinstance(answer, dict):
+        raise _bad()
+    return answer
+
+
+def _object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _bad()
+    return value
+
+
+def _ref(value: object, *, nullable: bool = False) -> None:
+    if value is None and nullable:
+        return
+    if not isinstance(value, str) or UUID_RE.fullmatch(value) is None:
+        raise _bad()
+
+
+def _time_or_none(value: object) -> None:
+    if value is not None and not isinstance(value, str):
+        raise _bad()
+
+
+def _items(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise _bad()
+    return [_object(item) for item in value]
+
+
+def _checked_workflow(value: object, workflow: str | None = None) -> dict[str, Any]:
+    """A workflow or a summary of one: its ID (the one asked for), version, and - where the answer has them - its
+    statuses and transitions."""
+    found = _object(value)
+    _ref(found.get("workflow_id"))
+    if workflow is not None and found["workflow_id"] != workflow:
+        raise _bad()
+    if "version" in found and type(found["version"]) is not int:
+        raise _bad()
+    if "statuses" in found:
+        for row in _items(found["statuses"]):
+            _ref(row.get("status_id"))
+            if row.get("category") not in CATEGORIES or type(row.get("category_default")) is not bool:
+                raise _bad()
+            _time_or_none(row.get("archived_at"))
+    if "transitions" in found:
+        for row in _items(found["transitions"]):
+            _ref(row.get("transition_id"))
+            _ref(row.get("from_status_id"), nullable=True)
+            _ref(row.get("to_status_id"))
+            codes = row.get("conditions")
+            if not isinstance(codes, list) or not all(isinstance(code, str) for code in codes):
+                raise _bad()
+            _time_or_none(row.get("archived_at"))
+    return found
+
+
+def _checked_resolution(value: object, resolution: str | None = None) -> dict[str, Any]:
+    found = _object(value)
+    _ref(found.get("resolution_id"))
+    if resolution is not None and found["resolution_id"] != resolution:
+        raise _bad()
+    if "position" in found and type(found["position"]) is not int:
+        raise _bad()
+    _time_or_none(found.get("archived_at"))
+    return found
+
+
+def _checked_topic(value: object, topic: str | None = None) -> dict[str, Any]:
+    found = _object(value)
+    _ref(found.get("topic_id"))
+    if topic is not None and found["topic_id"] != topic:
+        raise _bad()
+    _ref(found.get("workflow_id"), nullable=True)
+    return found
+
+
+def _checked_moves(value: object, task: str) -> dict[str, Any]:
+    """The answer of `GET /v1/tasks/{task}/transitions`."""
+    found = _object(value)
+    if found.get("task_id") != task:
+        raise _bad()
+    _ref(found.get("workflow_id"), nullable=True)
+    _ref(found.get("status_id"), nullable=True)
+    for row in _items(found.get("transitions")):
+        _ref(row.get("transition_id"), nullable=True)
+        _ref(row.get("to_status_id"), nullable=True)
+    return found
+
+
+def _checked_task(value: object, task: str) -> dict[str, Any]:
+    """The task row of the answer of `PUT /v1/tasks/{task}/fields`."""
+    found = _object(value)
+    if found.get("task_id") != task:
+        raise _bad()
+    _ref(found.get("status_id"), nullable=True)
+    _ref(found.get("resolution_id"), nullable=True)
+    return found
 
 
 # --- the sealed names ---
@@ -166,11 +287,14 @@ def _named(workflow: Mapping[str, Any], names: Mapping[str, dict[str, Any] | Non
 
 
 def _stored(account: Account, org: str, workflow: str) -> dict[str, Any]:
-    answer = account.call("GET", _path(org, "workflows", segment(uuid_argument(workflow))))
-    found = answer.get("workflow")
-    if not isinstance(found, dict) or found.get("workflow_id") != workflow:
-        raise unverified("response_invalid")
-    return found
+    answer = _call(account, "GET", _path(org, "workflows", segment(uuid_argument(workflow))))
+    return _checked_workflow(answer.get("workflow"), workflow)
+
+
+def _workflows(account: Account, org: str, query: str = "") -> list[dict[str, Any]]:
+    """The summaries of `GET /v1/orgs/{org}/workflows`, each checked."""
+    answer = _call(account, "GET", _path(org, "workflows") + query)
+    return [_checked_workflow(row) for row in _items(answer.get("workflows"))]
 
 
 # --- workflows ---
@@ -178,8 +302,7 @@ def _stored(account: Account, org: str, workflow: str) -> dict[str, Any]:
 
 def workflow_list(account: Account, org: str, archived: bool = False) -> dict[str, Any]:
     """`workflow list`: the workflows of the organization as the hub lists them (newest first), with their names."""
-    query = "?archived=true" if archived else ""
-    rows = rows_of(account.call("GET", _path(org, "workflows") + query), "workflows")
+    rows = _workflows(account, org, "?archived=true" if archived else "")
     names = _newest(account, org, WORKFLOW_KIND) if rows else {}
     return {"org_id": org, "workflows": [_named(row, names) for row in rows]}
 
@@ -191,25 +314,20 @@ def status_names(account: Account, org: str) -> dict[str, str]:
     status names none: it is left out, and a query that names it is refused as naming nothing. A status whose name
     the reader cannot open, and a status of an archived workflow, is named by its ID. At most `LIVE_WORKFLOWS`
     workflows are read, one request each."""
-    rows = rows_of(account.call("GET", _path(org, "workflows")), "workflows")[:LIVE_WORKFLOWS]
+    rows = _workflows(account, org)[:LIVE_WORKFLOWS]
     if not rows:
         return {}
     names = _newest(account, org, WORKFLOW_KIND)
     found: dict[str, str] = {}
     for row in rows:
-        workflow = str(row.get("workflow_id"))
-        if not is_uuid7(workflow):
-            raise unverified("response_invalid")
-        statuses = _stored(account, org, workflow).get("statuses")
-        if not isinstance(statuses, list):
-            raise unverified("response_invalid")
+        workflow = str(row["workflow_id"])
+        stored = _stored(account, org, workflow)
+        if "statuses" not in stored:
+            raise _bad()
         named = _names(names.get(workflow), "statuses")
-        for status in statuses:
-            ref = status.get("status_id") if isinstance(status, dict) else None
-            if not isinstance(ref, str) or status.get("category_default") is not False:
-                continue
-            if ref in named:
-                found[ref] = named[ref]
+        for status in stored["statuses"]:
+            if status["category_default"] is False and status["status_id"] in named:
+                found[status["status_id"]] = named[status["status_id"]]
     return found
 
 
@@ -341,14 +459,12 @@ def workflow_save(account: Account, org: str, path: str, workflow: str | None = 
     ref = workflow or uuid7()
     event = seal(account, org, (ORG, org), WORKFLOW_KIND, profile, ref=ref)
     try:
-        answer = account.call("PUT", _path(org, "workflows", segment(ref)), body)
+        answer = _call(account, "PUT", _path(org, "workflows", segment(ref)), body)
     except PlatformError as error:
         if may_have_taken_effect(error):
             error.fields.setdefault("workflow_id", ref)
-        raise
-    found = answer.get("workflow")
-    if not isinstance(found, dict) or found.get("workflow_id") != ref:
-        raise unverified("response_invalid")
+        raise _waiting(error) from None
+    found = _checked_workflow(answer.get("workflow"), ref)
     try:
         post_event(account, event)
     except PlatformError as error:
@@ -362,15 +478,13 @@ def workflow_archive(account: Account, org: str, workflow: str, archived: bool =
     `conflict` is `hub_refused` with `reason` `workflow_in_use`."""
     verb = "archive" if archived else "unarchive"
     try:
-        answer = account.call("POST", _path(org, "workflows", segment(uuid_argument(workflow)), verb), {})
+        answer = _call(account, "POST", _path(org, "workflows", segment(uuid_argument(workflow)), verb), {})
     except PlatformError as error:
         if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "in_use":
             code, status = error.fields.get("hub_error"), error.fields.get("status")
             raise PlatformError("hub_refused", hub_error=code, status=status, reason="workflow_in_use") from None
         raise
-    found = answer.get("workflow")
-    if not isinstance(found, dict) or found.get("workflow_id") != workflow:
-        raise unverified("response_invalid")
+    found = _checked_workflow(answer.get("workflow"), workflow)
     return {"org_id": org, "workflow": _named(found, _newest(account, org, WORKFLOW_KIND))}
 
 
@@ -388,11 +502,15 @@ def _resolution(row: Mapping[str, Any], names: Mapping[str, dict[str, Any] | Non
     }
 
 
+def _resolution_rows(account: Account, org: str, query: str = "") -> list[dict[str, Any]]:
+    answer = _call(account, "GET", _path(org, "resolutions") + query)
+    return [_checked_resolution(row) for row in _items(answer.get("resolutions"))]
+
+
 def resolution_list(account: Account, org: str, archived: bool = False) -> dict[str, Any]:
     """`resolution list`: the resolutions of the organization as the hub lists them (by position), with their names.
     The built-in resolution, which a completed task has without one, has no row."""
-    query = "?archived=true" if archived else ""
-    rows = rows_of(account.call("GET", _path(org, "resolutions") + query), "resolutions")
+    rows = _resolution_rows(account, org, "?archived=true" if archived else "")
     names = _newest(account, org, RESOLUTION_KIND) if rows else {}
     return {"org_id": org, "resolutions": [_resolution(row, names) for row in rows]}
 
@@ -408,19 +526,16 @@ def resolution_save(
     ref = uuid7() if resolution is None else uuid_argument(resolution)
     row: dict[str, Any] | None = None
     if position is None and resolution is None:
-        position = len(rows_of(account.call("GET", _path(org, "resolutions")), "resolutions"))
+        position = len(_resolution_rows(account, org))
     event = None if text is None else seal(account, org, (ORG, org), RESOLUTION_KIND, {"name": text}, ref=ref)
     if position is not None:
         try:
-            answer = account.call("PUT", _path(org, "resolutions", segment(ref)), {"position": position})
+            answer = _call(account, "PUT", _path(org, "resolutions", segment(ref)), {"position": position})
         except PlatformError as error:
             if may_have_taken_effect(error):
                 error.fields.setdefault("resolution_id", ref)
             raise
-        found = answer.get("resolution")
-        if not isinstance(found, dict) or found.get("resolution_id") != ref:
-            raise unverified("response_invalid")
-        row = found
+        row = _checked_resolution(answer.get("resolution"), ref)
     if event is not None:
         try:
             post_event(account, event)
@@ -437,10 +552,8 @@ def resolution_save(
 def resolution_archive(account: Account, org: str, resolution: str, archived: bool = True) -> dict[str, Any]:
     """`resolution archive` and `resolution unarchive`: an archived resolution stays on the tasks that hold it."""
     verb = "archive" if archived else "unarchive"
-    answer = account.call("POST", _path(org, "resolutions", segment(uuid_argument(resolution)), verb), {})
-    found = answer.get("resolution")
-    if not isinstance(found, dict) or found.get("resolution_id") != resolution:
-        raise unverified("response_invalid")
+    answer = _call(account, "POST", _path(org, "resolutions", segment(uuid_argument(resolution)), verb), {})
+    found = _checked_resolution(answer.get("resolution"), resolution)
     return {"org_id": org, "resolution": _resolution(found, _newest(account, org, RESOLUTION_KIND))}
 
 
@@ -448,24 +561,23 @@ def resolution_archive(account: Account, org: str, resolution: str, archived: bo
 
 
 def _topic_row(answer: Mapping[str, Any], topic: str) -> dict[str, Any]:
-    found = answer.get("topic")
-    if not isinstance(found, dict) or found.get("topic_id") != topic:
-        raise unverified("response_invalid")
-    return found
+    return _checked_topic(answer.get("topic"), topic)
 
 
 def topic_work(account: Account, org: str, topic: str | None = None, workflow: str | None = None) -> dict[str, Any]:
     """`topic work`: what the hub holds about one topic, or the topics that use an own workflow (with `--workflow`
     those that use that one), page by page as the hub lists them, and the hub's number of them."""
     if topic is not None:
-        answer = account.call("GET", _path(org, "topics", segment(uuid_argument(topic)), "work"))
+        answer = _call(account, "GET", _path(org, "topics", segment(uuid_argument(topic)), "work"))
         return {"org_id": org, "topic": _topic_row(answer, topic)}
     query = {} if workflow is None else {"workflow": uuid_argument(workflow)}
     rows: list[dict[str, Any]] = []
     total: Any = 0
     while True:
-        answer = account.call("GET", _path(org, "topics", "work") + "?" + urlencode({**query, "limit": "200"}))
-        page, total = rows_of(answer, "topics"), answer.get("total")
+        answer = _call(account, "GET", _path(org, "topics", "work") + "?" + urlencode({**query, "limit": "200"}))
+        page, total = [_checked_topic(row) for row in _items(answer.get("topics"))], answer.get("total")
+        if type(total) is not int:
+            raise _bad()
         rows += page
         if len(page) < 200 or not is_uuid7(page[-1].get("topic_id")):
             return {"org_id": org, "topics": rows, "total": total}
@@ -495,14 +607,17 @@ def topic_workflow(
         raise invalid("status_map_invalid")
     resolved: dict[str, str] = {}
     if pairs:
-        current = _topic_row(account.call("GET", f"{path}/work"), topic).get("workflow_id")
+        current = _topic_row(_call(account, "GET", f"{path}/work"), topic).get("workflow_id")
         names = _newest(account, org, WORKFLOW_KIND)
         old_names = _names(names.get(str(current)), "statuses")
         new_names = _names(names.get(str(target)), "statuses")
         for old, _sep, new in pairs:
             source = _status_ref(old.strip(), old_names, "status_map_invalid")
             resolved[source] = _status_ref(new.strip(), new_names, "status_map_invalid")
-    answer = account.call("PUT", f"{path}/workflow", {"workflow_id": target, "mapping": resolved})
+    try:
+        answer = _call(account, "PUT", f"{path}/workflow", {"workflow_id": target, "mapping": resolved})
+    except PlatformError as error:
+        raise _waiting(error) from None
     return {"org_id": org, "topic": _topic_row(answer, topic)}
 
 
@@ -514,9 +629,7 @@ def _task_place(account: Account, task: str) -> tuple[str, dict[str, Any], dict[
     whether those names are locked for the reader (`_named`)."""
     row = task_row(account, uuid_argument(task))
     org = find_org(account, str(row["wg_id"]))
-    moves = account.call("GET", f"/v1/tasks/{segment(task)}/transitions")
-    if moves.get("task_id") != task:
-        raise unverified("response_invalid")
+    moves = _checked_moves(_call(account, "GET", f"/v1/tasks/{segment(task)}/transitions"), task)
     workflow = moves.get("workflow_id")
     names = _newest(account, org, WORKFLOW_KIND) if workflow is not None else {}
     locked = str(workflow) in names and names[str(workflow)] is LOCKED
@@ -528,7 +641,7 @@ def task_transitions(account: Account, task: str) -> dict[str, Any]:
     statuses (null under the built-in default workflow, whose statuses are the three categories, and where the names
     are locked: `names_locked`)."""
     _org, moves, names, locked = _task_place(account, task)
-    listed = [{**row, "name": names.get(str(row.get("to_status_id")))} for row in rows_of(moves, "transitions")]
+    listed = [{**row, "name": names.get(str(row.get("to_status_id")))} for row in moves["transitions"]]
     shown = {"status_name": names.get(str(moves.get("status_id"))), "names_locked": locked}
     return {**moves, **shown, "transitions": listed}
 
@@ -557,12 +670,10 @@ def task_move(account: Account, task: str, to: str, resolution: str | None = Non
         found = _readable(_newest(account, org, RESOLUTION_KIND))
         body["resolution_id"] = _status_ref(resolution, found, "resolution_unknown")
     try:
-        answer = account.call("PUT", f"/v1/tasks/{segment(task)}/fields", body)
+        answer = _call(account, "PUT", f"/v1/tasks/{segment(task)}/fields", body)
     except PlatformError as error:
         raise refused_move(error) from None
-    row = answer.get("task")
-    if not isinstance(row, dict) or row.get("task_id") != task:
-        raise unverified("response_invalid")
+    row = _checked_task(answer.get("task"), task)
     shown = {key: row.get(key) for key in ("task_id", "status", "status_id", "resolution_id", "status_at", "state")}
     return {**shown, "status_name": names.get(str(row.get("status_id"))), "names_locked": locked}
 

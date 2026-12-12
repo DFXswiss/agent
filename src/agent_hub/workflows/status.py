@@ -161,7 +161,9 @@ def settle(
     topic = changes.get(TOPIC, current[TOPIC])
     where = place(connection, topic, hold=True)
     before = current[STATUS]
-    held = where.keeps(before, current[STATUS_ID]) if topic != current[TOPIC] else current[STATUS_ID]
+    # a task whose move a change of configuration left to the job stands in its final status already
+    own = store.final_status(connection, current[TOPIC], current[STATUS_ID])
+    held = where.keeps(before, own) if topic != current[TOPIC] else own
     category, target = changes.get(STATUS, before), held
     if changes.get(STATUS_ID) is not None:
         found = where.statuses.get(changes[STATUS_ID])
@@ -211,7 +213,8 @@ def transitions(connection: Connection, user: UUID, task_id: UUID) -> dict[str, 
     current = fields.stored(connection, task_id)
     where = place(connection, current[TOPIC])
     category = current[STATUS]
-    source = where.effective(category, current[STATUS_ID])
+    # a task whose move waits for the job is answered in its final status, where every move takes it
+    source = where.effective(category, store.final_status(connection, current[TOPIC], current[STATUS_ID]))
     moves: list[dict[str, Any]] = []
     if where.workflow is None:
         moves = [

@@ -474,6 +474,7 @@ agent-platform topic work --org <org_id> --topic <topic_id>           # the work
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
 # names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
 ```
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are

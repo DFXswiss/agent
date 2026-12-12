@@ -452,6 +452,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "missing), so they are not overwritten from here; nothing was changed. A member who holds that key (or that "
         "member's agent) can save the workflow."
     ),
+    ("hub_refused", "moves_pending"): (
+        "Tasks still wait to be moved by an earlier change of this workflow or of the topic's workflow, and this "
+        "change would leave them where they no longer belong; nothing was changed. The hub moves them within seconds "
+        "(up to a minute for many thousands): run the command again shortly."
+    ),
     ("hub_refused", "workflow_in_use"): (
         "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
         "workflow first: `agent-platform topic work --org <org_id> --workflow <workflow_id>` lists them, "
