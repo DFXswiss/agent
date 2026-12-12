@@ -5156,6 +5156,62 @@
       "owner": "ADR-904"
     },
     {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/send",
+      "name": "vault-item-send-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-item-send-put.request.json",
+      "response": "api/vault-item-send-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/vault-confirmations",
+      "name": "vault-confirmations-list",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/vault-confirmations-list.request.json",
+      "response": "api/vault-confirmations-list.response.json",
+      "read_resource": "me.vault_confirmations",
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/confirmations/{operation}",
+      "name": "vault-confirmation-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid",
+        "operation": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/vault-confirmation-put.request.json",
+      "response": "api/vault-confirmation-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/vault/items/{id}/use",
       "name": "device-vault-item-use",

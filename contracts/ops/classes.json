@@ -60,6 +60,8 @@
     "task.complete": "ask",
     "task.mode": "write",
     "task.set_title": "write",
+    "telegram.find": "read",
+    "telegram.send": "write",
     "test.run": "run",
     "web.request": "write",
     "workvm.release": "run",

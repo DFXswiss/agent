@@ -1,0 +1,23 @@
+{
+  "chat": null,
+  "chats": [
+    {
+      "id": "777000",
+      "kind": "self",
+      "title": "Saved Messages",
+      "username": null,
+      "unread": 0,
+      "last_date": null
+    },
+    {
+      "id": "-1001234567890",
+      "kind": "channel",
+      "title": "Example channel",
+      "username": "example_channel",
+      "unread": 3,
+      "last_date": "2026-12-11T10:00:00.000Z"
+    }
+  ],
+  "messages": [],
+  "truncated": true
+}

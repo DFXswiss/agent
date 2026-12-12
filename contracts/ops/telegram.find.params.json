@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/telegram.find.params.json",
+  "title": "operation telegram.find params",
+  "description": "Parameters of the operation type telegram.find (03-api.md section 9, ADR-904 stage S2b): read the owner's own Telegram chats with the owner's account from the agent vault; additionalProperties false, integers without booleans.",
+  "$ref": "objects.json#/$defs/params_telegram_find"
+}

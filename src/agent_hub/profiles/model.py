@@ -82,6 +82,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "task.complete": ASK,
         "task.mode": WRITE,
         "task.set_title": WRITE,
+        "telegram.find": READ,
+        "telegram.send": WRITE,
         "test.run": RUN,
         "web.request": WRITE,
         "workvm.release": RUN,

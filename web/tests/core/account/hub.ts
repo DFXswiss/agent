@@ -51,7 +51,7 @@ export interface SimUser {
   bundles: Map<string, string>;
   credentials: Set<string>;
   prfSeen: Set<string>;
-  settings: { model_access: string; model_id: string | null; locale: string };
+  settings: { model_access: string; model_id: string | null; locale: string; theme?: string };
   orgs: string[];
   /**
    * The passkey a recovery registered: a session signed in with it may replace the recovery slot once without an
@@ -260,8 +260,10 @@ export class SimHub {
     const passkey = /^\/v1\/passkeys\/([^/]+)$/.exec(path);
     if (method === 'DELETE' && passkey) return (_b, user) => this.#removePasskey(user!, passkey[1]!);
     if (method === 'PUT' && path === '/v1/me/settings') {
+      // `theme` is optional and kept when a later body omits it, like the hub's (`agent_hub.me.routes.put_settings`)
       return (body, user) => {
-        user!.settings = body as SimUser['settings'];
+        const kept = user!.settings.theme;
+        user!.settings = { ...(kept !== undefined && { theme: kept }), ...(body as SimUser['settings']) };
         return user!.settings;
       };
     }

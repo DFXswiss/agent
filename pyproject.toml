@@ -31,6 +31,11 @@ dependencies = [
   # The VNC handshake of agent_platform.vnc imports TripleDES from cryptography.hazmat.decrepit (cryptography 43 or
   # later); added at the end, as the entries above keep their values (tests/platform/test_legacy_untouched.py).
   "cryptography>=43.0.0",
+  # telegram.find and telegram.send of ADR-904 stage S2b act as the owner's Telegram account, which only the MTProto API
+  # serves (the bot API reaches no user's chats): Telethon is the maintained pure-Python MTProto client (its own
+  # dependencies pyaes and rsa are pure Python too). Pinned exactly: the central executor and the agent tool's one-time
+  # sign-in speak its layer, and the MTProto double of agent_doubles serves that layer.
+  "telethon==1.46.0",
 ]
 
 [project.optional-dependencies]
@@ -145,3 +150,8 @@ files = ["src/agent_hub", "src/agent_runner", "src/agent_guest", "src/agent_doub
 [[tool.mypy.overrides]]
 module = ["agent_cli.*", "agent_core.*"]
 ignore_errors = true
+
+[[tool.mypy.overrides]]
+# Telethon (ADR-904 stage S2b) ships no type information; its objects are typed `Any` where they are used.
+module = ["telethon", "telethon.*"]
+ignore_missing_imports = true

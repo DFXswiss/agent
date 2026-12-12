@@ -1063,6 +1063,23 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
+**Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
+messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once
+at my.telegram.org (it gives `api_id` and `api_hash`), then sign in once on your computer - the tool asks for `api_id`,
+`api_hash`, your phone number, the code Telegram sends to your other devices and, if your account has one, the two-step
+password, one per line - and release the item to a workgroup of your private organization where you alone write (a
+personal item serves only your own tasks there). With `vault send --confirm` every message waits (at most 15 minutes)
+until you sent it on with `vault decide`; you see chat and text first:
+
+```sh
+agent-platform vault telegram --name telegram                    # sign in once; stores a telegram_account item
+agent-platform vault policy --id <item_id> --wg <wg_id> --tool telegram
+agent-platform vault send --id <item_id> --confirm               # optional: confirm every message
+agent-platform vault held                                        # messages that wait, with chat and text
+agent-platform vault decide --operation <operation_id>           # send it (or --deny)
+agent-platform vault telegram --id <item_id>                     # sign in again (signed out, new phone)
+```
+
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The
 device reads the mailbox (inbox and spam, read only, nothing is marked read) and answers the newest matching mails
@@ -1496,7 +1513,16 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
 
-Answer or approve only what your user decided; never decide for them.
+Answer or approve only what your user decided; never decide a business decision for them. What follows plainly from
+their instructions is decided already (ADR-989): restart a task they asked for that failed or was stopped without its
+result, continue work they ordered, choose repository, branch, base, reviews, tests and scope, and follow the rules
+and decisions they gave - without asking them back. Record each such decision with its reason in the prompt of the
+task it concerns and tell your user briefly what you decided. Ask your user only where the answer does not follow
+from their instructions and the options differ materially (money, a release to production, an irreversible or
+outward-facing action, instructions that contradict each other): one question at a time, with your recommendation.
+Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
+own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
+destructive action with your user first.
 
 **Main agents, their helpers and their people.** The agent of a task is its main agent: it has a handle, `#42` (the
 task's number in the organization), and a name – the one a person gave it, or else the first words of the task title.

@@ -68,6 +68,8 @@ OPERATION_TYPES = frozenset(
         "monitor.result",
         "monitor.mute",
         "monitor.configure",
+        "telegram.find",
+        "telegram.send",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

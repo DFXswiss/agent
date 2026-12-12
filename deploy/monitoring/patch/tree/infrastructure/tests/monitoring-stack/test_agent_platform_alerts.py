@@ -55,6 +55,7 @@ UIDS = [
     "agent-runner-github-quota-low",
     "agent-runner-task-wipe-failed",
     "agent-runner-hub-unreachable",
+    "agent-hub-device-start-failing",
 ]
 
 

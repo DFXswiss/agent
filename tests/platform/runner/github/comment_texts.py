@@ -19,6 +19,24 @@ def example(title: str, head: str = PLACEHOLDER_HEAD) -> str:
 
 FIRST_RUN = "First review, no defects"
 SECOND_RUN = "Second review, no defects"
+EXAMPLE_MODELS = {FIRST_RUN: "claude-opus-5-5", SECOND_RUN: "claude-fable-5-2"}
+"""The model each worked review comment names (KONZEPT E-80: the model its review session ran with)."""
+_NEUTRAL = (
+    ("Claude Opus 5.5", "Model A 5.5"),
+    ("Claude Fable 5.2", "Model B 5.2"),
+    ("claude-opus-5-5", "model-a-5-5"),
+    ("claude-fable-5-2", "model-b-5-2"),
+    ("Anthropic", "Acme"),
+)
+
+
+def neutral(text: str) -> str:
+    """`text` with the model names of the worked comments replaced by neutral ones: for the tests of the gate's
+    structure, where the model of the record is not what is judged."""
+    for name, other in _NEUTRAL:
+        text = text.replace(name, other)
+    return text
+
 
 ROUNDS_COMMENT = """## Review status
 

@@ -51,6 +51,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("fallback_own_to_dfx", BOOL),  # KOR-50, migration 0025 (ADR-081)
         ("fallback_operator_to_platform", BOOL),
+        ("theme", T),  # WM-04, migration 20261211172650_user_theme (ADR-906 section 10)
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
@@ -1169,6 +1170,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261211055448_vault_ssh_confirm)
         ("vm_confirm", BOOL),
         ("vm_sessions", A),
+        # the owner's confirmation per message of telegram.send (ADR-904 decision 8, migration
+        # 20261211193612_vault_telegram)
+        ("send_confirm_by", U),
+    ],
+    # the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration)
+    "vault_send": [
+        ("operation_id", U),
+        ("item_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("asked_at", TS),
+        ("confirm_by", U),
+        ("until", TS),
+        ("allow", BOOL),
+        ("decided_at", TS),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1556,6 +1574,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "vault_send": ("operation_id", "item_id"),  # ADR-904 stage S2b, migration 20261211193612_vault_telegram
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
@@ -1938,6 +1957,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("principal", "kind", ["user", "device"]),
         ("user_settings", "model_access", ["auto", "subscription", "api_key", "platform"]),
         ("user_settings", "locale", ["de", "en"]),
+        ("user_settings", "theme", ["system", "light", "dark"]),
         ("ceremony", "kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate"]),
         ("device", "kind", ["platform", "org"]),
         ("device", "state", ["pending_certification", "active", "decertified", "removed"]),
@@ -2108,6 +2128,7 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
     [
         ("user_settings", "model_access", "'auto'::text"),
         ("user_settings", "locale", "'en'::text"),
+        ("user_settings", "theme", "'system'::text"),
         ("session", "agent_kind", "'claude-code'::text"),
         ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),
@@ -2189,6 +2210,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "session_access",
             "access_limit",
             "vault_item",
+            "vault_send",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -2197,7 +2219,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
-            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
+            # a monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
             # append-only (E-66; ADR-940, migration 20261211161207_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
