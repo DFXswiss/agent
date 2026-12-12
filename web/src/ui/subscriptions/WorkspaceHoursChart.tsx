@@ -105,9 +105,8 @@ function Figures({ hours, name }: { readonly hours: WorkspaceHours; readonly nam
         to={PEOPLE_PAGE}
         data-testid="subscriptions.hours.people-link"
       >
-        {hours.people.length > PEOPLE_SHOWN
-          ? t('subscriptions.hours.workspace.all', { count: String(hours.people.length) })
-          : t('subscriptions.hours.workspace.people')}
+        {/* no count: that page counts subscriptions only, so its people are not these (ADR-896 section 8d) */}
+        {t('subscriptions.hours.workspace.people')}
       </Link>
     </div>
   );

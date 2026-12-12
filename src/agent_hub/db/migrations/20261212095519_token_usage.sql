@@ -21,8 +21,11 @@
 -- Additive (an update only adds, 02-data-model.md section 2.10), never deleted (KONZEPT E-66). The index (`org_id`,
 -- `slot`) serves the read of one organization over a span (`GET /v1/orgs/{{org}}/usage/hours`).
 --
--- History: the rows of `subscription_usage` are taken over once, slot by slot (exact; `cost_micro_usd` 0, the model the
+-- History: the rows of `subscription_usage` are taken over once, slot by slot (`cost_micro_usd` 0, the model the
 -- session's), so the chart keeps the subscriptions' past; the use on any other access is counted from this migration on.
+-- The counts of the history are exact; its access kind is not: it follows the rule of `tokens.RECORD` (the pool, then
+-- the primary record of the session's owner, else a shared record) with the release state at migration time, which
+-- may differ from the state at the time of the use.
 
 CREATE TABLE hub.token_usage (
   slot               timestamptz NOT NULL CHECK (extract(epoch FROM slot)::bigint % 300 = 0),
@@ -45,7 +48,8 @@ CREATE INDEX token_usage_org ON hub.token_usage (org_id, slot);
 INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, model_id, requests, input_tokens,
                              output_tokens, cache_read_tokens, cache_write_tokens)
 SELECT u.slot, u.session_id, u.org_id, u.user_id,
-       CASE WHEN COALESCE(m.pool, false) THEN 'pool' WHEN c.is_primary THEN 'own_subscription' ELSE 'shared' END,
+       CASE WHEN COALESCE(m.pool, false) THEN 'pool'
+            WHEN c.is_primary AND c.owner_id = s.owner_id THEN 'own_subscription' ELSE 'shared' END,
        CASE WHEN char_length(COALESCE(s.model_id, '')) <= 200 THEN COALESCE(s.model_id, '') ELSE '' END,
        sum(u.requests), sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_write_tokens)
 FROM hub.subscription_usage u

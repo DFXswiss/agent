@@ -217,11 +217,13 @@ def test_the_migration_takes_the_subscription_rows_over_slot_by_slot(meter: Mete
     pooled, pooled_too = _record(meter, admin, primary=False), _record(meter, admin, primary=False)
     _use(meter, pooled, admin, pool=True)
     _use(meter, pooled_too, admin, pool=True)
+    theirs = _record(meter, reader, primary=True)  # the reader's own record in a session of the writer
     for record, person, slot in (
         (own, writer, _at(9, 5)),
         (shared, reader, _at(9, 5)),
         (pooled, writer, _at(10, 0)),
         (pooled_too, writer, _at(10, 0)),  # two pool records in one slot: one row
+        (theirs, reader, _at(11, 0)),  # primary, but not of the session's owner: no own subscription (tokens.RECORD)
     ):
         meter.execute(
             "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
@@ -249,6 +251,7 @@ def test_the_migration_takes_the_subscription_rows_over_slot_by_slot(meter: Mete
         (_at(9, 5), session, org, writer.id, "own_subscription", model, 1, 4, 3, 2, 1, 0),
         (_at(9, 5), session, org, reader.id, "shared", model, 1, 4, 3, 2, 1, 0),
         (_at(10, 0), session, org, writer.id, "pool", model, 2, 8, 6, 4, 2, 0),
+        (_at(11, 0), session, org, reader.id, "shared", model, 1, 4, 3, 2, 1, 0),
     ]
 
 
@@ -346,9 +349,49 @@ def test_a_person_who_is_no_member_sees_nothing(meter: Meter, scene: dict[str, A
         assert (response.status_code, response.json()) == (404, {"error": "not_found"}), org
 
 
+def test_the_use_of_another_organization_is_on_the_page_and_not_in_the_chart(meter: Meter) -> None:
+    """Per organization: "Who used how much" counts every use of an own subscription, in any organization (no
+    organization filter); the chart of a workspace counts only the use by that organization's sessions."""
+    writer = meter.scene.writer
+    _task, session = meter.session("subscription")
+    own = _record(meter, writer, primary=True)
+    _push(meter, session, own, triggered_by=writer.id)
+    # the same subscription used by a session of another organization of the writer, as the outbox records it
+    elsewhere, other_session, slot = new_id(), new_id(), slot_of(meter.hub.clock())
+    meter.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1, 100,"
+        " 20, 1000, 30)",
+        own,
+        writer.id,
+        writer.id,
+        elsewhere,
+        other_session,
+        slot,
+    )
+    meter.execute(
+        "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, requests, input_tokens, output_tokens,"
+        " cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, 'own_subscription', 1, 100, 20, 1000, 30)",
+        slot,
+        other_session,
+        elsewhere,
+        writer.id,
+    )
+    since, until = format_time(_at(10)), format_time(meter.hub.clock() + timedelta(minutes=5))
+    query = urlencode({"period": "range", "since": since, "until": until})
+    page = writer.browser.get(f"/v1/me/subscriptions/usage?{query}")
+    assert page.status_code == 200, page.text
+    (entry,) = page.json()["subscriptions"]
+    assert (entry["subscription_id"], entry["total"]["tokens"]) == (own, 2 * TOKENS)
+    answer = _hours(writer, meter.desk.org, since=since, until=until)
+    assert [(line["user_id"], line["total"]) for line in answer["people"]] == [(writer.id, TOKENS)]
+    assert answer["total"] == TOKENS
+
+
 def test_the_sums_agree_with_who_used_how_much(meter: Meter) -> None:
-    """For the subscriptions "Who used how much" lists, every person's tokens are the page's; the use on any other
-    access comes on top of them."""
+    """Per organization: the subscription part of the chart equals that page's use by this organization's sessions
+    (here every use of the page is by this organization's sessions), and the use on any other access comes on top of
+    it."""
     scene = meter.scene
     writer, reader = scene.writer, scene.reader
     task, session = meter.session("subscription")

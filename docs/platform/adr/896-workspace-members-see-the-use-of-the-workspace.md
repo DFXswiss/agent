@@ -94,10 +94,13 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
       person by user ID, named from the member list. A member's own subscription stays the member's outside the
       workspace: only the sessions of this organization count (`org_id`), so the member's use for tasks of another
       organization - or of a personal workspace - is never shown here. A non-member gets `404 not_found`.
-   d. **The same figures as "Who used how much".** For the subscriptions `GET /v1/me/subscriptions/usage` lists, a
-      person's tokens in the chart are that page's for the same span (one slot, one person, one rule); the chart adds
-      the use on access that page does not list - a member's own subscription used for the workspace, an own API key,
-      the platform's access, the operator's token files.
+   d. **The figures of "Who used how much", per organization.** `GET /v1/me/subscriptions/usage` has no organization
+      filter: it counts the use of a listed subscription by the sessions of every organization (of an own one: all of
+      them). The chart counts only the sessions of its organization. So per organization: the subscription part of the
+      chart equals that page's use by this organization's sessions for the same span (one slot, one person, one rule);
+      a person active in two or more organizations sees more on that page than in the chart of one of them. The chart
+      adds the use on access that page does not list - a member's own subscription that is not listed for the viewer,
+      an API key, the platform's access, the operator's token files. The chart's note says so.
    e. **Feature switch.** The route and the chart are behind `workspace_usage` (ADR-906 §11): on in `dev` and
       `local`, off in `stg` and `prd`; off, the route is no route and the page draws the chart of §6. The recording of
       a. is not behind it, so a period switched on later already has its history.

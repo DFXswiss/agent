@@ -133,7 +133,7 @@ describe('the token use per hour of the workspace', () => {
     expect(totals.at(-3)).toHaveTextContent('37');
     // per access kind
     fireEvent.click(within(section).getByTestId('subscriptions.hours.split.category'));
-    expect(within(section).getByTestId('uplot')).toHaveTextContent('Token use per hour: DFX pool, Own API key | Total');
+    expect(within(section).getByTestId('uplot')).toHaveTextContent("Token use per hour: DFX pool, A member's API key | Total");
     expect(within(section).getByTestId('subscriptions.hours.split.category')).toHaveAttribute('aria-pressed', 'true');
     expect(within(section).getByTestId('subscriptions.hours.split')).toHaveAccessibleName('Split the bars by');
     // and back
@@ -144,6 +144,9 @@ describe('the token use per hour of the workspace', () => {
     expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
       /the tokens of every session of this workspace, on any subscription or access/,
     );
+    expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
+      /“Who used how much” counts subscriptions only, in every workspace: API keys, the DFX model access and token files appear only here/,
+    );
     cleanup();
   });
 
@@ -153,9 +156,8 @@ describe('the token use per hour of the workspace', () => {
     page(t);
     const section = await screen.findByTestId('subscriptions.hours');
     await waitFor(() => expect(within(section).getAllByTestId('subscriptions.hours.person')).toHaveLength(5));
-    expect(within(section).getByTestId('subscriptions.hours.people-link')).toHaveTextContent(
-      'Who used how much – all 7 people',
-    );
+    // no count of people: "Who used how much" counts subscriptions only, so its people are not the chart's
+    expect(within(section).getByTestId('subscriptions.hours.people-link')).toHaveTextContent(/^Who used how much$/);
     cleanup();
   });
 

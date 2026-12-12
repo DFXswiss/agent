@@ -41,7 +41,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   FreeChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  HoursChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
+  // renders as `TokenUseChart`
+  HoursChart: 'src/ui/subscriptions/WorkspaceHoursChart.tsx',
+  TokenUseChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -125,6 +128,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       'src/ui/subscriptions/HoursChart.tsx',
+      'src/ui/subscriptions/WorkspaceHoursChart.tsx',
     ],
     reason: 'the chart building block (it shows the series it is given)',
   },
