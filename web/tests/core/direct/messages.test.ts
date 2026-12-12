@@ -8,6 +8,7 @@ import * as D from '../../../src/core/crypto/direct';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import {
+  CONVERSATIONS_MAX,
   loadConversations,
   loadThread,
   markRead,
@@ -25,6 +26,12 @@ import { idOf, T0 } from '../log/world';
 import { type DirectWorld, directWorld } from './world';
 import conversationsBasic from '../../../../contracts/fixtures/api/direct-messages-conversations.response/valid/basic.json';
 import conversationsEmpty from '../../../../contracts/fixtures/api/direct-messages-conversations.response/valid/empty.json';
+import conversationsPaged from '../../../../contracts/fixtures/api/direct-messages-conversations.response/valid/paged.json';
+import conversationsNoTotal from '../../../../contracts/fixtures/api/direct-messages-conversations.response/invalid/no-total.json';
+import conversationsNextBefore from '../../../../contracts/fixtures/api/direct-messages-conversations.response/invalid/next-before-not-uuid.json';
+import conversationsExtra from '../../../../contracts/fixtures/api/direct-messages-conversations.response/invalid/extra-field.json';
+import requestBefore from '../../../../contracts/fixtures/api/direct-messages-conversations.request/valid/before.json';
+import requestBeforeInvalid from '../../../../contracts/fixtures/api/direct-messages-conversations.request/invalid/before-not-uuid.json';
 import listBasic from '../../../../contracts/fixtures/api/direct-messages-list.response/valid/basic.json';
 import listReply from '../../../../contracts/fixtures/api/direct-messages-list.response/valid/reply.json';
 import noTotal from '../../../../contracts/fixtures/api/direct-messages-list.response/invalid/no-total.json';
@@ -48,46 +55,69 @@ beforeEach(async () => {
 });
 
 describe('the conversations', () => {
-  it('reads the conversations of the org with the hub figures', async () => {
+  it('reads a page of the conversations of the org with the hub figures, and the next page after `before`', async () => {
+    const [m1, m2] = [await idOf('m1'), await idOf('m2')];
     w.client.on('GET /v1/direct-messages/conversations', () => ({
       org: w.org,
       unread: 3,
+      total: 140,
       complete: false,
+      next_before: w.carol.id,
       conversations: [
-        { with: w.bob.id, last_id: 'm2', last_at: '2026-11-21T12:05:00.000Z', unread: 2, messages: 14 },
-        { with: w.carol.id, last_id: 'm1', last_at: 'not a time', unread: 1, messages: 1 },
+        { with: w.bob.id, last_id: m2, last_at: '2026-11-21T12:05:00.000Z', unread: 2, messages: 14 },
+        { with: w.carol.id, last_id: m1, last_at: 'not a time', unread: 1, messages: 1 },
       ],
     }));
     const list = await loadConversations(w.context, w.org, 20);
     expect(w.client.calls[0]!.target).toBe(`/v1/direct-messages/conversations?org=${w.org}&limit=20`);
     expect(list).toEqual({
       unread: 3,
+      total: 140,
       complete: false,
+      nextBefore: w.carol.id,
       conversations: [
-        { with: w.bob.id, lastId: 'm2', lastAt: Date.parse('2026-11-21T12:05:00.000Z'), unread: 2, messages: 14 },
-        { with: w.carol.id, lastId: 'm1', lastAt: 0, unread: 1, messages: 1 },
+        { with: w.bob.id, lastId: m2, lastAt: Date.parse('2026-11-21T12:05:00.000Z'), unread: 2, messages: 14 },
+        { with: w.carol.id, lastId: m1, lastAt: 0, unread: 1, messages: 1 },
       ],
     });
     await loadConversations(w.context, w.org);
-    expect(w.client.calls[1]!.target).toContain('limit=50');
+    expect(w.client.calls[1]!.target).toBe(`/v1/direct-messages/conversations?org=${w.org}&limit=50`);
+    await loadConversations(w.context, w.org, CONVERSATIONS_MAX, w.carol.id);
+    expect(w.client.calls[2]!.target).toBe(
+      `/v1/direct-messages/conversations?org=${w.org}&limit=100&before=${w.carol.id}`,
+    );
   });
 
   it('refuses an answer out of form', async () => {
-    const good = { with: 'u', last_id: 'm', last_at: 't', unread: 0, messages: 1 };
+    const id = await idOf('a conversation');
+    const good = { with: id, last_id: id, last_at: 't', unread: 0, messages: 1 };
+    const page = { org: w.org, unread: 0, total: 1, complete: true, next_before: null, conversations: [good] };
+    const without = (field: string) => Object.fromEntries(Object.entries(page).filter(([key]) => key !== field));
     for (const body of [
       null,
-      { unread: -1, complete: true, conversations: [] },
-      { unread: 0, complete: 'yes', conversations: [] },
-      { unread: 0, complete: true, conversations: {} },
-      { unread: 0, complete: true, conversations: [null] },
+      ...Object.keys(page).map(without),
+      { ...page, extra: 1 },
+      { ...page, org: id },
+      { ...page, unread: -1 },
+      { ...page, total: 1.5 },
+      { ...page, complete: 'yes' },
+      { ...page, next_before: 'page-2', complete: false },
+      // `complete` exactly when there is no next page
+      { ...page, next_before: id },
+      { ...page, complete: false },
+      { ...page, conversations: {} },
+      { ...page, conversations: Array.from({ length: CONVERSATIONS_MAX + 1 }, () => good) },
+      { ...page, conversations: [null] },
+      { ...page, conversations: [{ ...good, text: 'x' }] },
+      { ...page, conversations: [{ ...good, messages: 0 }] },
       ...['with', 'last_id', 'last_at', 'unread', 'messages'].map((field) => ({
-        unread: 0,
-        complete: true,
+        ...page,
         conversations: [{ ...good, [field]: field === 'unread' || field === 'messages' ? 1.5 : '' }],
       })),
     ]) {
-      expect(await codeOf(async () => parseConversations(body))).toBe('request_invalid');
+      expect(await codeOf(async () => parseConversations(body, w.org))).toBe('request_invalid');
     }
+    expect(parseConversations({ ...page, conversations: Array(CONVERSATIONS_MAX).fill(good) }, w.org).total).toBe(1);
   });
 });
 
@@ -225,9 +255,11 @@ describe('the messages of a conversation', () => {
 
 describe('the shared fixtures of the hub (contracts/fixtures/api/direct-messages-*)', () => {
   it('reads the conversations as the hub answers them', () => {
-    expect(parseConversations(conversationsBasic)).toEqual({
+    expect(parseConversations(conversationsBasic, conversationsBasic.org)).toEqual({
       unread: 1,
+      total: 1,
       complete: true,
+      nextBefore: null,
       conversations: [
         {
           with: conversationsBasic.conversations[0]!.with,
@@ -238,7 +270,36 @@ describe('the shared fixtures of the hub (contracts/fixtures/api/direct-messages
         },
       ],
     });
-    expect(parseConversations(conversationsEmpty)).toEqual({ unread: 0, complete: true, conversations: [] });
+    expect(parseConversations(conversationsEmpty, conversationsEmpty.org)).toEqual({
+      unread: 0,
+      total: 0,
+      complete: true,
+      nextBefore: null,
+      conversations: [],
+    });
+    // a page with more after it: the hub's total of all conversations, and the `before` of the next page
+    expect(parseConversations(conversationsPaged, conversationsPaged.org)).toMatchObject({
+      unread: 4,
+      total: 140,
+      complete: false,
+      nextBefore: conversationsPaged.next_before,
+    });
+  });
+
+  it('refuses the answers the hub never gives', async () => {
+    for (const body of [conversationsNoTotal, conversationsNextBefore, conversationsExtra]) {
+      expect(await codeOf(async () => parseConversations(body, body.org))).toBe('request_invalid');
+    }
+  });
+
+  it('asks for the pages as the shared request fixtures name them', async () => {
+    w.client.on('GET /v1/direct-messages/conversations', () => ({ ...conversationsEmpty, org: requestBefore.org }));
+    await loadConversations(w.context, requestBefore.org, Number(requestBefore.limit), requestBefore.before);
+    const query = new URL(w.client.calls[0]!.target, 'https://hub.example').searchParams;
+    expect(Object.fromEntries(query)).toEqual(requestBefore);
+    // the client pages only from a `next_before` it checked: an answer naming a `before` the hub refuses is refused
+    const page = { ...conversationsPaged, next_before: requestBeforeInvalid.before };
+    expect(await codeOf(async () => parseConversations(page, page.org))).toBe('request_invalid');
   });
 
   it('reads a page of a conversation with its total, and never shows a text the hub sends in the clear', async () => {

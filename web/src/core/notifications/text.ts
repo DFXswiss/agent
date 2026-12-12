@@ -54,6 +54,7 @@ import {
 import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { boardPath } from '../whiteboards/location';
+import { DIRECT_MESSAGES } from '../work/features';
 
 export interface Names {
   readonly org: string | null;
@@ -241,6 +242,15 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
  */
 export function notificationOrg(row: NotificationRow, member = true): string | null {
   return row.target.kind === 'org_skills' && member ? (row.target.org ?? null) : null;
+}
+
+/**
+ * The hub feature (ADR-906 section 11) whose route a row's target is, null for a target of no feature: the
+ * conversation of a `message.direct` (`messages`) is a route of `direct_messages`. While the hub has that feature off
+ * the route does not exist, so the row is shown without a way there (a click only marks it read, `useOpen`).
+ */
+export function targetFeature(row: Pick<NotificationRow, 'target'>): string | null {
+  return row.target.kind === 'messages' ? DIRECT_MESSAGES : null;
 }
 
 /**

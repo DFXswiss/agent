@@ -1,8 +1,9 @@
 // The direct messages of an organization (ADR-1050), a calm page (ADR-796): the landing page `/o/:org/messages` opens
-// with its two figures (unread messages and conversations, both the hub's), the newest ten conversations and "Show all
-// {n}", then the control to write to another member; the full list of conversations is the sub-page
-// `/o/:org/messages/all` with its search by name and its order. A row is a link to the conversation (its name, the
-// hub's unread count, the number of messages and the time of the newest one).
+// with its two figures (unread messages and conversations, both the hub's counts), the newest ten conversations and
+// "Show all {n}" (the hub's `total`), then the control to write to another member; the full list of conversations is
+// the sub-page `/o/:org/messages/all`, read page by page from the hub ("Load more"), with its search by name and its
+// order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time of
+// the newest one).
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
 import { useId, useMemo, useState } from 'react';
@@ -100,12 +101,12 @@ export function LoadState({ load, retry }: { readonly load: Load<unknown>; reado
   );
 }
 
-/** The conversations of `org` with the names of the other persons. */
-function useItems(org: string) {
+/** The loaded conversations of `org` with the names of the other persons (`all`: the full list's pages). */
+function useItems(org: string, all = false) {
   const { t } = useI18n();
   const view = useOrgView(org);
   const directory = useDirectory(org, view.state !== null);
-  const [load, retry] = useConversations(org);
+  const { load, reload: retry, more, busy } = useConversations(org, all);
   const items = useMemo(
     () =>
       load.status === 'ready'
@@ -117,7 +118,7 @@ function useItems(org: string) {
         : [],
     [load, org, t, directory],
   );
-  return { view, directory, load, retry, items };
+  return { load, retry, more, busy, items };
 }
 
 /** "Write to": the other active members of the organization, and the way into the conversation with the chosen one. */
@@ -182,6 +183,7 @@ export function MessagesScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t, locale } = useI18n();
   const { load, retry, items } = useItems(org);
+  // both figures and "Show all {n}" are the hub's counts (`unread`, `total`), never the length of the loaded page
   const figures =
     load.status === 'ready'
       ? [
@@ -189,7 +191,7 @@ export function MessagesScreen() {
           {
             id: 'conversations',
             label: t('direct.figure.conversations'),
-            value: `${formatNumber(load.data.conversations.length, locale)}${load.data.complete ? '' : '+'}`,
+            value: formatNumber(load.data.total, locale),
           },
         ]
       : [];
@@ -201,7 +203,7 @@ export function MessagesScreen() {
       </header>
       <LoadState load={load} retry={retry} />
       {load.status === 'ready' && (
-        <Overview figures={figures} total={items.length} allTo={`${messagesPath(org)}/all`} testId="direct.overview">
+        <Overview figures={figures} total={load.data.total} allTo={`${messagesPath(org)}/all`} testId="direct.overview">
           {items.length === 0 ? (
             <p className="text-sm text-gray-600" data-testid="direct.empty">
               {t('direct.empty')}
@@ -229,7 +231,7 @@ const byNewest = (a: Item, b: Item): number =>
 export function ConversationsScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t, locale } = useI18n();
-  const { load, retry, items } = useItems(org);
+  const { load, retry, more, busy, items } = useItems(org, true);
   const sorts = useMemo(
     (): SortDef<Item>[] => [
       { id: 'newest', label: t('direct.sort.newest'), compare: byNewest },
@@ -249,6 +251,9 @@ export function ConversationsScreen() {
       searchLabel={t('direct.all.search')}
       sorts={sorts}
       ready={load.status === 'ready'}
+      hasMore={load.status === 'ready' && load.data.nextBefore !== null}
+      loading={busy}
+      onLoadMore={more}
       empty={
         load.status === 'ready' ? (
           <p className="text-sm text-gray-600" data-testid="direct.empty">

@@ -1,0 +1,163 @@
+// The text composer shared by the community (14-community.md section 6) and a conversation of direct messages
+// (ADR-1050): a textarea, Enter sends, Shift+Enter breaks the line, a send button (phones), a character counter near
+// the limit. The text is cleaned like a community text (`cleanText`) and handed to `onSend`; a refused send keeps the
+// text and shows the refusal - `429` with the wait time, everything else from the error catalog. What was typed while
+// the text was sent stays. The caller adds what is its own above the field (`children`: the community's name, the
+// message a reply answers) and names its texts and the test IDs (`testId`, `.text`, `.send`, `.counter`, `.error`).
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react';
+import { cleanText } from '../../core/crypto/community';
+import { HubError } from '../../core/net/signedFetch';
+import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import { useAboveKeyboard } from '../responsive/keyboard';
+import { useAppEnv } from '../shell/context';
+
+/** The counter appears when at most this share of the limit is left. */
+export const NEAR_LIMIT = 0.1;
+
+/** The message keys of a composer's texts (`left` and `over` take `{count}`, `rate` takes `{seconds}`). */
+export interface ComposerTexts {
+  readonly label: string;
+  readonly placeholder: string;
+  readonly send: string;
+  /** The button while a send runs; without it the button keeps `send`. */
+  readonly sending?: string;
+  readonly offline: string;
+  readonly hint: string;
+  readonly left: string;
+  readonly over: string;
+  readonly rate: string;
+  readonly rateShort: string;
+}
+
+export interface TextComposerProps {
+  /** Sends the cleaned text; a rejection is shown and keeps the text. */
+  readonly onSend: (text: string) => Promise<void>;
+  /** The most characters of the cleaned text. */
+  readonly limit: number;
+  /** The error code of a rejection of `onSend` (the error catalog's key). */
+  readonly codeOf: (failure: unknown) => string;
+  readonly texts: ComposerTexts;
+  /** Parameters of the label (a conversation names the other person). */
+  readonly labelParams?: Readonly<Record<string, string>>;
+  /** False while the caller has something else that is not ready to send (the community's name). */
+  readonly ready?: boolean;
+  readonly testId: string;
+  readonly children?: ReactNode;
+}
+
+type Status =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'sending' }
+  | { readonly kind: 'error'; readonly code: string; readonly retryAfter: number | null };
+
+const length = (text: string): number => [...text].length;
+
+export function TextComposer(props: TextComposerProps) {
+  const { onSend, limit, codeOf, texts, labelParams, ready = true, testId, children } = props;
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  const online = useStore((state) => state.connection.online, app.store);
+  const [text, setText] = useState('');
+  const [status, setStatus] = useState<Status>({ kind: 'idle' });
+  const form = useRef<HTMLFormElement>(null);
+  useAboveKeyboard(form);
+  const fieldId = useId();
+  const cleaned = cleanText(text);
+  const left = limit - length(cleaned);
+  const sending = status.kind === 'sending';
+  const disabled = sending || !online || !ready || cleaned === '' || left < 0;
+
+  const send = async () => {
+    if (disabled) return;
+    setStatus({ kind: 'sending' });
+    const sent = text;
+    try {
+      await onSend(cleaned);
+      // what was typed while the text was sent stays
+      setText((current) => (current === sent ? '' : current));
+      setStatus({ kind: 'idle' });
+    } catch (failure) {
+      const retryAfter = failure instanceof HubError ? failure.retryAfter : null;
+      setStatus({ kind: 'error', code: codeOf(failure), retryAfter });
+    }
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void send();
+  };
+
+  const label = !online ? texts.offline : sending && texts.sending !== undefined ? texts.sending : texts.send;
+  return (
+    <form
+      ref={form}
+      className="flex flex-col gap-2 border-t border-gray-200 pt-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+      data-testid={testId}
+    >
+      {children}
+      <label htmlFor={fieldId} className="sr-only">
+        {t(texts.label, labelParams)}
+      </label>
+      <textarea
+        id={fieldId}
+        className="min-h-20 w-full rounded border border-gray-300 p-2"
+        placeholder={t(texts.placeholder)}
+        value={text}
+        rows={3}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+        aria-describedby={`${fieldId}-hint`}
+        data-testid={`${testId}.text`}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="submit"
+          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+          disabled={disabled}
+          data-testid={`${testId}.send`}
+        >
+          {t(label)}
+        </button>
+        <span id={`${fieldId}-hint`} className="text-xs text-gray-600">
+          {t(texts.hint)}
+        </span>
+        {left <= limit * NEAR_LIMIT && (
+          <span
+            className={`ml-auto text-sm ${left < 0 ? 'font-semibold text-red-800' : 'text-gray-700'}`}
+            aria-live="polite"
+            data-testid={`${testId}.counter`}
+          >
+            {left < 0 ? t(texts.over, { count: -left }) : t(texts.left, { count: left })}
+          </span>
+        )}
+      </div>
+      {status.kind === 'error' && (
+        <div
+          role="alert"
+          className="rounded border border-red-200 bg-red-50 p-3 text-red-900"
+          data-testid={`${testId}.error`}
+          data-code={status.code}
+        >
+          {status.code === 'rate_limited' ? (
+            <p>
+              {status.retryAfter === null
+                ? t(texts.rateShort)
+                : t(texts.rate, { seconds: Math.max(1, status.retryAfter) })}
+            </p>
+          ) : (
+            <>
+              <p className="font-semibold">{error(status.code).title}</p>
+              <p>{error(status.code).body}</p>
+            </>
+          )}
+        </div>
+      )}
+    </form>
+  );
+}

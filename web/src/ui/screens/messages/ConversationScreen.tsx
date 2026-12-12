@@ -6,29 +6,27 @@
 // A message shows who wrote it ("You", the other person's name, marked when an agent of the person signed it), "New"
 // while the signed-in person has not read it, its time (a chat shows the clock, the date in front when not today), the
 // message it answers and its text; one that failed a check shows "Message could not be verified", never content. While
-// the page is visible, the newest unread message from the other person is marked read (the hub counts). The composer
-// sends to the other person while both are members (Enter sends, Shift+Enter breaks the line, a counter near the
+// the page is visible, the newest unread message from the other person among the ten shown is marked read (the hub
+// counts). The composer (the shared `TextComposer`) sends to the other person while both are members (Enter sends, Shift+Enter breaks the line, a counter near the
 // limit, "Reply" on a message answers it); a refused send keeps the text, and the same text after a failure whose
 // outcome is unknown sends the same sealed message again.
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
-import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { exactTime } from '../../../core/calm/time';
-import { cleanText, MAX_TEXT_CHARS } from '../../../core/crypto/community';
+import { MAX_TEXT_CHARS } from '../../../core/crypto/community';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import type { Sealed } from '../../../core/crypto/signed';
 import { type DirectMessage, type Draft, markRead, sealDraft, sendSealed } from '../../../core/direct/messages';
 import { USER } from '../../../core/log/state';
-import { HubError } from '../../../core/net/signedFetch';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
-import { useStore } from '../../hooks/useStore';
+import { type ComposerTexts, TextComposer } from '../../composer/TextComposer';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { useAboveKeyboard } from '../../responsive/keyboard';
 import { useAppEnv } from '../../shell/context';
 import { usePageVisible } from '../community/CommunityScreen';
 import { MessageText } from '../community/parts';
@@ -36,8 +34,6 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useThread } from './data';
 import { conversationPath, LoadState, messagesPath, personName } from './MessagesScreen';
 
-/** The counter appears when at most this share of the limit is left. */
-export const NEAR_LIMIT = 0.1;
 /** The most characters of the message a reply quotes. */
 export const QUOTE_CHARS = 80;
 
@@ -150,10 +146,18 @@ function useConversation() {
   return { org, member, me: userId, name, writable, known: state !== null, thread };
 }
 
-type Status =
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'sending' }
-  | { readonly kind: 'error'; readonly code: string; readonly retryAfter: number | null };
+const TEXTS: ComposerTexts = {
+  label: 'direct.composer.label',
+  placeholder: 'direct.composer.placeholder',
+  send: 'direct.composer.send',
+  sending: 'direct.composer.sending',
+  offline: 'direct.composer.offline',
+  hint: 'direct.composer.hint',
+  left: 'direct.composer.left',
+  over: 'direct.composer.over',
+  rate: 'direct.rate',
+  rateShort: 'direct.rate.short',
+};
 
 interface Kept {
   readonly text: string;
@@ -171,63 +175,40 @@ function Composer(props: {
 }) {
   const { org, to, name, replyTo, onCancelReply, onSent } = props;
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
-  const online = useStore((state) => state.connection.online, app.store);
-  const [text, setText] = useState('');
-  const [status, setStatus] = useState<Status>({ kind: 'idle' });
+  const { t } = useI18n();
   const kept = useRef<Kept | null>(null);
-  const form = useRef<HTMLFormElement>(null);
-  useAboveKeyboard(form);
-  const fieldId = useId();
-  const cleaned = cleanText(text);
-  const left = MAX_TEXT_CHARS - length(cleaned);
-  const sending = status.kind === 'sending';
-  const disabled = sending || !online || cleaned === '' || left < 0;
 
-  const send = async () => {
-    if (disabled) return;
-    setStatus({ kind: 'sending' });
-    const draft: Draft = { org, to, text: cleaned, replyTo: replyTo?.id ?? null };
+  const send = async (text: string) => {
+    const draft: Draft = { org, to, text, replyTo: replyTo?.id ?? null };
     const last = kept.current;
     const remember = (sealed: Sealed) => {
-      kept.current = { text: cleaned, replyTo: draft.replyTo, sealed };
+      kept.current = { text, replyTo: draft.replyTo, sealed };
     };
     try {
       const sealed =
-        last !== null && last.text === cleaned && last.replyTo === draft.replyTo
+        last !== null && last.text === text && last.replyTo === draft.replyTo
           ? last.sealed
           : await sealDraft(app.tasks, draft);
       remember(sealed);
       await sendSealed(app.tasks, draft, sealed, remember);
-      kept.current = null;
-      // what was typed while the message was sent stays
-      setText((current) => (cleanText(current) === cleaned ? '' : current));
-      setStatus({ kind: 'idle' });
-      onSent();
     } catch (failure) {
       const code = sendErrorCode(failure);
       // only a failure whose outcome is unknown may be repeated with the same bytes
       if (code !== 'unavailable' && code !== 'rate_limited') kept.current = null;
-      const retryAfter = failure instanceof HubError ? failure.retryAfter : null;
-      setStatus({ kind: 'error', code, retryAfter });
+      throw failure;
     }
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    void send();
+    kept.current = null;
+    onSent();
   };
 
   return (
-    <form
-      ref={form}
-      className="flex flex-col gap-2 border-t border-gray-200 pt-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void send();
-      }}
-      data-testid="direct.composer"
+    <TextComposer
+      onSend={send}
+      limit={MAX_TEXT_CHARS}
+      codeOf={sendErrorCode}
+      texts={TEXTS}
+      labelParams={{ name }}
+      testId="direct.composer"
     >
       {replyTo !== null && (
         <p className="flex flex-wrap items-center gap-2 text-sm text-gray-700" data-testid="direct.composer.replying">
@@ -243,73 +224,19 @@ function Composer(props: {
           </button>
         </p>
       )}
-      <label htmlFor={fieldId} className="sr-only">
-        {t('direct.composer.label', { name })}
-      </label>
-      <textarea
-        id={fieldId}
-        className="min-h-20 w-full rounded border border-gray-300 p-2"
-        placeholder={t('direct.composer.placeholder')}
-        value={text}
-        rows={3}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-        aria-describedby={`${fieldId}-hint`}
-        data-testid="direct.composer.text"
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="submit"
-          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-          disabled={disabled}
-          data-testid="direct.composer.send"
-        >
-          {!online ? t('direct.composer.offline') : sending ? t('direct.composer.sending') : t('direct.composer.send')}
-        </button>
-        <span id={`${fieldId}-hint`} className="text-xs text-gray-600">
-          {t('direct.composer.hint')}
-        </span>
-        {left <= MAX_TEXT_CHARS * NEAR_LIMIT && (
-          <span
-            className={`ml-auto text-sm ${left < 0 ? 'font-semibold text-red-800' : 'text-gray-700'}`}
-            aria-live="polite"
-            data-testid="direct.composer.counter"
-          >
-            {left < 0 ? t('direct.composer.over', { count: -left }) : t('direct.composer.left', { count: left })}
-          </span>
-        )}
-      </div>
-      {status.kind === 'error' && (
-        <div
-          role="alert"
-          className="rounded border border-red-200 bg-red-50 p-3 text-red-900"
-          data-testid="direct.composer.error"
-          data-code={status.code}
-        >
-          {status.code === 'rate_limited' ? (
-            <p>
-              {status.retryAfter === null
-                ? t('direct.rate.short')
-                : t('direct.rate', { seconds: Math.max(1, status.retryAfter) })}
-            </p>
-          ) : (
-            <>
-              <p className="font-semibold">{error(status.code).title}</p>
-              <p>{error(status.code).body}</p>
-            </>
-          )}
-        </div>
-      )}
-    </form>
+    </TextComposer>
   );
 }
 
-/** The newest unread message from `other`, while the page is visible, is marked read once; the hub's figures follow. */
-function useMarkRead(org: string, other: string, messages: readonly DirectMessage[], reload: () => void): void {
+/**
+ * The newest unread message from `other` among the `shown` ones (the newest ten of the landing page), while the page
+ * is visible, is marked read once; the hub's figures follow. An unread message the page does not show is not marked.
+ */
+function useMarkRead(org: string, other: string, shown: readonly DirectMessage[], reload: () => void): void {
   const { app } = useAppEnv();
   const visible = usePageVisible();
   const tried = useRef<string | null>(null);
-  const newest = messages.find((message) => message.unread && message.from === other)?.id ?? null;
+  const newest = shown.find((message) => message.unread && message.from === other)?.id ?? null;
   useEffect(() => {
     if (!visible || newest === null || tried.current === newest) return;
     tried.current = newest;
@@ -326,15 +253,16 @@ export function ConversationScreen() {
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
   const { load, reload } = thread;
   const messages = useMemo(() => (load.status === 'ready' ? load.data.messages : []), [load]);
-  useMarkRead(org, member, messages, reload);
+  // the newest ten, newest first as the hub pages them
+  const shown = useMemo(() => messages.slice(0, OVERVIEW_LIMIT), [messages]);
+  useMarkRead(org, member, shown, reload);
   const loaded = useMemo(() => byId(messages), [messages]);
   const items = useMemo(
     () =>
-      messages
-        .slice(0, OVERVIEW_LIMIT)
+      [...shown]
         .reverse()
         .map((message): Item => ({ message, me, name, byId: loaded, onReply: writable ? setReplyTo : null })),
-    [messages, me, name, loaded, writable],
+    [shown, me, name, loaded, writable],
   );
   const newest = messages[0];
   const figures =

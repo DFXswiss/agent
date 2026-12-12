@@ -20,6 +20,7 @@ import {
   REPLY_KIND,
   SKILLS_KIND,
   switchedOf,
+  targetFeature,
 } from '../../../src/core/notifications/text';
 import {
   isNotificationRow,
@@ -546,6 +547,9 @@ describe('direct messages (ADR-1050 C5)', () => {
 
   it('leads to the conversation with the sender, and a row needs the other person of its target', () => {
     expect(notificationTarget(row({ from: USER, message: 'm1' }))).toBe(`/o/${ORG}/messages/${USER}`);
+    // the conversation is a route of the feature `direct_messages`; other targets belong to none
+    expect(targetFeature(row(null))).toBe('direct_messages');
+    expect(targetFeature({ target: { kind: 'org', org: ORG } })).toBeNull();
     const raw = { ...row(null) } as unknown as Record<string, unknown>;
     expect(isNotificationRow(raw)).toBe(true);
     expect(isNotificationRow({ ...raw, target: { kind: 'messages', org: ORG } })).toBe(false);

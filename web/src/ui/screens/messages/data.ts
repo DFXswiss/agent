@@ -2,17 +2,21 @@
 // conversation, read from the hub when the screen opens, when the live frame `direct_message` names the organization or
 // the conversation (`core/store/slices/direct.ts`) and after every reconnect (`useLiveReload`). The answers live in the
 // screen's state only, so a screen shows what the hub holds now (CONTRIBUTING.md "The frontend shows what the database
-// holds").
-import { useCallback, useEffect, useState } from 'react';
-import { type Conversations, loadConversations, loadThread, type Thread } from '../../../core/direct/messages';
+// holds"): the number of conversations is the hub's `total`, never the length of a loaded list.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  type Conversations,
+  CONVERSATIONS_MAX,
+  loadConversations,
+  loadThread,
+  type Thread,
+} from '../../../core/direct/messages';
 import { conversationKey } from '../../../core/store/slices/direct';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
-
-/** The conversations of a page: the hub's list is read at most this long (the full list's sub-page shows them all). */
-export const CONVERSATIONS = 100;
 
 export type Load<T> =
   | { readonly status: 'loading' }
@@ -47,12 +51,79 @@ function useRead<T>(read: (() => Promise<T>) | null, signal: number): [Load<T>, 
   return [load, again];
 }
 
-/** The conversations of the signed-in person in `org` (newest first, the hub's unread counts). */
-export function useConversations(org: string): [Load<Conversations>, () => void] {
+/** How `usePaged` reads the items of a page the hub pages and puts the loaded items back into it. */
+interface Pages<P, T> {
+  /** The next older page after `before`. */
+  readonly page: (before: string) => Promise<P>;
+  readonly items: (page: P) => readonly T[];
+  readonly withItems: (page: P, items: readonly T[], nextBefore: string | null) => P;
+  /** The identity of an item: an item an older page repeats is shown once. */
+  readonly id: (item: T) => string;
+}
+
+/** What a paged read gives a screen: the loaded pages, `more` for the next older page and whether it is read. */
+export interface PagedLoad<P> {
+  readonly load: Load<P>;
+  readonly reload: () => void;
+  readonly more: () => void;
+  readonly busy: boolean;
+}
+
+/**
+ * The newest page (`load`) and `more` to read the next older page into the view, one at a time; older pages belong to
+ * the newest page they were read after, so a new read of it starts again from there. A failed older page keeps the
+ * view.
+ */
+function usePaged<P extends { readonly nextBefore: string | null }, T>(
+  load: Load<P>,
+  reload: () => void,
+  pages: Pages<P, T>,
+): PagedLoad<P> {
+  const [older, setOlder] = useState<{ readonly base: P; readonly view: P } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const base = load.status === 'ready' ? load.data : null;
+  const view = older !== null && older.base === base ? older.view : base;
+  const more = () => {
+    if (base === null || view === null || view.nextBefore === null || busy) return;
+    setBusy(true);
+    pages
+      .page(view.nextBefore)
+      .then((next) => {
+        const loaded = pages.items(view);
+        const known = new Set(loaded.map(pages.id));
+        const items = [...loaded, ...pages.items(next).filter((item) => !known.has(pages.id(item)))];
+        setOlder({ base, view: pages.withItems(view, items, next.nextBefore) });
+      })
+      .catch(() => undefined)
+      .finally(() => setBusy(false));
+  };
+  const shown = useMemo((): Load<P> => (view === null ? load : { status: 'ready', data: view }), [load, view]);
+  return { load: shown, reload, more, busy };
+}
+
+/**
+ * The signed-in person's conversations in `org` (newest first, the hub's counts): the landing page reads the newest
+ * `OVERVIEW_LIMIT`; the full list (`all`) reads pages of `CONVERSATIONS_MAX`, and `more` reads the next one ("Load
+ * more"). `conversations` are the loaded ones; `total` is the hub's count of all of them.
+ */
+export function useConversations(org: string, all = false): PagedLoad<Conversations> {
   const { app } = useAppEnv();
   const signal = useStore((state) => state.direct.orgs[org] ?? 0, app.store);
-  const read = useCallback(() => loadConversations(app.tasks, org, CONVERSATIONS), [app, org]);
-  return useRead(read, signal);
+  const limit = all ? CONVERSATIONS_MAX : OVERVIEW_LIMIT;
+  const read = useCallback(() => loadConversations(app.tasks, org, limit), [app, org, limit]);
+  const [load, reload] = useRead(read, signal);
+  return usePaged(load, reload, {
+    page: (before) => loadConversations(app.tasks, org, limit, before),
+    items: (page) => page.conversations,
+    // the hub's figures (`unread`, `total`) are those of the newest page
+    withItems: (page, conversations, nextBefore) => ({
+      ...page,
+      conversations,
+      nextBefore,
+      complete: nextBefore === null,
+    }),
+    id: (conversation) => conversation.with,
+  });
 }
 
 /** Loaded messages of one conversation, newest first, whether the hub has older ones, and the hub's counts of the
@@ -63,32 +134,15 @@ export type ThreadView = Thread;
  * The newest page of the conversation with `other` (once the verified log is there: `ready`), and `more` to read the
  * next older page into the view; a new frame or a reconnect reads the newest page again and drops older pages.
  */
-export function useThread(
-  org: string,
-  other: string,
-  ready: boolean,
-): { readonly load: Load<ThreadView>; readonly reload: () => void; readonly more: () => void; readonly busy: boolean } {
+export function useThread(org: string, other: string, ready: boolean): PagedLoad<ThreadView> {
   const { app } = useAppEnv();
   const signal = useStore((state) => state.direct.pulses[conversationKey(org, other)] ?? 0, app.store);
   const read = useCallback(() => loadThread(app.tasks, org, other), [app, org, other]);
   const [load, reload] = useRead(ready ? read : null, signal);
-  const [older, setOlder] = useState<{ readonly base: ThreadView; readonly view: ThreadView } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const base = load.status === 'ready' ? load.data : null;
-  // older pages belong to the newest page they were read after; a new read of it starts again from there
-  const view = older !== null && older.base === base ? older.view : base;
-  const more = () => {
-    if (base === null || view === null || view.nextBefore === null || busy) return;
-    setBusy(true);
-    loadThread(app.tasks, org, other, view.nextBefore)
-      .then((page) => {
-        const known = new Set(view.messages.map((message) => message.id));
-        const messages = [...view.messages, ...page.messages.filter((message) => !known.has(message.id))];
-        setOlder({ base, view: { ...view, messages, nextBefore: page.nextBefore } });
-      })
-      .catch(() => undefined)
-      .finally(() => setBusy(false));
-  };
-  const shown: Load<ThreadView> = view === null ? load : { status: 'ready', data: view };
-  return { load: shown, reload, more, busy };
+  return usePaged(load, reload, {
+    page: (before) => loadThread(app.tasks, org, other, before),
+    items: (page) => page.messages,
+    withItems: (page, messages, nextBefore) => ({ ...page, messages, nextBefore }),
+    id: (message) => message.id,
+  });
 }

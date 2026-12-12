@@ -12,7 +12,7 @@
 //   message that fails any check shows no content (`unverifiable`).
 // - Figures: the unread counts are the hub's; the client counts nothing.
 import { b64uDecode } from '../encoding/b64u';
-import { uuid7 } from '../encoding/ids';
+import { isUuid7, uuid7 } from '../encoding/ids';
 import { formatTime, parseTime } from '../encoding/time';
 import * as D from '../crypto/direct';
 import { cleanText } from '../crypto/community';
@@ -41,10 +41,15 @@ export interface Conversation {
   readonly messages: number;
 }
 
+/** One page of the signed-in person's conversations, as the hub lists them. */
 export interface Conversations {
   readonly unread: number;
-  /** False when the hub has more conversations than it listed. */
+  /** The hub's count of all conversations of the signed-in person in the org (counted in the database). */
+  readonly total: number;
+  /** False when conversations follow after this page (`nextBefore` is then set). */
   readonly complete: boolean;
+  /** The `before` of the next page (the other person of this page's last conversation), null on the last page. */
+  readonly nextBefore: string | null;
   readonly conversations: readonly Conversation[];
 }
 
@@ -94,14 +99,26 @@ function timeOf(text: string): number {
   }
 }
 
+/** The most conversations of one page (`limit` 1-100 of `GET /v1/direct-messages/conversations`). */
+export const CONVERSATIONS_MAX = 100;
+
+const CONVERSATION_KEYS = new Set(['with', 'last_id', 'last_at', 'unread', 'messages']);
+const CONVERSATIONS_KEYS = new Set(['org', 'unread', 'total', 'complete', 'next_before', 'conversations']);
+
+/** Whether `value` holds no field besides `keys` (the hub's answer has `additionalProperties: false`). */
+const onlyKeys = (value: Readonly<Record<string, unknown>>, keys: ReadonlySet<string>): boolean =>
+  Object.keys(value).every((key) => keys.has(key));
+
 function parseConversation(value: unknown): Conversation {
   if (
     !isRecord(value) ||
-    !isText(value.with) ||
-    !isText(value.last_id) ||
+    !onlyKeys(value, CONVERSATION_KEYS) ||
+    !isUuid7(value.with) ||
+    !isUuid7(value.last_id) ||
     !isText(value.last_at) ||
     !isCount(value.unread) ||
-    !isCount(value.messages)
+    !isCount(value.messages) ||
+    value.messages < 1
   ) {
     invalid();
   }
@@ -114,17 +131,32 @@ function parseConversation(value: unknown): Conversation {
   };
 }
 
-/** `GET /v1/direct-messages/conversations` (`request_invalid` for an answer out of form). */
-export function parseConversations(body: unknown): Conversations {
+/**
+ * `GET /v1/direct-messages/conversations` of `org` (`request_invalid` for an answer out of form: every field present,
+ * no other field, the org asked for, `complete` exactly when `next_before` is null, at most `CONVERSATIONS_MAX` rows).
+ */
+export function parseConversations(body: unknown, org: string): Conversations {
   if (
     !isRecord(body) ||
+    !onlyKeys(body, CONVERSATIONS_KEYS) ||
+    body.org !== org ||
     !isCount(body.unread) ||
+    !isCount(body.total) ||
     typeof body.complete !== 'boolean' ||
-    !Array.isArray(body.conversations)
+    !(body.next_before === null || isUuid7(body.next_before)) ||
+    body.complete !== (body.next_before === null) ||
+    !Array.isArray(body.conversations) ||
+    body.conversations.length > CONVERSATIONS_MAX
   ) {
     invalid();
   }
-  return { unread: body.unread, complete: body.complete, conversations: body.conversations.map(parseConversation) };
+  return {
+    unread: body.unread,
+    total: body.total,
+    complete: body.complete,
+    nextBefore: body.next_before,
+    conversations: body.conversations.map(parseConversation),
+  };
 }
 
 /** The signed-in person, the unlocked identity and the verified log of `org` (a blocked org refuses everything). */
@@ -137,10 +169,19 @@ function viewer(context: TasksContext, org: string): { me: string; identity: Ide
   return { me: userId, identity, state: entry.log.state };
 }
 
-/** The signed-in person's conversations in `org`, newest first, with the hub's unread counts. */
-export async function loadConversations(context: TasksContext, org: string, limit = PAGE): Promise<Conversations> {
+/**
+ * One page of the signed-in person's conversations in `org`, newest first, with the hub's counts; `before` is the
+ * `nextBefore` of the page before it (null: the newest page).
+ */
+export async function loadConversations(
+  context: TasksContext,
+  org: string,
+  limit = PAGE,
+  before: string | null = null,
+): Promise<Conversations> {
   const query = new URLSearchParams({ org, limit: String(limit) });
-  return parseConversations(await context.client.request('GET', `/v1/direct-messages/conversations?${query}`));
+  if (before !== null) query.set('before', before);
+  return parseConversations(await context.client.request('GET', `/v1/direct-messages/conversations?${query}`), org);
 }
 
 interface Row {

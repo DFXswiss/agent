@@ -30,6 +30,8 @@ import { type DirectWorld, directWorld } from '../core/direct/world';
 import { idOf, T0 } from '../core/log/world';
 import basic from '../../../contracts/fixtures/api/config.response/valid/basic.json';
 import conversationsBasic from '../../../contracts/fixtures/api/direct-messages-conversations.response/valid/basic.json';
+import conversationsPaged from '../../../contracts/fixtures/api/direct-messages-conversations.response/valid/paged.json';
+import conversationsNoTotal from '../../../contracts/fixtures/api/direct-messages-conversations.response/invalid/no-total.json';
 import listReply from '../../../contracts/fixtures/api/direct-messages-list.response/valid/reply.json';
 import textInClear from '../../../contracts/fixtures/api/direct-messages-list.response/invalid/text-in-clear.json';
 import { mount, names } from './org-world';
@@ -57,23 +59,31 @@ async function setup() {
   return w;
 }
 
+/** The newest message of a conversation (a UUIDv7, as the hub names it). */
+const LAST = '01930020-0000-7000-8000-000000000020';
+
 const conversation = (other: string, patch: Record<string, unknown> = {}) => ({
   with: other,
-  last_id: 'm',
+  last_id: LAST,
   last_at: '2026-11-21T12:05:00.000Z',
   unread: 0,
   messages: 3,
   ...patch,
 });
 
+/** The hub's answer of one page of conversations: by default the whole list, its `total` the hub's count. */
+const page = (org: string, list: unknown[], extra: Record<string, unknown> = {}) => ({
+  org,
+  unread: 3,
+  total: list.length,
+  complete: true,
+  next_before: null,
+  conversations: list,
+  ...extra,
+});
+
 function conversations(w: DirectWorld, list: unknown[], extra: Record<string, unknown> = {}) {
-  w.client.on('GET /v1/direct-messages/conversations', () => ({
-    org: w.org,
-    unread: 3,
-    complete: true,
-    conversations: list,
-    ...extra,
-  }));
+  w.client.on('GET /v1/direct-messages/conversations', () => page(w.org, list, extra));
 }
 
 const open = (w: DirectWorld, path: string) => mount(asOrg(w), ROUTES, path);
@@ -104,7 +114,8 @@ describe('routes and navigation', () => {
 describe('the landing page of the conversations', () => {
   it('shows the figures, the newest ten conversations, "Show all" and the way to write to a member', async () => {
     const w = await setup();
-    const others = await Promise.all(Array.from({ length: 10 }, (_, n) => idOf(`someone ${n}`)));
+    const others = await Promise.all(Array.from({ length: 8 }, (_, n) => idOf(`someone ${n}`)));
+    // the newest ten of 1234 conversations: the figure and "Show all" are the hub's count, not the rows of the page
     conversations(
       w,
       [
@@ -112,14 +123,18 @@ describe('the landing page of the conversations', () => {
         conversation(w.carol.id, { messages: 1, last_at: 'not a time' }),
         ...others.map((id) => conversation(id)),
       ],
-      { complete: false },
+      { complete: false, total: 1234, next_before: others[7] },
     );
     const { router } = open(w, `/o/${w.org}/messages`);
     expect(screen.getByTestId('direct.loading')).toBeInTheDocument();
     const rows = await screen.findAllByTestId('direct.conversation');
     expect(rows).toHaveLength(10);
+    expect(w.client.of('GET /v1/direct-messages/conversations')[0]!.target).toBe(
+      `/v1/direct-messages/conversations?org=${w.org}&limit=10`,
+    );
     expect(screen.getByTestId('direct.overview.figure.unread')).toHaveTextContent('3');
-    expect(screen.getByTestId('direct.overview.figure.conversations')).toHaveTextContent('12+');
+    expect(screen.getByTestId('direct.overview.figure.conversations')).toHaveTextContent('1,234');
+    expect(screen.getByTestId('direct.overview.show-all')).toHaveTextContent('Show all 1,234');
     expect(within(rows[0]!).getByTestId('direct.conversation.name')).toHaveTextContent('Bob');
     expect(within(rows[0]!).getByTestId('direct.conversation.unread')).toHaveTextContent('2 unread');
     expect(within(rows[0]!).getByTestId('direct.conversation.count')).toHaveTextContent('14 messages');
@@ -162,7 +177,7 @@ describe('the landing page of the conversations', () => {
     w.client.on('GET /v1/direct-messages/conversations', () => {
       const next = answers.shift();
       if (next instanceof HubError) throw next;
-      return { unread: 0, complete: true, conversations: [conversation(w.bob.id)] };
+      return page('unknown-org', [conversation(w.bob.id)], { unread: 0 });
     });
     open(w, '/o/unknown-org/messages');
     expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
@@ -199,6 +214,30 @@ describe('the full list of the conversations', () => {
     expect(screen.getByTestId('direct.all.back')).toHaveAttribute('href', `/o/${w.org}/messages`);
   });
 
+  it('reads the whole list page by page with "Load more" (the shared fixture of a paged answer)', async () => {
+    const w = await setup();
+    const older = await idOf('an older one');
+    // the first page as the hub answers it (contracts/fixtures/api/direct-messages-conversations.response/valid/
+    // paged.json); the next page repeats its last conversation (shown once) and adds an older one
+    w.client.on('GET /v1/direct-messages/conversations', (_body, target) =>
+      target.includes('before=')
+        ? page(w.org, [conversationsPaged.conversations[0]!, conversation(older)], { unread: 0, total: 2 })
+        : { ...conversationsPaged, org: w.org },
+    );
+    open(w, `/o/${w.org}/messages/all`);
+    expect(await screen.findAllByTestId('direct.conversation')).toHaveLength(1);
+    expect(w.client.of('GET /v1/direct-messages/conversations')[0]!.target).toBe(
+      `/v1/direct-messages/conversations?org=${w.org}&limit=100`,
+    );
+    fireEvent.click(screen.getByTestId('direct.all.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('direct.conversation')).toHaveLength(2));
+    expect(w.client.of('GET /v1/direct-messages/conversations')[1]!.target).toBe(
+      `/v1/direct-messages/conversations?org=${w.org}&limit=100&before=${conversationsPaged.next_before}`,
+    );
+    // the last page has nothing more
+    expect(screen.queryByTestId('direct.all.rows.load-more')).toBeNull();
+  });
+
   it('shows the loading state and the failure in place of the list, and the empty list', async () => {
     const w = await setup();
     w.client.on('GET /v1/direct-messages/conversations', () => {
@@ -212,6 +251,13 @@ describe('the full list of the conversations', () => {
     conversations(empty, []);
     open(empty, `/o/${empty.org}/messages/all`);
     expect(await screen.findByTestId('direct.empty')).toBeInTheDocument();
+    cleanup();
+    // an answer without the hub's count is out of form: the page shows the failure, no count of its own
+    const noTotal = await setup();
+    noTotal.client.on('GET /v1/direct-messages/conversations', () => ({ ...conversationsNoTotal, org: noTotal.org }));
+    open(noTotal, `/o/${noTotal.org}/messages`);
+    expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
+    expect(screen.queryByTestId('direct.overview')).toBeNull();
   });
 });
 
@@ -307,6 +353,27 @@ describe('a conversation', () => {
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(1);
   });
 
+  it('marks nothing read that the page does not show (an unread message older than the newest ten)', async () => {
+    const w = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    conversations(w, []);
+    const own = await Promise.all(
+      Array.from({ length: 10 }, (_, n) => w.seal(w.ada, w.bob, `mine ${n}`, { minutes: 20 - n })),
+    );
+    const old = await w.seal(w.bob, w.ada, 'unread and not shown', { minutes: 1 });
+    w.client.on('GET /v1/direct-messages', () => ({
+      unread: 1,
+      total: 11,
+      next_before: null,
+      messages: [...own.map((m) => w.row(m, w.ada, w.ada, w.bob)), w.row(old, w.bob, w.bob, w.ada)],
+    }));
+    w.client.on('PUT /v1/direct-messages/read', () => ({ unread: 0 }));
+    open(w, `/o/${w.org}/messages/${w.bob.id}`);
+    expect(await screen.findAllByTestId('direct.message')).toHaveLength(10);
+    expect(screen.queryByText('unread and not shown')).toBeNull();
+    expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(0);
+  });
+
   it('reads the conversation again after the read position moved', async () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -352,7 +419,7 @@ describe('a conversation', () => {
     cleanup();
     const list = await setup();
     list.client.on('GET /v1/direct-messages/conversations', () => conversationsBasic);
-    open(list, `/o/${list.org}/messages`);
+    open(list, `/o/${conversationsBasic.org}/messages`);
     const row = await screen.findByTestId('direct.conversation');
     expect(within(row).getByTestId('direct.conversation.count')).toHaveTextContent('3 messages');
   });
@@ -587,13 +654,19 @@ describe('the reads of the screens', () => {
     await waitFor(() => expect(pending).toHaveLength(1));
     act(() => pulse(w.store, w.org, w.bob.id));
     await waitFor(() => expect(pending).toHaveLength(2));
-    await act(async () => pending[1]!({ unread: 2, complete: true, conversations: [] }));
-    await act(async () => pending[0]!({ unread: 1, complete: true, conversations: [] }));
-    expect(result.current[0]).toEqual({ status: 'ready', data: { unread: 2, complete: true, conversations: [] } });
+    await act(async () => pending[1]!(page(w.org, [], { unread: 2 })));
+    await act(async () => pending[0]!(page(w.org, [], { unread: 1 })));
+    expect(result.current.load).toEqual({
+      status: 'ready',
+      data: { unread: 2, total: 0, complete: true, nextBefore: null, conversations: [] },
+    });
     // a failed read that was replaced says nothing either
     const failing = await setup();
     const waiting: ((error: unknown) => void)[] = [];
-    failing.client.on('GET /v1/direct-messages/conversations', () => new Promise((_, reject) => waiting.push(reject)));
+    failing.client.on(
+      'GET /v1/direct-messages/conversations',
+      () => new Promise((_resolve, reject) => waiting.push(reject)),
+    );
     const second = renderHook(() => useConversations(failing.org), { wrapper: wrapper(failing) });
     await waitFor(() => expect(waiting).toHaveLength(1));
     second.unmount();
