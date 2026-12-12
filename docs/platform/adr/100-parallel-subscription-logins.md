@@ -1,6 +1,8 @@
 # ADR-100: Subscriptions logged in side by side – an own mailbox per subscription, every login in its own browser sandbox, a check for humans done by the owner, registration of a new account
 
 Status: Accepted (2026-11-26)
+Changed 2026-12-12 by the owner's decision "the hub stores no pictures" ([amendment below](#amendment-2026-12-12-the-hub-stores-no-pictures)):
+the picture of a check for humans is no stored response any more; the hub only relays the newest one.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the logins run in the central executor, not on a runner device of the platform; §3: the login VMs (`LOGIN_SANDBOX=vm`, one per login) run on the central executor's host, isolated from its keys, and leave the runner devices with P6 (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
@@ -124,8 +126,9 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - **A check for humans is never circumvented**: no disguise of the automated browser (no change of the user agent,
   of `navigator.webdriver`, of the automation flags), no solver, no third-party service, no repetition to wear the
   check down. When the classification says `challenge`, the login **pauses** and hands the check to its owner:
-  - the device answers `verify {frame, image}` – the sandbox's picture, sealed to the requester like every response
-    (the hub sees neither picture nor address) – and keeps the picture live: every `VERIFY_TICK` (2 s) it looks at the
+  - the device answers `verify {frame}` with the sandbox's picture sealed to the requester (the hub sees neither
+    picture nor address; since the [amendment of 2026-12-12](#amendment-2026-12-12-the-hub-stores-no-pictures) the
+    picture is relayed apart and never stored) – and keeps the picture live: every `VERIFY_TICK` (2 s) it looks at the
     sandbox and sends a new picture when it changed, and after each click at once when the page settled; at most
     `VERIFY_FRAMES` (80) pictures per login, so a login stays within the hub's 100 responses per request (the rest is
     progress and the end). When the pictures are used up, the automation gives up (`human_check`). This is the live
@@ -235,3 +238,39 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 ## Deviation from DESIGN.md
 None beyond [ADR-090](090-every-subscription-logged-in-centrally.md).
+
+## Amendment 2026-12-12: the hub stores no pictures
+
+Decision of the owner, 2026-12-12, in the owner's words: "In die Datenbank des Hubs gehoeren keine Bilder. Das hat da
+nichts verloren. [Der Hub] ist ein Orchestrator, der das Ganze managt [...]. Der speichert keine Bilder." No feature
+switch: the rule applies everywhere at once (the same decision as the amendment of
+[ADR-085](085-browser-as-platform-operation.md#amendment-2026-12-12-the-hub-stores-no-pictures)). Until this change the
+picture of a check for humans (§4) travelled inside the `verify` responses, and the hub keeps every response in
+`hub.device_response` for ever (rule E-66) - a sealed picture of a browser in the hub's database. It replaces the
+following parts of §4 and of the consequences; the rest stands.
+
+- **The stored response carries no picture.** `verify` is `{step: "verify", frame}` (`contracts/requests/
+  claude.login.response.json`). Before it the device sends the picture of that frame apart, `POST
+  /v1/device/requests/{id}/picture`: an envelope sealed to the requester exactly like a response, whose header `seq`
+  is the frame and `final` false, with the plaintext `{frame, image}` (`contracts/requests/claude.login.picture.json`).
+  The response body is sealed, so the hub cannot refuse a picture inside it; the device holds the rule: the request
+  service refuses to seal any response body with a picture field (`agent_runner.requests.service.PICTURE_FIELD`).
+- **The hub only relays the picture**, like the live picture of ADR-085 §6: the unlogged table `hub.request_picture`
+  (migration `20261212144627_request_pictures`) holds at most the newest picture per login request - an older or
+  equal frame is dropped - and `GET /v1/device-requests/{id}` names it as `picture {frame, envelope}` while the request
+  is active. The row goes with the next response after the picture's own `verify` response (so it lives only while
+  that `verify` is the newest step of the login), when the request's chain ends (answered, replaced, failed, expired,
+  its device retired), and at the latest in the next pass of `requests.expire` (10 s) after the request's expiry; an
+  unlogged table is in no write-ahead log and no backup and is emptied by a crash recovery. The hub never sees the
+  picture.
+- **The clients** (web `HumanCheck`, `agent-platform subscriptions check --out`) check the relayed envelope like a
+  response (signature of the request's device, this request, user, device, kind, `seq` = `frame`, not final), open it
+  and show it with the `verify` of the same frame; until it is there they say that the picture is on its way and offer
+  the relay. The click and the relay are unchanged.
+- **Consequences**: the hub's tables hold no picture of a check for humans. The `verify` responses written before
+  this change keep their pictures as sealed rows of `hub.device_response`; rule E-66 forbids the hub to delete them
+  and the owner has not decided otherwise, so they stay, and the clients of this release no longer show them (an old
+  `verify` with `image` does not follow the contract and is unverifiable).
+- **Alternatives considered** changes: the responses of the request no longer carry the picture; the relay is a new
+  route with a table of its own, keyed by the request, not the frame route of ADR-085 §6 (a login still has no
+  workgroup and no session).

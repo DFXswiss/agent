@@ -1767,8 +1767,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - the **action record**: the session's `browser.action` events, newest first, loaded page by page
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`) and shown in a window (never the whole record in the
   page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
-  text - no picture per action (ADR-085 amendment of 2026-12-12; an entry of the older form with a picture field does
-  not follow the contract and is not shown); live entries arrive as `browser_action` frames (not replayed on
+  text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
+  `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
@@ -2495,7 +2495,10 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
   "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
   5 s, and at once when the dialog closes with such a read due.
-- **Check for humans** (`HumanCheck`): a `verify` response shows the newest picture of the login sandbox; the owner's
+- **Check for humans** (`HumanCheck`): a `verify {frame}` response shows the picture of that frame of the login
+  sandbox, which the hub only relays (`picture` of `GET /v1/device-requests/{id}`, checked and opened like a response
+  with `seq` = its frame; ADR-100 amendment of 2026-12-12: the hub stores no pictures) – until it is there the check
+  says the picture is on its way and offers only the relay; the owner's
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`. The text says the owner does the check and the platform only carries the click. A
   fallback names its `reason`.

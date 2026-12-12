@@ -1157,8 +1157,10 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
   turns it into `url`; `path` arguments are not passed; `browser_upload` carries `files`, the VM paths the runner
   copied the workspace files to, instead of `paths`), prints one JSON line, at most 25 s: `{ok, error, notice, url,
   title, tab, tabs: [{index, url, title, active}], snapshot, masked, result, file}` – text, no picture of the page
-  (ADR-085 amendment of 2026-12-12; the helper of an older work image adds `image`, the viewport JPEG, which the
-  runner drops unread); `masked` true when the
+  (ADR-085 amendment of 2026-12-12). Only a request with `"picture": true` gets `image` `{width, height, jpeg}`
+  (the viewport JPEG, at most 960 px wide and 100 KiB) as well: the login sandbox's check for humans (ADR-100), whose
+  picture the hub only relays; the platform browser never asks for one, and its runner drops an `image` unread (also
+  the one a helper of an older work image adds to every answer); `masked` true when the
   typed target was a password field; `result` the JSON text of `browser_evaluate` (≤ 24000 characters) or null;
   `file` `{path, name, bytes}` (a regular file below
   `/var/lib/workvm-browser/` the runner brings into the workspace: the download, or the PNG of `browser_screenshot`)
@@ -1214,9 +1216,11 @@ search is not switched on: open a search page with url, like a person."
   set), one per tool call: `{browser_id, seq, tool, action (≤ 64), target (≤ 1024, or null), text (≤ 1024, or null;
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
   null), at, duration_ms}` – text only, no other field: the entry carries no picture of the page (the hub stores no
-  pictures, [ADR-085](../adr/085-browser-as-platform-operation.md) amendment of 2026-12-12; the fields `image` and
-  `image_omitted` of the former form are refused by the contract and by every reader). The body is sealed under the
-  workgroup key: the hub cannot read it, so the runner, which writes it, holds the rule. A **watched kind** (§13.6).
+  pictures, [ADR-085](../adr/085-browser-as-platform-operation.md) amendment of 2026-12-12). The body is sealed under
+  the workgroup key: the hub cannot read it, so the runner, which writes it, holds the rule. **Readers** (the web
+  client, `agent-platform browser show`) drop the legacy fields `image` and `image_omitted` of an entry stored before
+  that day unread, whatever they hold, and show it like any other entry (not invalid); any other extra field makes the
+  body invalid. A **watched kind** (§13.6).
   Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
   P7): the browser VM's guest builds the record and hands it sealed, and the party open decision D-538-3 names for the
   session's events writes the event; until then its author is the device.

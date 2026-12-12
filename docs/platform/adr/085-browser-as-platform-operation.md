@@ -187,10 +187,11 @@ switch: the rule applies everywhere at once. It replaces the following parts of 
 - **§4 The action record is text only.** `browser.action` is `{browser_id, seq, tool, action, target, text, url,
   title, tab, ok, error, notice, at, duration_ms}`: the fields `image` and `image_omitted` are gone
   (`contracts/changes/BROWSER-NO-PICTURES.md`). The runner puts no picture into any event; the helper of the work
-  image takes no picture after an action any more, and the runner drops the picture an older helper still sends
-  without reading it. The password text stays masked (`••••`). The body is sealed under the workgroup key, so the hub
-  cannot read it and cannot refuse a picture inside it: the rule is held where the body is written (the runner) and
-  read (every reader checks it against the contract and counts an entry with a picture field as invalid).
+  image takes no picture after an action any more - only a request that asks for one (`"picture": true`, the check for
+  humans of a login sandbox, ADR-100, whose picture the hub only relays) -, and the platform browser's runner drops
+  the picture an older helper still sends without reading it. The password text stays masked (`••••`). The body is sealed under the workgroup key, so the hub
+  cannot read it and cannot refuse a picture inside it: the rule is held where the body is written (the runner).
+  Every reader drops the picture fields of an entry stored before this amendment unread and shows it like any other.
 - **§6 The live picture stays**: it is relayed only while someone watches, never written into the event log. The hub
   keeps the newest frame of a watched session in the unlogged table `hub.browser_live` - replaced by the next frame,
   deleted with the last valid watch lease (at most about 40 s after the last viewer left, or at once when the last
@@ -206,5 +207,5 @@ switch: the rule applies everywhere at once. It replaces the following parts of 
 - **Stored pictures**: the `browser.action` events written before this change keep their pictures as sealed bytes of
   `hub.event`. Rule E-66 forbids the hub to delete informative data, and the hub cannot tell the picture from the text
   of a sealed entry, so the prepared cleanup phase `agent-hub storage-cleanup --phase browser` (ADR-111) would remove
-  the text record as well; whether to run it is open for the owner. Readers of this release count such entries as
-  invalid and show none of them.
+  the text record as well; whether to run it is open for the owner. Readers of this release show such entries as
+  text, their picture fields dropped unread.
