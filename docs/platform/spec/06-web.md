@@ -638,7 +638,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out. The
   subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-  they are no task) as long as the hub names the need; a `subscription.attention`
+  they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
+  page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
   notification arriving live (the stream is opened with `account=1`) loads them again at once. The page is the
   overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
   subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
@@ -728,7 +729,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. The start page shows its
-  first ten entries; the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
+  first ten entries and, where the hub counts more than ten tasks of the list in this organization, "Show all {n}"
+  with that number: the tasks alone, which is what the sub-page lists (the subscriptions above the tasks of "Needs a
+  decision" are no entries of the list and lead to "My subscriptions"); the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, "Load more" on request; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
@@ -798,7 +801,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
   and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
-  continues by itself at 00:34") and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
+  continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task"). Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
@@ -833,7 +836,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   more" reads the hub's next page on request. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
   50, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
-  rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand. Works on a phone (single column,
+  rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`). Works on a phone (single column,
   controls ≥ 44 px).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
   "Subagent `#42.1` of `<name> #42` on behalf of `<person>`" (`actors` of the response with the handles the hub
@@ -970,7 +973,8 @@ tasks, `assignee`, `topic`), the order as `sort`, and the search text in the fra
 sends: D-796-4). The GitHub organisation and repository are sealed free texts and stay in the page's state. A row
 shows its title once: below it the agent's handle (its name only
 when a person gave it one) with the working modes, the ticket fields and the badges in one line; the last activity is a
-relative time, the exact local time the cell's title (C7).
+relative time whose button shows the exact local time on a press, by keyboard and by touch (C7). It stands beside the
+row's link, which covers the other cells: a control never stands inside a link.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
@@ -1031,12 +1035,14 @@ separated by commas), `state`, `status`, `urgency`, `overview` (the situation of
 was switched off), `labels` (the chosen labels, IDs separated by commas), `not_unique=1` ("Only not unique"), the
 order as `sort`, `capture=1` and `view`. The table's column filters with closed values stand there as well, one
 parameter per column, `f.<column>` (a built-in column by its name, a custom field as `field:<field ID>`): the chosen
-options of a choice field by their IDs, separated by commas; a range of the number, of creation, of last activity or
-of a field as `<min>..<max>` (whole numbers or days `YYYY-MM-DD`, an open side empty), only while its bounds are
-valid; and `yes`, `no` or `empty` of a yes/no field. A value that is no choice of its filter filters nothing. The
-search text stands in the fragment (`#q=`), which a browser never sends (D-796-4). Sealed free texts – the GitHub
-organisation and repository, the text filters of the table's columns – stay in the page's state and never reach the
-address, as does a range while a bound of it is not valid yet (text a person is still typing); the mode, the columns
+options of a choice field by their IDs, separated by commas; a range of the number, of creation or of last activity –
+the columns the hub knows itself – as `<min>..<max>` (whole numbers or days `YYYY-MM-DD`, an open side empty), only
+while its bounds are valid; and `yes`, `no` or `empty` of a yes/no field. A value that is no choice of its filter
+filters nothing. The search text stands in the fragment (`#q=`), which a browser never sends (D-796-4). What a person
+types about sealed content stays in the page's state and never reaches the address, because the query reaches the
+hub on a reload: the GitHub organisation and repository, the text filters of the table's columns and the range of a
+custom field (its bounds are free input about the sealed values of `task.fields`; such a range in a link filters
+nothing), as does a range while a bound of it is not valid yet (text a person is still typing); the mode, the columns
 with their order and widths, and the grouping are page state as well. A saved view applied sets its filters in the
 address (choosing it is a step of the history); an address that names a view and carries filters keeps those filters
 and takes from the view what the address does not hold, one that names the view alone takes the view's. In a list ordered by a consumption figure a row names that one figure, and "All figures"
@@ -1053,8 +1059,9 @@ through a bounded window with the same controls as the List (a switch between Li
 rows) and without a second request or list state, appear in four columns: "Needs a decision"
 (`attention.overview = waiting`), "Running" (`working`), "No agent" (`no_agent`) and "Completed" (`overview =
 null`). A row without an attention record appears in no column until its record arrives. The client never derives a
-column from task or session state. Each card is one link with title, workgroup, owner, the status mark and activity;
-there is no preview. From `md` all columns are side by side; below `md`, a four-part chooser initially shows the first
+column from task or session state. Each card is a link with title, workgroup, the status mark and owner, and below
+it the last activity as a relative time whose button shows the exact local time (C7; a control never stands inside
+the link); there is no preview. From `md` all columns are side by side; below `md`, a four-part chooser initially shows the first
 non-empty column in the order Needs a decision, Running, No agent, Completed (Needs a decision when all are empty),
 then keeps the column the person chooses. An empty column says "No tasks in this column"; with no tasks at all only
 the page's empty state appears. "Show older/newer",
