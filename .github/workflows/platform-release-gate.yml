@@ -71,18 +71,17 @@
 # admin can change; unset, empty or malformed: no record counts); a record of an unlisted login is ignored. Any comment
 # of a listed recorder on the pull request that was edited (`updated_at` differs from `created_at`) or posted through
 # an App (`performed_via_github_app` set) - a record or not, since the API does not show the body before the edit -
-# taints both kinds ("edited record - post a new record comment"): a `pass` older than the newest taint no longer
-# counts, so an edit that turned a newer `fail` into anything else never lets an older `pass` count. A listed
-# recorder's comment that holds the record token (`A38-RELEASE-RECORD`, any case) but is not exactly one parsing
-# record - every occurrence of the token must be that exact record, so a broken marker next to a valid record makes the
-# whole comment malformed - taints both kinds the same way ("malformed record - post a new record comment"); a
-# well-formed record of another head is ignored. A record is clean and counts when it is
-# untainted and its poster is a GitHub user of type User with write, maintain or admin permission. The record rule of
-# all repositories: per kind, each listed recorder's NEWEST clean record for the head counts (a recorder corrects their
-# own mistake); the kind passes only when no recorder's newest clean record is a `fail` and at least one recorder's
-# newest clean record is a `pass` newer than the newest taint. The taint gates passes only and never drops a `fail`,
-# and another recorder's `pass` never overrides a `fail`. Residual: a record comment deleted
-# (by its poster or a token with issues write) leaves no trace; the deletion judges again, and an older `pass` counts.
+# is that recorder's entry `blocked` for both kinds ("edited record - post a new record comment"). A listed recorder's
+# comment that holds the record token (`A38-RELEASE-RECORD`, any case) but is not exactly one parsing record - every
+# occurrence of the token must be that exact record, so a broken marker next to a valid record makes the whole comment
+# malformed - is `blocked` the same way ("malformed record - post a new record comment"); a well-formed record of
+# another head is ignored. A clean record is an untainted record of the head whose poster is a GitHub user of type User
+# with write, maintain or admin permission. The record rule of all repositories: per kind, each listed recorder's
+# NEWEST entry counts, where an entry is a clean record (`pass` or `fail`) or a `blocked` comment of that recorder; the
+# kind passes only when no recorder's newest entry is a `fail` or `blocked` and at least one is a `pass`. A recorder
+# corrects their own mistake and lifts their own block by posting a newer clean record; another recorder's `pass`
+# never overrides a `fail` or a block. Residual: a record comment deleted (by its poster or a token with issues write)
+# leaves no trace; the deletion judges again, and deleting a `fail` lets any `pass` count.
 # Residual: `updated_at` has a resolution of one second, so an edit within the second of the creation is not seen.
 # The platform checks of .agent/ci.json do not replace a heavy suite here: they test a selection of the change and skip
 # a change outside their paths, and there is no platform check of the end-to-end suite.
@@ -314,29 +313,28 @@ jobs:
                   problem = suite_problem(repo, workflow, head)
                   if problem:
                       reasons.append(problem)
-              # A listed recorder's comment that was edited or posted through an App taints the records before it, of
-              # both kinds and whatever it holds now (the API does not show the old body: an edit can have removed or
-              # broken the marker of a newer `fail`). The record rule of all repositories: per kind, each listed
-              # recorder's NEWEST clean record for the head counts (a recorder corrects their own mistake); the kind
-              # passes only when no recorder's newest clean record is a `fail` and at least one recorder's newest clean
-              # record is a `pass` newer than the newest taint. The taint gates passes only and never drops a `fail`;
-              # another recorder's `pass` never overrides a `fail`.
-              latest, known, taints = {}, {}, None
+              # The record rule of all repositories: per kind, each listed recorder's NEWEST entry counts. An entry is a
+              # clean record of the head (`pass` or `fail`), or a tainted comment of that recorder - edited, posted
+              # through an App, or holding the record token without being one exact record - which counts as
+              # `blocked` for BOTH kinds, whatever it holds now (the API does not show the old body). The kind passes
+              # only when no recorder's newest entry is a `fail` or `blocked` and at least one is a `pass`. A recorder
+              # corrects their own mistake and lifts their own block by posting a newer clean record; another
+              # recorder's `pass` never overrides a `fail` or a block.
+              latest, known = {}, {}
               comments = lines(f"repos/{repo}/issues/{pull['number']}/comments?per_page=100", ".[] | tojson")
               for comment in sorted(comments, key=lambda item: item["id"]):
                   login = (comment.get("user") or {}).get("login")
                   listed = isinstance(login, str) and login.lower() in allowed
                   found = record(comment.get("body"))
                   tainted = taint(comment) if listed else None
-                  if tainted:
-                      taints = (comment["id"], tainted)
-                      print(f"release gate: comment {comment['id']}: {tainted}")
-                      continue
-                  # a recorder's comment with the marker that does not parse is a broken record: it taints as well
+                  # a recorder's comment with the token that is no exact record is a broken record: blocked as well
                   # (a well-formed record of another head stays ignored below)
-                  if listed and found is None and TOKEN.search(str(comment.get("body") or "")):
-                      taints = (comment["id"], MALFORMED)
-                      print(f"release gate: comment {comment['id']}: {MALFORMED}")
+                  if not tainted and listed and found is None and TOKEN.search(str(comment.get("body") or "")):
+                      tainted = MALFORMED
+                  if tainted:
+                      print(f"release gate: comment {comment['id']}: {tainted}")
+                      for kind in KINDS:
+                          latest.setdefault(kind, {})[login.lower()] = (comment["id"], "blocked", tainted)
                       continue
                   if found is None or found[1] != head:
                       continue
@@ -347,19 +345,17 @@ jobs:
                   if refused:
                       print(f"release gate: comment {comment['id']}: {refused}; ignored")
                       continue
-                  latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2])
+                  latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)
               for kind in KINDS:
-                  newest_by = latest.get(kind, {})
-                  fails = [entry for entry in newest_by.values() if entry[1] != "pass"]
-                  passes = [entry for entry in newest_by.values() if entry[1] == "pass" and (not taints or entry[0] > taints[0])]
-                  if fails:
-                      newest_fail = max(fails)
-                      reasons.append(f"the {kind} record (comment {newest_fail[0]}) says {newest_fail[1]}")
-                  elif passes:
-                      continue
-                  elif taints:
-                      reasons.append(f"the {kind}: {taints[1]} (comment {taints[0]})")
-                  else:
+                  entries = list(latest.get(kind, {}).values())
+                  bad = [entry for entry in entries if entry[1] != "pass"]
+                  if bad:
+                      newest_bad = max(bad)
+                      if newest_bad[1] == "blocked":
+                          reasons.append(f"the {kind}: {newest_bad[2]} (comment {newest_bad[0]})")
+                      else:
+                          reasons.append(f"the {kind} record (comment {newest_bad[0]}) says {newest_bad[1]}")
+                  elif not entries:
                       reasons.append(f"no {kind} record for {head[:12]}")
               return reasons
 

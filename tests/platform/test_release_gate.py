@@ -1038,35 +1038,35 @@ MUTATIONS = (
     ("edited-counts", 'if comment.get("updated_at") != comment.get("created_at"):', "if False:"),
     ("app-counts", 'if comment.get("performed_via_github_app") is not None:', "if False:"),
     (
-        "taint-ignored",
-        '== "pass" and (not taints or entry[0] > taints[0])]',
-        '== "pass"]',
-    ),
-    (
         "taint-records-only",
         "tainted = taint(comment) if listed else None",
         "tainted = taint(comment) if found else None",
     ),
     (
-        "taint-never-cleared",
-        '== "pass" and (not taints or entry[0] > taints[0])]',
-        '== "pass" and not taints]',
+        "skip-tainted-comments",
+        'latest.setdefault(kind, {})[login.lower()] = (comment["id"], "blocked", tainted)',
+        "pass",
     ),
     (
-        "drop-fails-before-taint",
-        'fails = [entry for entry in newest_by.values() if entry[1] != "pass"]',
-        'fails = [entry for entry in newest_by.values() if entry[1] != "pass" '
-        "and (not taints or entry[0] > taints[0])]",
+        "blocked-not-counted",
+        'bad = [entry for entry in entries if entry[1] != "pass"]',
+        'bad = [entry for entry in entries if entry[1] == "fail"]',
+    ),
+    (
+        "block-never-lifted",
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
+        "latest.setdefault(found[0], {})[login.lower()] = latest.get(found[0], {}).get(login.lower()) "
+        'if latest.get(found[0], {}).get(login.lower(), (0, ""))[1] == "blocked" else (comment["id"], found[2], None)',
     ),
     (
         "other-pass-overrides",
-        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2])',
-        'latest.setdefault(found[0], {})["anyone"] = (comment["id"], found[2])',
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
+        'latest.setdefault(found[0], {})["anyone"] = (comment["id"], found[2], None)',
     ),
     (
         "fails-ignored",
-        'fails = [entry for entry in newest_by.values() if entry[1] != "pass"]',
-        "fails = []",
+        'bad = [entry for entry in entries if entry[1] != "pass"]',
+        'bad = [entry for entry in entries if entry[1] == "blocked"]',
     ),
     ("no-failure-exit", "if not all(passed):", "if False:"),
     ("event-pr-ignored", 'if event == "pull_request":', "if False:"),
@@ -1079,7 +1079,11 @@ MUTATIONS = (
         'if not NOT_FOUND.search(error.stderr or ""):',
         "if \"404\" not in f\"{error.stdout or ''}{error.stderr or ''}\":",
     ),
-    ("malformed-ignored", 'if listed and found is None and TOKEN.search(str(comment.get("body") or "")):', "if False:"),
+    (
+        "malformed-ignored",
+        'and listed and found is None and TOKEN.search(str(comment.get("body") or "")):',
+        "and False:",
+    ),
     ("stray-markers-allowed", "len(TOKEN.findall(body)) != 1 or ", ""),
     (
         "default-recorder",
@@ -1090,8 +1094,8 @@ MUTATIONS = (
     ("dispatch-any-ref", 'if event == "workflow_dispatch" and', "if False and"),
     (
         "first-record",
-        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2])',
-        'latest.setdefault(found[0], {}).setdefault(login.lower(), (comment["id"], found[2]))',
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)',
+        'latest.setdefault(found[0], {}).setdefault(login.lower(), (comment["id"], found[2], None))',
     ),
     ("any-base", 'and (pull.get("base") or {}).get("ref") == "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
@@ -1285,6 +1289,44 @@ def _fail_then_pass(second: str) -> list[dict[str, Any]]:
     ]
 
 
+def _own_fail_edited_after_other_pass() -> list[dict[str, Any]]:
+    """Recorder A (`releaser`) records `fail`, recorder B (`admin`) records `pass`, then A edits A's own `fail` (it
+    still says `fail`, but the API cannot show that it did before the edit)."""
+    return [
+        _cloudflare_pass(),
+        comment(record_body("release-review", result="fail"), ident=150, login="releaser", updated=EDITED_AT),
+        comment(record_body("release-review"), ident=300, login="admin"),
+    ]
+
+
+@scenario
+def own_fail_edited_after_other_pass(tmp_path: Path, script: str) -> bool:
+    comments = _own_fail_edited_after_other_pass()
+    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+
+
+def test_a_recorder_s_edited_fail_blocks_and_another_pass_does_not_pass(tmp_path: Path) -> None:
+    """A `fail`, B `pass`, A edits A's own `fail`: A's newest entry is `blocked` for both kinds (the edited comment does
+    not vanish), so B's `pass` does not pass the kind; A lifts the block only with newer clean records."""
+    output: list[str] = []
+    statuses = run_release_gate(tmp_path, comments=_own_fail_edited_after_other_pass(), output=output)
+    assert final(statuses) == "failure"
+    for kind in ("release-review", "cloudflare-security-review"):
+        assert f"the {kind}: edited record - post a new record comment (comment 150)" in output[0]
+    lifted = [
+        *_own_fail_edited_after_other_pass(),
+        comment(record_body("release-review"), ident=400, login="releaser"),
+        comment(record_body("cloudflare-security-review"), ident=401, login="releaser"),
+    ]
+    assert final(run_release_gate(tmp_path / "lifted", comments=lifted)) == "success"
+    # B's newer records do not lift A's block
+    other = [
+        *_own_fail_edited_after_other_pass(),
+        comment(record_body("cloudflare-security-review"), ident=402, login="admin"),
+    ]
+    assert final(run_release_gate(tmp_path / "other", comments=other)) == "failure"
+
+
 @scenario
 def stray_marker_next_to_a_valid_pass(tmp_path: Path, script: str) -> bool:
     """A valid `pass` and a marker written without the space after the comment opener in one comment: malformed."""
@@ -1311,8 +1353,8 @@ def fail_of_another_recorder(tmp_path: Path, script: str) -> bool:
 
 
 def test_an_older_clean_fail_is_not_dropped_by_a_taint(tmp_path: Path) -> None:
-    """The record rule of all repositories: the taint gates passes only. A's older clean `fail`, an unrelated edited
-    comment of recorder B and B's newer `pass`: A's newest clean record is still a `fail`, so the kind fails."""
+    """The record rule of all repositories: A's older clean `fail`, an unrelated edited comment of recorder B (B's
+    block) and B's newer `pass` (which lifts B's block): A's newest entry is still a `fail`, so the kind fails."""
     output: list[str] = []
     assert final(run_release_gate(tmp_path, comments=_older_fail_taint_other_pass(), output=output)) == "failure"
     assert "the release-review record (comment 150) says fail" in output[0]
@@ -1455,9 +1497,10 @@ MUTATION_SCENARIO = {
     "bot-by-permission": "listed_bot_record",
     "edited-counts": "edited_record",
     "app-counts": "app_posted_record",
-    "taint-ignored": "edited_newer_fail",
     "taint-records-only": "marker_edited_out",
-    "taint-never-cleared": "renewed_after_taint",
+    "skip-tainted-comments": "own_fail_edited_after_other_pass",
+    "blocked-not-counted": "edited_newer_fail",
+    "block-never-lifted": "renewed_after_taint",
     "no-failure-exit": "failure_ends_red",
     "event-pr-ignored": "only_the_event_pull_request",
     "no-moved-head-check": "moved_head",
@@ -1471,7 +1514,6 @@ MUTATION_SCENARIO = {
     "loose-logins": "bot_login_in_recorders",
     "dispatch-any-ref": "dispatch_from_a_feature_branch",
     "first-record": "later_fail_record",
-    "drop-fails-before-taint": "older_fail_taint_other_pass",
     "other-pass-overrides": "fail_then_other_pass",
     "fails-ignored": "fail_of_another_recorder",
     "any-base": "base_develop_unfiltered",
