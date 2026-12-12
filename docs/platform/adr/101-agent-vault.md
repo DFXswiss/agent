@@ -455,3 +455,9 @@ vault:
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.
 - **Secrets as files in work VMs.** Rejected: a VM image, a log or a compromised session would expose them (E-37).
   Amended by ADR-904 decision 3 for the items their owner releases for one task (section S1c above).
+
+## Addendum 2026-12-12: the hub stores no body of `web.request`
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git" (ADR-111 addendum 2026-12-12). A code host can answer a file:
+the `operation.params` event of `web.request` holds the request body's size and SHA-256 and its `operation.result`
+event the status, the headers, `body_bytes` and the SHA-256 of the body the session got - never a body.

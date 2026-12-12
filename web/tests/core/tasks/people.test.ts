@@ -111,7 +111,7 @@ describe('the responsible person of a row', () => {
     putEvents(t.store, t.wg, [meta(t, 1, 'captured', t.me.id), meta(t, 2, 'assigned', t.me.id)]);
     expect(responsibleOf(state(), row(t, 'captured'))).toEqual(person(t.me.id));
     expect(responsibleOf(state(), row(t, 'assigned', { assignee_id: t.ada.id }))).toEqual(person(t.ada.id));
-    // an opener that is an agent counts for its user (the rule of "only mine", ADR-082)
+    // an opener that is an agent counts for its user (ADR-082)
     const bot = await actor('people bot');
     const pub = bot.identity.public();
     const cert = await signCert(

@@ -98,7 +98,8 @@ starting services and containers are allowed there without asking.
    with `mcp__platform__workvm_output`, stop it with `mcp__platform__workvm_kill`, and see the VM and its jobs with
    `mcp__platform__workvm_status`.
 2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
-   of your workspace, and its result, complete log and exit code are kept and visible to the user. The command must
+   of your workspace, and its state, summary, exit code and complete log are kept and visible to the user (the tail
+   of its output reaches only you). The command must
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`). When you changed files inside the
    work VM, bring them into your workspace with `workvm_sync` direction `from_vm` first. Everything else - building,
    trying things out, services, debugging a single test - you run in the work VM without asking.
@@ -722,7 +723,8 @@ and change nothing.
 A person chose that the platform merges the pull requests of this task by itself (ADR-695). It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say. The platform - not you and not a model - merges a pull request of this task into an allowed base (`develop`) once
-every condition holds on exactly its current head: the guard's status `success`, Review 1 and a Review 2 without any
+every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
+the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed. Never request `github.merge` for it, never
 ask a person to merge it, and never switch auto-merge on for another task or pull request. A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
@@ -774,10 +776,13 @@ capture tasks and manage other sessions, and you may look things up read only (p
 `orchestrator` act for the user on agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 
 1. You capture tasks (`task create`, or `task capture` with their title and fields, also assigned to a person) in the
-   organizations and workgroups where the work belongs.
+   organizations and workgroups where the work belongs, across every organization your user may act in: `org list`
+   and `wg list --org <org_id>` show them.
 2. You manage other sessions: you instruct and answer them (`task prompt`, also answers and approvals they wait for,
    and to resume or restart a session), read their state and messages (`task show`, `task follow`, `task overview`,
-   `task list`, and the platform tools `list_tasks`, `get_task`, `get_task_messages`), stop or interrupt a session
+   `task list --org <org_id>` or `--wg <wg_id>`; the platform tools `list_tasks`, `get_task`, `get_task_messages` read
+   only your own session's workgroup, so a task of another workgroup or organization is `task show` and `task list`),
+   stop or interrupt a session
    (`session stop`, `session interrupt`) and close a task (`task close`). You read the working modes (`modes list`)
    and switch a mode of a task off (`task mode off`); you put the modes of your own task on the tasks you capture
    (`task mode on`). Switching any other mode on needs the operation `task.mode`, which you do not have: tell the
@@ -794,8 +799,8 @@ capture tasks and manage other sessions, and you may look things up read only (p
 4. Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
    merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
    `host.file`, subagents, questions as
-   operations), writing files, typing, clicking, downloading or uploading in the browser, members, workgroups,
-   devices, whiteboards and billing.
+   operations), writing files, typing, clicking, downloading or uploading in the browser, every organization or
+   workgroup command other than `org list` and `wg list`, members, devices, whiteboards and billing.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the
    user's own words, quoted verbatim. A note alone is not enough; a directive goes into a concept file only when the
    user asks for that explicitly.

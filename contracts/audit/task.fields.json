@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/task.fields.json",
   "title": "audit detail task.fields",
-  "description": "detail of audit rows with action task.fields: the ticket fields of a task changed (ADR-107 section 5); each changed field with its new value, codes and IDs only. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action task.fields: the ticket fields of a task changed (ADR-107 section 5); each changed field with its new value, codes and IDs only. With work management (ADR-906 section 1): status_id is the own status as the row stores it (null: the default status of the category) and resolution_id the resolution. A row with cause is a move the hub made as the consequence of a change of configuration (the container rule): status_archived for a status that was archived, workflow_change for a topic that was given another workflow, with from_status_id, the status before, and the admin of that change as its actor. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "status": {
@@ -29,6 +29,36 @@
         {
           "type": "null"
         }
+      ]
+    },
+    "status_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resolution_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "from_status_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "cause": {
+      "type": "string",
+      "enum": [
+        "status_archived",
+        "workflow_change"
       ]
     }
   },

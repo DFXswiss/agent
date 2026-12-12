@@ -1,5 +1,5 @@
 {
-  "description": "Task states (02-data-model.md section 2.4): derived from the sessions except closed (user action). Reasons while scheduling (03-api.md section 4.6.2, ADR-075 section 7) with their category for the situation view; credit_exhausted (12-billing.md section 7); load_unknown: devices are online, hold the keys and are paid, but none reports a fresh load measurement (ADR-819 section 6, contracts/changes/E-71.md); device_failed: the main session's device failed and the task waits to continue there or on another device (category interrupted, ADR-087); recovering: the main session failed for a reason the platform is responsible for and the hub's automatic next attempt waits for its time (category interrupted, ADR-371).",
+  "description": "Task states (02-data-model.md section 2.4): derived from the sessions except closed (user action). Reasons while scheduling (03-api.md section 4.6.2, ADR-075 section 7) with their category for the situation view; credit_exhausted (12-billing.md section 7); load_unknown: devices are online, hold the keys and are paid, but none reports a fresh load measurement (ADR-819 section 6, contracts/changes/E-71.md); device_outdated: the task's model is chosen and no device of the workgroup announced the feature task.model, so none of them runs it (a device a platform operator chose for the task is only a preference, KONZEPT E-78 point 6; ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md); device_failed: the main session's device failed and the task waits to continue there or on another device (category interrupted, ADR-087); recovering: the main session failed for a reason the platform is responsible for and the hub's automatic next attempt waits for its time (category interrupted, ADR-371).",
   "states": [
     "scheduling",
     "starting",
@@ -22,6 +22,7 @@
     "placement_offline",
     "keys_pending",
     "load_unknown",
+    "device_outdated",
     "device_failed",
     "recovering"
   ],
@@ -35,6 +36,7 @@
     "no_device": "waiting_for_device",
     "platform_access_required": "waiting_for_device",
     "load_unknown": "waiting_for_device",
+    "device_outdated": "waiting_for_device",
     "credit_exhausted": "waiting_for_credit",
     "device_failed": "interrupted",
     "recovering": "interrupted"

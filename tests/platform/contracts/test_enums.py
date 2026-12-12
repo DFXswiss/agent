@@ -124,6 +124,9 @@ SPEC_SESSION_FAILURES = (
     " access_order_missing"
     # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
     " context_overflow"
+    # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md): a start queued on a device without
+    # `task.model` ended by the hub when the task's model was chosen
+    " model_outdated"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -135,6 +138,7 @@ SPEC_OUTBOX_KINDS = (
     " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
+    " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -252,14 +256,24 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
-# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
-ADR538_AUDIT = "platform_central.put"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
+ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
 TICKETS_AUDIT = "task.link task.unlink"
+# ADR-906 section 1 (contracts/changes/WM-02.md): an admin wrote, archived or restored a workflow or a resolution, or
+# gave a topic another workflow; the reads come from INDEX.json.
+WM02_AUDIT = (
+    "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
+    " topic.workflow"
+)
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
+# ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
+# an event of a task; the read comes from INDEX.json.
+WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -330,6 +344,7 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
     " load_unknown"  # ADR-819 section 6 (contracts/changes/E-71.md): no device reports a fresh load measurement
+    " device_outdated"  # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md)
     " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
@@ -363,6 +378,9 @@ SPEC_EVENT_MATRIX = [
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
     ("filter.profile", "org", "user", "org_member"),  # ADR-906 section 6 (contracts/changes/WM-10.md)
+    # ADR-906 section 1 (contracts/changes/WM-02.md)
+    ("workflow.profile", "org", "user", "org_admin"),
+    ("resolution.profile", "org", "user", "org_admin"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -422,6 +440,7 @@ SPEC_EVENT_KINDS = (
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
+    " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
 )
 
 

@@ -59,9 +59,10 @@ only while every active device assigned to a workgroup of the org has announced 
 (`agent_hub.analysis.request`, `409 peer_outdated`).
 
 `task.model` (KONZEPT E-65, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
-runs the task's model as a required model (never the access default instead). The hub refuses to store a task's model
-(`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
-has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
+runs the task's model as a required model (never the access default instead). The hub places, moves and resumes a
+task whose model is chosen only on a device that announced it, and the task waits `device_outdated` while none does
+(`agent_hub.scheduler.load.with_model`; ADR-641 section 2 as amended 2026-12-12: before, one such device made the hub
+refuse every chosen model of the org with `409 peer_outdated`).
 
 `login.cli_missing`: the runner's login program (`LOGIN_ARGV`, default `claude setup-token`) is not found in its
 `PATH`; it is announced instead of `subscriptions` and `subscriptions.parallel`, and the hub chooses no such device for
@@ -136,9 +137,10 @@ MODEL_ACCESS_ORDER = "model.access_order"
 ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
 """The runner knows the hosted orchestrator's read-only lookups and the right `browser.input` (ADR-912)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 28 since `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912,
-after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some
-more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
+"""Room for every token a runner announces (at most 30 since `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, and
+ADR-538 step P2, after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways,
+`ci.checks` and the two `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of that step announces) and some more;
+a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
 announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

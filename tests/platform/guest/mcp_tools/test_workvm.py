@@ -123,6 +123,7 @@ def test_every_work_vm_tool_is_registered_with_a_description() -> None:
     assert "from_vm" in tools["workvm_sync"].description
     assert "automatically" in tools["workvm_exec"].description
     assert "kept and visible to the user" in tools["workvm_exec"].description
+    assert "the output itself reaches only you" in tools["workvm_exec"].description  # never stored (2026-12-12)
     assert 'target "mac"' in tools["workvm_exec"].description  # the dedicated Mac (ADR-325)
     assert "mac.request" in tools["workvm_exec"].description
     assert "automatically" in tools["workvm_browse"].description

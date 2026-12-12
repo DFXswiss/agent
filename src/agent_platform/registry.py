@@ -62,9 +62,11 @@ from agent_platform import (
     vault,
     vmswitch,
     vnc,
+    watchers,
     wgsettings,
     whiteboards,
     window,
+    workflows,
     workvm,
 )
 
@@ -119,10 +121,12 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     tasklinks.register,
     taskhistory.register,
     taskviews.register,
+    workflows.register,
     tasksearch.register,
     taskimport.register,
     telegramprompt.register,
     telegrambot.register,
     telegramask.register,
     starts.register,
+    watchers.register,
 )

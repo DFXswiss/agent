@@ -36,12 +36,13 @@ The control process (root) reads everything itself; nothing here runs inside a s
   ``hook_handler_failed``), ``sandbox_denials`` (``session.tool`` of a tool other than ``mcp__*`` with ``is_error``
   whose result names ``EACCES``/``EPERM`` or their texts: the hook let the call through and the kernel - file modes,
   Landlock, the unit's device policy - refused it; a text match, so an error that merely quotes such a text counts too;
-  KOR-60, decision D16), ``model_input_tokens`` (input + cache read + cache write), ``model_output_tokens`` (output +
-  thinking), ``model_request_bytes`` and ``model_response_bytes`` of the ``usage`` records. The journal is read
-  incrementally (records after the last one seen); records are pruned only 24 h after the runner acknowledged them, so a
-  15 s sampler never misses one. After a restart of this process the counting starts again from the records the journal
-  still holds; when older records were pruned meanwhile the value is lower, a counter reset Prometheus handles. The
-  counts of sessions that are no longer active are forgotten.
+  KOR-60, decision D16; since 2026-12-12 the fact ``refused_by_kernel`` the guest took from the whole result, a record
+  journaled before by its ``result_summary`` text), ``model_input_tokens`` (input + cache read + cache write),
+  ``model_output_tokens`` (output + thinking), ``model_request_bytes`` and ``model_response_bytes`` of the ``usage``
+  records. The journal is read incrementally (records after the last one seen); records are pruned only 24 h after the
+  runner acknowledged them, so a 15 s sampler never misses one. After a restart of this process the counting starts
+  again from the records the journal still holds; when older records were pruned meanwhile the value is lower, a
+  counter reset Prometheus handles. The counts of sessions that are no longer active are forgotten.
 * ``egress_denied``: packets of the session user that the egress filter of 05-runner.md section 4.3 refuses
   (``EgressCounters``). The production table counts all session users together, so this module keeps its own
   count-only table ``inet agent_metrics``: a base chain at priority -10 (before the filter at 0) jumps for the
@@ -73,12 +74,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_guest import memory
+from agent_guest import contentfree, memory
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
 from agent_guest.routing import HttpError
 from agent_guest.sandbox.unit import UNIT_PREFIX
-from agent_guest.scanner import TextBudget, WorkspaceScanner
+from agent_guest.scanner import WorkspaceScanner
 from agent_guest.state import INACTIVE_STATES, Session
 
 PROC_ROOT = "/proc"
@@ -94,11 +95,12 @@ MAX_COUNT = 2**53 - 1
 COUNTED_KINDS = ("session.hook", "usage", "guest.error", "session.tool")
 DENY_DECISIONS = frozenset({"deny", "block"})
 HOOK_ERROR = "hook_handler_failed"
-# The texts with which the kernel's refusals (EACCES, EPERM) reach a tool result: Node's error codes and messages
-# (Read, Write, Edit, Glob, Grep of Claude Code) and the C library's strerror texts.
+# A kernel's refusal (EACCES, EPERM) of a tool call is the fact `refused_by_kernel` the guest takes from the whole
+# result before it drops the text (`contentfree.KERNEL_REFUSALS`, owner decision of 2026-12-12: a failed shell command
+# keeps only its exit code); a record journaled before that still counts by the text of its `result_summary`.
 # Platform tools (MCP) answer from the runner, not from the session's own file system: their errors never count.
-MCP_PREFIX = "mcp__"
-KERNEL_REFUSALS = re.compile(r"\bEACCES\b|\bEPERM\b|[Pp]ermission denied|[Oo]peration not permitted")
+MCP_PREFIX = contentfree.MCP_PREFIX
+KERNEL_REFUSALS = contentfree.KERNEL_REFUSALS
 INPUT_TOKENS = ("input_tokens", "cache_read_tokens", "cache_write_tokens")
 OUTPUT_TOKENS = ("output_tokens", "thinking_tokens")
 COUNTERS = (
@@ -408,9 +410,14 @@ def _number(body: Mapping[str, Any], key: str) -> int:
 
 
 def _kernel_refusal(body: Mapping[str, Any]) -> bool:
-    if body.get("is_error") is not True or str(body.get("name", "")).startswith(MCP_PREFIX):
-        return False
-    return KERNEL_REFUSALS.search(str(body.get("result_summary", ""))) is not None
+    # The fact the guest took from the whole result before it dropped the text (`contentfree.REFUSED_BY_KERNEL`);
+    # a record journaled before that fact existed still counts by its result text.
+    if body.get(contentfree.REFUSED_BY_KERNEL) is True:
+        return True
+    name, result = body.get("name"), body.get("result_summary")
+    return contentfree.kernel_refusal(
+        name if isinstance(name, str) else "", result if isinstance(result, str) else "", body.get("is_error") is True
+    )
 
 
 class JournalCounters:
@@ -635,8 +642,7 @@ class Collector:
         if session.uid >= 0:
             # The session base holds `work`; the same directory the capture's scanner uses (Capture.base).
             base = session.workspace.rpartition("/")[0]
-            # a walk only: it keeps no texts and must not lower the sessions' shares of TEXT_BUDGET (HOT-55)
-            walker = WorkspaceScanner(context.journal, session.id, base, session.uid, budget=TextBudget(0))
+            walker = WorkspaceScanner(context.journal, session.id, base, session.uid)  # a walk only
             walker._walk(visit)
         value = _count(total[0])
         self.workspace[session.id] = (now, value)

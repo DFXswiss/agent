@@ -165,6 +165,28 @@ describe('lists', () => {
     putTasks(store, [row('c', '2026-11-21T12:00:10.000Z', { status: 'completed', state: 'closed' })]);
     expect(taskList(store.getState().tasks, 'w', `status=todo&${key}`).ids).toEqual([]);
   });
+
+  it('keeps the rows of "My tasks" and takes no new one: the hub decides whose task a row is', () => {
+    const store = createStore();
+    const key = 'status=todo&mine=1';
+    listPage(store, {
+      wg: 'w',
+      state: key,
+      rows: [row('a', '2026-11-21T12:00:00.000Z', { status: 'todo', owner_id: 'someone', assignee_id: 'me' })],
+      nextBefore: null,
+      first: true,
+    });
+    listPage(store, { wg: 'w', state: 'status=todo', rows: [], nextBefore: null, first: true });
+    // a new row of the same owner and person: the list of every task takes it, "My tasks" waits for the hub
+    putTasks(store, [row('b', '2026-11-21T12:00:05.000Z', { status: 'todo', owner_id: 'someone', assignee_id: 'me' })]);
+    expect(taskList(store.getState().tasks, 'w', 'status=todo').ids).toEqual(['b']);
+    expect(taskList(store.getState().tasks, 'w', key).ids).toEqual(['a']);
+    // a row it holds stays in its order, and leaves when another filter no longer fits
+    putTasks(store, [row('a', '2026-11-21T12:00:09.000Z', { status: 'todo', assignee_id: 'me' })]);
+    expect(taskList(store.getState().tasks, 'w', key).ids).toEqual(['a']);
+    putTasks(store, [row('a', '2026-11-21T12:00:10.000Z', { status: 'completed', state: 'closed' })]);
+    expect(taskList(store.getState().tasks, 'w', key).ids).toEqual([]);
+  });
 });
 
 describe('stale rows', () => {
