@@ -50,13 +50,14 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
   one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
   hub decides again on the facts of the same report. Then, for a candidate without an open attempt: no facts ->
-  `waiting`/`unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with it, audited as the
-  event `waiting` whenever the head or that condition is new (the task learns why the merge waits; a report in between
-  that could not be read can repeat it); none missing and
-  the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which the answer hands to the
-  device at once. A new head resets the refusals. While an attempt is open, a report without its outcome changes
-  nothing: the assignment carries the attempt (while the link may carry it out, else its ID only) until the device
-  reports it.
+  `waiting`/`unread`, audited as the event `waiting` (without facts) unless the link already waits `unread`; the first
+  missing condition (`conditions.first_missing`) -> `waiting` with it, audited as the event `waiting` whenever the head
+  or that condition is new (the task learns why the merge waits; a report in between that could not be read repeats
+  it); none missing and the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which
+  the answer hands to the device at once. A link the workgroup holds (`workgroup_off`, `no_merge_account`) is no
+  candidate, is not reported by the device and gets no event: its reason is only shown (`views`). A new head resets
+  the refusals. While an attempt is open, a report without its outcome changes nothing: the assignment carries the
+  attempt (while the link may carry it out, else its ID only) until the device reports it.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link the setting or the mode wants that the workgroup
   switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing
@@ -489,6 +490,9 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
     """The decision of a candidate without an open attempt on the facts of the report (module docstring)."""
     state = decision.state or State(WAITING)
     if facts is None:
+        if not (state.state == WAITING and state.reason == "unread"):
+            # the device could not read the head: told once, not on every unread report (no facts to audit)
+            decision.events.append((WAITING_EVENT, None, "unread", None))
         decision.state = replace(state, state=WAITING, reason="unread")
         return
     told = (state.head_key, state.reason)

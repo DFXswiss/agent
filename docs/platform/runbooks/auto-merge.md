@@ -58,8 +58,10 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
 refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
 the auto-merged pull requests (read the pull requests merged by the merge account on GitHub). Why a pull request waits
-is recorded on its task: every new head or new first missing condition of a candidate is an audit row `pr.auto_merge`
-with the event `waiting`, the condition as `reason` and the facts (the task's audit, also for its sessions).
+is recorded on its task while it is a candidate: every new head or new first missing condition is an audit row
+`pr.auto_merge` with the event `waiting`, the condition as `reason` and the facts, and facts that could not be read are
+one such row with `unread` and no facts until a report reads them again (the task's audit, also for its sessions).
+`workgroup_off` and `no_merge_account` are only shown on the pull request, not recorded on the task.
 
 ## What a person still merges
 

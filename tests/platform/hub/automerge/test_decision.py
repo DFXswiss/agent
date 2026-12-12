@@ -448,13 +448,19 @@ def test_a_merge_is_ordered_once_every_condition_holds(
     found = decided(checkpoints, item("merged", auto_merge={"facts": None, "attempt": outcome(attempt, "merged")}))
     assert found == [{"state": "merged", "reason": None, "attempt": None}]
     assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
-    # the task was told why it waited (`waiting`), never for the unread report
-    assert events(checkpoints) == [("waiting", "guard", None), ("ordered", None, None), ("merged", None, None)]
+    # the task was told why it waited (`waiting`): unread (no facts), then the guard
+    assert events(checkpoints) == [
+        ("waiting", "unread", None),
+        ("waiting", "guard", None),
+        ("ordered", None, None),
+        ("merged", None, None),
+    ]
     rows = audit_rows(desk, store.AUDIT)
     plain = {"epoch": 1, "attempt": attempt["id"], "reason": None, "code": None}
-    assert rows[0][3] == {**plain, "attempt": None, "event": "waiting", "reason": "guard", **FLAGS, "guard": "pending"}
-    assert rows[1][3] == {**plain, "event": "ordered", **FLAGS}  # the facts it decided on, never a key
-    assert rows[2][3] == {**plain, "event": "merged"}
+    assert rows[0][3] == {**plain, "attempt": None, "event": "waiting", "reason": "unread"}
+    assert rows[1][3] == {**plain, "attempt": None, "event": "waiting", "reason": "guard", **FLAGS, "guard": "pending"}
+    assert rows[2][3] == {**plain, "event": "ordered", **FLAGS}  # the facts it decided on, never a key
+    assert rows[3][3] == {**plain, "event": "merged"}
     assert all(row[0] == "device" and row[2] == TAG for row in rows)
     assert metrics.COUNTS["merged"] == before.get("merged", 0) + 1
     # the hub's decision keeps its history (E-66): the values each change replaced
@@ -541,8 +547,8 @@ def test_the_1028_case_tells_the_task_and_merges_once_the_verdict_is_there(check
 
 
 def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints: Checkpoints) -> None:
-    """A `waiting` event for each new head or new first missing condition; a report that could not be read tells
-    nothing (it says nothing new of the head), and the condition after it is told again."""
+    """A `waiting` event for each new head or new first missing condition; reports that could not be read are told
+    once (`unread`, without facts), and the condition after them is told again."""
     ready(checkpoints)
     reports = [
         (facts(guard="missing"), "guard"),
@@ -554,7 +560,33 @@ def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints:
     ]
     for found, reason in reports:
         assert decided(checkpoints, merge_item(found)) == [{"state": "waiting", "reason": reason, "attempt": None}]
-    assert events(checkpoints) == [("waiting", "guard", None)] + [("waiting", "review2", None)] * 3
+    assert events(checkpoints) == [
+        ("waiting", "guard", None),
+        ("waiting", "review2", None),
+        ("waiting", "review2", None),
+        ("waiting", "unread", None),
+        ("waiting", "review2", None),
+    ]
+
+
+def test_unread_facts_are_told_exactly_once(checkpoints: Checkpoints) -> None:
+    """A candidate whose facts the device cannot read waits `unread`: one `waiting` event without facts, not one per
+    unread report; told again only after the link waited for something else."""
+    desk = checkpoints.outbox.desk
+    ready(checkpoints)
+    for _report in range(3):
+        assert decided(checkpoints, merge_item(None)) == [{"state": "waiting", "reason": "unread", "attempt": None}]
+    assert events(checkpoints) == [("waiting", "unread", None)]
+    [row] = audit_rows(desk, store.AUDIT)
+    assert row[3] == {"epoch": 1, "event": "waiting", "attempt": None, "reason": "unread", "code": None}
+    decided(checkpoints, merge_item(facts(checks="pending")))
+    decided(checkpoints, merge_item(None))
+    decided(checkpoints, merge_item(None))
+    assert events(checkpoints) == [
+        ("waiting", "unread", None),
+        ("waiting", "checks", None),
+        ("waiting", "unread", None),
+    ]
 
 
 def test_a_waiting_event_is_no_order_and_counted_as_waiting(checkpoints: Checkpoints) -> None:
