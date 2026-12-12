@@ -146,13 +146,18 @@ def _wg_rows(
 
 
 def _items(account: Account, org: str, wg: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The rows of a workgroup as the evaluator reads them: each with its opened sealed values."""
-    metas = tickets.ticket_meta(account, org, wg)
+    """The rows of a workgroup as the evaluator reads them: each with its opened sealed values, and with what
+    could not be opened named as locked, never left empty: `meta_locked` for the ticket (`tickets.meta_state`: the
+    newest verified `task.meta` of the task is sealed under a key this user does not hold - its title, description,
+    repository and GitHub organization are then unknown, also where an older event could be read) and `locked` for
+    the labels and custom field values (`customfields.Values`: the newest `task.fields` under such a key, or one
+    whose body does not fit the contract). An event that does not verify is no event of the task, in both."""
+    metas, unread = tickets.meta_state(account, org, wg)
     stored = customfields.Values(account, org, wg, bulk=True).of(str(row.get("task_id")) for row in rows)
     found = []
     for row in rows:
         task = str(row.get("task_id"))
-        meta, held = metas.get(task, {}), stored[task]
+        meta, held = ({} if task in unread else metas.get(task, {})), stored[task]
         sealed = {
             "title": meta.get("title") or None,
             "description": meta.get("description") or None,
@@ -161,17 +166,23 @@ def _items(account: Account, org: str, wg: str, rows: list[dict[str, Any]]) -> l
             "labels": held.labels,
             "values": held.values,
             "locked": held.locked,
+            "meta_locked": task in unread,
         }
         found.append({"row": row, "sealed": sealed})
     return found
 
 
 def _shown(item: Mapping[str, Any]) -> dict[str, Any]:
+    """A task of the answer. `meta_locked` true says that the ticket could not be opened: `title` is then null
+    because it is unknown, not because the task has none; `fields_locked` says the same of `labels` (the key of the
+    other task lists)."""
     row, sealed = item["row"], item["sealed"]
     return {
         **{key: row.get(key) for key in SHOWN},
         "title": sealed["title"],
+        "meta_locked": sealed["meta_locked"],
         "labels": sealed["labels"],
+        "fields_locked": sealed["locked"],
         **{key: row.get(key) for key in TIMES},
     }
 

@@ -519,8 +519,13 @@ read by the type of its field (`agent_platform.queryplan.usable`; ADR-906 §6): 
 character, a set (labels, a multiple choice) a list of which the texts count, an integer a number without a
 fraction within ±(2^53 − 1), a date a calendar day, a boolean true or false. One that is not of the type of its
 field is no value, like a missing one: every comparison with it is false, also `!=`, `NOT IN` and `!~`,
-`IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts the task last. A task whose labels and custom field
-values cannot be opened passes no clause over a label or a custom field, not even `IS EMPTY`. Saved filters are
+`IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts the task last. A sealed object the reader
+cannot open is locked, never empty (ADR-906 §6): the ticket (`task.meta`: title, description, `text`, repository,
+GitHub organization) when its newest verified event is under a key the reader does not hold (`tickets.meta_state`),
+the labels and custom field values (`task.fields`) when the newest one is under such a key or does not fit the
+contract. A locked field passes no clause, not even `IS EMPTY`, and is ordered last with the tasks without a value;
+a lock hides the fields of its own object only. A row of the answer carries `meta_locked` and `fields_locked`: a
+task with `meta_locked: true` has `title: null` because the title is unknown, not because it has none. Saved filters are
 `task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
 organization, owned by their author, private or shared, removed from the lists by a mark in a newer version; a
 name names the user's own filter before a shared one of another member, and a name of several shared ones only

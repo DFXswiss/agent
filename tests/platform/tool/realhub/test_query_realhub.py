@@ -18,7 +18,7 @@ from agent_hub import features
 from agent_hub.tasks import days as hub_days
 from agent_hub.tasks import query as hub_query
 from agent_hub.tasks import read as hub_read
-from agent_platform import querydays, queryplan, sessions, tasksearch
+from agent_platform import customfields, querydays, queryplan, sessions, tasksearch, tickets
 from agent_platform.account import Account
 from agent_platform.customfields import posted
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
@@ -374,6 +374,69 @@ def test_a_filter_is_named_in_either_unicode_writing(real: RealHub) -> None:
     # the other writing of its own name is no other name
     renamed = run_ok(ada.tool, "task", "filter", "rename", "--org", org, "--filter", composed, "--name", composed)
     assert (renamed["filter_id"], renamed["name"]) == (saved["filter_id"], composed)
+
+
+def test_what_cannot_be_opened_is_locked_never_empty(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A task whose ticket cannot be opened (`tickets.meta_state` names it: its newest `task.meta` is under a key
+    the reader lacks) passes no clause over title, description, `text`, repository or GitHub organization - not
+    even `IS EMPTY` -, is ordered after every title, and its row says `meta_locked` with a null title instead of
+    looking like a task without one; its labels and custom fields are read as they are. The same for a task whose
+    labels and values cannot be opened (`fields_locked`), whose ticket is read as it is."""
+    ada, org, _wg, tasks = _scene(real)
+    every = ["Fix the login", "Old keys", "Quarterly report", "Rotate the keys", "zeta"]
+    assert sorted(_titles(_search(ada, org, "title IS NOT EMPTY"))) == every
+    read_meta = tickets.meta_state
+
+    def unread(*args: Any, **kwargs: Any) -> Any:
+        found, locked = read_meta(*args, **kwargs)
+        return found, {*locked, tasks["keys"]}
+
+    monkeypatch.setattr(tickets, "meta_state", unread)
+    others = [title for title in every if title != "Rotate the keys"]
+    for query in (
+        "title IS EMPTY",
+        "description IS EMPTY AND title ~ keys AND number = 1",
+        "text IS EMPTY",
+        "repository IS EMPTY AND number = 1",
+        "github_org IS EMPTY AND number = 1",
+        "title ~ rotate",
+        "text ~ signing",
+        "description != x AND number = 1",
+        "title NOT IN (zeta) AND number = 1",
+        "title !~ zeta AND number = 1",
+    ):
+        assert _search(ada, org, query)["tasks"] == [], query
+    assert sorted(_titles(_search(ada, org, "title IS NOT EMPTY"))) == others
+    assert sorted(_titles(_search(ada, org, "text IS NOT EMPTY"))) == others
+    # `NOT` is the plain negation; the labels and the custom fields of that task are not the ticket's
+    negated = _search(ada, org, "NOT title IS EMPTY")
+    assert (len(negated["tasks"]), negated["count"]["matched"]) == (5, 5)
+    held = _search(ada, org, 'label = security AND cf["Score"] = 7')["tasks"]
+    assert [(row["task_id"], row["title"], row["meta_locked"], row["fields_locked"]) for row in held] == [
+        (tasks["keys"], None, True, False)
+    ]
+    assert held[0]["labels"]
+    ordered = _search(ada, org, "ORDER BY title ASC")["tasks"]
+    assert [row["title"] for row in ordered] == [*others, None]
+    assert [row["meta_locked"] for row in ordered] == [False, False, False, False, True]
+    assert [row["title"] for row in _search(ada, org, "ORDER BY title DESC")["tasks"]] == [*reversed(others), None]
+    # a query the hub evaluates whole shows the same row
+    whole = _search(ada, org, "number = 1")["tasks"]
+    assert [(row["title"], row["meta_locked"]) for row in whole] == [(None, True)]
+    monkeypatch.setattr(tickets, "meta_state", read_meta)
+    read_values = customfields.Values.of
+
+    def unread_fields(self: Any, wanted: Any) -> Any:
+        found = read_values(self, wanted)
+        return {**found, tasks["login"]: customfields.Stored({}, [], locked=True)}
+
+    monkeypatch.setattr(customfields.Values, "of", unread_fields)
+    for query in ("label IS EMPTY AND number = 2", 'cf["Score"] IS EMPTY AND number = 2', "label = ops AND number = 2"):
+        assert _search(ada, org, query)["tasks"] == [], query
+    shown = _search(ada, org, 'repository = "acme/web"')["tasks"]
+    assert [(row["title"], row["meta_locked"], row["labels"], row["fields_locked"]) for row in shown] == [
+        ("Fix the login", False, [], True)
+    ]
 
 
 def test_a_cut_scan_says_that_it_is_cut(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -521,7 +521,10 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
-#   A task whose labels and custom field values cannot be opened passes no clause over them, not even IS EMPTY
+#   What you cannot open is locked, never empty: a task whose ticket (title, description, text, repository,
+#   github_org) or whose labels and custom fields are sealed under a key you do not hold passes no clause over
+#   those fields, not even IS EMPTY. Its row says meta_locked: true (title is then null: unknown, not empty) or
+#   fields_locked: true (labels then [])
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
 #   those scanned (source scan, with scanned and complete - never a figure of the hub)

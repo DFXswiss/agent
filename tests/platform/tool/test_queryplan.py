@@ -393,7 +393,29 @@ HELD_RULE: Mapping[str, tuple[bool | None, bool | None, bool | None]] = {
 """What an item of `clauses` answers by what it holds (`held`) - to a comparison, to `empty`, to `not_empty`; None:
 no such item. The rule of ADR-906 section 6, written here a second time and not read from the evaluator: a value of
 another type than its field is no value, like a missing one; a locked task passes nothing; a code the client does not
-know passes no comparison and is a value."""
+know passes no comparison and is a value. The sealed objects of the fields are those of `queryplan.LOCKS`."""
+
+
+def test_every_sealed_field_has_the_sealed_object_that_locks_it() -> None:
+    """`LOCKS`: every kind of a sealed field names the key of the sealed object it is read from - the ticket for
+    the texts, the fields of the task for the labels and the custom fields -, and a locked object hides exactly its
+    own fields: the three answers of `_sealed_value`."""
+    kinds = {entry.kind for entry in queryplan.CLIENT_FIELDS.values()} | {queryplan.CUSTOM}
+    assert set(queryplan.LOCKS) == kinds
+    assert set(queryplan.LOCKS.values()) == {"meta_locked", "locked"}
+    score = {"cf": "0193a000-0000-7000-8000-0000000000e1", "type": "integer"}
+    held = {"title": "A", "description": "b", "repository": "o/r", "github_org": "o", "labels": ["x"]}
+    sealed = {**held, "values": {score["cf"]: 5}}
+    ticket = ("title", "description", "text", "repository", "github_org")
+    for name in ticket:
+        assert queryplan._sealed_value(name, {**sealed, "meta_locked": True}) is queryplan.LOCKED
+        assert queryplan._sealed_value(name, {**sealed, "locked": True}) not in (None, queryplan.LOCKED)
+        assert queryplan._sealed_value(name, {"locked": True}) is None
+    for written in ("label", score):
+        assert queryplan._sealed_value(written, {**sealed, "locked": True}) is queryplan.LOCKED
+        assert queryplan._sealed_value(written, {**sealed, "meta_locked": True}) not in (None, queryplan.LOCKED)
+        assert queryplan._sealed_value(written, {"meta_locked": True}) is None
+    assert repr(queryplan.LOCKED) == "LOCKED"
 
 
 def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> None:
@@ -416,9 +438,9 @@ def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> No
         wanted = {"value"} if op in EMPTINESS else {"matching", "other"}
         assert kinds >= wanted | {"missing", "wrong_type"}, (name, op)
         assert kinds <= set(HELD_RULE), (name, op)
-        # a locked task for every field a locked task hides, a code of a newer hub for every field of codes
-        hidden = name.startswith("cf:") or name == "label"
-        assert ("locked" in kinds) is hidden, (name, op)
+        # a sealed object that could not be opened for every sealed field, a code of a newer hub for every field
+        # of codes
+        assert ("locked" in kinds) is (name not in queryplan.HUB_FIELDS), (name, op)
         assert ("unknown_code" in kinds) is (name in queryplan.HUB_FIELDS and bool(queryplan.FIELDS[name].codes))
 
 
@@ -426,8 +448,12 @@ def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> No
 def test_a_clause_answers_every_single_value_as_the_shared_vectors_say(clause: dict[str, Any]) -> None:
     """`clauses` of `evaluate.json`: one clause against single rows. The answer the file states is the answer of the
     rule its `held` names (`HELD_RULE`) and the answer of the evaluator; a hub value of another kind than its field
-    is named by `row_problem` and never evaluated."""
+    is named by `row_problem` and never evaluated. A `locked` item names the sealed object of the clause's field
+    as the one that could not be opened - the ticket or the fields of the task - and passes neither the clause nor
+    its question for an empty value."""
     where = clause["where"]
+    written = where["field"]
+    lock = queryplan.LOCKS.get(queryplan.CUSTOM if isinstance(written, dict) else queryplan.FIELDS[written].kind, "")
     assert queryplan.resolve(taskquery.parse(clause["text"]), _names(EVALUATE["names"]))["where"] == where
     op = where["op"]
     reader = _reader()
@@ -438,6 +464,12 @@ def test_a_clause_answers_every_single_value_as_the_shared_vectors_say(clause: d
         if "problem" in item:
             assert (item["held"], "match" in item) == ("wrong_type", False), item
             continue
+        if item["held"] == "locked":
+            assert item["sealed"][lock] is True, item
+            for asked in EMPTINESS:
+                assert queryplan.matches({"field": written, "op": asked}, row, reader) is False, item
+        else:
+            assert not item.get("sealed", {}).get(lock), item  # the sealed object of another field may be locked
         comparison, empty, not_empty = HELD_RULE[item["held"]]
         ruled = empty if op == queryplan.EMPTY else not_empty if op == queryplan.NOT_EMPTY else comparison
         assert item["match"] is ruled, item
@@ -550,6 +582,12 @@ def test_no_condition_passes_every_row_and_a_row_without_a_usable_value_is_order
     assert [item["row"]["task_id"] for item in by_day] == ["c", "a", "d", "b"]
     by_title = queryplan.sort_rows(days, [{"field": "title", "dir": "desc"}])
     assert [item["row"]["task_id"] for item in by_title] == ["a", "c", "d", "b"]
+    # a locked ticket and a task without a title have no place among the titles: both after every title, in either
+    # direction, among themselves by the task ID descending - whichever of the two a task is
+    unknown = {"row": {"task_id": "e"}, "sealed": {"title": "zz", "meta_locked": True}}
+    for direction, first in (("desc", ["a", "c"]), ("asc", ["c", "a"])):
+        found = queryplan.sort_rows([*days, unknown], [{"field": "title", "dir": direction}])
+        assert [item["row"]["task_id"] for item in found] == [*first, "e", "d", "b"]
 
 
 def _accepts(text: str) -> bool:

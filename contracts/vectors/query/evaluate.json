@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. `clauses` hold one clause each - every pair of a field and an operator the field lists allow (`contracts/query/fields.json`; a custom field by its type) - with its resolved condition and `items`: single rows (`row`, the hub's task row, and `sealed`, each reduced to what the clause reads; a part left out is empty) for the reader in UTC, each with `held`, what the item holds of the field, and `match`, whether it passes the clause. `held` names the rule of the answer: `matching` and `other` hold a value of the field's type for which the comparison holds or does not; `value` holds one, for `empty` and `not_empty`; `missing` holds none; `wrong_type` holds a sealed value that is not of the type of its field, which is no value - every comparison false, also `!=`, `not_in` and `!~`, `empty` true, `not_empty` false; of a set (labels, a multiple choice) the elements that are no text are left out and the rest counts, so such an item is `matching`, `other` or `value`; `locked` is a task whose labels and custom field values cannot be opened, which passes no clause over them, not even `empty`; `unknown_code` holds a code the client does not know (a newer hub), which passes no comparison, also not `!=` and `not_in`, and counts as a value. A `wrong_type` item of a hub field has no `match` but `problem`, the field a client names when it refuses the row unread (the agent tool: `response_invalid`). Only the clients evaluate the clauses: the hub stores no such rows. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client.",
+  "description": "Shared vectors of evaluating a query (ADR-906 section 6). `rows` are task rows as the hub answers them, reduced to what the query fields read, each with the sealed values a client opened (`sealed`); `scene` is how the hub's tests create exactly these rows (the fields written through the hub, the times set in the table with `micros`, the microseconds a stored time has beyond the millisecond of its row: created, last activity, closed). A time of a row has the millisecond resolution of the API, and an instant in a condition is its millisecond; two rows are created inside one millisecond, so an order by time is decided by the task ID there. A case is a query text, the time zone of the request and its resolved condition; `matches` are the indexes of the rows it selects for the reader (`reader.user` at `reader.now`). `hub` true: the condition is a hub part, and the hub must select the same rows from its tables; `client` true: a client must select them from `rows` (false for a list function, which only the hub evaluates). `orders` are orders with the row indexes in that order; `hub` true: the hub's list is in that order. The workgroup and the two people are placeholders the hub's tests replace. `clauses` hold one clause each - every pair of a field and an operator the field lists allow (`contracts/query/fields.json`; a custom field by its type) - with its resolved condition and `items`: single rows (`row`, the hub's task row, and `sealed`, each reduced to what the clause reads; a part left out is empty) for the reader in UTC, each with `held`, what the item holds of the field, and `match`, whether it passes the clause. `held` names the rule of the answer: `matching` and `other` hold a value of the field's type for which the comparison holds or does not; `value` holds one, for `empty` and `not_empty`; `missing` holds none; `wrong_type` holds a sealed value that is not of the type of its field, which is no value - every comparison false, also `!=`, `not_in` and `!~`, `empty` true, `not_empty` false; of a set (labels, a multiple choice) the elements that are no text are left out and the rest counts, so such an item is `matching`, `other` or `value`; `locked` is a task whose sealed object of the field could not be opened - `sealed.meta_locked` for the ticket (title, description and so `text`, repository, GitHub organization), `sealed.locked` for the labels and the custom field values -, which passes no clause over a field of that object, not even `empty`, while a field of the other object is read as it is; `unknown_code` holds a code the client does not know (a newer hub), which passes no comparison, also not `!=` and `not_in`, and counts as a value. A `wrong_type` item of a hub field has no `match` but `problem`, the field a client names when it refuses the row unread (the agent tool: `response_invalid`). Only the clients evaluate the clauses: the hub stores no such rows. Hand-maintained data, consumed by the hub's tests, the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client.",
   "reader": {
     "user": "0193a000-0000-7000-8000-0000000000b1",
     "now": "2026-11-21T12:00:00.123Z"
@@ -12749,6 +12749,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Fix Login bug",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "title": "Fix Login bug",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -12834,6 +12850,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Quarterly report",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "title": "Quarterly report",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -12926,6 +12958,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old Task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "title": "Old Task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13011,6 +13059,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old tasks",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "title": "Old tasks",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13106,6 +13170,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "ZETA",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "title": "ZETA",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13194,6 +13274,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "eta",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "title": "eta",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13271,6 +13367,22 @@
             "title": ""
           },
           "match": true
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "title": "Old task",
+            "locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -13348,6 +13460,22 @@
             "title": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "title": "Old task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13440,6 +13568,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "Fix Login bug",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "description": "Fix Login bug",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13525,6 +13669,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "Quarterly report",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "description": "Quarterly report",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13617,6 +13777,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "Old Task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "description": "Old Task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13702,6 +13878,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "Old tasks",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "description": "Old tasks",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13797,6 +13989,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "ZETA",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "description": "ZETA",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13885,6 +14093,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "eta",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "description": "eta",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -13962,6 +14186,22 @@
             "description": ""
           },
           "match": true
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "description": "Old task",
+            "locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -14039,6 +14279,22 @@
             "description": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "description": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "description": "Old task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14131,6 +14387,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "Fix Login bug",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "repository": "Fix Login bug",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14216,6 +14488,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "Quarterly report",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "repository": "Quarterly report",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14308,6 +14596,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "Old Task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "repository": "Old Task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14393,6 +14697,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "Old tasks",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "repository": "Old tasks",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14488,6 +14808,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "ZETA",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "repository": "ZETA",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14576,6 +14912,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "eta",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "repository": "eta",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14653,6 +15005,22 @@
             "repository": ""
           },
           "match": true
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "repository": "Old task",
+            "locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -14730,6 +15098,22 @@
             "repository": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "repository": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "repository": "Old task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14822,6 +15206,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "Fix Login bug",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "github_org": "Fix Login bug",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14907,6 +15307,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "Quarterly report",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "github_org": "Quarterly report",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -14999,6 +15415,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "Old Task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "github_org": "Old Task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15084,6 +15516,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "Old tasks",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "github_org": "Old tasks",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15179,6 +15627,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "ZETA",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "github_org": "ZETA",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15267,6 +15731,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "eta",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "github_org": "eta",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15344,6 +15824,22 @@
             "github_org": ""
           },
           "match": true
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "github_org": "Old task",
+            "locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -15421,6 +15917,22 @@
             "github_org": ""
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "github_org": "Old task",
+            "meta_locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "github_org": "Old task",
+            "locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15548,6 +16060,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "Fix Login bug"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15666,6 +16188,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "Quarterly report"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15793,6 +16325,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "Old Task"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -15911,6 +16453,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "Old tasks"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -16041,6 +16593,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "ZETA"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -16162,6 +16724,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "matching",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "eta"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -16268,6 +16840,16 @@
               "0193a000-0000-7000-8000-0000000000e3": "Old task"
             },
             "locked": true
+          },
+          "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "Old task"
+            },
+            "meta_locked": true
           },
           "match": false
         }
@@ -16378,6 +16960,16 @@
             "locked": true
           },
           "match": false
+        },
+        {
+          "held": "value",
+          "sealed": {
+            "values": {
+              "0193a000-0000-7000-8000-0000000000e3": "Old task"
+            },
+            "meta_locked": true
+          },
+          "match": true
         }
       ]
     },
@@ -16540,6 +17132,15 @@
             "description": 0
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Fix Login bug",
+            "description": "Fix Login bug",
+            "meta_locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -16682,6 +17283,15 @@
               7
             ],
             "description": 0
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Quarterly report",
+            "description": "Quarterly report",
+            "meta_locked": true
           },
           "match": false
         }
@@ -16846,6 +17456,15 @@
             "description": 0
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old Task",
+            "description": "Old Task",
+            "meta_locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -16988,6 +17607,15 @@
               7
             ],
             "description": 0
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old tasks",
+            "description": "Old tasks",
+            "meta_locked": true
           },
           "match": false
         }
@@ -17155,6 +17783,15 @@
             "description": 0
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "ZETA",
+            "description": "ZETA",
+            "meta_locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -17302,6 +17939,15 @@
             "description": 0
           },
           "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "eta",
+            "description": "eta",
+            "meta_locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -17395,6 +18041,15 @@
             "description": 0
           },
           "match": true
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old task",
+            "description": "Old task",
+            "meta_locked": true
+          },
+          "match": false
         }
       ]
     },
@@ -17486,6 +18141,15 @@
               7
             ],
             "description": 0
+          },
+          "match": false
+        },
+        {
+          "held": "locked",
+          "sealed": {
+            "title": "Old task",
+            "description": "Old task",
+            "meta_locked": true
           },
           "match": false
         }
