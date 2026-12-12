@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-issue-type-archive.response.json",
+  "title": "POST /v1/orgs/{org}/issue-types/{type_id}/archive response",
+  "description": "The stored type after the change.",
+  "type": "object",
+  "properties": {
+    "type": {
+      "$ref": "objects.json#/$defs/issue_type_own"
+    }
+  },
+  "required": [
+    "type"
+  ],
+  "additionalProperties": false
+}

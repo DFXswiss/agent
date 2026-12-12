@@ -340,6 +340,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("status_id", U),
         ("resolution_id", U),
         ("status_at", TS),
+        # the type, the parent and the colour of an epic (ADR-906 section 2, migration 20261212172315_issue_types)
+        ("issue_type", T),
+        ("type_id", U),
+        ("parent_id", U),
+        ("color", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -401,6 +406,43 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mapping", J),
         ("updated_by", U),
         ("updated_at", TS),
+    ],
+    # own issue types, the types a topic offers and the keys of a topic (ADR-906 section 2, migration
+    # 20261212172315_issue_types): IDs, codes, numbers and times; the name of a type and a key prefix are sealed
+    "issue_type": [
+        ("id", U),
+        ("org_id", U),
+        ("level", T),
+        ("icon", T),
+        ("color", T),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+    ],
+    "topic_type": [
+        ("id", U),
+        ("topic_id", U),
+        ("org_id", U),
+        ("issue_type", T),
+        ("type_id", U),
+        ("position", INT),
+        ("hidden_at", TS),
+    ],
+    "topic_key_counter": [
+        ("topic_id", U),
+        ("org_id", U),
+        ("last", BI),
+        ("adopted", INT),
+        ("started_by", U),
+        ("started_at", TS),
+    ],
+    "task_key": [
+        ("topic_id", U),
+        ("number", BI),
+        ("task_id", U),
+        ("org_id", U),
+        ("assigned_at", TS),
+        ("ended_at", TS),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
@@ -1657,6 +1699,8 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
+    "task_key": ("topic_id", "number"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
     # stages S2b and S2a, migration 20261212090949_hold_subjects)
     "vault_send": ("operation_id", "subject_id"),
@@ -1807,7 +1851,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives), the
     # subject of the one hold of a send, also for an insert of the previous hub code (ADR-904 stages S2a and S2b,
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
-    # 20261212091414_device_retirement)
+    # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
+    # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key)
     assert functions == sorted(
         [
             ("device_presence_kept",),
@@ -1821,8 +1866,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
+            ("task_key_assign",),
+            ("task_level",),
             ("task_number",),
             ("task_status",),
+            ("task_subtask_topic",),
+            ("task_tree",),
             ("task_workflow_status",),
             ("vault_send_subject",),
             *((f"{table}_removed",) for table in ARCHIVED),
@@ -2327,7 +2376,13 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "workflow_transition",
             "resolution",
             "topic_workflow",
+            "issue_type",
+            "topic_type",
+            "topic_key_counter",
+            "task_key",
         ):
+            # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
+            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
             # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

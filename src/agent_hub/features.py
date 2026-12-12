@@ -53,7 +53,13 @@ DEVICE_RETIREMENT = "device_retirement"
 FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
-    {"filter.profile": WORK_MANAGEMENT, "workflow.profile": WORK_MANAGEMENT, "resolution.profile": WORK_MANAGEMENT}
+    {
+        "filter.profile": WORK_MANAGEMENT,
+        "workflow.profile": WORK_MANAGEMENT,
+        "resolution.profile": WORK_MANAGEMENT,
+        "type.profile": WORK_MANAGEMENT,
+        "topic.key": WORK_MANAGEMENT,
+    }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in
 the hub's environment the hub takes no new event of the kind and no read names it (`Switches.off_kinds`,

@@ -1560,6 +1560,38 @@
     {
       "action": "read.task.transitions",
       "group": "read"
+    },
+    {
+      "action": "issue_type.put",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.archive",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.types",
+      "group": "settings"
+    },
+    {
+      "action": "topic.keys_start",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.issue_types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.key",
+      "group": "read"
     }
   ]
 }

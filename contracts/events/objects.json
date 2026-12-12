@@ -4452,6 +4452,47 @@
         "name"
       ],
       "additionalProperties": false
+    },
+    "body_type_profile": {
+      "type": "object",
+      "description": "The name of an own issue type of the organization (ADR-906 section 2); header ref = the type ID, the newest verified event of a ref wins. A built-in type has no event: its name is the client's.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "body_topic_key": {
+      "type": "object",
+      "description": "The key prefix of a topic and its former prefixes (ADR-906 section 2); header ref = the topic ID, the newest verified event of a ref wins. The key of a task is <prefix>-<number>, the number the hub's (task_row.key). The client that seals the event checks the form of every prefix (the key of the query grammar, ADR-906 section 6) and that no other topic of the organization holds it as its prefix or a former one; a former prefix keeps old keys in old texts resolving. A topic whose keys were started but that has no readable event shows the handle #<number>.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "an upper-case letter, then up to 9 upper-case letters or digits",
+          "pattern": "^[A-Z][A-Z0-9]{0,9}$"
+        },
+        "former_keys": {
+          "type": "array",
+          "description": "the earlier prefixes of the topic, newest first, each once and none equal to key",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{0,9}$"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "former_keys"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -30,6 +30,10 @@
       "resolutions": {
         "0193a000-0000-7000-8000-000000000311": "Fixed",
         "0193a000-0000-7000-8000-000000000312": "Duplicate"
+      },
+      "types": {
+        "0193a000-0000-7000-8000-000000000411": "Feature",
+        "0193a000-0000-7000-8000-000000000412": "Theme"
       }
     },
     "fields": {
@@ -27336,6 +27340,2496 @@
             ]
           },
           "problem": "status_changed"
+        }
+      ]
+    },
+    {
+      "text": "type = epic",
+      "where": {
+        "field": "type",
+        "op": "=",
+        "value": "epic"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "issue_type": "epic"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "issue_type": "story"
+          },
+          "match": false
+        },
+        {
+          "held": "unknown_code",
+          "row": {
+            "issue_type": "newer"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "issue_type": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": 7
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": true
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": [
+              "epic"
+            ]
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": {
+              "a": "epic"
+            }
+          },
+          "problem": "type"
+        }
+      ]
+    },
+    {
+      "text": "type != epic",
+      "where": {
+        "field": "type",
+        "op": "!=",
+        "value": "epic"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "issue_type": "epic"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "issue_type": "story"
+          },
+          "match": true
+        },
+        {
+          "held": "unknown_code",
+          "row": {
+            "issue_type": "newer"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "issue_type": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": 7
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": true
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": [
+              "epic"
+            ]
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": {
+              "a": "epic"
+            }
+          },
+          "problem": "type"
+        }
+      ]
+    },
+    {
+      "text": "type IN (epic, story)",
+      "where": {
+        "field": "type",
+        "op": "in",
+        "values": [
+          "epic",
+          "story"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "issue_type": "epic"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "issue_type": "bug"
+          },
+          "match": false
+        },
+        {
+          "held": "unknown_code",
+          "row": {
+            "issue_type": "newer"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "issue_type": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": 7
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": true
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": [
+              "epic"
+            ]
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": {
+              "a": "epic"
+            }
+          },
+          "problem": "type"
+        }
+      ]
+    },
+    {
+      "text": "type NOT IN (epic, story)",
+      "where": {
+        "field": "type",
+        "op": "not_in",
+        "values": [
+          "epic",
+          "story"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "issue_type": "epic"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "issue_type": "bug"
+          },
+          "match": true
+        },
+        {
+          "held": "unknown_code",
+          "row": {
+            "issue_type": "newer"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "issue_type": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": 7
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": true
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": [
+              "epic"
+            ]
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": {
+              "a": "epic"
+            }
+          },
+          "problem": "type"
+        }
+      ]
+    },
+    {
+      "text": "type IS EMPTY",
+      "where": {
+        "field": "type",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "issue_type": "epic"
+          },
+          "match": false
+        },
+        {
+          "held": "unknown_code",
+          "row": {
+            "issue_type": "newer"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "issue_type": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": 7
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": true
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": [
+              "epic"
+            ]
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": {
+              "a": "epic"
+            }
+          },
+          "problem": "type"
+        }
+      ]
+    },
+    {
+      "text": "type IS NOT EMPTY",
+      "where": {
+        "field": "type",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "issue_type": "epic"
+          },
+          "match": true
+        },
+        {
+          "held": "unknown_code",
+          "row": {
+            "issue_type": "newer"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "issue_type": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": 7
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": true
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": [
+              "epic"
+            ]
+          },
+          "problem": "type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "issue_type": {
+              "a": "epic"
+            }
+          },
+          "problem": "type"
+        }
+      ]
+    },
+    {
+      "text": "own_type = Feature",
+      "where": {
+        "field": "own_type",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000411"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000411"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000412"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "type_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": 7
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": true
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": [
+              "0193a000-0000-7000-8000-000000000411"
+            ]
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": {
+              "a": "0193a000-0000-7000-8000-000000000411"
+            }
+          },
+          "problem": "own_type"
+        }
+      ]
+    },
+    {
+      "text": "own_type != Feature",
+      "where": {
+        "field": "own_type",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000411"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000411"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000412"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "type_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": 7
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": true
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": [
+              "0193a000-0000-7000-8000-000000000411"
+            ]
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": {
+              "a": "0193a000-0000-7000-8000-000000000411"
+            }
+          },
+          "problem": "own_type"
+        }
+      ]
+    },
+    {
+      "text": "own_type IN (Feature, Theme)",
+      "where": {
+        "field": "own_type",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000411",
+          "0193a000-0000-7000-8000-000000000412"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000411"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "type_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": 7
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": true
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": [
+              "0193a000-0000-7000-8000-000000000411"
+            ]
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": {
+              "a": "0193a000-0000-7000-8000-000000000411"
+            }
+          },
+          "problem": "own_type"
+        }
+      ]
+    },
+    {
+      "text": "own_type NOT IN (Feature, Theme)",
+      "where": {
+        "field": "own_type",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000411",
+          "0193a000-0000-7000-8000-000000000412"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000411"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "type_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": 7
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": true
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": [
+              "0193a000-0000-7000-8000-000000000411"
+            ]
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": {
+              "a": "0193a000-0000-7000-8000-000000000411"
+            }
+          },
+          "problem": "own_type"
+        }
+      ]
+    },
+    {
+      "text": "own_type IS EMPTY",
+      "where": {
+        "field": "own_type",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000411"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "type_id": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": 7
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": true
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": [
+              "0193a000-0000-7000-8000-000000000411"
+            ]
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": {
+              "a": "0193a000-0000-7000-8000-000000000411"
+            }
+          },
+          "problem": "own_type"
+        }
+      ]
+    },
+    {
+      "text": "own_type IS NOT EMPTY",
+      "where": {
+        "field": "own_type",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "type_id": "0193a000-0000-7000-8000-000000000411"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "type_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": 7
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": true
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": [
+              "0193a000-0000-7000-8000-000000000411"
+            ]
+          },
+          "problem": "own_type"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "type_id": {
+              "a": "0193a000-0000-7000-8000-000000000411"
+            }
+          },
+          "problem": "own_type"
+        }
+      ]
+    },
+    {
+      "text": "parent = 0193a000-0000-7000-8000-000000000401",
+      "where": {
+        "field": "parent",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000401"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000402"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "parent_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": 7
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": true
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "parent"
+        }
+      ]
+    },
+    {
+      "text": "parent != 0193a000-0000-7000-8000-000000000401",
+      "where": {
+        "field": "parent",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000401"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000402"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "parent_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": 7
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": true
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "parent"
+        }
+      ]
+    },
+    {
+      "text": "parent IN (0193a000-0000-7000-8000-000000000401, 0193a000-0000-7000-8000-000000000402)",
+      "where": {
+        "field": "parent",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000401",
+          "0193a000-0000-7000-8000-000000000402"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "parent_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": 7
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": true
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "parent"
+        }
+      ]
+    },
+    {
+      "text": "parent NOT IN (0193a000-0000-7000-8000-000000000401, 0193a000-0000-7000-8000-000000000402)",
+      "where": {
+        "field": "parent",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000401",
+          "0193a000-0000-7000-8000-000000000402"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "parent_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": 7
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": true
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "parent"
+        }
+      ]
+    },
+    {
+      "text": "parent IS EMPTY",
+      "where": {
+        "field": "parent",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "parent_id": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": 7
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": true
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "parent"
+        }
+      ]
+    },
+    {
+      "text": "parent IS NOT EMPTY",
+      "where": {
+        "field": "parent",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "parent_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": 7
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": true
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "parent"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "parent_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "parent"
+        }
+      ]
+    },
+    {
+      "text": "epic = 0193a000-0000-7000-8000-000000000401",
+      "where": {
+        "field": "epic",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000401"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000402"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "epic_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": 7
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": true
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "epic"
+        }
+      ]
+    },
+    {
+      "text": "epic != 0193a000-0000-7000-8000-000000000401",
+      "where": {
+        "field": "epic",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000401"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000402"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "epic_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": 7
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": true
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "epic"
+        }
+      ]
+    },
+    {
+      "text": "epic IN (0193a000-0000-7000-8000-000000000401, 0193a000-0000-7000-8000-000000000402)",
+      "where": {
+        "field": "epic",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000401",
+          "0193a000-0000-7000-8000-000000000402"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "epic_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": 7
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": true
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "epic"
+        }
+      ]
+    },
+    {
+      "text": "epic NOT IN (0193a000-0000-7000-8000-000000000401, 0193a000-0000-7000-8000-000000000402)",
+      "where": {
+        "field": "epic",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000401",
+          "0193a000-0000-7000-8000-000000000402"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "epic_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": 7
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": true
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "epic"
+        }
+      ]
+    },
+    {
+      "text": "epic IS EMPTY",
+      "where": {
+        "field": "epic",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "epic_id": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": 7
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": true
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "epic"
+        }
+      ]
+    },
+    {
+      "text": "epic IS NOT EMPTY",
+      "where": {
+        "field": "epic",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "epic_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": 7
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": true
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "epic"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "epic_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "epic"
+        }
+      ]
+    },
+    {
+      "text": "key = 12",
+      "where": {
+        "field": "key",
+        "op": "=",
+        "value": 12
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 13
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key != 12",
+      "where": {
+        "field": "key",
+        "op": "!=",
+        "value": 12
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 13
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key < 12",
+      "where": {
+        "field": "key",
+        "op": "<",
+        "value": 12
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 11
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key <= 12",
+      "where": {
+        "field": "key",
+        "op": "<=",
+        "value": 12
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 13
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key > 12",
+      "where": {
+        "field": "key",
+        "op": ">",
+        "value": 12
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 13
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key >= 12",
+      "where": {
+        "field": "key",
+        "op": ">=",
+        "value": 12
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 11
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key IN (12, 13)",
+      "where": {
+        "field": "key",
+        "op": "in",
+        "values": [
+          12,
+          13
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 99
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key NOT IN (12, 13)",
+      "where": {
+        "field": "key",
+        "op": "not_in",
+        "values": [
+          12,
+          13
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "other",
+          "row": {
+            "key": {
+              "number": 99
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key IS EMPTY",
+      "where": {
+        "field": "key",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
+        }
+      ]
+    },
+    {
+      "text": "key IS NOT EMPTY",
+      "where": {
+        "field": "key",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "key": {
+              "number": 12
+            }
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": {
+              "number": null
+            }
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "key": null
+          },
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": "12"
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": true
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": 2.5
+            }
+          },
+          "problem": "key"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "key": {
+              "number": [
+                12
+              ]
+            }
+          },
+          "problem": "key"
         }
       ]
     }

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-issue-types.request.json",
+  "title": "GET /v1/orgs/{org}/issue-types request",
+  "description": "Query of GET /v1/orgs/{org}/issue-types (03-api.md section 4.6.8, ADR-906 section 2): archived=true adds the archived own types.",
+  "type": "object",
+  "properties": {
+    "archived": {
+      "type": "string",
+      "enum": [
+        "true"
+      ],
+      "description": "true: the archived ones as well"
+    }
+  },
+  "additionalProperties": false
+}

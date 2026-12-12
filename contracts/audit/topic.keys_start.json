@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/topic.keys_start.json",
+  "title": "audit detail topic.keys_start",
+  "description": "detail of audit rows with action topic.keys_start: an admin started the keys of a topic (ADR-906 section 2); the target is the topic; adopted is the number of tasks the start named with their numbers (an adopted number list). One row per start, also for a topic without tasks; the keys themselves are rows of task_key. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "adopted": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2000
+    }
+  },
+  "required": [
+    "adopted"
+  ],
+  "additionalProperties": false
+}

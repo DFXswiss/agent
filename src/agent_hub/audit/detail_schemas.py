@@ -655,6 +655,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "filter.profile",
                         "workflow.profile",
                         "resolution.profile",
+                        "type.profile",
+                        "topic.key",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2850,6 +2852,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "filter.profile",
                         "workflow.profile",
                         "resolution.profile",
+                        "type.profile",
+                        "topic.key",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2960,7 +2964,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "from_status_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
-            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change"]}],
+            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change", "parent_moved"]}],
+            "issue_type": [{"type": "string", "enum": ["epic", "story", "task", "bug", "subtask", "custom"]}],
+            "type_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "parent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "color": [
+                {"type": "string", "enum": ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"]},
+                {"type": "null"},
+            ],
         },
         "required": [],
     },
@@ -3477,6 +3494,56 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.monitor": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
     "read.org.topic.work": {"properties": {}, "required": []},
+    "read.org.issue_types": {"properties": {}, "required": []},
+    "read.org.topic.types": {"properties": {}, "required": []},
+    "read.org.topic.key": {"properties": {}, "required": []},
+    "issue_type.put": {
+        "properties": {
+            "level": [{"type": "string", "enum": ["epic", "standard", "subtask"]}],
+            "icon": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "epic",
+                        "story",
+                        "task",
+                        "bug",
+                        "subtask",
+                        "feature",
+                        "improvement",
+                        "spike",
+                        "research",
+                        "incident",
+                        "risk",
+                        "question",
+                        "chore",
+                        "test",
+                        "documentation",
+                        "design",
+                    ],
+                }
+            ],
+            "color": [
+                {"type": "string", "enum": ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"]},
+                {"type": "null"},
+            ],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["level", "icon", "color", "created"],
+    },
+    "issue_type.archive": {"properties": {}, "required": []},
+    "issue_type.unarchive": {"properties": {}, "required": []},
+    "topic.types": {
+        "properties": {
+            "offered": [{"type": "integer", "minimum": 1, "maximum": 105}],
+            "hidden": [{"type": "integer", "minimum": 0, "maximum": 104}],
+        },
+        "required": ["offered", "hidden"],
+    },
+    "topic.keys_start": {
+        "properties": {"adopted": [{"type": "integer", "minimum": 0, "maximum": 2000}]},
+        "required": ["adopted"],
+    },
     "read.org.topics.work": {"properties": {}, "required": []},
     "read.org.workflow": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},

@@ -845,11 +845,14 @@ def _topic_json(topic: UUID, workflow: UUID | None) -> dict[str, Any]:
 
 def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/work`: what the hub holds about a topic of the organization - the workflow
-    it uses, null for the built-in default workflow (`404 not_found` for an unknown topic)."""
+    it uses, null for the built-in default workflow, and whether its keys were started (`keys`, null before; ADR-906
+    section 2) (`404 not_found` for an unknown topic)."""
+    from agent_hub.issuetypes.store import topic_keys  # noqa: PLC0415 - the issue types area imports the tasks area
+
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return {"topic": _topic_json(topic, topic_workflow(connection, topic))}
+    return {"topic": {**_topic_json(topic, topic_workflow(connection, topic)), "keys": topic_keys(connection, topic)}}
 
 
 def list_topics(

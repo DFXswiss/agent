@@ -238,7 +238,15 @@ RULES: tuple[TableRule, ...] = (
     TableRule("workflow_transition", ORG_ROWS),
     TableRule("resolution", ORG_ROWS),
     TableRule("topic_workflow", ORG_ROWS),
+    # the own issue types of the org and the types each topic offers (ADR-906 section 2): before the task rows, whose
+    # own type refers to them
+    TableRule("issue_type", ORG_ROWS),
+    TableRule("topic_type", ORG_ROWS),
     TableRule("task", ORG_ROWS),
+    # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
+    # numbers, so each topic's counter continues
+    TableRule("topic_key_counter", ORG_ROWS),
+    TableRule("task_key", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator

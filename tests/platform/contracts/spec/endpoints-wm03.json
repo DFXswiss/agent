@@ -1,0 +1,76 @@
+{
+  "description": "Endpoints added by WM-03 (ADR-906 section 2): the built-in and own issue types of an organization, the types a topic offers, the start of a topic's keys and the resolution of a key to its task (03-api.md section 4.6.8). Reading needs org:member, configuring org:admin. Every route belongs to the feature work_management.",
+  "rights": [
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/issue-types",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/issue-types/{type_id}",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/issue-types/{type_id}/archive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/issue-types/{type_id}/unarchive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/types",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/topics/{topic}/types",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/topics/{topic}/keys/start",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/keys/{number}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

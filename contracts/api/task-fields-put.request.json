@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-fields-put.request.json",
   "title": "PUT /v1/tasks/{task}/fields request",
-  "description": "Body of PUT /v1/tasks/{task}/fields: the ticket fields to change, at least one (03-api.md section 4.6, ADR-107 section 5). status completed closes the task, todo or inProgress reopens a closed task without an agent; null clears the person or the topic. With work management on (ADR-906 section 1): status means the default status of that category, status_id an own status of the workflow of the task's topic; under an own workflow a status change needs a live transition whose conditions hold (409 conflict with detail.reason transition or condition).",
+  "description": "Body of PUT /v1/tasks/{task}/fields: the ticket fields to change, at least one (03-api.md section 4.6, ADR-107 section 5). status completed closes the task, todo or inProgress reopens a closed task without an agent; null clears the person or the topic. With work management on (ADR-906 section 1): status means the default status of that category, status_id an own status of the workflow of the task's topic; under an own workflow a status change needs a live transition whose conditions hold (409 conflict with detail.reason transition or condition). With the hierarchy (ADR-906 section 2): issue_type, type_id, parent_id and color; a tree has three levels in one workgroup, a sub-task always has a parent and its parent's topic (409 conflict with detail.reason hierarchy), a parent holds at most 500 children (413 quota_exceeded, scope task).",
   "type": "object",
   "properties": {
     "status": {
@@ -52,6 +52,43 @@
         }
       ],
       "description": "a resolution of the organization for a task that is completed once the request is applied (ADR-906 section 1), null: the built-in resolution; only while the hub serves work management"
+    },
+    "issue_type": {
+      "$ref": "../common.json#/$defs/issue_type",
+      "description": "the type of the task (ADR-906 section 2): a built-in code, or custom with type_id; a type the task does not hold yet must be offered by its topic; only while the hub serves work management"
+    },
+    "type_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "an own type of the organization for issue_type custom; naming a built-in code clears it; only while the hub serves work management"
+    },
+    "parent_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "a task of the same workgroup exactly one level above (409 conflict with detail.reason hierarchy otherwise); a sub-task takes its parent's topic; null: a root; only while the hub serves work management"
+    },
+    "color": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/label_color"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the colour of an epic's badge, only on an epic; only while the hub serves work management"
     }
   },
   "minProperties": 1,

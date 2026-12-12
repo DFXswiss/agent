@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-keys-start.request.json",
+  "title": "POST /v1/orgs/{org}/topics/{topic}/keys/start request",
+  "description": "Body of POST /v1/orgs/{org}/topics/{topic}/keys/start (03-api.md section 4.6.8, ADR-906 section 2): the start of the topic's keys, once per topic (409 conflict with detail.reason started for a second start): items are the tasks of an adopted number list with their numbers, each task of the topic readable by the caller, each task and number once; every other task of the topic is numbered by creation from the highest named number on.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "task_id",
+          "number"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

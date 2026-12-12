@@ -29,6 +29,7 @@ from agent_platform.agentnames import Named, agent_fields, read_names
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.reader import scope_events
+from agent_platform.taskkeys import Keys
 from agent_platform.tasks import open_verified
 from agent_runner.crypto.ids import is_uuid7
 
@@ -114,6 +115,7 @@ class Reader:
     def __init__(self, account: Account, org: str) -> None:
         self.account = account
         self.org = org
+        self.keys = Keys(account)
         self.names = account.names(org)
         self.named: dict[str, Named] = {}
         self.unverified = 0
@@ -181,6 +183,7 @@ class Reader:
             "state": task.get("state"),
             "title": self.of(wg).titles.get(task_id),
             **agent_fields(self.of(wg).agents, task),
+            **self.keys.of(self.org, task),
             **{key: attention.get(key) for key in ATTENTION_KEYS},
         }
         if question and attention.get("reason") in ASKING:

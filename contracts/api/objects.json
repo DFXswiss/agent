@@ -474,6 +474,65 @@
         "status_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "the time of the task's last status change (ADR-906 section 1); only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "issue_type": {
+          "$ref": "../common.json#/$defs/issue_type",
+          "description": "the type of the task (ADR-906 section 2), task for every task that names none; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "type_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the own type of a task of the type custom, null otherwise; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task one level above, of the same workgroup; null: a root; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the colour of an epic's badge, null on every other task; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "epic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the epic of the task, derived from its parents when the row is read (its parent when that is an epic, for a sub-task its parent's parent); stored nowhere; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/task_key"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the current key of the task, null in a topic without keys; only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -500,6 +559,10 @@
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "children": {
+          "$ref": "objects.json#/$defs/task_children",
+          "description": "the progress of the task's children (ADR-906 section 2); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
@@ -7201,6 +7264,17 @@
             }
           ],
           "description": "the workflow the topic uses; null: the built-in default workflow"
+        },
+        "keys": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/topic_keys"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the start of the topic's keys (ADR-906 section 2), null before; answered by the read of one topic, GET /v1/orgs/{org}/topics/{topic}/work"
         }
       },
       "required": [
@@ -7676,6 +7750,231 @@
         "until",
         "allow",
         "decided_at"
+      ],
+      "additionalProperties": false
+    },
+    "issue_type_own": {
+      "type": "object",
+      "description": "an own issue type of an organization (ADR-906 section 2, hub.issue_type); its name is the sealed event type.profile of the same ref",
+      "properties": {
+        "type_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "level": {
+          "$ref": "../common.json#/$defs/issue_level"
+        },
+        "icon": {
+          "$ref": "../common.json#/$defs/issue_icon"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the colour name of the type, null: none"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the type is live"
+        }
+      },
+      "required": [
+        "type_id",
+        "level",
+        "icon",
+        "color",
+        "created_by",
+        "created_at",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "issue_type_built_in": {
+      "type": "object",
+      "description": "a built-in issue type (ADR-906 section 2): its code, its fixed level and its icon; its name is the client's",
+      "properties": {
+        "issue_type": {
+          "type": "string",
+          "enum": [
+            "epic",
+            "story",
+            "task",
+            "bug",
+            "subtask"
+          ]
+        },
+        "level": {
+          "$ref": "../common.json#/$defs/issue_level"
+        },
+        "icon": {
+          "$ref": "../common.json#/$defs/issue_icon"
+        }
+      },
+      "required": [
+        "issue_type",
+        "level",
+        "icon"
+      ],
+      "additionalProperties": false
+    },
+    "topic_type_entry": {
+      "type": "object",
+      "description": "one entry of the list of the types a topic offers (ADR-906 section 2, hub.topic_type)",
+      "properties": {
+        "issue_type": {
+          "$ref": "../common.json#/$defs/issue_type"
+        },
+        "type_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the own type of an entry custom, null for a built-in type"
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "true: offered no more; the tasks that hold it keep it"
+        }
+      },
+      "required": [
+        "issue_type",
+        "type_id",
+        "hidden"
+      ],
+      "additionalProperties": false
+    },
+    "topic_types": {
+      "type": "object",
+      "description": "the types a topic offers (ADR-906 section 2), in the order of its list; listed false: the topic has no list and offers the five built-in types",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "listed": {
+          "type": "boolean"
+        },
+        "types": {
+          "type": "array",
+          "maxItems": 105,
+          "items": {
+            "$ref": "objects.json#/$defs/topic_type_entry"
+          }
+        },
+        "offered": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 105,
+          "description": "the hub's number of the types it offers"
+        },
+        "hidden": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104,
+          "description": "the hub's number of the types it hides"
+        }
+      },
+      "required": [
+        "topic_id",
+        "listed",
+        "types",
+        "offered",
+        "hidden"
+      ],
+      "additionalProperties": false
+    },
+    "topic_keys": {
+      "type": "object",
+      "description": "the start of a topic's keys (ADR-906 section 2, hub.topic_key_counter): who started them, when, and how many tasks the start named with their numbers; it names no last number",
+      "properties": {
+        "started_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "adopted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        }
+      },
+      "required": [
+        "started_by",
+        "started_at",
+        "adopted"
+      ],
+      "additionalProperties": false
+    },
+    "task_key": {
+      "type": "object",
+      "description": "the current key of a task (ADR-906 section 2, hub.task_key): its topic and the hub's number; the prefix is the newest topic.key event of the topic, so the client composes <prefix>-<number>",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "topic_id",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "task_children": {
+      "type": "object",
+      "description": "the progress of a task's children (ADR-906 section 2), counted by the hub over the children the caller reads (a tree lives in one workgroup)",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "todo": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "inProgress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "total",
+        "todo",
+        "inProgress",
+        "completed"
       ],
       "additionalProperties": false
     }
