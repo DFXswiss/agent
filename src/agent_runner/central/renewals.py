@@ -13,7 +13,9 @@ with `POST /v1/device/renewal-handovers`. The hub answers what happens to it:
 - `handed: false` - the owner is not measured centrally (or the record is gone): this device writes the renewal itself,
   as before (`hand` answers False);
 - `handed: true` - a central executor writes it; this device keeps its row and asks again with the next tick;
-- `confirmed: true` - a central executor confirmed it with `outcome`: this device deletes its row.
+- `confirmed: true` - a central executor confirmed it with `outcome` (`written`, `gone`, `superseded`), or every
+  executor it was sealed to refused its copy (`refused`): this device deletes its row. While one copy is refused and
+  another is still open, the hub answers `confirmed: false` and the row stays (`agent_hub.central.renewals`).
 
 A refusal, a transport error or no confirmed central executor leaves the row as it is, says so in the log
 (`runner.central`) and is tried again with the next tick: this device never writes a renewal the hub did not hand
@@ -25,9 +27,13 @@ key from its own verified platform log, opens the seal with its device key, chec
 the record and versions the fields name, and keeps the row as its own pending renewal; the `quota` task then writes
 it like every renewal of this device (`quota.renewal.flush`), which also settles a record that changed meanwhile.
 When the row is gone it confirms the hand-over with how it ended (`written`, `gone`, `superseded`). A hand-over that
-does not verify, does not open or holds other records is confirmed `refused`, so it does not hold up the next ones; a
-hand-over of a sender this device's platform log does not know yet waits for the log. A record this device is itself
-writing a renewal for is taken after that write ended.
+does not verify, does not open or holds other records is confirmed `refused`, so it does not hold up the next ones; the
+hub then closes only this executor's copy. A hand-over waits for the log instead while this device's platform log does
+not know its sender yet (`sender_unknown`), and while that log is behind the hub's head (`central.platform_head`,
+`behind`) when the sender's certification it knows is decertified or does not verify the signature (`log_behind`): the
+sender may be certified again with new keys in the entries it does not have yet (ADR-471). Only at the hub's head is
+such a hand-over refused. A record this device is itself writing a renewal for, or of which it took another
+hand-over that is not confirmed yet, is taken after that one ended.
 
 The tokens stay inside the sealed records, which only open under the owner's `CK`; nothing of a hand-over is logged
 but IDs and codes.
@@ -56,6 +62,10 @@ COPIES = 8
 """Central executors one request names (the hub's bound of `items`, `agent_hub.central.renewals`)."""
 ATTRIBUTE = "central_renewals"
 REFUSED = "refused"
+SENDER_UNKNOWN = "sender_unknown"
+LOG_BEHIND = "log_behind"
+"""Why a hand-over waits (`opened`): this device's verified platform log does not know its sender yet, or is behind the
+hub's head while the sender's certification it knows does not confirm the hand-over."""
 ENDED = {"written": "written", "gone": "gone", "newer_login": "superseded"}
 """Why a pending row went (`quota.renewal._drop`) -> the outcome of its hand-over."""
 
@@ -190,15 +200,22 @@ def _names(record: object, found: Handed, version: int) -> bool:
     return (header.get("id"), header.get("owner"), header.get("version")) == (found.subscription, found.owner, version)
 
 
-def opened(context: Any, found: Handed) -> renewal.Pending | str | None:
-    """The pending row of a hand-over; `REFUSED` when it does not verify, open or name its records; None while this
-    device's verified platform log does not know its sender yet (module docstring)."""
+def behind(context: Any, desired: Mapping[str, Any] | None) -> bool:
+    """This device's verified platform log is behind the hub's head (`central.platform_head`), or the hub named none:
+    a sender may be certified again with other keys in the entries it does not have yet (ADR-471)."""
+    head = role.section(desired).get("platform_head")
+    local = book_for(context).platform_head
+    return not isinstance(head, int) or isinstance(head, bool) or local is None or local.seq < head
+
+
+def opened(context: Any, found: Handed, late: bool = False) -> renewal.Pending | str:
+    """The pending row of a hand-over, or why there is none (module docstring): `SENDER_UNKNOWN` while this device's
+    verified platform log does not know its sender yet; a sender it shows decertified or a signature that fails is
+    `LOG_BEHIND` while that log is behind the hub's head (`late`, `behind`) and `REFUSED` at the head; a seal that
+    does not open or records that are not the named ones are `REFUSED` (they do not depend on the log)."""
     state = book_for(context).platform_state
     if state is None or found.sender not in state.devices:
-        return None
-    if state.status(found.sender) == DECERTIFIED:
-        return REFUSED
-    signer = b64u_decode(state.certifications[state.devices[found.sender]].sig, 32)
+        return SENDER_UNKNOWN
     identity = context.identity
     try:
         fields = crypto.renewal_fields(
@@ -208,7 +225,17 @@ def opened(context: Any, found: Handed) -> renewal.Pending | str | None:
             owner=found.owner,
             base_version=found.base_version,
         )
+    except CryptoError:
+        return REFUSED
+    signer = b64u_decode(state.certifications[state.devices[found.sender]].sig, 32)
+    try:
         crypto.verify_renewal(signer, fields, sealed=found.sealed, sig=found.sig)
+        verified = state.status(found.sender) != DECERTIFIED
+    except CryptoError:
+        verified = False
+    if not verified:
+        return LOG_BEHIND if late else REFUSED
+    try:
         records = crypto.open_renewal(identity.keys.kem_key(), fields, sealed=found.sealed)
     except CryptoError:
         return REFUSED
@@ -240,7 +267,7 @@ async def _confirm(context: Any, found: Handed, outcome: str) -> bool:
     return True
 
 
-async def _take_one(context: Any, memory: Memory, found: Handed) -> None:
+async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> None:
     if found.handover in memory.done:
         return
     ended = renewal.watched(context)
@@ -251,15 +278,17 @@ async def _take_one(context: Any, memory: Memory, found: Handed) -> None:
             memory.done.add(found.handover)
             ended.pop(found.subscription, None)  # one hand-over of a record is taken at a time
         return
-    if waiting:
-        return  # a renewal of this record is being written here: this one is taken once that one ended
-    row = opened(context, found)
-    if row is None:
-        _line(context, f"take_waiting handover={found.handover} reason=sender_unknown")
-    elif isinstance(row, str):
+    if waiting or found.subscription in memory.taken.values():
+        # a renewal of this record is being written here, or a taken one is not confirmed yet (its outcome is kept in
+        # `ended` until then): this one is taken once that one ended
+        return
+    row = opened(context, found, late)
+    if row == REFUSED:
         _line(context, f"take_refused handover={found.handover} id={found.subscription}")
         if await _confirm(context, found, REFUSED):
             memory.done.add(found.handover)
+    elif isinstance(row, str):
+        _line(context, f"take_waiting handover={found.handover} reason={row}")
     else:
         ended[found.subscription] = None
         await renewal._keep(context, row)
@@ -273,6 +302,7 @@ async def take(context: Any, desired: Mapping[str, Any] | None) -> None:
         return
     listed = role.section(desired).get("renewals")
     memory = memory_for(context)
+    late = behind(context, desired)
     seen: set[str] = set()
     for item in listed if isinstance(listed, list) else []:
         try:
@@ -281,5 +311,5 @@ async def take(context: Any, desired: Mapping[str, Any] | None) -> None:
             _line(context, "take_failed error=response_invalid")
             continue
         seen.add(found.handover)
-        await _take_one(context, memory, found)
+        await _take_one(context, memory, found, late)
     memory.done &= seen  # the hub lists a confirmed hand-over no more: nothing to remember

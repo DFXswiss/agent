@@ -141,7 +141,9 @@ def _ci_area(home: Any) -> bool:
 CENTRAL_FEATURES = ("central.requests", "central.measurement")
 """What a central executor of this release takes (ADR-538 step P2; the hub's `agent_hub.central.store.FEATURES`): the
 device requests that need a credential (`claude.login`, `credential.check`, `mailbox.check`), and the measurement and
-renewal of subscriptions. Announced only by an installation with `CENTRAL_EXECUTOR=on`."""
+renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
+functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
+alone makes no device a central executor (ADR-820 section 3)."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -180,8 +182,8 @@ def features(context: Any) -> tuple[str, ...]:
     of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. An installation that is a central executor (`CENTRAL_EXECUTOR=on`, ADR-538 section 1) adds
-    `CENTRAL_FEATURES`: the hub gives it those functions only while a valid central certificate names it."""
+    program was installed. `CENTRAL_FEATURES` close the list on every device: the hub gives a device those functions
+    only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
@@ -196,8 +198,7 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
-    if getattr(config, "central_executor", False) is True:
-        found.extend(CENTRAL_FEATURES)
+    found.extend(CENTRAL_FEATURES)
     return tuple(found)
 
 

@@ -44,7 +44,8 @@ def certificate(env: Env, device: str, *, seq: int | None = None, root: str = "r
 
 
 def central(env: Env, *executors: str, functions: tuple[str, ...] = ("measurement",), **more: Any) -> Json:
-    """The desired state with the section `central`: the named executors' certificates and the flag."""
+    """The desired state with the section `central`: the named executors' certificates, the flag and the hub's
+    platform-log head (the head of the world's log unless `platform_head` says otherwise)."""
     section = {
         "api": 2,
         "functions": list(functions),
@@ -53,6 +54,7 @@ def central(env: Env, *executors: str, functions: tuple[str, ...] = ("measuremen
         "operations": [],
         "routed": [],
         "renewals": [],
+        "platform_head": head(env),
         **more,
     }
     return {**DESIRED, "central": section}

@@ -49,7 +49,7 @@
 `src/agent_runner/mail/reader.py` | CR-42
 `src/agent_runner/central/__init__.py` | none - docstring only
 `src/agent_runner/central/renewals.py` | none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
-`src/agent_runner/central/role.py` | none - reads the installation's role (MI-13), the hub's flag and the root-signed central certificates (a cryptographic check)
+`src/agent_runner/central/role.py` | none - reads the hub's flag and the root-signed central certificates, which it checks against the verified platform log and the device's own keys (a cryptographic check, ADR-820 section 3 item 3); whether this installation is a central executor follows from that check alone, with no setting of its own
 `src/agent_runner/cfpages/__init__.py` | none - docstring only
 `src/agent_runner/cfpages/access.py` | CR-43
 `src/agent_runner/cfpages/blake3.py` | none - hash function only

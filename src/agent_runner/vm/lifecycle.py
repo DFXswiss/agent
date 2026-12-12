@@ -1510,7 +1510,7 @@ class VmManager:
         """Delete pool VMs of a retired golden, then fill the pool (section 3.2)."""
         golden = await records.ready_golden(self.env.db)
         await self.pool.purge(golden)
-        if self.env.settings.pool_size == 0:
+        if self.env.pool_size() == 0:
             return 0
         if golden is None:
             if self.on_demand is None:  # an own device without demand keeps no pool and has nothing to say

@@ -15,7 +15,8 @@ on the context, so the session start (RUN-04) calls `manager_for(context).ensure
 manager gets the retire hooks of `vm.extensions` bound to the context (KOR-33). On an own device (identity kind `org`)
 it gets `vm.on_demand`: no golden and no pool VM until a VM session needs one; the first step of `vm-pool` removes the
 pool VMs and goldens of such a device that nobody asked for, and a missing golden starts `agent-runner image build`
-in the background (`start_build`).
+in the background (`start_build`). While a valid central certificate names this installation (`central.role.current`,
+ADR-538 section 1) it keeps no pool VM (`VmEnv.pool_size`).
 Every VM state change becomes an outbox item `vm_state` (RUN-02 `runtime(context).enqueue`, then the pusher is
 woken) and brings the next heartbeat forward (`WsClient.beat_soon`: the capacity, e.g. `pool_ready`, changed); a
 device that is not enrolled has no outbox, its `vm_state` items are written as fact lines to the log. Once the daemon
@@ -33,6 +34,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from agent_runner import admission, registry
+from agent_runner.central import role
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import PassAlarm, guarded
 from agent_runner.host import cli_program
@@ -131,6 +133,7 @@ def build_manager(context: Any) -> VmManager:
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
         golden_records=config.home / "golden",
+        central=functools.partial(role.current, context),
     )
     env.session_room = room.checker(
         env,

@@ -543,11 +543,14 @@ path is removed only after every running session moved over by itself.
    Built (code and runbook; no central executor is enrolled, certified or named by this step - that is the operator's
    step of [central-executor.md](../runbooks/central-executor.md); D-538-1 stays open, and by D-538-2 no central
    executor is installed in production before the owner names its host). **The
-   program and its role:** the central executor is the runner program with the setting `CENTRAL_EXECUTOR=on`
-   (`agent_runner.central.role`; refused on a device of an organization): enrolled and certified like a platform
-   device, it reports no VM capacity and keeps no session VM from its first start, keeps the login VMs of its own
-   logins (`LOGIN_SANDBOX=vm`) and announces `central.requests` and `central.measurement`; `doctor` `hardware_only`
-   answers `central_executor` there. It takes a function only while a valid central certificate names it (P1): the
+   program and its role:** the central executor is the runner program, enrolled and certified like a platform
+   device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
+   the device checks it against its own verified platform log and its own keys; there is no setting of the role
+   (ADR-820 §3). While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
+   logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
+   there by the same check. Every runner of this step announces `central.requests` and `central.measurement` as a
+   capability of the release, which the hub uses only for a device a valid certificate names. It takes a function
+   only while a valid central certificate names it (P1): the
    device requests `claude.login`, `credential.check`, `mailbox.check` and `vnc.open` of kind `login` through the
    hub's `preferred` device of P1, unchanged. **Measurement and renewal:** the new function `measurement` of the flag
    (`central.api` 2). The hub elects the device that measures and renews an owner's subscriptions among the central
@@ -562,7 +565,10 @@ path is removed only after every running session moved over by itself.
    row sealed to the device key of each central executor it confirms itself and signed with its own key
    (`POST /v1/device/renewal-handovers`, 03-api.md §4.16a, 04-crypto.md §4.15b; hub migration
    `20261211140635_renewal_handover`), the executor takes it as its own pending renewal, writes it and confirms how it
-   ended (`written`, `gone`, `superseded`, `refused`), and the runner device deletes its row only then. **Not yet,
+   ended (`written`, `gone`, `superseded`, `refused`), and the runner device deletes its row only then; `refused`
+   closes only that executor's copy and is given only once the executor's verified platform log reached the hub's
+   head (a sender certified again with new keys, ADR-471, waits instead), and the runner device keeps its row while
+   another copy is open. **Not yet,
    and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
    the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
    check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices

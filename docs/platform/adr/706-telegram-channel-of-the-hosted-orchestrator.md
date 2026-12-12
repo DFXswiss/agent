@@ -695,9 +695,11 @@ message with the token (`client.py` `get_file`, `download`; `media.py` `fetch`) 
 that hand-over only, to the guest of the orchestrator's VM, which transcribes it (`inbound.py` `_audio`, `POST
 /v1/sessions/{id}/orchestrator/telegram/voice`); since [ADR-908](908-telegram-pictures-and-files-as-attachments.md)
 the same for a picture or a file, whose bytes go to the guest for the tool to attach (`POST
-/v1/sessions/{id}/orchestrator/telegram/file`). The central
-executor of ADR-538 has no code and no host yet (D-538-2, decided 2026-12-12, places it on a host of its own, but
-no machine is named yet), so the bridge has nowhere else to run today.
+/v1/sessions/{id}/orchestrator/telegram/file`). The code of the central
+executor of ADR-538 exists since its step P2 (`src/agent_runner/central`: the logins, the checks, the measurement and
+the renewal of subscriptions), but it has no host yet (D-538-2, decided 2026-12-12, places it on a host of its own,
+but no machine is named yet), and the bridge has not moved to it: no step of ADR-538 has built that move, so the
+bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central
   executor: every function that holds or opens a credential moves there (its Summary; its lists are examples), a

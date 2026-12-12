@@ -1215,7 +1215,7 @@
         },
         "central": {
           "type": "object",
-          "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15b). Always sent by a hub of this release, absent from older hubs",
+          "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15b); platform_head (api 2, step P2) - for a central executor, the seq of the hub's stored platform-log head, up to which it verifies its copy before it refuses a handed renewal. Always sent by a hub of this release, absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1413,6 +1413,10 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "platform_head": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "api 2, step P2: for a central executor, the seq of the hub's stored platform-log head (absent while the hub stores none). An executor whose verified copy of the platform log is behind it waits with a handed renewal whose sender its copy shows decertified or whose signature fails, and refuses one only at this head (ADR-471: the sender may be certified again)"
             }
           },
           "required": [

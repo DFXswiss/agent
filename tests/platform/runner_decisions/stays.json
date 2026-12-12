@@ -267,7 +267,6 @@
     }
   },
   "settings": {
-    "CENTRAL_EXECUTOR": "MI-13",
     "HOME": "MI-13",
     "HUB_URL": "MI-13",
     "PLATFORM_ROOT_KEY": "MI-13",

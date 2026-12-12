@@ -21,7 +21,11 @@ device (`api` 2 since step P2: the function `measurement` and the field `renewal
   decision first, so the bound cuts only ended operations while fewer than `PAGE` are open;
 - `renewals` - for a central executor: the pending renewals runner devices handed to it that nobody confirmed
   (`agent_hub.central.renewals.listed`, ADR-538 section 6, step P2), oldest first: it opens each with its device key,
-  writes the renewed record and confirms the hand-over.
+  writes the renewed record and confirms the hand-over;
+- `platform_head` - for a central executor: the `seq` of the hub's stored platform-log head (absent while the hub
+  stores none). An executor whose verified copy is behind it waits with a hand-over whose sender its copy shows
+  decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
+  refuses only at this head (`agent_runner.central.renewals.behind`).
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ from typing import Any
 from agent_hub.central import renewals, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.platform import log as platform_log
 
 API = 2
 PAGE = 500
@@ -97,6 +102,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     root = request.config.platform_root_key
     platform = store.is_platform_device(request.connection, request.device_id)
     executor = platform and store.is_executor(request.connection, request.device_id, root)
+    head = platform_log.stored_head(request.connection) if executor else None
     return {
         "central": {
             "api": API,
@@ -106,6 +112,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "operations": _operations(request) if executor else [],
             "routed": _routed(request) if platform else [],
             "renewals": renewals.listed(request.connection, request.device_id) if executor else [],
+            **({} if head is None else {"platform_head": head.seq}),
         }
     }
 

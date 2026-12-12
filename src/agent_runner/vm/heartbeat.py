@@ -4,7 +4,8 @@
   `VmManager` (VMs being cloned or restarted count as used) plus the counters, settings and features of ADR-075
   section 2 (`VmManager.report`), and with the regular heartbeat of the 15 s period the load measurement of the
   device (`cpu_use_pct`, `memory_use_pct`; ADR-819 section 2). An early heartbeat (`WsClient.beat_soon`) carries none.
-  A central executor (`CENTRAL_EXECUTOR=on`, ADR-538 section 1) reports `NO_CAPACITY`: it provides no VM for sessions.
+  A central executor (a valid central certificate names this installation, `central.role.current`; ADR-538 section 1)
+  reports `NO_CAPACITY`: it provides no VM for sessions.
 - `vms`: `[{vm_id, state}]` of every VM that is not deleted, oldest first (all of them, ADR-088 section 3:
   `sync.ws.split_heartbeat` spreads a long list over several frames).
 """
@@ -32,7 +33,7 @@ is placed on it; the login VMs of its own logins are no capacity of the platform
 async def capacity(context: Any, regular: bool = True) -> dict[str, object]:
     """The capacity of a heartbeat; the load of the device is measured with the regular one only (`regular`, ADR-819
     section 2), an early heartbeat carries no measurement."""
-    if role.installed(context):
+    if role.current(context):
         return dict(NO_CAPACITY)
     return await manager_for(context).report(measure=regular)
 

@@ -136,9 +136,10 @@ MODEL_ACCESS_ORDER = "model.access_order"
 ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
 """The runner knows the hosted orchestrator's read-only lookups and the right `browser.input` (ADR-912)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 28 since `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912,
-after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some
-more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
+"""Room for every token a runner announces (at most 30 since `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, and
+ADR-538 step P2, after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways,
+`ci.checks` and the two `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of that step announces) and some more;
+a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
 announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

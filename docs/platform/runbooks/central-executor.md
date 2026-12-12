@@ -36,27 +36,20 @@ announced a central function.
 - The platform root key is at hand for two steps: the certification and the central certificate
   ([platform-root-key.md](platform-root-key.md)).
 
-## 2. Install with the role
+## 2. Install
 
-Install the runner program as on a platform device ([runner-installation.md §2 and §3](runner-installation.md#2-configuration))
-with one more setting in its configuration, from the first start on:
+Install the runner program as on a platform device ([runner-installation.md §2 and §3](runner-installation.md#2-configuration)).
+There is no setting of the role: the root names the central executor with the central certificate (step 4), the hub
+sends it, and the program checks it against its own verified platform log (ADR-538 §1, ADR-820 §3). Keep
+`LOGIN_SANDBOX` at its default `vm`: the browser of a login runs in a login VM of this host, one per login, never as a
+process of the host that holds the keys (ADR-538 §2, ADR-100 §3). The login VMs are the host's work VMs of the scope
+`login`; they need no setting of their own.
 
-```text
-AGENT_RUNNER_CENTRAL_EXECUTOR=on
-AGENT_RUNNER_LOGIN_SANDBOX=vm
-```
+Every runner of this release announces the central functions it can take (`central.requests`,
+`central.measurement`); the hub uses them only for a device a valid central certificate names, so the announcement
+alone changes nothing.
 
-- `CENTRAL_EXECUTOR=on` is the role of the installation. With it the program reports no VM capacity and keeps no warm
-  session VM, so the hub places no session on it even before a certificate names it, and it announces the central
-  functions it can take (`central.requests`, `central.measurement`). The setting is refused on a device of an
-  organization (`config_invalid CENTRAL_EXECUTOR`).
-- `LOGIN_SANDBOX=vm` is the default and must stay: the browser of a login runs in a login VM of this host, one per
-  login, never as a process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
-- Never set `CENTRAL_EXECUTOR=on` on a host that provides VMs for sessions, and never name such a host in a central
-  certificate (step 4).
-
-`agent-runner doctor` on this host: `hardware_only` answers ok `central_executor` (the credential functions belong
-here), `login_cli` must be ok.
+Never name a host that provides VMs for sessions in a central certificate (step 4).
 
 ## 3. Enroll and certify
 
@@ -64,7 +57,8 @@ Exactly as a platform device ([device-certification.md §1](device-certification
 invitation, `agent-runner enroll`, `agent-hub platform certify`. The device then joins every organization with platform
 access by itself (ADR-471) and receives the platform key and the organization keys over the existing wraps, like every
 certified platform device. Wait until `agent-runner doctor` shows `hub` ok and the platform key is held
-(`runner.platform_key` in the log) before the next step.
+(`runner.platform_key` in the log), then do step 4 at once: until a central certificate names it, the host is an
+ordinary platform device that reports its VM capacity and may receive sessions.
 
 ## 4. Name it: the central certificate
 
@@ -83,6 +77,10 @@ agent-hub platform central          # lists the certificates and the devices who
 
 From this moment, once the executor's runner is connected:
 
+- with its next reconcile the executor confirms the certificate itself (root signature, its own certification in its
+  verified platform log with its own keys): from then on it reports no VM capacity and keeps no warm session VM, so the
+  hub places no new session on it; `agent-runner doctor` on the host answers `hardware_only` ok `central_executor`
+  (the credential functions belong here), and `login_cli` must be ok;
 - the hub prefers it for the device requests that need a credential (`GET /v1/me/devices?purpose=`): new subscription
   logins, credential checks and mailbox checks of users of platform organizations go to it;
 - the election of the device that measures and renews an owner's subscriptions runs among the central executors
@@ -109,8 +107,12 @@ cannot confirm any central certificate itself (its copy of the platform log is b
 valid any more); it writes nothing and tries again every 30 s. `handover_failed … code=params_invalid`: the hub knows
 no central executor of that owner among the ones the device sealed for; it resolves with the device's next reconcile.
 `runner.central take_waiting … reason=sender_unknown` on the executor: its platform log does not know the sending
-device yet. `outcome=refused`: the hand-over did not verify or open on the executor (a decertified sender, a broken
-seal); the sender then drops its row (`reason=handed_over_refused`) and that subscription needs a new login
+device yet; `reason=log_behind`: its platform log is behind the hub's head and does not confirm the sender's
+signature yet (for example a sender certified again with new keys, ADR-471) - both resolve with its next reconcile.
+`outcome=refused`: at the hub's platform-log head the hand-over did not verify or open on that executor (a
+decertified sender, a broken seal). The hub closes only that executor's copy; the sender keeps its row while another
+executor's copy is open. Only when every executor refused it does the sender drop its row
+(`reason=handed_over_refused`), and that subscription needs a new login
 ([subscription-relogin.md](subscription-relogin.md)) - report such a case, it is not expected.
 
 **A runner device of an older release.** It does not hand over. Once the measurement is central the hub refuses its
@@ -122,7 +124,8 @@ row by hand.
 
 More than one central executor may run (ADR-538 §1). Repeat steps 2 to 4 on the second host. The election names one of
 them per owner (the online one with the smallest device ID); a runner device seals each hand-over for every central
-executor it confirms, and the first confirmation ends it for all. While every central executor of an owner is offline,
+executor it confirms, and the first confirmation that ended the renewal (`written`, `gone`, `superseded`) ends it for
+all; a refusal closes only the refusing executor's copy. While every central executor of an owner is offline,
 nobody measures or renews that owner's subscriptions - no runner device takes the duty back, because a renewal by two
 parties loses the provider's refresh token (ADR-092 §2). A full login's access token lives about eight hours and is
 renewed 30 minutes before its end: an outage of the only central executor beyond that leaves sessions on further
@@ -130,15 +133,14 @@ subscriptions without a valid token until it returns. Plan a second executor bef
 
 ## 7. Way back
 
-- **Stop taking the functions, keep the device:** set `AGENT_RUNNER_CENTRAL_EXECUTOR=off` on the host and restart the
-  service. It announces no central function any more; with the next connection the hub's flag is empty again, the
-  election of before holds (the runner devices measure and renew), and nothing is handed over any more. The host is
-  still named in a central certificate, so the hub places no session on it. A renewal the executor had taken but not
-  yet written stays in its store and is written by the device as its own (the hub accepts the device that measures,
-  or the one that wrote the stored version).
 - **End the role:** decertify the device ([device-certification.md §3](device-certification.md#3-decertification-and-removal)).
-  Its certificate is invalid at once; the hub keeps the stored certificate (nothing is deleted, rule E-66). A
-  decertification rotates keys as for every platform device (ADR-470 §2, ADR-471 §6).
+  Its certificate is invalid at once; the hub keeps the stored certificate (nothing is deleted, rule E-66), the flag
+  of the desired state is empty again while no other valid executor announced a function, the election of before
+  holds (the runner devices measure and renew), and nothing is handed over any more. A decertification rotates keys
+  as for every platform device (ADR-470 §2, ADR-471 §6). There is no setting on the host that ends the role: the
+  device acts as central executor exactly while a valid central certificate names it (ADR-820 §3). A renewal the
+  executor had taken but not yet written stays in its store; the runner device that handed it over still holds its
+  own row and writes it itself (below).
 - Hand-overs nobody confirmed stay stored at the hub (ciphertext sealed to the executor's device key). After the way
   back the runner device that holds the row asks the hub again, is told that the owner is not measured centrally
   (`handed: false`) and writes the renewal itself.

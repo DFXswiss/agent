@@ -76,7 +76,6 @@ NAMES = (
     "LOGIN_SANDBOX",
     "GUEST_OPERATOR_ROOT",
     "APPROVAL_GATE",
-    "CENTRAL_EXECUTOR",
     "GOLDEN_TEMPLATE",
     "TEST_MODE",
     "TEST_POOL_EMPTY",
@@ -303,11 +302,6 @@ class Config:
     approval_gate: bool = False
     """`APPROVAL_GATE=on`: this device runs the approval gate (ADR-871) - only the one central executor of an
     environment, a platform device (refused on an organization's device)."""
-    central_executor: bool = False
-    """`CENTRAL_EXECUTOR=on`: this installation is a central executor of the platform, not a runner device (rule E-62,
-    ADR-538 section 1, step P2; `agent_runner.central.role`): it provides no VM for sessions and reports no VM
-    capacity, keeps the login VMs of its own logins and announces the central functions it takes. A property of the
-    host the operator sets at the installation; refused on an organization's device."""
 
     @property
     def pg_dir(self) -> Path:
@@ -373,9 +367,8 @@ class Config:
 
     @property
     def pool_size(self) -> int:
-        """The warm pool of this runner: the fixed `POOL_SIZE` (0 while a test holds it empty, and on a central
-        executor, which runs no session VM: ADR-538 section 1)."""
-        return 0 if self.test_pool_empty or self.central_executor else POOL_SIZE
+        """The warm pool of this runner: the fixed `POOL_SIZE` (0 only while a test holds it empty)."""
+        return 0 if self.test_pool_empty else POOL_SIZE
 
     @property
     def contexts_dir(self) -> Path:
@@ -451,12 +444,8 @@ def load_config(
     gate_raw = raw("APPROVAL_GATE") or "off"
     if gate_raw not in ("on", "off") or (gate_raw == "on" and device_kind == "org"):
         raise RunnerError("config_invalid", "APPROVAL_GATE")
-    central_raw = raw("CENTRAL_EXECUTOR") or "off"
-    if central_raw not in ("on", "off") or (central_raw == "on" and device_kind == "org"):
-        raise RunnerError("config_invalid", "CENTRAL_EXECUTOR")
     return Config(
         approval_gate=gate_raw == "on",
-        central_executor=central_raw == "on",
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
         platform_root_key=root_key,
@@ -634,8 +623,8 @@ def environment(config: Config) -> dict[str, str]:
         out[PREFIX + "LOGIN_AUTOMATION"] = "on" if config.login_automation else "off"
     if config.guest_operator_root_set:
         out[PREFIX + "GUEST_OPERATOR_ROOT"] = "on" if config.guest_operator_root else "off"
-    roles = {"APPROVAL_GATE": config.approval_gate, "CENTRAL_EXECUTOR": config.central_executor}
-    out.update({PREFIX + name: "on" for name, on in roles.items() if on})
+    if config.approval_gate:
+        out[PREFIX + "APPROVAL_GATE"] = "on"
     switches = {
         "TEST_MODE": config.test_mode,
         "WORKVM_SLOTS_SELF": config.workvm_slots_self,

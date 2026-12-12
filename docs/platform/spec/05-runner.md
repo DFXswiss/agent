@@ -195,7 +195,6 @@ CPU and disk.
 | `LOGIN_AUTOMATION` | `on` for platform devices (platform install profile), `off` for org devices | `on` enables §11.3 (needs the `login` extra; the platform install profile includes it) |
 | `GUEST_OPERATOR_ROOT` | `on` for platform devices (platform install profile), `off` for org devices and before enrollment | ADR-465 section 6 and its addendum: `on` gives the Lima default user - the runner account - root in every guest VM of the device; `off` keeps the restricted rule of §3.1. Handed to every start of a guest VM as the Lima parameter `AGENT_GUEST_OPERATOR_ROOT` (§3.2); the guest writes the root rule only for exactly `on` (anything else, or no parameter, is restricted). `service install --profile platform|org` writes `on`/`off`; an explicit value wins, which is how an organisation's device admin switches it on (`runbooks/runner-installation.md` §3a). Not `TEST_MODE`; session users get no sudo either way |
 | `APPROVAL_GATE` | `off` | `on` runs the approval gate of ADR-871 (daemon task `github_approval_gate`) on this device; set it only on the one central executor of an environment; refused (`config_invalid`) on an organization's device |
-| `CENTRAL_EXECUTOR` | `off` | `on` makes this installation a central executor of the platform, not a runner device (ADR-538 §1, step P2, §10.6b): no VM capacity and no session VM, the login VMs of its own logins, the features `central.requests` and `central.measurement`; set at the installation of the host ([central-executor.md](../runbooks/central-executor.md)); refused (`config_invalid`) on an organization's device |
 | `LOGIN_SANDBOX` | `vm` | where §11.3 drives its browser (ADR-100 §3): `vm` – a login VM per login (the work VMs, scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology) |
 | `GOLDEN_TEMPLATE` | `images/golden.yaml` of the checkout | the build also reads `images/`, `src/agent_guest/` and `contracts/` next to the template; missing → `golden_source_missing` (KOR-03) |
 | `TEST_MODE` | `0` | allows loopback HTTP and double upstreams; MUST be `0` in production (doctor warns) |
@@ -2525,14 +2524,18 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 ### 10.6b The central executor (ADR-538 §1, §2 and §6, step P2)
 
-A central executor is this program on a host of its own with `CENTRAL_EXECUTOR=on` (`agent_runner.central`); it is no
-runner device. What follows from the setting alone, from the first start: the heartbeat's `capacity` is all zeros
-(`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`Config.pool_size` 0), so no session is placed on it and no
-session VM exists; the work VMs of scope `login` stay (the login VMs of its own logins, `LOGIN_SANDBOX=vm`); the
-features `central.requests` and `central.measurement` are announced (`sync.ws.CENTRAL_FEATURES`); `doctor`
-`hardware_only` answers ok `central_executor`. Everything else follows from the hub: the device requests reach it as
-the hub's `preferred` device once a valid central certificate names it (03-api.md §4.16a), and it measures and
-renews the owners `quota_poll_owners` names, with the code of §10.6.
+A central executor is this program on a host of its own (`agent_runner.central`) while a valid central certificate
+names it (`central.role.acting`: the certificate of the desired state verifies under the root key, and the verified
+platform log certifies this device with its own keys at or before the certificate's `seq`); it is then no runner
+device. There is no setting of the role (ADR-820 §3: the root names the executor, the hub sends the certificate, the
+device only checks it). While it acts, by the desired state of the last reconcile (`central.role.current`): the
+heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`VmEnv.pool_size` 0, its
+pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
+logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
+device state and the stored platform log. Every runner of this release announces the features `central.requests` and
+`central.measurement` (`sync.ws.CENTRAL_FEATURES`); the hub uses them only for a device a valid certificate names.
+The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
+`quota_poll_owners` names, with the code of §10.6.
 
 **What the device reads of `central`** (`central.role`): `functions` - what runs centrally now -, and `certificates`,
 which it checks itself (zero trust): a certificate names an executor only when its signature verifies under the
@@ -2545,7 +2548,8 @@ and no valid certificate names this installation, the `quota` task does not writ
 (at most 8, by device ID; 04-crypto.md §4.15b), signs it and sends `POST /v1/device/renewal-handovers`. The hub's
 answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
 stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
-… reason=handed_over_<outcome>`). No confirmed executor, a refusal or a transport error: the row stays, the log says
+… reason=handed_over_<outcome>`); the hub says so only once a copy ended the renewal or every copy was refused, never
+while one copy is refused and another still open. No confirmed executor, a refusal or a transport error: the row stays, the log says
 so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again. The device never writes a
 renewal the hub did not hand back to it.
 
@@ -2554,10 +2558,13 @@ for each entry of `central.renewals` it checks the sender's signature with the s
 platform log, opens the seal with its device key and checks that the two records name the record, the owner and the
 versions `base_version` and `base_version + 1`; then the row is kept as its own pending renewal and written by
 §10.6 (which also settles a record that changed meanwhile). When the row is gone it confirms with how it ended -
-`written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`). An entry that does not verify, does
-not open, names other records or comes from a decertified sender is confirmed `refused`; a sender its platform log
-does not know yet waits for the log; a record it is itself writing a renewal for is taken after that write. Log:
-`runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+`written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`). An entry that does not open or names
+other records is confirmed `refused`; one from a sender its platform log shows decertified or whose signature fails is
+refused only once its verified copy reached the hub's head (`central.platform_head`) and waits before
+(`reason=log_behind`: the sender may be certified again with new keys, ADR-471); a sender its platform log does not
+know yet waits for the log (`reason=sender_unknown`); a record it is itself writing a renewal for, or of which it took
+another entry not yet confirmed, is taken after that one ended. A refusal closes only this executor's copy at the hub.
+Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over

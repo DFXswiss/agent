@@ -713,7 +713,10 @@ item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
 - **Signature.** `Ed25519_sender(P‖"central-renewal\0"‖canonical(fields + {"sealed"}))`. The hub checks it with the
   sender's public key and never holds a key; the executor checks it again with the sender's key from its own verified
   platform log, opens the seal with its device key and takes the records only when their headers name the record, the
-  owner and the versions `base_version` and `base_version + 1`.
+  owner and the versions `base_version` and `base_version + 1`. A sender its copy shows decertified, or a signature
+  that does not verify under the key its copy holds, is refused only once that copy reached the hub's platform-log
+  head (`central.platform_head`); before, the executor waits, because the sender may be certified again with new keys
+  in the entries it does not have yet (ADR-471).
 - **Recipients.** The sender seals only for devices whose central certificate (§4.15a) it verified itself: the root's
   signature, and its own verified platform log certifying the device at the certificate's `seq`. The hub stores an
   item only for a central executor it judges valid that is eligible for the owner's `CK`.

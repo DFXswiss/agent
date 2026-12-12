@@ -16,17 +16,20 @@ holds a key; it checks the signature with the sender's public key.
   the device writes the renewal itself, as before. Otherwise every item for a central executor of the owner whose
   signature verifies is stored once per sender, record, replaced version and executor (the same again changes
   nothing; an item for any other device is passed over); a request without any such item is `400 params_invalid`
-  (the sender reads the central certificates again). `confirmed`: a central executor confirmed this renewal with
-  `outcome` (null until then) - the sender deletes its row. Audit `renewal_handover.put {subscription, base_version,
-  executors}` for a request that stored a copy.
+  (the sender reads the central certificates again). `confirmed` (`_settled`): a central executor confirmed this
+  renewal with `written`, `gone` or `superseded` (that `outcome`), or every stored copy is refused (`refused`); null
+  until then, also while one copy is refused and another still open - the sender deletes its row only when
+  confirmed. Audit `renewal_handover.put {subscription, base_version, executors}` for a request that stored a copy.
 - **For the executor** (`listed`, the field `central.renewals` of `GET /v1/device/state`): the hand-overs addressed to
   it that nobody confirmed, oldest first, at most `PAGE`.
 - **Confirm** (`confirm`, `POST /v1/device/renewal-handovers/confirm`, the executor a hand-over is addressed to):
   `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists),
   `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the
-  executor: its sender is decertified, the signature or the seal fails, or the sealed records are not the ones the
-  fields name). Every hand-over of the same sender, record and replaced version is confirmed with it, so no other
-  executor writes it again; the sender is told to reconcile. Audit `renewal_handover.confirm {subscription,
+  executor at the hub's platform-log head: its sender is decertified, the signature or the seal fails, or the sealed
+  records are not the ones the fields name). `written`, `gone` and `superseded` confirm every open hand-over of the
+  same sender, record and replaced version, so no other executor writes it again; `refused` confirms only the
+  executor's own copy, so one executor whose copy does not open never closes a copy another one can still write. The
+  sender is told to reconcile. Audit `renewal_handover.confirm {subscription,
   base_version, sender, outcome}`; a confirmation again changes nothing.
 
 Nothing is ever deleted (E-66): a confirmed hand-over keeps its row; the hub inserts a row and sets its confirmation
@@ -57,7 +60,8 @@ Connection = psycopg.Connection[Any]
 KIND = records.SUBSCRIPTION
 PAGE = 8
 MAX_ITEMS = 8
-OUTCOMES = ("written", "gone", "superseded", "refused")
+REFUSED = "refused"
+OUTCOMES = ("written", "gone", "superseded", REFUSED)
 NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, "confirmed": False, "outcome": None}
 
 
@@ -138,12 +142,25 @@ def hand_over(
         )
     else:
         recorder.unchanged()
-    confirmed = connection.execute(
+    return {"handed": True, **_settled(connection, device, subscription, base_version)}
+
+
+def _settled(
+    connection: Connection, device: UUID, subscription: UUID, base_version: int
+) -> dict[str, bool | str | None]:
+    """How the copies of one hand-over ended (module docstring): the first outcome that ended the renewal, else
+    `refused` once every copy is refused, else not confirmed - a copy one executor refused while another is open is
+    no answer for the sender, which then keeps its row."""
+    rows = connection.execute(
         "SELECT outcome FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
-        " AND confirmed_at IS NOT NULL ORDER BY confirmed_at, id LIMIT 1",
+        " ORDER BY confirmed_at NULLS LAST, id",
         (device, subscription, base_version),
-    ).fetchone()
-    return {"handed": True, "confirmed": confirmed is not None, "outcome": None if confirmed is None else confirmed[0]}
+    ).fetchall()
+    outcomes = [row[0] for row in rows]
+    ended = next((outcome for outcome in outcomes if outcome not in (None, REFUSED)), None)
+    if ended is None and outcomes and all(outcome == REFUSED for outcome in outcomes):
+        ended = REFUSED
+    return {"confirmed": ended is not None, "outcome": ended}
 
 
 def _audit(connection: Connection, now: datetime, device: UUID, action: str, **detail: str | int) -> None:
@@ -185,11 +202,19 @@ def confirm(connection: Connection, *, executor: UUID, handover: UUID, outcome: 
     if row is None:
         raise HubError("not_found")
     sender, subscription, base_version = cast(tuple[UUID, UUID, int], row)
-    changed = connection.execute(
-        "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s"
-        " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND confirmed_at IS NULL",
-        (now, executor, outcome, sender, subscription, base_version),
-    ).rowcount
+    if outcome == REFUSED:
+        # a refusal closes only the executor's own copy: another executor's copy may still open (module docstring)
+        changed = connection.execute(
+            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s"
+            " WHERE id = %s AND confirmed_at IS NULL",
+            (now, executor, outcome, handover),
+        ).rowcount
+    else:
+        changed = connection.execute(
+            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s"
+            " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND confirmed_at IS NULL",
+            (now, executor, outcome, sender, subscription, base_version),
+        ).rowcount
     if changed:
         _audit(
             connection,

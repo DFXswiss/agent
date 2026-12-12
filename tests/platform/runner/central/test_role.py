@@ -1,5 +1,6 @@
-"""U-RUN-central (role; rule E-62, ADR-538 section 1, step P2): the installation's role, the hub's flag and this
-device's own check of the central certificates against the root key and the platform log it verified."""
+"""U-RUN-central (role; rule E-62, ADR-538 section 1, step P2): the hub's flag and this device's own check of the
+central certificates against the root key and the platform log it verified - which also decides whether this
+installation is a central executor, without any setting of its own (ADR-820 section 3)."""
 
 from __future__ import annotations
 
@@ -9,10 +10,12 @@ from typing import Any
 
 import pytest
 
-from agent_runner.central import role
-from agent_runner.config import environment, load_config
+from agent_runner.central import renewals, role
+from agent_runner.config import load_config
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.log import vectors as v
 from agent_runner.errors import RunnerError
+from agent_runner.model import gateways
 from agent_runner.orgs.book import book_for
 from agent_runner.sync import ws
 from agent_runner.vm import heartbeat
@@ -21,48 +24,39 @@ from ..credentials.kit import kit_env
 from .kit import DEVICE, OTHER, Env, central, certificate, pid, reverify, world_with_other
 
 
-def test_the_installation_names_its_role() -> None:
-    assert role.installed(SimpleNamespace(config=SimpleNamespace(central_executor=True))) is True
-    for context in (SimpleNamespace(config=SimpleNamespace(central_executor=False)), SimpleNamespace(), None):
-        assert role.installed(context) is False
-    assert role.installed(SimpleNamespace(config=SimpleNamespace(central_executor="on"))) is False
-
-
-def test_the_setting_is_on_or_off_and_never_on_an_organizations_device() -> None:
-    def load(value: str | None, kind: str = "platform") -> Any:
-        env = {} if value is None else {"AGENT_RUNNER_CENTRAL_EXECUTOR": value}
-        return load_config(env, platform="darwin", require=frozenset(), device_kind=kind)  # type: ignore[arg-type]
-
-    assert load(None).central_executor is False
-    assert load("off").central_executor is False
-    on = load("on")
-    assert on.central_executor is True
-    # a central executor runs no session VM: its warm pool is empty
-    assert (on.pool_size, load(None).pool_size) == (0, 1)
-    for value, kind in (("yes", "platform"), ("1", "platform"), ("on", "org")):
+def test_there_is_no_setting_of_the_role() -> None:
+    """The root names the central executor and the hub sends the certificate; a setting of the installation would be a
+    local role switch (ADR-820 section 3), so the former `CENTRAL_EXECUTOR` is refused like every unknown setting."""
+    for value in ("on", "off"):
         with pytest.raises(RunnerError, match="config_invalid") as refused:
-            load(value, kind)
-        assert (refused.value.code, refused.value.name) == ("config_invalid", "CENTRAL_EXECUTOR")
-    assert load("off", "org").central_executor is False
+            load_config({"AGENT_RUNNER_CENTRAL_EXECUTOR": value}, platform="darwin", require=frozenset())
+        assert refused.value.name == "CENTRAL_EXECUTOR"
+    assert load_config({}, platform="darwin", require=frozenset()).pool_size == 1
+    assert not hasattr(load_config({}, platform="darwin", require=frozenset()), "central_executor")
 
 
-def test_the_setting_is_written_into_the_service_environment() -> None:
-    on = load_config(
-        {"AGENT_RUNNER_CENTRAL_EXECUTOR": "on"}, platform="darwin", require=frozenset(), device_kind="platform"
-    )
-    assert environment(on)["AGENT_RUNNER_CENTRAL_EXECUTOR"] == "on"
-    off = load_config({}, platform="darwin", require=frozenset(), device_kind="platform")
-    assert "AGENT_RUNNER_CENTRAL_EXECUTOR" not in environment(off)
-
-
-def test_a_central_executor_announces_what_it_takes_and_no_capacity() -> None:
-    plain = SimpleNamespace(config=SimpleNamespace(login_argv=None, central_executor=False, home=None))
-    central_context = SimpleNamespace(config=SimpleNamespace(login_argv=None, central_executor=True, home=None))
-    assert not set(ws.CENTRAL_FEATURES) & set(ws.features(plain))
-    assert set(ws.CENTRAL_FEATURES) <= set(ws.features(central_context))
+def test_every_runner_announces_what_a_central_executor_takes() -> None:
+    """A capability of the release: the hub uses it only for a device a valid central certificate names."""
+    plain = SimpleNamespace(config=SimpleNamespace(login_argv=None, home=None))
     assert ws.CENTRAL_FEATURES == ("central.requests", "central.measurement")
-    # no VM capacity, whatever the VM manager would say (none exists in this context)
-    found = asyncio.run(heartbeat.capacity(central_context))
+    assert ws.features(plain)[-2:] == ws.CENTRAL_FEATURES
+    assert ws.features(None)[-2:] == ws.CENTRAL_FEATURES
+
+
+def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    """While a valid certificate names this installation it reports no VM capacity, whatever the VM manager would
+    say; otherwise the manager's report."""
+    reported = {"vm_slots_total": 3}
+
+    class Manager:
+        async def report(self, measure: bool) -> dict[str, object]:
+            return {**reported, "measured": measure}
+
+    monkeypatch.setattr(heartbeat, "manager_for", lambda _context: Manager())
+    context = SimpleNamespace()
+    acting = [True]
+    monkeypatch.setattr(role, "current", lambda found: found is context and acting[0])
+    found = asyncio.run(heartbeat.capacity(context))
     assert found == {
         "vm_memory_budget_mib": 0,
         "vm_memory_used_mib": 0,
@@ -71,6 +65,8 @@ def test_a_central_executor_announces_what_it_takes_and_no_capacity() -> None:
         "pool_ready": 0,
     }
     assert found is not heartbeat.NO_CAPACITY
+    acting[0] = False
+    assert asyncio.run(heartbeat.capacity(context, regular=False)) == {"vm_slots_total": 3, "measured": False}
 
 
 def test_the_flag_of_the_desired_state() -> None:
@@ -109,14 +105,12 @@ def test_only_a_certificate_this_device_confirms_names_an_executor(store_dsn: st
             ]
             for broken in (None, {}, {"central": {"certificates": "x"}}):
                 assert role.executors(env.context, broken) == {}
-            # this installation acts only with the setting and a certificate that names it
+            # this installation acts exactly while a certificate it confirms names it
             both = central(env, OTHER, DEVICE)
             assert sorted(role.executors(env.context, both)) == sorted([pid(OTHER), pid(DEVICE)])
-            env.context.config.central_executor = False
-            assert role.acting(env.context, both) is False
-            env.context.config.central_executor = True
             assert role.acting(env.context, both) is True
             assert role.acting(env.context, desired) is False
+            assert role.acting(env.context, None) is False
             # a decertified device loses the role at once
             env.world.platform.add("device_decertify", device=pid(OTHER))
             reverify(env)
@@ -129,11 +123,67 @@ def certs(desired: dict[str, Any]) -> list[Any]:
     return list(desired["central"]["certificates"])
 
 
+def test_the_role_needs_this_devices_own_keys_and_a_platform_copy_that_runs(store_dsn: str) -> None:
+    """A certificate of this device ID with another installation's keys in the log, a stopped platform copy and a
+    device of an organization never act (ADR-538 section 6, D-538-1)."""
+
+    async def body() -> None:
+        async with kit_env(store_dsn, world_with_other()) as env:
+            book = book_for(env.context)
+            both = central(env, OTHER, DEVICE)
+            state = book.platform_state
+            own, stranger = v.identity(DEVICE), v.identity(OTHER)
+
+            def identity(kem: bytes, sig: bytes) -> Any:
+                keys = SimpleNamespace(kem_public=b64(kem), sig_public=b64(sig))
+                return SimpleNamespace(device=SimpleNamespace(device_id=pid(DEVICE)), keys=keys)
+
+            mine = identity(own.kem_public(), own.sig_public())
+            assert role.names(book.root, state, both, mine) is True
+            assert role.names(book.root, state, both, identity(stranger.kem_public(), own.sig_public())) is False
+            assert role.names(book.root, state, both, identity(own.kem_public(), stranger.sig_public())) is False
+            assert role.names(book.root, state, central(env, OTHER), mine) is False
+            book.platform_stopped = "log_fork"
+            assert role.acting(env.context, both) is False
+            book.platform_stopped = None
+            assert role.acting(env.context, both) is True
+            book.kind = "org"
+            assert role.acting(env.context, both) is False
+            book.kind = "platform"
+
+    asyncio.run(body())
+
+
+def b64(raw: bytes) -> str:
+    return b64u_encode(raw)
+
+
+def test_the_current_role_is_the_one_of_the_last_desired_state(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`role.current`: by the desired state of the last reconcile; none before it (no session service yet)."""
+
+    async def body() -> None:
+        async with kit_env(store_dsn, world_with_other()) as env:
+            assert role.current(env.context) is False  # no session service yet
+            service = SimpleNamespace(env=SimpleNamespace(desired=None))
+            monkeypatch.setattr(
+                gateways, "running_service", lambda context: service if context is env.context else None
+            )
+            assert role.current(env.context) is False  # no desired state yet
+            service.env.desired = central(env, OTHER)
+            assert role.current(env.context) is False
+            service.env.desired = central(env, OTHER, DEVICE)
+            assert role.current(env.context) is True
+
+    asyncio.run(body())
+
+
 def test_without_a_verified_platform_log_nobody_is_an_executor(store_dsn: str) -> None:
     async def body() -> None:
         async with kit_env(store_dsn, world_with_other(), verified=False) as env:
             assert book_for(env.context).platform_state is None
             assert role.executors(env.context, central(env, OTHER)) == {}
+            assert role.acting(env.context, central(env, OTHER, DEVICE)) is False
+            assert renewals.behind(env.context, central(env, OTHER)) is True  # no copy is behind every head
 
     asyncio.run(body())
 

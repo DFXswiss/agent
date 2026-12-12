@@ -17,6 +17,7 @@ from agent_hub.central import renewals, store
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.platform import log as platform_log
 from agent_hub.usage import polling
 from tests.platform.hub.central.test_central import central_state, certificate, features, join, post, root_public
 from tests.platform.hub.conftest import contracts_registry
@@ -367,6 +368,66 @@ def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all
     assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=refused).status_code == 200
     answer = hand(desk, runner, record, [sealed(runner, executor, record, 2)], 2).json()
     assert answer == {"handed": True, "confirmed": True, "outcome": "refused"}
+
+
+def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """Review 1 of PR 1028: one executor whose copy does not open (its platform log behind, a broken seal) must not
+    close the copy another executor can still write, and the sender keeps its row - the only copy of the provider's new
+    refresh token - while one is open. Only when every copy is refused is the sender told `refused`."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    second, _ = desk.fleet.platform_device()
+    join(desk, second)
+    for device in (executor, second):
+        name(desk, device)
+    items = [sealed(runner, device, record) for device in (executor, second)]
+    waiting = {"handed": True, "confirmed": False, "outcome": None}
+    assert hand(desk, runner, record, items).json() == waiting
+    mine = central_state(desk, executor)["renewals"][0]["handover_id"]
+    body = {"handover_id": mine, "outcome": "refused"}
+    assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=body).status_code == 200
+    assert sorted((row[1], row[3], row[4]) for row in stored(desk)) == sorted(
+        [(executor.id, executor.id, "refused"), (second.id, "", "")]
+    )
+    assert hand(desk, runner, record, items).json() == waiting  # the row stays with the sender
+    assert central_state(desk, executor)["renewals"] == []
+    [open_copy] = central_state(desk, second)["renewals"]
+    audit = [row[5]["outcome"] for row in desk.audit("renewal_handover.confirm")]
+    assert audit == ["refused"]
+    # the other executor writes it: that ends the renewal for the sender, the refusal stays recorded
+    written = {"handover_id": open_copy["handover_id"], "outcome": "written"}
+    assert desk.client(second).post(f"{HANDOVERS}/confirm", json=written).status_code == 200
+    assert sorted(row[4] for row in stored(desk)) == ["refused", "written"]
+    assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": True, "outcome": "written"}
+    # every copy refused: the sender is told so
+    items = [sealed(runner, device, record, 2) for device in (executor, second)]
+    assert hand(desk, runner, record, items, 2).json() == waiting
+    for device in (executor, second):
+        found = central_state(desk, device)["renewals"][0]["handover_id"]
+        refusal = {"handover_id": found, "outcome": "refused"}
+        assert desk.client(device).post(f"{HANDOVERS}/confirm", json=refusal).status_code == 200
+        assert hand(desk, runner, record, items, 2).json() == (
+            waiting if device is executor else {"handed": True, "confirmed": True, "outcome": "refused"}
+        )
+
+
+def test_the_executor_learns_the_hubs_platform_log_head(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """`central.platform_head`: the `seq` of the hub's stored platform-log head, for a central executor only - up to
+    it the executor verifies its copy before it refuses a hand-over on the log."""
+    runner, executor = pair
+    name(desk, executor)
+    with desk.hub.pool.connection() as connection:
+        head = platform_log.stored_head(connection)
+    assert head is not None
+    assert central_state(desk, executor)["platform_head"] == head.seq
+    assert "platform_head" not in central_state(desk, runner)
+    desk.fleet.platform.post({"type": "device_decertify", "device": runner.id})
+    with desk.hub.pool.connection() as connection:
+        later = platform_log.stored_head(connection)
+    assert later is not None
+    assert later.seq > head.seq
+    assert central_state(desk, executor)["platform_head"] == later.seq
 
 
 def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor]) -> None:
