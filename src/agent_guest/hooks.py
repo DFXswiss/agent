@@ -334,14 +334,15 @@ def _written(context: ApiContext, session_id: str, workspace: str, body: dict[st
     if isinstance(tool_use_id, str) and len(tool_use_id) <= 128 and set(tool_use_id) <= _TOOL_USE_ID_CHARS:
         duration = body.get("duration_ms")
         response = body.get("tool_response", "")
-        result = response if isinstance(response, str) else json.dumps(response, sort_keys=True, ensure_ascii=False)
+        # Counted as the transcript counts the same call (contentfree.response_lines), never on its JSON text.
         record = contentfree.tool_record(
             tool_use_id,
             body["tool_name"],
             tool_input,
-            result,
+            contentfree.result_text(response),
             is_error=False,
             duration_ms=duration if type(duration) is int and 0 <= duration <= MAX_COUNT else 0,
+            result_lines=contentfree.response_lines(response),
         )
         context.control.call("hook.post_tool_use", {"session_id": session_id, "body": record})
     if isinstance(file_path, str) and file_path and "\x00" not in file_path:

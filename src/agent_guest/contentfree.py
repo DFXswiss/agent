@@ -31,11 +31,14 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
   output): empty. For a failed call it keeps only what cannot quote output, a file or a page: a built-in file tool of
   ``ERROR_TEXT_TOOLS`` the first line of its error, at most ``ERROR_CHARS`` characters (Claude Code's own messages:
   "File does not exist.", "String to replace not found in file."); a shell command (``EXIT_TOOLS``) only
-  ``Exit code <n>``, since its error is the command's output (or the first line of a refusal of Claude Code itself,
-  ``<tool_use_error>...``, when no command ran); a platform tool only its error code (``{"error": <code>, ...}`` of
+  ``Exit code <n>``, since its error is the command's output, or the fixed code ``refused`` (``REFUSED``) for a refusal
+  of Claude Code itself (``<tool_use_error>...``, no command ran: its text may quote a hook's message, which may quote
+  the command); a platform tool only its error code (``{"error": <code>, ...}`` of
   ``mcp/objects.json#/$defs/tool_error``; its message may quote a job's output or a page); ``interrupted`` for a call
   without result; nothing for every other tool (``Task``/``Agent``, ``WebFetch``, ``BashOutput``, unknown tools).
-* ``result_lines`` - the number of lines of the result, a count instead of the text.
+* ``result_lines`` - the number of lines of the whole result (never of a cut of it), a count instead of the text. A
+  successful ``Write``/``Edit``, which the PostToolUse hook and the transcript can both record, counts its structured
+  response in both (``response_lines``: the lines of its ``structuredPatch``), so both give the same count.
 
 The reduction is idempotent - a reduced record reduces to itself - so the guest, its journal and the runner can each
 apply it. A count already in a record as a valid count is kept (a reduced record: its source is gone, already a count
@@ -175,8 +178,11 @@ COUNTS: Mapping[str, Mapping[str, str]] = {
 """Per tool: a count key and the input key it counts (lines of a text, items of a list)."""
 
 EXIT_TOOLS = frozenset({"Bash"})
-"""Tools whose error is the output of a command: only its exit code is kept, or the first line of a refusal of Claude
+"""Tools whose error is the output of a command: only its exit code is kept, or ``REFUSED`` for a refusal of Claude
 Code itself (``TOOL_ERROR``), which comes before any command ran."""
+REFUSED = "refused"
+"""The ``result_summary`` of a refused shell command: a fixed code, since the refusal's text may quote a hook's message
+and that may quote the command."""
 ERROR_TEXT_TOOLS = frozenset(
     {
         "Read",
@@ -213,8 +219,9 @@ def facts_of(name: str) -> tuple[str, ...] | None:
 
 
 def first_line(text: str, limit: int) -> str:
-    """The first line of ``text``, at most ``limit`` characters."""
-    return text.split("\n", 1)[0].split("\r", 1)[0][:limit]
+    """The first line of ``text``, at most ``limit`` characters, as valid UTF-8 (lone surrogates replaced)."""
+    line = text.split("\n", 1)[0].split("\r", 1)[0][:limit]
+    return line.encode("utf-8", "replace").decode("utf-8")
 
 
 def lines(value: object) -> int:
@@ -307,8 +314,8 @@ def error_text(name: str, result: str, is_error: bool) -> str:
     if result == INTERRUPTED:
         return INTERRUPTED
     if name in EXIT_TOOLS:
-        if result.startswith(TOOL_ERROR):  # Claude Code's own refusal (no such tool, a hook's denial), no output
-            return first_line(result, ERROR_CHARS)
+        if result == REFUSED or result.startswith(TOOL_ERROR):  # Claude Code's own refusal: a fixed code, no text
+            return REFUSED
         found = _EXIT_RE.match(result)
         return found.group(0) if found else ""
     if name.startswith(PLATFORM_PREFIX):
@@ -331,10 +338,48 @@ def canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def result_text(content: object) -> str:
+    """The text of a tool result's content: a text as it is, the text blocks of a list joined by a line break (other
+    blocks as ``[<type>]``), anything else as JSON."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+            elif isinstance(block, dict) and isinstance(block.get("type"), str):
+                parts.append(f"[{block['type']}]")
+        return "\n".join(parts)
+    return "" if content is None else json.dumps(content, sort_keys=True, ensure_ascii=False)
+
+
+def response_lines(response: object) -> int:
+    """``result_lines`` of a successful ``Write``/``Edit`` from its structured response (the hook's ``tool_response``,
+    the transcript's ``toolUseResult``): the lines of its ``structuredPatch`` (the changed lines, 0 for a new file);
+    a response that is a text or a list of blocks counts the lines of that text. Never the lines of its JSON."""
+    if isinstance(response, dict):
+        patch = response.get("structuredPatch")
+        hunks = patch if isinstance(patch, list) else []
+        counts = [len(h["lines"]) for h in hunks if isinstance(h, dict) and isinstance(h.get("lines"), list)]
+        return min(sum(counts), MAX_COUNT)
+    if isinstance(response, (str, list)):
+        return lines(result_text(response))
+    return 0
+
+
 def tool_record(
-    tool_use_id: str, name: str, tool_input: object, result: str, *, is_error: bool, duration_ms: int
+    tool_use_id: str,
+    name: str,
+    tool_input: object,
+    result: str,
+    *,
+    is_error: bool,
+    duration_ms: int,
+    result_lines: int | None = None,
 ) -> dict[str, Any]:
-    """The ``session.tool`` body of a call from its raw input and result text."""
+    """The ``session.tool`` body of a call from its raw input and its whole result text; ``result_lines`` a count the
+    caller took already (``response_lines``), else the lines of ``result``."""
     facts = input_facts(name, tool_input)
     return {
         "tool_use_id": tool_use_id,
@@ -342,7 +387,7 @@ def tool_record(
         "input_summary": input_summary(facts),
         "input": canonical(facts),
         "result_summary": error_text(name, result, is_error),
-        "result_lines": lines(result),
+        "result_lines": result_lines if result_lines is not None and _count(result_lines) else lines(result),
         "is_error": is_error,
         "duration_ms": duration_ms,
     }

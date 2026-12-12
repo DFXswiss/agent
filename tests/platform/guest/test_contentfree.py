@@ -125,8 +125,10 @@ def test_errors_keep_their_first_line_only_where_it_is_no_content() -> None:
     assert cf.error_text("Read", long, False) == ""  # a successful call keeps no text at all
     assert cf.error_text("Bash", f"Exit code 2\n{SECRET}", True) == "Exit code 2"
     assert cf.error_text("Bash", f"{SECRET}\nExit code 2", True) == ""  # output first: nothing
-    refusal = "<tool_use_error>Error: No such tool available: Bash.</tool_use_error>\nmore"
-    assert cf.error_text("Bash", refusal, True) == refusal.split("\n", maxsplit=1)[0]
+    # a refusal of Claude Code itself keeps only a fixed code: a hook's message in it may quote the command
+    refusal = f"<tool_use_error>PreToolUse:Bash hook error: blocked python -c '{SECRET}'</tool_use_error>\nmore"
+    assert cf.error_text("Bash", refusal, True) == cf.REFUSED == "refused"
+    assert cf.error_text("Bash", cf.REFUSED, True) == cf.REFUSED  # a reduced record reduces to itself
     assert cf.error_text("Grep", cf.INTERRUPTED, True) == cf.INTERRUPTED
     assert cf.error_text("Bash", cf.INTERRUPTED, True) == cf.INTERRUPTED
     # a platform tool keeps its error code only: its message may quote a job's output or a page
@@ -146,6 +148,18 @@ def test_lines_count_texts_and_lists() -> None:
     assert [cf.lines(value) for value in ("", "  \n\t", "a", "a\nb\n\n", ["x", "y"], 7, None)] == [0, 0, 1, 2, 2, 0, 0]
     assert cf.first_line("a\r\nb", 10) == "a"
     assert cf.first_line("abcdef\nb", 3) == "abc"
+    assert cf.first_line("a\ud800b", 10) == "a?b"  # valid UTF-8 for the journal
+
+
+def test_response_lines_count_the_patch_of_a_structured_response() -> None:
+    patch = [{"lines": [" a", "-b", "+c"]}, {"lines": ["+d"]}, {"lines": "no list"}, "no hunk"]
+    assert cf.response_lines({"structuredPatch": patch, "originalFile": "a\nb\nc\nd\n"}) == 4
+    assert cf.response_lines({"type": "create", "content": "a\nb\n", "structuredPatch": []}) == 0
+    assert cf.response_lines({"type": "create"}) == 0
+    assert cf.response_lines("r\n" * 3) == 3
+    assert cf.response_lines([{"type": "text", "text": "a\nb"}, {"type": "image"}]) == 3
+    assert cf.response_lines(None) == 0
+    assert cf.result_text({"k": 1}) == '{"k": 1}'
 
 
 # -- values ----------------------------------------------------------------------------------------------------------

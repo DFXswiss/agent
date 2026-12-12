@@ -409,7 +409,7 @@ def test_post_tool_use_of_write_records_the_tool_and_the_file_hint(
             {"content_lines": 1, "file_path": f"{ws_session.workspace}/a.txt"}, sort_keys=True, separators=(",", ":")
         ),
         "result_summary": "",
-        "result_lines": 1,
+        "result_lines": 0,  # a new file: its structured response has no patch lines
         "is_error": False,
         "duration_ms": 12,
     }
@@ -430,6 +430,19 @@ def test_post_tool_use_of_edit_with_odd_fields(
     assert json.loads(tool["input"]) == {"file_path": "sub/b.txt", "old_lines": 2, "new_lines": 1}
     assert "secret" not in json.dumps(records(context))
     assert control_hooks.FILE_HINTS.take(ws_session.id) == [f"{ws_session.workspace}/sub/b.txt"]
+
+
+def test_post_tool_use_of_edit_counts_the_patch_lines_as_the_transcript_does(
+    hook_client: HookClient, context: ControlContext, ws_session: Session, no_hints: None
+) -> None:
+    # the structured response of test_transcript's test_a_write_or_edit_counts_the_same_in_the_transcript_and_the_hook
+    patch = [{"oldStart": 1, "oldLines": 2, "newStart": 1, "newLines": 3, "lines": [" a", "-b", "+c", "+d"]}]
+    response = {"filePath": "a.txt", "oldString": "b", "newString": "c\nd", "structuredPatch": patch}
+    edit = {"file_path": "a.txt", "old_string": "b", "new_string": "c\nd"}
+    hook_client.post("PostToolUse", tool_body("PostToolUse", "Edit", edit, tool_response=response, tool_use_id="t2"))
+    (tool,) = bodies(context, "session.tool")
+    assert tool["result_lines"] == 4  # the lines of the patch, never 1 for its one-line JSON
+    assert '"+c"' not in json.dumps(records(context))
 
 
 @pytest.mark.parametrize(

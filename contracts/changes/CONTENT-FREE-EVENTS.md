@@ -23,10 +23,13 @@ The keys stay; their content changes:
   (`content_lines`, `old_lines`, `new_lines`, `command_lines`, ...); `{}` for a tool not on the list.
 - `input_summary`: the first path, pattern, URL, query, type, description or command of the facts; empty without one.
 - `result_summary`: empty for a successful call. For a failed call: the first line of the error (at most 200
-  characters) of a built-in file tool (Claude Code's own message), only `Exit code <n>` of a shell command, only the
-  error code of a platform tool (its message may quote a job's output or a page), nothing for every other tool;
-  `interrupted` for a call without result. `maxLength` 256 (65536 before).
-- new optional `result_lines` (a count): the number of lines of the result, whose text is not kept.
+  characters) of a built-in file tool (Claude Code's own message), only `Exit code <n>` of a shell command or the
+  fixed code `refused` for a refusal of Claude Code itself (no command ran; its text may quote a hook's message and
+  that the command), only the error code of a platform tool (its message may quote a job's output or a page), nothing
+  for every other tool; `interrupted` for a call without result. `maxLength` 256 (65536 before).
+- new optional `result_lines` (a count): the number of lines of the whole result, whose text is not kept; a successful
+  `Write`/`Edit` counts the lines of the patch of its structured response, so the hook and the transcript give the same
+  count.
 
 Fixtures: `valid/basic.json` (empty `result_summary`, `result_lines`), `valid/failed.json` (a failed shell command),
 `invalid/result-text.json` (257 characters), `invalid/negative-result-lines.json` (guest journal and event).

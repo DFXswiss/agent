@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import transcript
+from agent_guest import contentfree, transcript
 from agent_guest.control import ControlContext
 from agent_guest.state import Session
 from agent_guest.ticker import Ticker
@@ -124,6 +124,9 @@ def test_text_and_tool_pairs_of_a_recorded_session() -> None:
     assert json.loads(read["input"]) == {"file_path": f"/srv/sessions/{SID}/work/notes.txt"}
     assert (read["result_summary"], read["result_lines"]) == ("", 3)
     assert tools["toolu_double_write_1"].body["result_summary"] == ""
+    # a successful Write/Edit counts the lines of its structured response's patch, as the hook does
+    assert tools["toolu_double_write_1"].body["result_lines"] == 0  # a new file: no patch
+    assert tools["toolu_double_edit_0"].body["result_lines"] == 3  # " alpha", "-beta", "+gamma"
     assert json.loads(tools["toolu_double_edit_0"].body["input"]) == {
         "file_path": f"/srv/sessions/{SID}/work/notes.txt",
         "replace_all": False,
@@ -146,9 +149,8 @@ def test_a_failed_tool_call_is_an_error_and_not_left_to_the_hook() -> None:
     (bash,) = [record for record in records if record.kind == "session.tool"]
     assert bash.body["name"] == "Bash"
     assert bash.body["is_error"] is True
-    # an error of Claude Code itself, not the command's output: its first line is kept
-    assert bash.body["result_summary"].startswith("<tool_use_error>Error: No such tool available: Bash.")
-    assert "\n" not in bash.body["result_summary"]
+    # a refusal of Claude Code itself, no command ran: only the fixed code, never its text
+    assert bash.body["result_summary"] == "refused"
     assert bash.hook_owned is False
 
 
@@ -265,14 +267,47 @@ def test_long_texts_are_cut_at_64_kib_on_a_character_boundary() -> None:
 
 def test_a_large_tool_input_and_output_leave_only_their_facts() -> None:
     parser = TranscriptParser()
-    parser.feed(assistant("msg_1", tool_use("toolu_big", "Write", {"file_path": "p" * 400, "content": "x\n" * 35000})))
-    (record,) = parser.feed(result("toolu_big", [text("y" * 70000), {"type": "image"}, {"no": "type"}]))
+    parser.feed(assistant("msg_1", tool_use("toolu_big", "Read", {"file_path": "p" * 5000, "limit": 40000})))
+    # a result of 120000 bytes in 40000 lines and two further blocks: counted whole, never cut before the count
+    (record,) = parser.feed(result("toolu_big", [text("yy\n" * 40000), {"type": "image"}, {"no": "type"}]))
     body = record.body
-    assert json.loads(body["input"]) == {"file_path": "p" * 400, "content_lines": 35000}
-    assert (body["result_summary"], body["result_lines"]) == ("", 1)  # the result is cut at 64 KiB, then counted
+    assert json.loads(body["input"]) == {"file_path": "p" * 4096, "limit": 40000}
+    assert (body["result_summary"], body["result_lines"]) == ("", 40002)  # 40000 lines, a blank one, "[image]"
     assert body["input_summary"] == "p" * 256
-    assert "xx" not in body["input"]
     assert "yy" not in json.dumps(body)
+
+
+def test_a_large_write_input_leaves_only_its_counts() -> None:
+    parser = TranscriptParser()
+    parser.feed(assistant("msg_1", tool_use("toolu_big", "Write", {"file_path": "a.txt", "content": "x\n" * 35000})))
+    (record,) = parser.feed(result("toolu_big", "File created successfully at: a.txt"))
+    assert json.loads(record.body["input"]) == {"file_path": "a.txt", "content_lines": 35000}
+    assert record.body["result_lines"] == 1  # no structured response in the entry: the lines of the result text
+    assert "xx" not in json.dumps(record.body)
+
+
+def test_a_platform_tool_error_beyond_64_kib_keeps_its_error_code() -> None:
+    parser = TranscriptParser()
+    parser.feed(assistant("msg_1", tool_use("toolu_err", "mcp__platform__workvm_output", {"job_id": "j-1"})))
+    message = "job output line\n" * 8000  # 128000 bytes of a job's output inside the message
+    error = json.dumps({"error": "unavailable", "message": message})
+    (record,) = parser.feed(result("toolu_err", [text(error)], is_error=True))
+    assert len(error.encode("utf-8")) > transcript.MAX_TEXT
+    assert (record.body["result_summary"], record.body["result_lines"]) == ("unavailable", 1)
+    assert "job output" not in json.dumps(record.body)
+
+
+def test_a_write_or_edit_counts_the_same_in_the_transcript_and_the_hook() -> None:
+    patch = [{"oldStart": 1, "oldLines": 2, "newStart": 1, "newLines": 3, "lines": [" a", "-b", "+c", "+d"]}]
+    response = {"filePath": "a.txt", "oldString": "b", "newString": "c\nd", "structuredPatch": patch}
+    parser = TranscriptParser()
+    parser.feed(assistant("msg_1", tool_use("toolu_e", "Edit", {"file_path": "a.txt", "old_string": "b"})))
+    entry = result("toolu_e", "The file a.txt has been updated.\nline 2 of a snippet\nline 3")
+    entry["toolUseResult"] = response
+    (record,) = parser.feed(entry)
+    assert record.hook_owned is True
+    # the hook's record of the same call (hooks._written) counts its tool_response the same way
+    assert record.body["result_lines"] == contentfree.response_lines(response) == 4
 
 
 def test_tool_results_of_any_shape_are_counted_in_lines() -> None:

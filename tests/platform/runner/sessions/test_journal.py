@@ -40,8 +40,8 @@ OTHER_SESSION = "01a1ee56-6000-7003-8f1b-3406910000aa"
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 AT = "2026-11-21T12:00:05.000Z"
 TERMINAL_TEXT = "frame-of-an-old-terminal-record"
-FILE_TEXT = "secret-line-of-a-file-the-session-read"
 """The output of a terminal record of an older guest: it must never leave the device (KONZEPT E-46)."""
+FILE_TEXT = "secret-line-of-a-file-the-session-read"
 # the journal loop of a daemon sees the handlers of every area; `usage` belongs to the model area (RUN-12)
 HANDLERS = {**SESSION_HANDLERS, **MODEL_HANDLERS}
 

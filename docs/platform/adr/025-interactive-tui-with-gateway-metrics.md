@@ -70,13 +70,17 @@ companion change for ADR-072 and ADR-111 §1.
     A failed call keeps only what cannot quote output, a file or a page: a built-in file tool (`Read`, `Write`,
     `Edit`, `MultiEdit`, `NotebookEdit`, `NotebookRead`, `Glob`, `Grep`, `LS`, `KillBash`/`KillShell`, `TodoWrite`,
     `AskUserQuestion`, `ExitPlanMode`, `Skill`) the first line of its error (≤ 200 characters, a message of Claude Code
-    itself such as "File does not exist."); `Bash` only `Exit code <n>`, since its error is the command's output (or
-    the first line of a refusal of Claude Code itself, `<tool_use_error>…`, when no command ran); a platform tool only
+    itself such as "File does not exist."); `Bash` only `Exit code <n>`, since its error is the command's output, or
+    the fixed code `refused` for a refusal of Claude Code itself (`<tool_use_error>…`, no command ran: its text may
+    carry a hook's message, and a hook may quote the command, so no line of it is kept); a platform tool only
     its error code (`{"error": <code>, "message": …}`: the message of `workvm_output`, `workvm_exec`, `workvm_browse`
     or a browser tool may quote a job's output or a page); `interrupted` for a call without result; nothing for every
     other tool (`Task`/`Agent` - its error is the subagent's text -, `WebFetch`, `WebSearch`, `BashOutput`, unknown
     tools).
-  - `result_lines`: the number of lines of the result.
+  - `result_lines`: the number of lines of the whole result (counted before any cut, none is needed for a count). A
+    successful `Write`/`Edit`, which the PostToolUse hook and the transcript can both record, counts the lines of the
+    `structuredPatch` of its structured response (the hook's `tool_response`, the transcript's `toolUseResult`; 0 for a
+    new file), so both records give the same count.
 
 **Shell commands.** A command can carry code: a heredoc body, a `python -c` script, `echo … > file`, a pipe. Owner
 rule: no code in any form, no exceptions. So `Bash` and `mcp__platform__workvm_exec` keep only the **program name** -

@@ -3,7 +3,8 @@
 // double (`github.checkout`, `files/import` into the workspace), then writes one new file inside the checked-out
 // directory with the Write tool. The guest's workspace scanner takes the imported tree as its baseline: neither the
 // hub nor the decrypted timeline holds a `session.file` record for any of the 3000 files, and the chat shows exactly
-// one file change, the session's own write, with its patch expandable. Runs on T1.
+// one file change, the session's own write, with its path and size and no patch (the record carries no file contents,
+// ADR-025 addendum of 2026-12-12). Runs on T1.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
@@ -67,7 +68,7 @@ async function sessionFiles(orchestrator: Orchestrator, session: string): Promis
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file change; the session write shows once with its patch', async ({
+test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file change; the session write shows once, without contents', async ({
   page,
   orchestrator,
   authenticator,

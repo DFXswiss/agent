@@ -203,12 +203,12 @@
         },
         "result_summary": {
           "type": "string",
-          "description": "empty for a successful call; for a failed call of a built-in file tool the first line of the error (at most 200 characters), of a shell command only 'Exit code <n>', of a platform tool only its error code; nothing for every other tool; 'interrupted' for a call without result",
+          "description": "empty for a successful call; for a failed call of a built-in file tool the first line of the error (at most 200 characters), of a shell command only 'Exit code <n>', or 'refused' for a refusal of Claude Code itself (no command ran), of a platform tool only its error code; nothing for every other tool; 'interrupted' for a call without result",
           "maxLength": 256
         },
         "result_lines": {
           "$ref": "../../common.json#/$defs/count",
-          "description": "the number of lines of the result (its text is not kept); missing in a record of an older guest"
+          "description": "the number of lines of the whole result (its text is not kept); a successful Write/Edit the lines of the patch of its structured response, the same from the hook and the transcript; missing in a record of an older guest"
         },
         "is_error": {
           "type": "boolean"
