@@ -278,6 +278,120 @@ describe('FullListPage', () => {
     });
   });
 
+  describe('with filters of the page', () => {
+    const controls = <input aria-label="Repository" data-testid="page.repo" />;
+
+    it('names what the empty search field searches', () => {
+      mount(page({ text, searchPlaceholder: 'Words from the name' }));
+      expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveAttribute('placeholder', 'Words from the name');
+    });
+
+    it('holds the controls of the page behind "More filters" of its one bar, also without a search or a filter', () => {
+      mount(page({ custom: { controls, chips: [] } }));
+      expect(screen.getAllByTestId('calm.filter')).toHaveLength(1);
+      expect(screen.queryByTestId('calm.filter.search')).toBeNull();
+      expect(screen.queryByTestId('page.repo')).toBeNull();
+      expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      expect(screen.getByRole('dialog', { name: 'More filters' })).toContainElement(screen.getByTestId('page.repo'));
+      // the open state is the bar's own: the address stays as it is
+      expect(address()).toBe('/page');
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
+    });
+
+    it('shows the chips of the page and clears everything with the one "Reset", in one change of the address', () => {
+      const onRemove = vi.fn();
+      const onReset = vi.fn();
+      const custom = {
+        controls,
+        chips: [{ key: 'repo', label: 'Repository', value: 'web', onRemove }],
+        // "Reset" of the page: a key removed, a key set, beside the shell's own
+        reset: { labels: null, open: '0' },
+        onReset,
+      };
+      mount(
+        page({ text, filters: FILTERS, matches, custom }),
+        'en',
+        '/all?tab=x&state=active&labels=a,b&open=1&sort=used#q=z',
+      );
+      expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(1 active\)$/);
+      expect(screen.getAllByTestId('calm.filter.chip').map((chip) => chip.textContent)).toEqual([
+        'State: Active',
+        'Repository: web',
+      ]);
+      fireEvent.click(screen.getAllByTestId('calm.filter.chip')[1]!);
+      expect(onRemove).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByTestId('calm.filter.reset')).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      // the search, the shell's filter and the keys of the page are gone; what is no filter stays
+      expect(address()).toBe('/all?tab=x&open=0&sort=used');
+      expect(onReset).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets without a part of the page in the address or in its state', () => {
+      mount(page({ text, custom: { controls, chips: [], active: true } }), 'en', '/all?labels=a#q=z');
+      // a filter of the page is set: the count says so, also without a chip
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(address()).toBe('/all?labels=a');
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 of 3 entries$/);
+    });
+
+    it('counts a chip of the page as a filter of the list', () => {
+      const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
+      const view = mount(page({ items: SUBS.slice(0, 2), custom: { controls, chips } }));
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 2 entries$/);
+      view.update(page({ items: SUBS.slice(0, 2), custom: { controls, chips: [], active: false } }));
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
+    });
+
+    it('keeps the open state of "More filters" in the address under the key of the page', () => {
+      mount(page({ text, custom: { controls, chips: [] }, moreKey: 'filters' }), 'en', '/all?filters=1&sort=used');
+      // a link opens the filters
+      expect(screen.getByRole('dialog', { name: 'More filters' })).toContainElement(screen.getByTestId('page.repo'));
+      fireEvent.click(screen.getByTestId('calm.filter.done'));
+      expect(address()).toBe('/all?sort=used');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      expect(address()).toBe('/all?sort=used&filters=1');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('passes them through the shell of a page with a body of its own', () => {
+      const onReset = vi.fn();
+      mount(
+        <FullListPage
+          title="All subscriptions"
+          back={{ to: '/subscriptions', label: 'AI subscriptions' }}
+          search
+          searchPlaceholder="Words from the name"
+          filters={FILTERS}
+          custom={{
+            controls,
+            chips: [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }],
+            reset: { labels: null },
+            onReset,
+          }}
+          moreKey="filters"
+          body={(view) => <p data-testid="page.body">{JSON.stringify(view)}</p>}
+        />,
+        'en',
+        '/all?state=paused&labels=a&filters=0#q=bern',
+      );
+      expect(screen.getByTestId('calm.filter.search')).toHaveAttribute('placeholder', 'Words from the name');
+      // the search, the one filter and "More filters", which holds the controls of the page and counts its chip
+      expect(screen.queryAllByTestId('calm.filter.select')).toHaveLength(1);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(1 active\)$/);
+      expect(screen.getByTestId('page.body')).toHaveTextContent(
+        JSON.stringify({ query: 'bern', sort: null, values: { q: 'bern', state: 'paused' } }),
+      );
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(address()).toBe('/all?filters=0');
+      expect(onReset).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('hands the window, the paging and the row options to the windowed list', () => {
     const onLoadMore = vi.fn();
     const same = vi.fn((a: Sub, b: Sub) => a.name === b.name);

@@ -1,7 +1,9 @@
 // U-WEB-calm-blocks (ADR-796): the small building blocks of calm pages – a state in words, a share as a bar, a name
 // with its ID on demand, a time and a folded detail – in German and English, by keyboard, with their test ids.
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Disclosure } from '../../../src/ui/calm/Disclosure';
 import { COPIED_MS, NameWithId } from '../../../src/ui/calm/NameWithId';
@@ -393,5 +395,55 @@ describe('address hooks', () => {
     expect(probe().active).toEqual([]);
     fireEvent.click(screen.getByTestId('unsort'));
     expect(address()).toBe('/page?tab=all&q=not-the-search');
+  });
+
+  function Writer() {
+    const { values, write } = useUrlFilters(KEYS);
+    const navigate = useNavigate();
+    const [adopt, setAdopt] = useState(false);
+    useEffect(() => {
+      if (adopt) write({ state: 'adopted', view: 'v2' }, 'effect');
+    }, [adopt, write]);
+    return (
+      <>
+        <output data-testid="probe">{JSON.stringify(values)}</output>
+        <button
+          type="button"
+          data-testid="many"
+          onClick={() => write({ q: 'büro', state: 'open', owner: 'me', tab: null, old: '' })}
+        />
+        <button type="button" data-testid="view" onClick={() => write({ view: 'v1', state: null, q: null }, 'push')} />
+        <button type="button" data-testid="replace" onClick={() => write({ state: 'closed' }, 'replace')} />
+        <button type="button" data-testid="adopt" onClick={() => setAdopt(true)} />
+        <button type="button" data-testid="back" onClick={() => void navigate(-1)} />
+      </>
+    );
+  }
+
+  it('write several keys in one change of the address, also keys that are not theirs', () => {
+    mount(<Writer />, 'en', '/page?tab=all&old=1&state=closed');
+    fireEvent.click(screen.getByTestId('many'));
+    // one change: the query and the fragment hold all of it at once
+    expect(address()).toBe('/page?state=open&owner=me#q=b%C3%BCro');
+    expect(probe()).toEqual({ q: 'büro', state: 'open' });
+  });
+
+  it('add a history entry on request and replace the entry otherwise', async () => {
+    mount(<Writer />, 'en', '/page?state=open#q=x');
+    fireEvent.click(screen.getByTestId('view'));
+    expect(address()).toBe('/page?view=v1');
+    // a replaced entry: "back" does not return to it
+    fireEvent.click(screen.getByTestId('replace'));
+    expect(address()).toBe('/page?view=v1&state=closed');
+    fireEvent.click(screen.getByTestId('back'));
+    // the pushed step is undone: the address of before the view
+    await waitFor(() => expect(address()).toBe('/page?state=open#q=x'));
+  });
+
+  it('write from an effect', async () => {
+    mount(<Writer />, 'en', '/page?state=open');
+    fireEvent.click(screen.getByTestId('adopt'));
+    await waitFor(() => expect(address()).toBe('/page?state=adopted&view=v2'));
+    expect(probe()).toEqual({ q: '', state: 'adopted' });
   });
 });

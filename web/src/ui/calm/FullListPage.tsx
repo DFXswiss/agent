@@ -7,15 +7,18 @@
 // and orders the items it is given; the caller renders one row. A sub-page whose full list is not one flat list (the
 // three levels of "My subscriptions") gives its own body instead of the rows (`FullListBodyProps`): the shell, the
 // marker and the address state are the same, the body gets the chosen view.
+// A sub-page with filters that are no single choice passes their controls, their chips and their part in "Reset"
+// through the shell (`custom`): the shell's one filter bar holds them, so the body needs no filter bar, no "More
+// filters" and no "Reset" of its own.
 import '../../core/i18n/lazy/calm';
 import { type ComponentType, type ReactNode, useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
+import { type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
-import { FilterBar, type FilterDef } from './FilterBar';
+import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
 import { useQueryParam, useUrlFilters } from './useQuery';
 
 /** An order to choose from; the first one is the default and leaves the address as it is. */
@@ -29,6 +32,16 @@ export interface SortDef<T> extends SortChoice {
   readonly compare: (a: T, b: T) => number;
 }
 
+/** The filters of a sub-page with controls of its own, as the shell's filter bar holds them (`CustomFilters`), and
+ *  what the bar's one "Reset" clears of them. */
+export interface PageFilters extends CustomFilters {
+  /** What "Reset" changes in the address beyond the search and the filters of the shell (null or '' removes a key):
+   *  written with them in one change of the address. */
+  readonly reset?: AddressChanges;
+  /** What "Reset" clears in the state of the page (a filter that never stands in the address). */
+  readonly onReset?: () => void;
+}
+
 /** What every sub-page of this shell has. */
 interface ShellProps {
   readonly title: string;
@@ -36,8 +49,15 @@ interface ShellProps {
   readonly back: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
   readonly searchLabel?: string;
+  /** What the empty search field says it searches (default "Search"). */
+  readonly searchPlaceholder?: string;
   /** The filters (a stable array). */
   readonly filters?: readonly FilterDef[];
+  /** The filters with controls of the page's own: behind "More filters" of the shell's bar, with their chips. */
+  readonly custom?: PageFilters;
+  /** Keeps the open state of "More filters" in the address under this key (`1` open, else closed), so a link opens
+   *  the filters; without it the bar keeps the state itself. */
+  readonly moreKey?: string;
   /** What the sub-page says about its list as a whole, between the heading and the filters: the scope the list is
    *  read for (a period switch), the facts of the thing whose items it lists. Never a second list. */
   readonly intro?: ReactNode;
@@ -106,17 +126,40 @@ function chosen<S extends SortChoice>(sorts: readonly S[] | undefined, value: st
   return sorts?.find((found) => found.id === value) ?? sorts?.[0];
 }
 
+/** The filter bar with the open state of "More filters" in the address under `urlKey`. */
+function AddressedBar({ urlKey, ...bar }: FilterBarProps & { readonly urlKey: string }) {
+  const [value, setValue] = useQueryParam(urlKey);
+  return <FilterBar {...bar} more={{ open: value === '1', onChange: (open) => setValue(open ? '1' : null) }} />;
+}
+
 export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
-  const { title, back, filters = NO_FILTERS, testId = 'calm.list' } = props;
+  const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
   const { t } = useI18n();
   const searched = 'body' in props ? props.search === true : props.text !== undefined;
   const keys = useMemo(
     () => [...(searched ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
     [searched, filters],
   );
-  const { values, active, set, reset } = useUrlFilters(keys);
+  const { values, active, set, write } = useUrlFilters(keys);
   const [sortValue] = useQueryParam(SORT_KEY);
   const query = searched ? values[SEARCH_KEY]! : '';
+  const bar: FilterBarProps = {
+    ...(searched && {
+      search: {
+        label: props.searchLabel ?? t('calm.list.search'),
+        ...(props.searchPlaceholder !== undefined && { placeholder: props.searchPlaceholder }),
+      },
+    }),
+    filters,
+    values,
+    onChange: set,
+    // the one "Reset": the search and the filters of the shell and what the page names, in one change of the address
+    onReset: () => {
+      write({ ...Object.fromEntries(keys.map((key) => [key, null])), ...custom?.reset });
+      custom?.onReset?.();
+    },
+    ...(custom !== undefined && { custom }),
+  };
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main
@@ -142,15 +185,8 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           {props.intro}
         </div>
       )}
-      {(searched || filters.length > 0) && (
-        <FilterBar
-          {...(searched && { search: { label: props.searchLabel ?? t('calm.list.search') } })}
-          filters={filters}
-          values={values}
-          onChange={set}
-          onReset={reset}
-        />
-      )}
+      {(searched || filters.length > 0 || custom !== undefined) &&
+        (moreKey === undefined ? <FilterBar {...bar} /> : <AddressedBar {...bar} urlKey={moreKey} />)}
       {'body' in props ? (
         <>
           {props.sorts !== undefined && props.sorts.length > 0 && (
@@ -163,7 +199,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
       ) : props.ready === false ? (
         props.empty
       ) : (
-        <Listed {...props} query={query} values={values} filtered={active.length > 0} />
+        <Listed
+          {...props}
+          query={query}
+          values={values}
+          filtered={active.length > 0 || (custom !== undefined && (custom.chips.length > 0 || custom.active === true))}
+        />
       )}
     </main>
   );
