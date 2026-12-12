@@ -333,8 +333,10 @@ describe('OrchestratorScreen', () => {
     await waitFor(() =>
       expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben'),
     );
-    // `connecting`: the session runs, its claim is not confirmed yet - reconnecting, never "runs"
-    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator wird wieder verbunden');
+    // `connecting`: the session runs, its claim is not confirmed yet - being connected (also the first pairing, so
+    // never "again"; a reconnect is told by `step.reconnect` and `reason.claim_missing`), never "runs"
+    expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Der Orchestrator wird verbunden');
+    expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('wieder');
     expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('läuft');
     expect(screen.getByTestId('hosted.phase')).not.toHaveTextContent('freigegeben');
   });

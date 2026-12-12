@@ -33,7 +33,9 @@ agents, none is replaced). The flow at the hub:
    of the kept state into the session's VM (`pending`, step `restore`) and the hosted orchestrator's status is
    `connecting`, not `running` (`hosted.status`). Not claimed and nothing kept is `lost`: nothing can bring that claim
    back without the person, so the agent is revoked (`session_ended`) and the page "Orchestrator" connects the session
-   anew (ADR-082 section 9.9).
+   anew (ADR-082 section 9.9). So is a claim still `missing` `RESTORE_BOUND_SECONDS` after its first report: the hub
+   bounds a restore that keeps failing (`report_claim`, `expire_restores`). The device view names the stored claim
+   (`device_view`, `pairing.claim`).
 
 `allowed` (ADR-082 section 9.6): a main session (`not_main`) of a task in the owner's private organization - private,
 created by the owner and with no other active user member (`not_private`), of a task that is no analysis
@@ -89,6 +91,13 @@ LOST = "lost"
 """`hub.agent.vm_claim` (ADR-320 section 4): what the session's device last measured of the claim in the session's VM -
 `claimed` (the guest serves the orchestrator), `missing` (not claimed in the VM, and the device keeps its state for a
 restore) or `lost` (not claimed, and no state to restore: the agent is revoked); NULL while nothing was reported."""
+RESTORE_BOUND_SECONDS = 1800
+"""How long the hub orders the restore of a claim that stays `missing` (ADR-320 section 4): counted from the hub's time
+of the first `missing` report without a `claimed` one between (`vm_claim_missing_since`). A restore that has not
+succeeded by then never will without the person (a guest that keeps refusing the state, a device that keeps failing
+it): the claim becomes `lost` and the agent is revoked (`report_claim` at the next report, else the job
+`agents.restore_bound`), so the page "Orchestrator" connects the session anew instead of waiting forever. The hub
+decides this bound, never the device (KONZEPT E-76)."""
 
 
 @dataclass(frozen=True)
@@ -364,7 +373,10 @@ def _insert(
 def device_view(connection: Connection, device: UUID, session_id: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/device/sessions/{id}/orchestrator` for the session's device: the task owner, whether a
     request waits for keys (`requested`: requested after the newest pairing of the session, the session allowed) and
-    the current pairing with the stored handover `{ct, sig}` (null until the browser stored it)."""
+    the current pairing with the stored handover `{ct, sig}` (null until the browser stored it) and `claim`, the hub's
+    stored measurement of the claim in the session's VM (`vm_claim`: `claimed`, `missing` or null while nothing was
+    reported; step 6). Only `claim` `missing` of an `active` pairing tells the device that the VM lost the claim the hub
+    restores (the Telegram channel's `texts.RECONNECTING`, ADR-706)."""
     found = _on_device(connection, device, session_id)
     newest = _newest(connection, session_id)
     row = _live(newest, now)
@@ -378,6 +390,7 @@ def device_view(connection: Connection, device: UUID, session_id: UUID, now: dat
             "state": store.public_state(row[3], row[4], now),
             "expires_at": format_time(row[4]),
             "handover": handover,
+            "claim": row[9],
         }
     return {
         "session_id": str(session_id),
@@ -504,24 +517,49 @@ def report_claim(connection: Connection, device: UUID, report: ClaimReport, now:
     """Store what the session's device measured of the claim of its active orchestrator (module docstring, step 6);
     `(user, agent)` when the claim is `lost` and the agent was revoked now, else None. The session must run on the
     device (`404 not_found`, `403 forbidden`). A report of a pairing that is not the session's active orchestrator (an
-    older one, one revoked meanwhile) or one older than the stored report changes nothing."""
+    older one, one revoked meanwhile) or one older than the stored report changes nothing. A `missing` claim keeps the
+    hub's time of its first report (`vm_claim_missing_since`, cleared by `claimed`); one still missing
+    `RESTORE_BOUND_SECONDS` after it is `lost` as well."""
     _on_device(connection, device, report.session_id)
     row = connection.execute(
-        "SELECT user_id, vm_claim_at FROM hub.agent WHERE id = %s AND session_id = %s AND state = 'active' FOR UPDATE",
+        "SELECT user_id, vm_claim_at, vm_claim, vm_claim_missing_since FROM hub.agent WHERE id = %s"
+        " AND session_id = %s AND state = 'active' FOR UPDATE",
         (report.pairing_id, report.session_id),
     ).fetchone()
     if row is None or (row[1] is not None and row[1] > report.at):
         return None
     user = cast(UUID, row[0])
     value = CLAIMED if report.claim == CLAIMED else (MISSING if report.kept else LOST)
+    since = row[3] if row[2] == MISSING else now  # a stored `missing` has its time (`agent_vm_claim_missing_check`)
+    if value == MISSING and now - since >= timedelta(seconds=RESTORE_BOUND_SECONDS):
+        value = LOST
     connection.execute(
-        "UPDATE hub.agent SET vm_claim = %s, vm_claim_at = %s, vm_claim_outcome = %s WHERE id = %s",
-        (value, report.at, report.outcome, report.pairing_id),
+        "UPDATE hub.agent SET vm_claim = %s, vm_claim_at = %s, vm_claim_outcome = %s, vm_claim_missing_since = %s"
+        " WHERE id = %s",
+        (value, report.at, report.outcome, None if value == CLAIMED else since, report.pairing_id),
     )
     if value != LOST:
         return None
     store.revoke(connection, user, report.pairing_id, now, reason="session_ended")
     return user, report.pairing_id
+
+
+def expire_restores(connection: Connection, now: datetime) -> list[tuple[UUID, UUID]]:
+    """The bound of the restore (`RESTORE_BOUND_SECONDS`) without a new report (the device reports a claim only when it
+    or its outcome changed, so a restore that keeps failing alike reports nothing more): every active agent whose claim
+    is still `missing` the bound after its first report becomes `lost` and is revoked (`session_ended`), in the
+    caller's transaction (the job `agents.restore_bound`); the `(user, agent)` pairs revoked now."""
+    rows = connection.execute(
+        "SELECT id, user_id FROM hub.agent WHERE state = 'active' AND vm_claim = %s AND vm_claim_missing_since <= %s"
+        " ORDER BY id FOR UPDATE",
+        (MISSING, now - timedelta(seconds=RESTORE_BOUND_SECONDS)),
+    ).fetchall()
+    revoked = []
+    for agent_id, user in rows:
+        connection.execute("UPDATE hub.agent SET vm_claim = %s WHERE id = %s", (LOST, agent_id))
+        store.revoke(connection, user, agent_id, now, reason="session_ended")
+        revoked.append((user, agent_id))
+    return revoked
 
 
 def end_session(connection: Connection, session_id: UUID, now: datetime) -> list[tuple[UUID, UUID]]:

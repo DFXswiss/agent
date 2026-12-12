@@ -21,8 +21,10 @@ state, measures the claim in the session's VM and reports it to the hub, which o
   state is opened (`open_state`) and the guest of the session's VM takes it (`orchestrator_import`: it serves the
   tool's MCP server and reloads the session's agent with it, so the orchestrator's tools are back); the row then names
   that VM. The outcome goes to the hub with the claim: `restored` with `claimed`; `state_missing` (no state of the
-  pairing here) and `state_invalid` (it does not open) with `missing` and nothing kept; any other failure with
-  `missing` and the state still kept; a session that does not run reports nothing.
+  pairing here), `state_invalid` (it does not open) and `cred_key_missing` (its credential key epoch is not held here,
+  so it cannot be opened on this device either) with `missing` and nothing kept (`UNKEPT`); any other failure with
+  `missing` and the state still kept; a session that does not run reports nothing. How long a restore that keeps
+  failing is ordered is the hub's bound, not the device's.
 - `vouches(conn, session_ids)`: the sessions whose orchestrator state is kept for the pairing they hold - the golden
   switch moves such a paused session although it has no context checkpoint (`contexts.vm_retire`); the orchestrator's
   retire hook holds every other `handed_over` session (`vm_retire.checkpoints`).
@@ -61,6 +63,11 @@ ITEM = "orchestrator_claim"
 CLAIMED = "claimed"
 MISSING = "missing"
 RESTORED = "restored"
+UNKEPT = frozenset({"state_missing", "state_invalid", "cred_key_missing"})
+"""The outcomes of a restore whose state this device does not keep in a form it can open: none of the pairing here
+(`state_missing`), one that does not open (`state_invalid`), or one sealed under a credential key epoch this device
+does not hold (`cred_key_missing`). The measurement is reported as it is - missing, nothing kept (`kept` false) -, and
+the hub, not the device, draws the consequence (`lost`, ADR-320 section 4)."""
 
 
 def state_aad(session_id: str, pairing_id: str, owner_id: str, epoch: int) -> bytes:
@@ -287,7 +294,7 @@ async def restore_ordered(env: OrchestratorEnv, session_id: str, pairing_id: str
     env.line(f"orchestrator_restore {outcome} session_id={session_id}")
     if outcome == RESTORED:
         await _report(env, row, CLAIMED, kept=True, outcome=outcome)
-    elif outcome in ("state_missing", "state_invalid"):
+    elif outcome in UNKEPT:
         await _report(env, row, MISSING, kept=False, outcome=outcome)
     elif outcome != "not_running":
         await _report(env, row, MISSING, kept=True, outcome=outcome)

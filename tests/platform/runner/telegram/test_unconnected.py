@@ -8,8 +8,9 @@ delivered", although waiting could not help or the person could act:
 2. a live pairing at the hub without the matching `runner.orchestrator` row here (its cause, a registration whose
    answer was lost, is repaired in `orchestrator.work._register`, `tests/platform/runner/orchestrator/test_work.py`);
 3. a main session waiting in its terminal (`prompt_delivering` without an open prompt, KONZEPT E-56);
-4. after a VM switch, the row's pairing `active` at the hub while the new VM's guest has not claimed the orchestrator
-   (`state_conflict` without a cause, or `not_found`): `texts.RECONNECTING` at once.
+4. after a VM switch, the row's pairing `active` at the hub with its claim measured `missing` (`pairing.claim`) while
+   the new VM's guest has not claimed the orchestrator (`state_conflict` without a cause, or `not_found`):
+   `texts.RECONNECTING` at once; without that measurement of the hub the text is kept and delivered later.
 
 Where a real short transition runs (a confirmed pairing whose handover comes, a first prompt on its way) the text is
 kept, with its reason in the log.
@@ -402,29 +403,88 @@ def test_a_not_found_the_hub_cannot_judge_keeps_the_text(store_dsn: str, monkeyp
 
 
 @pytest.mark.parametrize("refused", [UNCLAIMED, NOT_FOUND], ids=["state_conflict", "not_found"])
-def test_an_active_pairing_the_new_vm_has_not_claimed_answers_at_once(
+def test_an_active_pairing_whose_claim_the_hub_measured_missing_answers_at_once(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, refused: GuestRefused
 ) -> None:
-    """After a VM switch the hub still names the row's pairing `active`, but the guest of the new VM has no claimed
-    orchestrator (`state_conflict` without a cause, or `not_found`): the text gets `texts.RECONNECTING` at once after
-    that one hand-over - no `MAX_HOLDS` silent passes, then "not delivered" -, logged `reconnecting` with the reason
-    `pairing_active`, and the update is settled: a later pass neither hands it over again nor answers it again."""
+    """After a VM switch the hub names the row's pairing `active` and stores its claim in the session's VM as `missing`
+    (the device's measurement it restores, `pairing.claim`), and the guest of the new VM has no claimed orchestrator
+    (`state_conflict` without a cause, or `not_found`): the text gets `texts.RECONNECTING` at once after that one
+    hand-over - no `MAX_HOLDS` silent passes, then "not delivered" -, logged `reconnecting` with the reason
+    `pairing_claim_missing`, and the update is settled: a later pass neither hands it over again nor answers it
+    again."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, row="handed_over")
         delivery = guest(rig, monkeypatch)
         delivery.env.failures = [refused, refused]
-        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active")
+        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active", claim="missing")
         rig.bot.updates = [message(1, "are you there?")]
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "are you there?")]
         assert rig.bot.sent == [(CHAT, texts.RECONNECTING)]
         assert await held(rig) == store.ANSWERED
-        assert settled("reconnecting", inbound.ACTIVE) in rig.env.log()
-        assert kept(inbound.ACTIVE) not in rig.env.log()
+        assert settled("reconnecting", inbound.CLAIM_MISSING) in rig.env.log()
+        assert kept(inbound.CLAIM_MISSING) not in rig.env.log()
         await poll(rig)
         assert delivery.env.handed == [(MAIN, "are you there?")]
         assert rig.bot.sent == [(CHAT, texts.RECONNECTING)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("refused", [UNCLAIMED, NOT_FOUND], ids=["state_conflict", "not_found"])
+@pytest.mark.parametrize(
+    "view",
+    [
+        connection(pairing=pairing_of(MAIN), state="active"),
+        connection(pairing=pairing_of(MAIN), state="active", claim="claimed"),
+        connection(pairing=pairing_of(MAIN), state="active", legacy=True),
+    ],
+    ids=["not_reported", "claimed", "hub_without_claim"],
+)
+def test_an_active_pairing_without_a_missing_claim_keeps_the_text_and_delivers_it_later(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, refused: GuestRefused, view: dict[str, Any]
+) -> None:
+    """The hub names the row's pairing `active` but does not store its claim as missing in the VM - nothing reported yet
+    (the first connection: the guest saves its claim only after `pair --session --handover`), `claimed` (a claim that
+    is still on its way or failed in the guest), or a hub before the field: the device does not decide that the VM was
+    switched (ADR-820). The text is kept as before, nothing answered, and handed over again once the guest has
+    claimed the orchestrator."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, row="handed_over")
+        delivery = guest(rig, monkeypatch)
+        delivery.env.failures = [refused]
+        rig.hub.orchestrator_views[MAIN] = view
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == bridge.HOLD_S
+        assert rig.bot.sent == []
+        assert await held(rig) == store.HELD
+        assert "reconnecting owner=" not in rig.env.log()
+        assert ("GET", f"/v1/device/sessions/{MAIN}/orchestrator") in rig.hub.routed
+        await poll(rig)
+        assert delivery.env.handed == [(MAIN, "are you there?"), (MAIN, "are you there?")]
+        assert await held(rig) == store.ACCEPTED
+        assert rig.bot.sent == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_registered_row_whose_pairing_is_active_with_a_missing_claim_goes_on_to_the_hand_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row whose keys are only `registered` while the hub names its pairing `active` with the claim `missing`: the
+    hand-over goes on as for any `active` pairing (the guest is the judge), the text is not kept for it."""
+
+    async def body(rig: Rig) -> None:
+        await ready(rig, row="registered")
+        delivery = guest(rig, monkeypatch)
+        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active", claim="missing")
+        rig.bot.updates = [message(1, "are you there?")]
+        assert await poll(rig) == 0.0
+        assert delivery.env.handed == [(MAIN, "are you there?")]
+        assert await held(rig) == store.ACCEPTED
+        assert kept(inbound.CLAIM_MISSING) not in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 

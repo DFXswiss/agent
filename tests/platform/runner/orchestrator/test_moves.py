@@ -294,10 +294,11 @@ def test_the_restore_is_carried_out_only_as_the_hub_orders_and_reported(store_ds
         assert k.guest.claimed_on == {VM, OTHER_VM}
         assert await moves.step(k.env) == ["unchanged"]
         assert any("orchestrator_restore restored" in line for line in k.lines)
-        # a kept state that no longer opens is a claim nothing can restore
+        # a kept state that no longer opens is a claim nothing can restore: one sealed under a credential key epoch
+        # this device does not hold is nothing kept either (the hub marks it lost instead of ordering it forever)
         await _exec(k, "UPDATE runner.orchestrator_state SET epoch = 9")
         assert await moves.restore_ordered(k.env, sid, pairing) == "cred_key_missing"
-        assert _claims(k)[-1] == ("missing", True, "cred_key_missing")
+        assert _claims(k)[-1] == ("missing", False, "cred_key_missing")
         await _exec(k, "UPDATE runner.orchestrator_state SET epoch = 1, ct = %s", b"\x00" * 40)
         assert await moves.restore_ordered(k.env, sid, pairing) == "state_invalid"
         assert _claims(k)[-1] == ("missing", False, "state_invalid")

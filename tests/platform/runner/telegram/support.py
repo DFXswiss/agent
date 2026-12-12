@@ -383,12 +383,23 @@ def world() -> World:
 REQUESTED_AT = "2026-11-25T10:00:00.000Z"
 
 
-def connection(sid: str = MAIN, *, requested: bool = False, pairing: str | None = None, state: str = "open") -> Json:
+def connection(
+    sid: str = MAIN,
+    *,
+    requested: bool = False,
+    pairing: str | None = None,
+    state: str = "open",
+    claim: str | None = None,
+    legacy: bool = False,
+) -> Json:
     """The hub's answer of `GET /v1/device/sessions/{id}/orchestrator` (`device_view`): whether a request of the owner's
-    browser waits for keys, and the session's live pairing (`pairing`: its ID, None for none)."""
-    live = None
+    browser waits for keys, and the session's live pairing (`pairing`: its ID, None for none) with the hub's stored
+    `claim` in the session's VM (`legacy`: a hub before that field, which names none)."""
+    live: Json | None = None
     if pairing is not None:
         live = {"pairing_id": pairing, "state": state, "expires_at": REQUESTED_AT, "handover": None}
+        if not legacy:
+            live["claim"] = claim
     return {
         "session_id": sid,
         "user_id": ALICE,

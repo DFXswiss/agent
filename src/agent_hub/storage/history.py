@@ -130,6 +130,7 @@ AGENT_WATCHED = (
     "vm_claim",
     "vm_claim_at",
     "vm_claim_outcome",
+    "vm_claim_missing_since",
 )
 """Every column of `agent` but its secrets and `last_used_at` (moved by every use)."""
 DEVICE_WATCHED = (

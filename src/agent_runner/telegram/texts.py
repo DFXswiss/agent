@@ -107,8 +107,9 @@ RECONNECTING = (
     "Dein Orchestrator verbindet sich nach einem Wechsel seiner Maschine neu, deshalb wurde deine Nachricht nicht"
     " weitergegeben. Bitte sende sie gleich noch einmal."
 )
-"""The hub names the pairing of the session's row `active`, but the guest has no claimed orchestrator (`state_conflict`
-without a cause, or `not_found`): after a VM switch the claim in the new VM is still missing (`inbound._unclaimed`)."""
+"""The hub names the pairing of the session's row `active` with its claim `missing` in the session's VM (its own
+measurement, `pairing.claim`), and the guest has no claimed orchestrator (`state_conflict` without a cause, or
+`not_found`): after a VM switch the hub restores the claim in the new VM (`inbound._unclaimed`)."""
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
     " confidential content here."

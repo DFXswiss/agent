@@ -128,6 +128,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("vm_claim", T),  # ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim
         ("vm_claim_at", TS),
         ("vm_claim_outcome", T),
+        ("vm_claim_missing_since", TS),
     ],
     # the owner of the key, for the export (rule E-66, migration 20261210092541_removed_archives)
     "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],

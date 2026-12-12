@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from agent_hub.agents import hosted
+from agent_hub.agents import hosted, orchestrator
+from agent_hub.agents import jobs as agent_jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.stream.publish import CLOSE_KEYS, MemoryPublisher
 from tests.platform.hub.agents.support import TestAgent, agent_row, rows
@@ -176,6 +177,106 @@ def test_the_end_of_the_session_ends_the_order(world: World, fleet: Fleet) -> No
     transition(scene, "resuming")
     transition(scene, "working")
     assert state_work(scene) == restore(scene, agent)
+
+
+def test_the_device_view_names_the_stored_claim(world: World, fleet: Fleet) -> None:
+    """The device view of the session's live pairing names the hub's stored claim (`pairing.claim`): null before any
+    report, then `claimed` or `missing` - the measurement the Telegram channel needs before it answers a text
+    "reconnecting" (ADR-820: the device does not decide that the VM was switched)."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    assert scene.device_view()["pairing"]["claim"] is None
+    device.claim(agent, "claimed")
+    assert scene.device_view()["pairing"]["claim"] == "claimed"
+    device.claim(agent, "missing")
+    view = scene.device_view()
+    contracts_registry().validate("api/device-session-orchestrator-get.response.json", view)
+    assert (view["pairing"]["state"], view["pairing"]["claim"]) == ("active", "missing")
+    # a lost claim revokes the agent: no live pairing any more
+    device.claim(agent, "missing", kept=False, outcome="cred_key_missing")
+    assert scene.device_view()["pairing"] is None
+
+
+def since_of(scene: Scene, agent: TestAgent) -> Any:
+    (found,) = rows(scene.hub, "SELECT vm_claim_missing_since FROM hub.agent WHERE id = %s", agent.agent_id)
+    return found[0]
+
+
+BOUND = orchestrator.RESTORE_BOUND_SECONDS
+
+
+def test_a_restore_that_keeps_failing_is_lost_at_the_next_report_after_the_bound(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """The hub bounds a restore that keeps failing (`RESTORE_BOUND_SECONDS` from the hub's time of the first `missing`
+    report): reports within the bound keep ordering the restore and keep the first time; a `claimed` report clears it,
+    so a later move starts a new bound; a report after the bound is `lost`, revokes the agent and lets the page pair
+    anew."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    device.claim(agent, "missing")
+    first = since_of(scene, agent)
+    assert first is not None
+    scene.hub.clock.advance(BOUND - 10)
+    device.claim(agent, "missing", outcome="restore_failed")
+    assert (claim_of(scene, agent), since_of(scene, agent)) == (("missing", "restore_failed"), first)
+    assert state_work(scene) == restore(scene, agent)
+    # claimed in between: the bound starts anew with the next missing claim
+    device.claim(agent, "claimed", outcome="restored")
+    assert since_of(scene, agent) is None
+    device.claim(agent, "missing")
+    second = since_of(scene, agent)
+    assert second > first
+    scene.hub.clock.advance(BOUND - 1)
+    device.claim(agent, "missing", outcome="restore_failed")
+    assert claim_of(scene, agent) == ("missing", "restore_failed")
+    published.clear()
+    # the push takes 0.3 s of the clock (`Device.claim`): this report arrives exactly at the bound
+    scene.hub.clock.advance(0.4)
+    device.claim(agent, "missing", outcome="import_failed")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")
+    assert since_of(scene, agent) == second  # kept with the lost claim (rule E-66)
+    assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
+    assert state_work(scene) == [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
+    after = status_of(scene)
+    assert (after["phase"], after["reason"]) == ("connecting", None)
+
+
+def test_the_job_bounds_a_restore_that_reports_nothing_more(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """The device reports a claim only when it or its outcome changed, so a restore that keeps failing alike reports
+    nothing more: the job `agents.restore_bound` makes a claim still `missing` at the bound `lost`, revokes the agent,
+    closes its streams and hints the device, and leaves a claimed or younger missing one alone."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    other = hosted_scene(world, fleet)
+    younger = orchestrator_of(other)
+    context = scene.hub.app.state.hub
+    device = Device(scene)
+    device.claim(agent, "missing", outcome="restore_failed")
+    scene.hub.clock.advance(BOUND - 1)
+    assert agent_jobs.restore_bound(context) == 0
+    Device(other).claim(younger, "missing")
+    assert claim_of(scene, agent) == ("missing", "restore_failed")
+    # exactly at the bound (the push above took 0.3 s of the clock)
+    scene.hub.clock.advance(0.7)
+    published.clear()
+    assert agent_jobs.restore_bound(context) == 1
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")
+    assert claim_of(scene, agent) == ("lost", "restore_failed")
+    assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
+    assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
+    assert state_work(scene) == [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
+    # the younger missing claim keeps its order; a second run revokes nothing more
+    assert claim_of(other, younger) == ("missing", None)
+    assert agent_jobs.restore_bound(context) == 0
 
 
 def test_the_status_function_needs_the_claim_for_running() -> None:

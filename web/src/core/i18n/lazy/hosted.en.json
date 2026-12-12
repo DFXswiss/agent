@@ -15,7 +15,7 @@
   "phase.waiting": "The orchestrator waits for the platform",
   "phase.starting": "Starting the orchestrator…",
   "phase.paused": "The orchestrator is paused",
-  "phase.connecting": "The orchestrator is reconnecting",
+  "phase.connecting": "The orchestrator is being connected",
   "phase.running": "The orchestrator runs",
   "session.requested": "Waiting for a computer",
   "session.vm_assigning": "A virtual machine is being assigned",

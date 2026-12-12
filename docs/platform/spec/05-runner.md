@@ -4252,10 +4252,15 @@ hub holds the claim `missing` (`hub.agent.vm_claim`) it lists the item `restore`
 kept state and the guest of the session's VM takes it (`.../orchestrator/import`: it serves the tool's MCP server and
 reloads the session's agent with it between turns, so the orchestrator's tools are back), then reports `claimed` with
 the outcome `restored`. The hosted orchestrator's status is `connecting`, not `running`, while the claim is `missing`.
-No state of the pairing here (`state_missing`) or one that does not open (`state_invalid`) is reported `missing` with
-nothing kept: the hub calls the claim `lost` and revokes the agent (`session_ended`), so the page "Orchestrator"
-connects the session anew; any other failure of the restore is reported with the claim still `missing` and kept, and
-the hub orders it again. The session's conversation continues from the task's messages; the agent is the same, no new
+No state of the pairing here (`state_missing`), one that does not open (`state_invalid`) or one sealed under a
+credential key epoch this device does not hold (`cred_key_missing`: it cannot be opened here either) is reported
+`missing` with nothing kept (`moves.UNKEPT`): the hub calls the claim `lost` and revokes the agent (`session_ended`), so
+the page "Orchestrator" connects the session anew; any other failure of the restore is reported with the claim still
+`missing` and kept, and the hub orders it again - within its own bound: a claim still `missing` 1800 s after the hub's
+time of its first `missing` report (`RESTORE_BOUND_SECONDS`, `hub.agent.vm_claim_missing_since`) becomes `lost` and
+revokes the agent, at the next report or by the hub's job `agents.restore_bound`. The device keeps no bound or count of
+its own. The device view `GET /v1/device/sessions/{id}/orchestrator` names the hub's stored claim (`pairing.claim`:
+`claimed`, `missing` or null); §17.8 answers a text "reconnecting" only for an `active` pairing with `claim` `missing`. The session's conversation continues from the task's messages; the agent is the same, no new
 approval. A move to another device does not carry the state: that runner keeps no row of the pairing and measures
 nothing (the residual of ADR-320 §4).
 
@@ -4533,11 +4538,14 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      device that served the bot) →
      `accepted` with that ID, nothing sent; a refusal `not_orchestrator` (`409
      state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; a `409
-     state_conflict` without a cause (its orchestrator is not claimed in the VM) → the hub is asked as above
-     (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or a live pairing
-     that is not the row's - the fixed text goes at once; any other `409
-     state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example
-     during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
+     state_conflict` without a cause or a `404 not_found` (its orchestrator is not claimed in the VM) → the hub is
+     asked as above (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or
+     a live pairing that is not the row's - the fixed text goes at once; where the hub names the row's pairing `active`
+     with its claim `missing` (`pairing.claim` of the device view: the hub's own measurement that the session's VM lost
+     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`);
+     an `active` pairing without that measurement (the first connection while the guest still claims, a claim that
+     failed in the guest, a hub before the field), any other answer of the hub and any other `409 state_conflict` →
+     `held` and offered again up to the hold limit - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
      (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4). An
