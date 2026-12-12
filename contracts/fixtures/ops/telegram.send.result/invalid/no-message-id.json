@@ -1,0 +1,11 @@
+{
+  "chat": {
+    "id": "-1001234567890",
+    "kind": "channel",
+    "title": "Example channel",
+    "username": "example_channel",
+    "unread": null,
+    "last_date": "2026-12-11T10:00:00.000Z"
+  },
+  "date": "2026-12-11T10:01:00.000Z"
+}

@@ -1513,8 +1513,10 @@ def test_classify_tells_voice_messages_and_files_apart() -> None:
     linked = Bot(version=1, bot_id=1, accounts=(Account(USER, CHAT, "2026-11-21T12:00:00.000Z"),))
     found = inbound.classify(voice(1, size=99), linked)
     assert (found.action, found.voice) == (inbound.VOICE, Voice(file_id="v1", duration=12, size=99))
-    forwarded = voice(1, forward_origin={"type": "hidden_user", "date": 1})
-    assert inbound.classify(forwarded, linked).action == inbound.TEXT_ONLY
+    # a forwarded voice message is no voice message of the user: a prompt that names it as not passed on (ADR-911)
+    forwarded = inbound.classify(voice(1, forward_origin={"type": "hidden_user", "date": 1}), linked)
+    assert (forwarded.action, forwarded.voice, forwarded.forwarded) == (inbound.PROMPT, None, True)
+    assert "[Not passed on: a voice message." in forwarded.text
     edited = voice(1)
     edited["edited_message"] = edited.pop("message")
     assert inbound.classify(edited, linked).action == inbound.TEXT_ONLY

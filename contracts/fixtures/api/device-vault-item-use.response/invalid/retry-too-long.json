@@ -1,0 +1,27 @@
+{
+  "id": "01930060-0000-7000-8000-000000000090",
+  "scope": "wg",
+  "scope_id": "0193000c-0000-7000-8000-00000000000c",
+  "kind": "login",
+  "version": 1,
+  "record": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930060-0000-7000-8000-000000000090",
+      "scope": "wg",
+      "scope_id": "0193000c-0000-7000-8000-00000000000c",
+      "kind": "login",
+      "version": 1,
+      "epoch": 1,
+      "author": "0193000a-0000-7000-8000-00000000000a",
+      "ts": "2026-12-10T12:00:00.000Z",
+      "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+      "nonce": "FhYWFhYWFhYWFhYW"
+    },
+    "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+    "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+  },
+  "held_until": "2026-12-11T10:15:00.000Z",
+  "retry_after_seconds": 61
+}

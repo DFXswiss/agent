@@ -422,6 +422,9 @@ class TelegramHub(CredHub):
     """The `(record_id, record_version)` of every report; a report of another record or another version than the
     stored one is `409 version_conflict` (`record_outdated`) whatever its state, as the hub answers it."""
     serving: str | None
+    forwarded_group: Json | None
+    """The `forwarded_group` a taken status is answered with (ADR-911; checked against the response contract), or None:
+    the empty answer of a hub of before, which the device takes as `decision_missing` (it groups nothing)."""
     orchestrator_views: dict[str, Json]
     """Per session the answer of `GET /v1/device/sessions/{id}/orchestrator` (`connection`; checked against its
     contract); a session without one is `404 not_found`."""
@@ -433,6 +436,7 @@ class TelegramHub(CredHub):
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
         self.confirmed, self.routed, self.checked_records = [], [], []
+        self.forwarded_group = None
         self.orchestrator_views, self.view_refusals = {}, []
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
@@ -443,6 +447,15 @@ class TelegramHub(CredHub):
         if parts[:3] == ["v1", "device", "sessions"] and parts[4:] == ["orchestrator"] and method == "GET":
             return self._orchestrator_view(parts[3])
         return super().route(method, target, body)
+
+    def _taken(self) -> Json:
+        """The answer to a taken status: the hub's `forwarded_group` (checked against the response contract), or the
+        empty answer of a hub of before (`forwarded_group` None)."""
+        if self.forwarded_group is None:
+            return {}
+        answer: Json = {"forwarded_group": self.forwarded_group}
+        self.check("api/device-telegram-put.response.json", answer)
+        return answer
 
     def _telegram_status(self, owner: str, body: Any) -> tuple[int, dict[str, Any]]:
         """`PUT /v1/device/telegram/{owner}` (the class docstring)."""
@@ -461,7 +474,7 @@ class TelegramHub(CredHub):
             return refused
         kept = {key: value for key, value in body.items() if key not in ("session_id", *CONFIRMED)}
         self.statuses.append((owner, kept))
-        return 200, {}
+        return 200, self._taken()
 
     def _orchestrator_view(self, sid: str) -> tuple[int, dict[str, Any]]:
         """`GET /v1/device/sessions/{id}/orchestrator`: the next of `view_refusals`, else the stored answer."""

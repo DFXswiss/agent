@@ -46,13 +46,12 @@ export interface ChartPreview {
   readonly span?: readonly [number, number] | undefined;
 }
 
-/** Stroke colors of the series (canvas colors, not CSS: contrast ≥ 4.5 on white). */
+/** Stroke colors of the series in the light theme (canvas colors, not CSS: contrast ≥ 4.5 on white). What a chart
+ *  draws with are the colours of the page's theme (`colors.ts`), whose light values these are. */
 export const SERIES_COLORS = ['#1d4ed8', '#b45309', '#047857', '#7c3aed'] as const;
 
-export const colorOf = (index: number): string => SERIES_COLORS[index % SERIES_COLORS.length]!;
-
-/** The colours of a preview (canvas and SVG colours): its background, its caption (contrast ≥ 4.5 on that background)
- *  and the line "now". */
+/** The colours of a preview in the light theme (canvas and SVG colours): its background, its caption (contrast ≥ 4.5
+ *  on that background) and the line "now". */
 export const PREVIEW_FILL = '#eff6ff';
 export const PREVIEW_TEXT = '#1e40af';
 export const NOW_STROKE = '#111827';

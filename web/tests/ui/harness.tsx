@@ -63,7 +63,14 @@ export async function makeApp(
 /** Renders the app at `path`; `before` runs on the app before the first render (e.g. restore, sign-in). */
 export async function renderApp(
   path: string,
-  options: { hub?: SimHub; auth?: FakeAuthenticator; languages?: string[]; persist?: Persist } = {},
+  options: {
+    hub?: SimHub;
+    auth?: FakeAuthenticator;
+    languages?: string[];
+    persist?: Persist;
+    /** The hub's configuration (default: `CONFIG`, a hub from before the feature switches). */
+    config?: PlatformConfig;
+  } = {},
   before?: (made: Awaited<ReturnType<typeof makeApp>>) => Promise<void>,
 ): Promise<Harness & { view: ReturnType<typeof render> }> {
   const made = await makeApp(options);

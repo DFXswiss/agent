@@ -53,6 +53,7 @@ FIELDS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
     "login": (frozenset({"password"}), frozenset({"username", "url"})),
     "secure_note": (frozenset({"text"}), frozenset()),
     "ssh_key": (frozenset({"private_key"}), frozenset({"public_key", "user", "hosts"})),
+    "telegram_account": (frozenset({"api_id", "api_hash", "session"}), frozenset()),
 }
 """The required and optional fields of the kinds a tool of this area uses (`contracts/vault/<kind>.json`)."""
 REASONS: Mapping[str, str] = {
@@ -96,11 +97,13 @@ REFUSED = "The hub refused the vault item for this device ({code}); nothing was 
 @dataclass(frozen=True)
 class Words:
     """The sentences of the refusals of one tool (the hub's reasons, the device that may not ask, a kind the tool
-    cannot use with `{kind}`); `WEB` those of the web request, `agent_runner.vaultuse.vm.WORDS` those of the VMs."""
+    cannot use with `{kind}`); `WEB` those of the web request, `agent_runner.vaultuse.vm.WORDS` those of the VMs.
+    `codes` names a reason whose code is not `rights_denied` (the tool `telegram`'s `rate`: `limit_exceeded`)."""
 
     reasons: Mapping[str, str]
     central: str
     kind: str
+    codes: Mapping[str, str] = field(default_factory=dict)
 
 
 WEB = Words(REASONS, CENTRAL, KIND)
@@ -133,18 +136,24 @@ def _refusal(refused: HubRefusal, words: Words = WEB) -> CheckFailed:
     if refused.status == 403:
         reason = refused.detail.get("reason")
         if isinstance(reason, str) and reason in words.reasons:
-            return CheckFailed("rights_denied", message=words.reasons[reason])
+            return CheckFailed(words.codes.get(reason, "rights_denied"), message=words.reasons[reason])
         return CheckFailed("rights_denied", message=words.central)
     return CheckFailed("upstream_error", message=REFUSED.format(code=refused.code))
 
 
-async def ask(context: Any, session_id: str, item_id: str, tool: str, words: Words = WEB) -> dict[str, Any]:
-    """The hub's answer to the use of the item for the session and the tool (module docstring)."""
+async def ask(
+    context: Any, session_id: str, item_id: str, tool: str, words: Words = WEB, *, operation_id: str | None = None
+) -> dict[str, Any]:
+    """The hub's answer to the use of the item for the session and the tool (module docstring); the tool `telegram`
+    names its operation (`operation_id`, ADR-904 stage S2b)."""
     sync = runtime(context)
     if sync is None:
         raise Unreachable
+    body = {"session_id": session_id, "tool": tool}
+    if operation_id is not None:
+        body["operation_id"] = operation_id
     try:
-        answer = await sync.client.request("POST", TARGET.format(id=item_id), {"session_id": session_id, "tool": tool})
+        answer = await sync.client.request("POST", TARGET.format(id=item_id), body)
     except HubTransportError:
         raise Unreachable from None
     except HubRefusal as refused:
@@ -239,11 +248,18 @@ async def use(
 
 
 async def use_answer(
-    context: Any, session_id: str, item_id: str, tool: str, kinds: frozenset[str], *, words: Words = WEB
+    context: Any,
+    session_id: str,
+    item_id: str,
+    tool: str,
+    kinds: frozenset[str],
+    *,
+    words: Words = WEB,
+    operation_id: str | None = None,
 ) -> tuple[Opened, dict[str, Any]]:
     """`use` with the hub's answer, for a tool that carries out a further decision of the hub in it (the SSH key's
-    `session_vm_only`, ADR-904 stage S1d)."""
-    answer = await ask(context, session_id, item_id, tool, words)
+    `session_vm_only`, ADR-904 stage S1d; the hold of a `telegram.send`, stage S2b)."""
+    answer = await ask(context, session_id, item_id, tool, words, operation_id=operation_id)
     kind = answer.get("kind")
     if kind in vault_format.KINDS and kind not in kinds:
         raise CheckFailed("params_invalid", message=words.kind.format(kind=kind))
