@@ -1,8 +1,10 @@
 """Context checkpoints of a session on the control socket (ADR-072 sections 2 and 7, 03-api.md section 7.1;
 ``contexts.py``).
 
-* ``POST /v1/sessions/{id}/context/export {workspace_max_bytes, transcript_max_bytes}`` -> ``application/x-tar``:
-  the context archive (``context.json``, ``transcript/``, ``work/``) in any state of a session whose sandbox exists
+* ``POST /v1/sessions/{id}/context/export {workspace_max_bytes, transcript_max_bytes, exclude}`` ->
+  ``application/x-tar``: the context archive (``context.json``, ``transcript/``, ``work/``) without what ``exclude``
+  names (the hub's rule, ADR-072 addendum 2026-12-12; an order without it is ``400 request_invalid``, cause
+  ``decision_missing``, ``exclude_of``) in any state of a session whose sandbox exists
   (also ``suspended``, ``stopped`` and ``failed``: the directories are kept after the end). Unknown session ``404
   not_found``; a session without conversation (or without a recorded task) ``409 state_conflict``; a transcript over
   ``transcript_max_bytes`` ``413 size_exceeded``; a workspace over ``workspace_max_bytes`` is left out
@@ -33,8 +35,9 @@ import sys
 import time
 import traceback
 from collections.abc import Callable, Generator, Iterable
+from typing import Any
 
-from agent_guest import contexts, fscrypt, sessions
+from agent_guest import contexts, fscrypt, screenshots, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.files import FilesError
@@ -74,6 +77,7 @@ def export_context(context: ControlContext, request: Request) -> Response:
     task_id = manager.task_id(session.id)
     if task_id is None:
         raise HttpError("state_conflict")
+    exclude = exclude_of(context, session.id, request.data)
     began = context.journal.clock.now()
     try:
         stream = contexts.export_context(
@@ -83,6 +87,7 @@ def export_context(context: ControlContext, request: Request) -> Response:
             created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
+            exclude=exclude,
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
         )
     except FilesError as error:
@@ -100,6 +105,18 @@ def export_context(context: ControlContext, request: Request) -> Response:
         raise HttpError("unavailable", cause="out_of_memory") from None
     body = _handed_out(stream, lambda: manager.saved(session.id, began))
     return Response(body=body, content_type="application/x-tar")
+
+
+def exclude_of(context: ControlContext, session_id: str, data: dict[str, Any]) -> contexts.Exclude:
+    """The order's ``exclude`` with the session's recorded screenshot files (``screenshots``); an order without it is
+    ``400 request_invalid`` with ``detail`` ``/exclude`` and cause ``decision_missing``: the guest keeps no rule of its
+    own of what a checkpoint leaves out (ADR-072 addendum 2026-12-12, ADR-820)."""
+    rule = data.get("exclude")
+    if rule is None:
+        raise HttpError("request_invalid", detail=["/exclude"], cause="decision_missing")
+    with context.journal.transaction() as db:
+        written = screenshots.recorded(db, context.journal.sealer, session_id)
+    return contexts.exclude_of(rule, written)
 
 
 def os_cause(error: OSError) -> str:

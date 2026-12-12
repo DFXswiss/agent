@@ -31,6 +31,8 @@ from .conftest import BOOT_ID, Guest
 VM = "vm-0a1b2c3d"
 ORG = "01930001-0000-7000-8000-000000000001"
 WG = "01930002-0000-7000-8000-000000000002"
+RULE = {"download_dir": ".browser/downloads", "image_placeholder": "-"}
+"""An `exclude` as the runner passes it on (the guest checks its form)."""
 SESSION = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 
 
@@ -621,13 +623,15 @@ def test_context_export_and_stage() -> None:
 
     async def body() -> Any:
         async with mock(handler) as client:
-            await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
+            await client.export_context(
+                SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6, exclude=RULE
+            )
             return await client.stage_context(SESSION, pieces(), 4)
 
     assert run(body()) == {"files": 2, "bytes": 4}
     assert b"".join(chunks) == b"tar-bytes"
     assert seen[0].url.path == f"/v1/sessions/{SESSION}/context/export"
-    assert json.loads(seen[0].content) == {"workspace_max_bytes": 5, "transcript_max_bytes": 6}
+    assert json.loads(seen[0].content) == {"workspace_max_bytes": 5, "transcript_max_bytes": 6, "exclude": RULE}
     assert seen[1].url.path == f"/v1/contexts/{SESSION}/stage"
     assert seen[1].headers["Content-Length"] == "4"
     assert seen[1].content == b"abcd"
@@ -656,14 +660,18 @@ def test_a_stage_names_the_folder_key_in_a_header_only() -> None:
 
 
 def test_context_export_failures() -> None:
+    seen_bodies: list[Any] = []
+
     async def body(response: httpx.Response | Exception) -> Any:
         def handler(_request: httpx.Request) -> httpx.Response:
+            seen_bodies.append(json.loads(_request.content))
             if isinstance(response, Exception):
                 raise response
             return response
 
         async with mock(handler) as client:
             with pytest.raises(GuestError) as caught:
+                # a guest of an older golden gets no rule: the body has no `exclude`
                 await client.export_context(SESSION, discard, workspace_max_bytes=0, transcript_max_bytes=1)
             return caught.value
 
@@ -671,3 +679,4 @@ def test_context_export_failures() -> None:
     assert isinstance(refused, GuestRefused)
     assert refused.error == "size_exceeded"
     assert isinstance(run(body(httpx.ConnectError("refused"))), GuestUnreachable)
+    assert seen_bodies == [{"workspace_max_bytes": 0, "transcript_max_bytes": 1}] * 2

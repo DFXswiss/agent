@@ -39,6 +39,7 @@ class StreamingGuest(ContextGuest):
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        exclude: Any = None,
         folder_key: str | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))

@@ -11,7 +11,7 @@
 - `src/agent_guest/catalog.py` | GU-09, GU-10
 - `src/agent_guest/clock.py` | none - time and IDs
 - `src/agent_guest/config.py` | GU-16, GU-26, GU-29
-- `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35, GU-37, GU-38
+- `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35
 - `src/agent_guest/contract_version.py` | none - version from files
 - `src/agent_guest/control.py` | GU-08, GU-21
 - `src/agent_guest/delivery.py` | GU-16, GU-17, GU-34
@@ -40,13 +40,14 @@
 - `src/agent_guest/routing.py` | GU-14
 - `src/agent_guest/scanner.py` | GU-26
 - `src/agent_guest/schema.py` | none - schema validator only
+- `src/agent_guest/screenshots.py` | none - records the path a screenshot tool's answer names as written (observation); which tools' files a checkpoint leaves out is the hub's `contexts.exclude` (ADR-072 addendum 2026-12-12)
 - `src/agent_guest/server.py` | GU-14
 - `src/agent_guest/sessions.py` | GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
 - `src/agent_guest/state.py` | none - carries out assignment
 - `src/agent_guest/ticker.py` | none - thread scheduling mechanic
 - `src/agent_guest/tmux.py` | none - tmux mechanics
 - `src/agent_guest/toolsready.py` | none - records a fact
-- `src/agent_guest/transcript.py` | AG-04, GU-26, GU-38
+- `src/agent_guest/transcript.py` | AG-04, GU-26
 - `src/agent_guest/waiting.py` | GU-23
 - `src/agent_guest/sandbox/__init__.py` | none - empty file
 - `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement
@@ -591,7 +592,7 @@
 - where: `src/agent_guest/contexts.py` `_transcript` (423)
 - names: `agent_guest.contexts:_transcript`
 - kind: policy-check, choose
-- decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks. The pictures that stay out of a checkpoint since the owner decision of 2026-12-12 are their own items, GU-37 and GU-38.
+- decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks.
 - inputs: the conversation ID, the files below the session's program directory, the fixed rule in the code.
 - hub knows today: nothing; it stores the sealed archive.
 - two devices differ: guests of different versions export different parts of the conversation, so the same checkpoint holds the file history on one VM and not on another, and a restore on another device finds a different set (CT-08 drops the file history again on the runner).
@@ -612,32 +613,6 @@
 - why: these are time limits of a login, policy and not physics; with ADR-538 P2 the login runs on the central executor, and the hub sends the limits with the login request as WP-25 says for the other time limits of a login. Found by the guard after Review 1 extended its scan to the legacy modules the runner imports.
 - adr538: P2
 - risk: low
-
-### GU-37  Which pictures of the browser tools the guest leaves out of a context checkpoint
-- where: `src/agent_guest/contexts.py` `SCREENSHOT_DIRS` (141), `DOWNLOAD_DIR` (144), `PICTURE_SUFFIXES` (147), `picture_path` (323), `_ContextExport.entry` (275)
-- names: `agent_guest.contexts:SCREENSHOT_DIRS`, `agent_guest.contexts:DOWNLOAD_DIR`, `agent_guest.contexts:PICTURE_SUFFIXES`, `agent_guest.contexts:picture_path`
-- kind: policy-check
-- decides: that the default directories of `browser_screenshot` and `workvm_browse` (`.browser/screenshots`, `.workvm/screenshots`) and every file below `.browser/downloads` whose suffix names a picture stay out of a context checkpoint of the workspace (counted as omitted), every other file goes in.
-- inputs: the path of each workspace file and the fixed lists in the code.
-- hub knows today: nothing; it stores the sealed archive and cannot see which files were left out.
-- two devices differ: a guest of an older image puts the screenshots and picture downloads into the checkpoint, so the hub stores pictures from one VM and not from another, and a restore finds them on one device only.
-- verdict: moves
-- why: the contract rule is the owner decision of 2026-12-12 (ADR-072 addendum 2026-12-12; ADR-085 and ADR-100 amendments): the hub stores no pictures of the browser or the screen. What a checkpoint leaves out is platform policy like GU-35: the hub, or for the sealed content the central executor of ADR-538 P7, sends the exclusion rule (the directories and the picture suffixes) with the checkpoint order, and the guest applies it and fails with `decision_missing contexts.exclude` without it.
-- adr538: P7
-- risk: medium
-
-### GU-38  That the guest replaces the pictures of a conversation by a placeholder in a context checkpoint
-- where: `src/agent_guest/transcript.py` `without_pictures` (172), the placeholder text (148); `src/agent_guest/contexts.py` `_ContextExport.add_conversation` (257)
-- names: `agent_guest.transcript:without_pictures`
-- kind: policy-check
-- decides: that every image block of a conversation line (`.jsonl`) is replaced by a fixed text block before the line goes into a context checkpoint, so the resumed conversation loads without the picture.
-- inputs: each complete line of the conversation file and the fixed placeholder in the code.
-- hub knows today: nothing; it stores the sealed archive.
-- two devices differ: a guest of an older image keeps the pictures of the conversation, so the hub stores them from one VM and not from another.
-- verdict: moves
-- why: the contract rule is the owner decision of 2026-12-12 (ADR-072 addendum 2026-12-12): the hub stores no pictures. Which content of a conversation a checkpoint keeps is platform policy (GU-35): the hub, or for the sealed content the central executor of ADR-538 P7, sends the exclusion rule (image blocks out, with the placeholder) with the checkpoint order; the guest carries the format change out.
-- adr538: P7
-- risk: medium
 
 ## Notes
 

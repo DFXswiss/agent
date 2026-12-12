@@ -387,13 +387,21 @@ class GuestClient:
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        exclude: Mapping[str, Any] | None = None,
         folder_key: str | None = None,
     ) -> None:
-        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`. `folder_key`
-        (ADR-776 section 4, a guest with `GUEST-FSCRYPT`): the session folder's key, which the guest adds before it
-        reads - the folder of a session that ended with a restart of its VM is locked until then."""
+        """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`, without what
+        `exclude` names (the hub's rule, ADR-072 addendum 2026-12-12; a guest with `CHECKPOINT-EXCLUDE`, None for an
+        older one). `folder_key` (ADR-776 section 4, a guest with `GUEST-FSCRYPT`): the session folder's key, which the
+        guest adds before it reads - the folder of a session that ended with a restart of its VM is locked until
+        then."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
-        body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}
+        body: dict[str, Any] = {
+            "workspace_max_bytes": workspace_max_bytes,
+            "transcript_max_bytes": transcript_max_bytes,
+        }
+        if exclude is not None:
+            body["exclude"] = dict(exclude)
         headers = {} if folder_key is None else {FOLDER_KEY_HEADER: folder_key}
         try:
             async with self._client.stream(

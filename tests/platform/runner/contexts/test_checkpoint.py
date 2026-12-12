@@ -11,8 +11,16 @@ from typing import Any
 import pytest
 
 from agent_guest import contract_version
+from agent_hub.contexts.device_state import EXCLUDE
 from agent_runner.contexts import store, vm_retire
-from agent_runner.contexts.checkpoint import MAX_ATTEMPTS, Checkpointer, current_key, declares_size, retry_delay
+from agent_runner.contexts.checkpoint import (
+    MAX_ATTEMPTS,
+    Checkpointer,
+    current_key,
+    declares_size,
+    exclude_rule,
+    retry_delay,
+)
 from agent_runner.contexts.session_state import OBSERVERS
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
@@ -26,7 +34,7 @@ from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
-from ..sessions.kit import TASK, WG, session_id
+from ..sessions.kit import EXCLUDING, TASK, WG, session_id
 from .kit import TURN, CKit, accept, archive, ckit, transport_error
 
 AT = "2026-11-21T12:00:02.000Z"
@@ -394,13 +402,13 @@ def test_the_object_size_goes_only_to_a_hub_that_takes_it(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
         senv = ck.pk.kit.session_env
-        senv.desired = {**(senv.desired or {})}
-        senv.desired.pop("contexts", None)
+        senv.desired = {**(senv.desired or {}), "contexts": dict(EXCLUDING)}  # no `api`: an older section
         assert await taken(ck, sid) == "taken"
         assert ck.store.put_bodies
         assert all("size" not in item for item in ck.store.put_bodies)
         ck.store.put_bodies.clear()
-        senv.desired = {**senv.desired, "contexts": {"api": 1, "max_object_bytes": 1, "log_max_object_bytes": 1}}
+        limits = {"api": 1, "max_object_bytes": 1, "log_max_object_bytes": 1}
+        senv.desired = {**senv.desired, "contexts": {**limits, **EXCLUDING}}
         ck.guest.archives[sid] = archive(work={"notes.txt": b"another turn"})
         assert await taken(ck, sid) == "taken"
         newest = (await objects(ck))[0]
@@ -427,6 +435,47 @@ def test_the_object_size_goes_only_to_a_hub_that_takes_it(rig: Rig) -> None:
 )
 def test_declares_size(desired: Any, expected: bool) -> None:
     assert declares_size(desired) is expected
+
+
+def test_the_export_order_carries_the_hubs_rule_and_none_goes_without_it(rig: Rig) -> None:
+    """ADR-072 addendum 2026-12-12, ADR-820: the runner passes the hub's `contexts.exclude` on with every export order
+    and keeps no rule of its own: without it no export is ordered, the checkpoint is postponed (`decision_missing`)."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        senv = ck.pk.kit.session_env
+        assert await taken(ck, sid) == "taken"
+        assert ck.guest.export_rules[sid] is None  # a guest of an older golden knows no rule
+        await guest_changes(ck, guest_features.EXCLUDE.name)
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"a turn"})
+        assert await taken(ck, sid) == "taken"
+        assert ck.guest.export_rules[sid] == dict(EXCLUDE)
+        ck.guest.export_rules.clear()
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"another turn"})
+        senv.desired = {
+            **(senv.desired or {}),
+            "contexts": {"api": 1, "max_object_bytes": 1, "log_max_object_bytes": 1},
+        }
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "postponed"
+        assert ck.guest.export_rules == {}  # no order went to the guest
+        assert any("export_refused error=decision_missing cause=contexts.exclude" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("desired", "expected"),
+    [
+        (None, None),
+        ({}, None),
+        ({"contexts": []}, None),
+        ({"contexts": {"api": 1}}, None),
+        ({"contexts": {"exclude": "all"}}, None),
+        ({"contexts": {"exclude": {"download_dir": "d"}}}, {"download_dir": "d"}),
+    ],
+)
+def test_exclude_rule(desired: Any, expected: Any) -> None:
+    assert exclude_rule(desired) == expected
 
 
 def test_upload_refusals_and_transport_errors(rig: Rig) -> None:

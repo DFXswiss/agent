@@ -253,8 +253,9 @@ following parts of §4 and of the consequences; the rest stands.
   claude.login.response.json`). Before it the device sends the picture of that frame apart, `POST
   /v1/device/requests/{id}/picture`: an envelope sealed to the requester exactly like a response, whose header `seq`
   is the frame and `final` false, with the plaintext `{frame, image}` (`contracts/requests/claude.login.picture.json`).
-  The response body is sealed, so the hub cannot refuse a picture inside it; the device holds the rule: the request
-  service refuses to seal any response body with a picture field (`agent_runner.requests.service.PICTURE_FIELD`).
+  The response body is sealed, so the hub cannot refuse a picture inside it; the contract is the rule: the request
+  service checks every `claude.login` response body against `claude.login.response.json` before it seals it and
+  refuses one that breaks it (`agent_runner.requests.service.check_body`, reason `format`).
 - **The hub only relays the picture**, like the live picture of ADR-085 §6: the unlogged table `hub.request_picture`
   (migration `20261212144627_request_pictures`) holds at most the newest picture per login request - an older or
   equal frame is dropped - and `GET /v1/device-requests/{id}` names it as `picture {frame, envelope}` while the request

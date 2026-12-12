@@ -282,6 +282,10 @@ SHA256 = Change("SHA256-REPOS")
 """The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
 operation parameters and results, and in the expected blobs of an import of changes."""
 
+EXCLUDE = Change("CHECKPOINT-EXCLUDE")
+"""The guest change that takes the hub's rule of what a checkpoint leaves out with the export order (`exclude`,
+ADR-072 addendum 2026-12-12) and refuses an order without it (`contexts.checkpoint`)."""
+
 RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 """The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
 

@@ -139,6 +139,19 @@ def declares_size(desired: Mapping[str, Any] | None) -> bool:
     return isinstance(api, int) and not isinstance(api, bool) and api >= 1
 
 
+EXCLUDE_FIELD = "exclude"
+"""The field of the section `contexts` with the hub's rule of what a checkpoint leaves out (ADR-072 addendum
+2026-12-12: the hub stores no pictures)."""
+
+
+def exclude_rule(desired: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The hub's `contexts.exclude` of the desired state, passed on unchanged with every export order (the guest
+    checks it against its contract); None when the hub sent none - then no export is ordered (`decision_missing`)."""
+    found = None if desired is None else desired.get(SIZE_SECTION)
+    rule = found.get(EXCLUDE_FIELD) if isinstance(found, Mapping) else None
+    return dict(rule) if isinstance(rule, Mapping) else None
+
+
 def retry_delay(attempts: int) -> float:
     """5 s doubling per failed attempt, at most one hour."""
     return float(min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2 ** min(attempts, 20)))
@@ -367,8 +380,15 @@ class Checkpointer:
 
     async def _export(self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None) -> None:
         """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`);
-        `_Stop` when the guest refuses or fails."""
+        `_Stop` when the guest refuses or fails. A guest with `guest_features.EXCLUDE` gets the hub's rule of what the
+        checkpoint leaves out (`exclude_rule`; postponed when the hub sent none: the device keeps no rule of its own);
+        a guest of an older golden knows no rule and exports as it did until its VM is replaced."""
         env = self.env
+        async with env.sessions.transaction() as conn:
+            ruled = await guest_features.current_guest(conn, vm.id, guest_features.EXCLUDE)
+        exclude = exclude_rule(env.sessions.desired) if ruled else None
+        if ruled and exclude is None:
+            raise _Stop("export_refused error=decision_missing cause=contexts.exclude", postpone=True)
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
                 await guest.export_context(
@@ -376,6 +396,7 @@ class Checkpointer:
                     out.write,
                     workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
+                    exclude=exclude,
                     folder_key=folder_key,
                 )
         except GuestRefused as refused:

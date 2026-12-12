@@ -47,9 +47,28 @@ for ever (rule E-66). Breaking for the removed field:
 - `api/requests-get.response.json`: optional `picture {frame, envelope}` or null - the relayed picture while the
   request is active (fixtures `valid/with-picture.json`, `invalid/picture-without-envelope.json`).
 
-The response body is sealed: the hub cannot refuse a picture inside a stored response. The runner holds the rule - its
-request service refuses to seal a response body with a picture field (`agent_runner.requests.service.PICTURE_FIELD`) -
-and the clients refuse such a `verify` as not following the contract.
+The response body is sealed: the hub cannot refuse a picture inside a stored response. The contract is the rule: the
+runner's request service checks every `claude.login` response body against `requests/claude.login.response.json`
+before it seals it and refuses one that breaks it (`agent_runner.requests.service.check_body`, `ResponseFormat`, reason
+`format`), and the clients refuse such a `verify` as not following the contract.
+
+## The context checkpoint (ADR-072 addendum 2026-12-12)
+
+The hub decides what a checkpoint leaves out and the devices apply it:
+
+- `api/device-state.response.json`: `contexts.exclude` (optional, absent from older hubs), the new
+  `guest/objects.json#/$defs/context_exclude` `{screenshot_dirs, download_dir, picture_suffixes, screenshot_tools,
+  image_placeholder}` (fixtures `valid/contexts.json`, `invalid/contexts-exclude-absolute-dir.json`).
+- `guest/session-context-export.request.json`: `exclude` (the same object), passed on by the runner with every export
+  order to a guest with the change `CHECKPOINT-EXCLUDE` (`src/agent_guest/contract_changes/CHECKPOINT-EXCLUDE.json`,
+  gate `guest_features.EXCLUDE`); the runner orders no such export without the hub's rule (`decision_missing`), and
+  the guest refuses an order without it (`400 request_invalid`, `detail.cause` `decision_missing`). Fixtures
+  `valid/with-exclude.json`, `invalid/exclude-suffix-without-dot.json`, `invalid/exclude-unknown-tool.json`,
+  `invalid/exclude-without-placeholder.json`.
+
+Compatibility of the checkpoint rule: hub first. A runner of this release takes no checkpoint of a guest with
+`CHECKPOINT-EXCLUDE` while its hub sends no `contexts.exclude`; a guest of an older golden gets no rule and exports as
+before until its VM is replaced.
 
 Compatibility: hub first (a runner of this release posts the picture to the new route, which an older hub answers
 `404`, and the login's check then fails). An older web or agent tool requires `image` in `verify` and counts the new

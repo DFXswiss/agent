@@ -280,21 +280,34 @@ the screen. A checkpoint carried them in two ways: the workspace held the screen
 work VM's browser, and the conversation file held every picture the agent looked at (a `Read` of an image, the answer
 of a screenshot tool, a pasted image) as base64.
 
-1. The guest leaves out of the workspace (`agent_guest.contexts.picture_path`) the default directories of the
-   screenshot tools - `.browser/screenshots` (`browser_screenshot`) and `.workvm/screenshots` (`workvm_browse`), each
-   counted once in `workspace_omitted` - and every picture file (by its suffix: PNG, JPEG, GIF, WebP, SVG, ...) in
-   `.browser/downloads` (`browser_download`). Other downloads stay. A picture saved under another path the agent chose
-   cannot be told from a file of the work and stays.
+0. **The hub decides the rule; the devices apply it** (ADR-820, E-76). The hub sends it in the desired state as
+   `contexts.exclude` (`agent_hub.contexts.device_state.EXCLUDE`, contract `guest/objects.json#/$defs/context_exclude`):
+   `screenshot_dirs`, `download_dir` with `picture_suffixes`, `screenshot_tools` and `image_placeholder`. The runner
+   passes it on unchanged with every export order (`POST /v1/sessions/{id}/context/export` `exclude`,
+   `agent_runner.contexts.checkpoint.exclude_rule`) and orders no export without it (postponed, `export_refused
+   error=decision_missing cause=contexts.exclude`); the guest applies only the rule of the order
+   (`agent_guest.contexts.Exclude`) and refuses an order without it (`400 request_invalid`, cause `decision_missing`).
+1. The guest leaves out of the workspace (`Exclude.picture_path`) the rule's `screenshot_dirs` - today
+   `.browser/screenshots` (`browser_screenshot`) and `.workvm/screenshots` (`workvm_browse`), each counted once in
+   `workspace_omitted` -, every file below `download_dir` (`.browser/downloads`, `browser_download`) whose suffix is
+   one of `picture_suffixes` (PNG, JPEG, GIF, WebP, SVG, ...), and every file a tool of `screenshot_tools` wrote, at
+   whatever path the agent chose: the guest forwards these tools and stores the runner's answer, which names the
+   written file (`file.path`, `screenshot`), and records that path for the session (`agent_guest.screenshots`,
+   `guest_meta` `screenshots:<session>`, sealed with the session's journal key, removed by the purge). Other downloads
+   and files stay.
 2. In every conversation file (`.jsonl` of §2 point 2, the subagents' files included) each line with a picture is
    written again without it (`agent_guest.transcript.without_pictures`): a content block `"type":"image"` of a message
-   or tool result becomes the text block `[image not stored: the hub stores no pictures]`, any other object
-   `"type":"image"` (Claude Code's `toolUseResult` of `Read`, an MCP result) keeps its shape with its `base64`/`data`
-   replaced by that text, and a line that names a picture but is no JSON is left out. Every other line keeps its bytes;
-   the JSON of a rewritten line stays valid, so a `--resume` loads the conversation. The transcript limit (§6) applies
-   to the cleaned files. JSONL files of the workspace are not conversation files and stay as they are.
-3. The archive is sealed before it reaches the hub (§3), so the hub cannot see a picture and cannot refuse one: the
-   guest enforces the rule at the export (tests: `tests/platform/guest/sessions/test_contexts.py`, the real export
-   through the control route and the stage of its archive).
+   or tool result becomes a text block with the rule's `image_placeholder` (today `[image not stored: the hub stores
+   no pictures]`), any other object `"type":"image"` (Claude Code's `toolUseResult` of `Read`, an MCP result) keeps its
+   shape with its `base64`/`data` replaced by that text, and a line that names a picture but is no JSON is left out.
+   Every other line keeps its bytes; the JSON of a rewritten line stays valid, so a `--resume` loads the conversation.
+   The transcript limit (§6) applies to the cleaned files. JSONL files of the workspace are not conversation files and
+   stay as they are.
+3. The archive is sealed before it reaches the hub (§3), so the hub cannot see a picture and cannot refuse one: it
+   decides the rule, and the guest applies it at the export (tests: `tests/platform/guest/sessions/test_contexts.py`,
+   the real export through the control route and the stage of its archive; `tests/platform/hub/device/test_state.py`
+   for the section; `tests/platform/runner/contexts/test_checkpoint.py` for the order). A hub without the rule gets no
+   new checkpoints from a runner of this release until it is updated (hub first).
 4. Nothing stored is changed or deleted (E-66): checkpoints already at the hub keep their pictures until a newer
    checkpoint of their task replaces them under the rules of §6. A guest of an older golden exports pictures until its
    VM is replaced.

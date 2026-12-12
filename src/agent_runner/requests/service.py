@@ -40,8 +40,9 @@ A request is announced by the hint `request {request_id}` or listed in `requests
 4. **answers** with encrypted, signed responses (`Flow.respond`): HPKE to the requester's X25519 key, signed by
    the device, `seq` 1..n per request without a gap, `final:true` on the last. The next `seq` is stored before the
    response is sent and the same envelope is resent on transport errors (the hub accepts an identical retry); a number
-   used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`. A
-   response never carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
+   used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`.
+   Every body is checked against its kind's contract before it is sealed (`check_body`, reason `format`), so no
+   response carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
    (`Flow.picture`, ADR-100 amendment of 2026-12-12);
 5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
    minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
@@ -69,10 +70,13 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
+from pathlib import Path
 from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from agent_guest.schema import SchemaSet, pointers
 from agent_runner import registry
 from agent_runner.crypto import request as request_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
@@ -131,9 +135,39 @@ def expiry(kind: str) -> float:
     return EXPIRY_BY_KIND.get(kind, EXPIRY_S)
 
 
-PICTURE_FIELD = "image"
-"""The field of a picture: never in a stored response (`RequestService.respond`); the picture of a check for humans
-goes through the hub's relay (`RequestService.picture`)."""
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
+"""The contracts of this installation's tree (the runner runs from its checkout, `agent_runner.vm.golden`)."""
+
+
+class ResponseFormat(ValueError):
+    """A response body that breaks its kind's contract (`requests/<kind>.response.json`): never sealed (reason
+    `format`)."""
+
+    reason = "format"
+
+
+@cache
+def _schemas() -> SchemaSet:
+    return SchemaSet(CONTRACTS)
+
+
+CHECKED_KINDS = frozenset({"claude.login"})
+"""The kinds whose response bodies are checked against their contract before they are sealed: `claude.login`, whose
+contract holds the owner's rule of 2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
+
+
+def check_body(kind: str, body: Mapping[str, object]) -> None:
+    """`ResponseFormat` unless `body` follows `requests/<kind>.response.json` (kinds of `CHECKED_KINDS`). The
+    contract is the rule: a stored `verify` of `claude.login` is `{step, frame}` and carries no picture since the
+    owner's decision of 2026-12-12 (the picture goes through the hub's relay, `RequestService.picture`)."""
+    if kind not in CHECKED_KINDS:
+        return
+    rel = f"requests/{kind}.response.json"
+    violations = _schemas().errors(rel, dict(body))
+    if violations:
+        raise ResponseFormat(f"format: {kind} response breaks its contract at {pointers(violations)}")
+
+
 ACTIVE, ANSWERED, FAILED, ABANDONED, REJECTED = "active", "answered", "failed", "abandoned", "rejected"
 CLOSED = frozenset({ANSWERED, FAILED, ABANDONED, REJECTED})
 ATTRIBUTE = "request_service"
@@ -668,11 +702,11 @@ class RequestService:
         the send) leaves a gap the hub answers with `409 seq_conflict` and `expected_seq`: the response is then sealed
         once more with the number the hub expects (only a lower one: a number is never reused upwards).
 
-        A response is stored at the hub for ever, so it never carries a picture (`PICTURE_FIELD`, the owner's decision
-        of 2026-12-12: the hub stores no pictures): such a body is refused before anything is sealed (`ValueError`);
-        a picture goes through `picture`."""
-        if PICTURE_FIELD in body:
-            raise ValueError("a device response never carries a picture")
+        The body is checked against its kind's contract before anything is sealed (`check_body`, `ResponseFormat`,
+        reason `format`): the hub cannot read a sealed response and keeps it for ever, so a body the contract does not
+        allow - such as a picture in a `verify` of `claude.login`, the owner's decision of 2026-12-12 - never leaves
+        the device; a picture goes through `picture`."""
+        check_body(request.kind, body)
         async with self.lock(request.id):
             async with session(self.context.pool) as conn:
                 await conn.execute(

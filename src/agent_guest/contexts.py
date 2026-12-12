@@ -14,15 +14,16 @@ A context archive (v1) is a tar stream with the members, in this order:
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
    out) and holds no picture: the hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum
    2026-12-12), so every line with a picture (a ``Read`` of an image, a screenshot of a tool, a pasted image) is
-   written again without it (``transcript.without_pictures``: a content block becomes the text block
-   ``transcript.NO_PICTURE``, another picture object keeps its shape without its bytes, a line that names a picture
-   but is no JSON is left out). Nothing else of a transcript is ever changed; the sealed archive leaves the hub no way
-   to check this, so the guest enforces it here. Settings, ``.claude.json``, commands, agents, skills, hooks and
-   credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
-   ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
-   edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
-   2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21 MB). An archive of an
-   older guest that still carries it is staged and restored as before
+   written again without it (``transcript.without_pictures``: a content block becomes a text block with the hub's
+   ``image_placeholder``, another picture object keeps its shape without its bytes, a line that names a picture but is
+   no JSON is left out). Nothing else of a transcript is ever changed. The rule comes with the export order
+   (``Exclude``, the hub's ``contexts.exclude`` of the desired state, which the runner passes on); the guest only
+   applies it, since the sealed archive leaves the hub no way to check it. Settings, ``.claude.json``, commands,
+   agents, skills, hooks and credentials are never exported, so a session cannot plant configuration into its
+   successor. Claude Code's ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a
+   copy of every file the agent edited, before each edit, for Claude Code's own rewind - not the conversation, and not
+   needed to resume it; on 2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21
+   MB). An archive of an older guest that still carries it is staged and restored as before
 3. ``work/<path>`` - the workspace: every directory (empty ones too, ``0755``), every regular file of the session user
    (``0755`` when any execute bit is set, else ``0644``) and every symbolic link whose target stays inside the
    workspace (a relative target as it is, an absolute one below the work directory made relative)
@@ -30,9 +31,10 @@ A context archive (v1) is a tar stream with the members, in this order:
 Every file is read with ``O_NOFOLLOW`` from root-owned parents through the walk of ``files.py``; members are owned
 by 0 with time 0. Left out of the workspace and counted in ``workspace_omitted``: names that are no valid path or
 have a protected name (``files.path_ok``: ``.git``, ``.claude``, ``CLAUDE.md``, ``AGENTS.md``, ...), the pictures of
-the browser and the screen (``picture_path``: the default directories of ``browser_screenshot`` and ``workvm_browse``,
-``.browser/screenshots`` and ``.workvm/screenshots``, each counted once, and picture files in ``.browser/downloads``;
-ADR-072 addendum 2026-12-12), links that leave
+the browser and the screen (``Exclude.picture_path``, ADR-072 addendum 2026-12-12: what the export order names - the
+screenshot directories, each counted once, the files with a picture suffix below the download directory, and every
+file a listed screenshot tool wrote at a path the agent chose, which the guest recorded from the tool's answer,
+``screenshots``), links that leave
 the workspace, devices and FIFOs, files of another owner, unreadable entries and directories deeper than
 ``files.MAX_DEPTH``. The runner tells the restored session and the user about them.
 
@@ -138,30 +140,44 @@ TURN_KINDS = frozenset({"user", "assistant"})
 UNSETTLED_STATES = frozenset({"agent_starting", "prompt_delivering", "working"})
 """States whose transcript is written all the time: exported at once (the periodic checkpoint)."""
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-SCREENSHOT_DIRS = (".browser/screenshots", ".workvm/screenshots")
-"""Where ``browser_screenshot`` (``agent_runner.workvm.browser``) and ``workvm_browse``
-(``agent_runner.workvm.manager``) save their pictures by default: never part of a checkpoint."""
-DOWNLOAD_DIR = ".browser/downloads"
-"""Where ``browser_download`` saves by default: a picture there stays out of a checkpoint (``PICTURE_SUFFIXES``), every
-other download stays in."""
-PICTURE_SUFFIXES = frozenset(
-    {
-        ".apng",
-        ".avif",
-        ".bmp",
-        ".gif",
-        ".heic",
-        ".heif",
-        ".ico",
-        ".jpeg",
-        ".jpg",
-        ".png",
-        ".svg",
-        ".tif",
-        ".tiff",
-        ".webp",
-    }
-)
+
+
+@dataclass(frozen=True)
+class Exclude:
+    """What a checkpoint leaves out, as the export order names it (``exclude`` of
+    ``contracts/guest/session-context-export.request.json``; the hub sends it as ``contexts.exclude`` of the desired
+    state, ADR-072 addendum 2026-12-12: the hub stores no pictures). The guest decides none of it."""
+
+    screenshot_dirs: tuple[str, ...]
+    download_dir: str
+    picture_suffixes: frozenset[str]
+    image_placeholder: str
+    screenshot_files: frozenset[str] = frozenset()
+    """The workspace paths a screenshot tool of the order's ``screenshot_tools`` wrote (``screenshots.recorded``)."""
+
+    def picture_path(self, path: str) -> bool:
+        """A workspace path the order leaves out: below a screenshot directory, a file below the download directory
+        whose suffix is a picture suffix, or a file a listed screenshot tool wrote."""
+        if path in self.screenshot_files:
+            return True
+        if any(path == top or path.startswith(f"{top}/") for top in self.screenshot_dirs):
+            return True
+        return (
+            path.startswith(f"{self.download_dir}/") and posixpath.splitext(path)[1].casefold() in self.picture_suffixes
+        )
+
+
+def exclude_of(rule: dict[str, Any], written: Iterable[tuple[str, str]] = ()) -> Exclude:
+    """The ``Exclude`` of an order's checked ``exclude`` object, with the files of ``written`` (``(tool, path)``, what
+    the guest recorded) whose tool the order lists."""
+    tools = frozenset(rule["screenshot_tools"])
+    return Exclude(
+        screenshot_dirs=tuple(rule["screenshot_dirs"]),
+        download_dir=rule["download_dir"],
+        picture_suffixes=frozenset(suffix.casefold() for suffix in rule["picture_suffixes"]),
+        image_placeholder=rule["image_placeholder"],
+        screenshot_files=frozenset(path for tool, path in written if tool in tools),
+    )
 
 
 # -- export --------------------------------------------------------------------------------------------------------
@@ -204,9 +220,17 @@ class _ContextExport(files._Export):
 
     workspace: str = ""
     """The work directory when this walk exports it (directories and links are kept); empty for the transcript."""
+    exclude: Exclude | None = None
+    """The order's rule of what stays out (``export_context`` always gives it)."""
     omitted: int = 0
     dirs: list[str] = field(default_factory=list)
     links: list[str] = field(default_factory=list)
+
+    @property
+    def rule(self) -> Exclude:
+        """The order's ``exclude`` (``export_context`` always gives it)."""
+        assert self.exclude is not None
+        return self.exclude
 
     def skip(self, path: str, reason: str) -> None:
         super().skip(path, reason)
@@ -257,10 +281,11 @@ class _ContextExport(files._Export):
     def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
         """The complete lines of a conversation file without pictures (``transcript.without_pictures``) as the member
         ``path``; returns its length."""
+        placeholder = self.rule.image_placeholder
         with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
             length = 0
             for line in complete_lines(reader):
-                data = transcript.without_pictures(line)
+                data = transcript.without_pictures(line, placeholder)
                 length += len(data)
                 if self.bytes + length > self.limit:
                     raise FilesError("size_exceeded")
@@ -272,7 +297,7 @@ class _ContextExport(files._Export):
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         if path in self.added:
             return
-        if not files.path_ok(path) or (self.workspace and picture_path(path)):
+        if not files.path_ok(path) or (self.workspace and self.rule.picture_path(path)):
             self.added.add(path)
             self.omitted += 1
             return
@@ -318,15 +343,6 @@ def complete_lines(reader: _Reader) -> Iterator[bytes]:
         *lines, carry = (carry + data).split(b"\n")
         for line in lines:
             yield line + b"\n"
-
-
-def picture_path(path: str) -> bool:
-    """A workspace path that holds a picture of the browser or the screen: anything below ``SCREENSHOT_DIRS``, or a file
-    below ``DOWNLOAD_DIR`` whose suffix is one of ``PICTURE_SUFFIXES``; the hub stores no pictures (ADR-072 addendum
-    2026-12-12)."""
-    if any(path == top or path.startswith(f"{top}/") for top in SCREENSHOT_DIRS):
-        return True
-    return path.startswith(f"{DOWNLOAD_DIR}/") and posixpath.splitext(path)[1].casefold() in PICTURE_SUFFIXES
 
 
 def _dir_info(path: str) -> tarfile.TarInfo:
@@ -549,10 +565,12 @@ def export_context(
     created_at: str,
     workspace_max: int,
     transcript_max: int,
+    exclude: Exclude,
     clock: Settle | None = None,
 ) -> files.Stream:
-    """The context archive of ``session`` as a stream (see the module docstring); ``clock`` (the session's current
-    state and the clocks) lets the export wait for a quiet transcript - without it the session counts as ``working``.
+    """The context archive of ``session`` as a stream (see the module docstring), leaving out what the order's
+    ``exclude`` names; ``clock`` (the session's current state and the clocks) lets the export wait for a quiet
+    transcript - without it the session counts as ``working``.
     """
     claude_session_id = session.claude_session_id
     if session.uid < 0 or claude_session_id is None:
@@ -573,7 +591,13 @@ def export_context(
         try:
             with archive:
                 part = _ContextExport(
-                    session, stage, archive, prefix=f"{TRANSCRIPT}/", limit=transcript_max, mode=MEMBER_MODE
+                    session,
+                    stage,
+                    archive,
+                    prefix=f"{TRANSCRIPT}/",
+                    limit=transcript_max,
+                    mode=MEMBER_MODE,
+                    exclude=exclude,
                 )
                 _transcript(part, base, claude_session_id, slug)
                 transcript_end = archive.offset
@@ -589,6 +613,7 @@ def export_context(
                 limit=workspace_max,
                 mode=MEMBER_MODE,
                 workspace=session.workspace,
+                exclude=exclude,
             )
             included = _workspace(work, session)
             work_end = archive.offset

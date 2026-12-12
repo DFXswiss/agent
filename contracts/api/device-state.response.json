@@ -1189,6 +1189,10 @@
             },
             "log_max_object_bytes": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "exclude": {
+              "$ref": "../guest/objects.json#/$defs/context_exclude",
+              "description": "ADR-072 addendum 2026-12-12: what a context checkpoint leaves out (the hub stores no pictures); the runner passes it on with every export order and orders no export without it (decision_missing contexts.exclude). Absent from older hubs"
             }
           },
           "required": [
