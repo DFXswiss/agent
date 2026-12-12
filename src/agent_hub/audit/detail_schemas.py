@@ -765,6 +765,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "no_permission",
                         "too_large",
                         "failed",
+                        "hub_error",
                     ],
                 }
             ],
@@ -1093,6 +1094,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1157,6 +1159,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1221,6 +1224,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1285,6 +1289,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1349,6 +1354,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1413,6 +1419,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1477,6 +1484,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1541,6 +1549,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1605,6 +1614,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -3392,4 +3402,65 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "read.vault.items": {"properties": {}, "required": []},
     "read.vault.item": {"properties": {}, "required": []},
+    "monitor.delivered": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["wake_id"],
+    },
+    "monitor.run": {
+        "properties": {
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["ok", "error", "timeout"]}],
+            "error_code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "hits": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "operations": [{"type": "integer", "minimum": 0, "maximum": 10000}],
+        },
+        "required": ["run_id", "outcome", "error_code", "hits", "operations"],
+    },
+    "monitor.state": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["running", "degraded", "stale", "paused"]}],
+            "reason": [
+                {"type": "string", "enum": ["person", "wake_cap", "cost_cap", "error", "timeout"]},
+                {"type": "null"},
+            ],
+            "from_state": [{"type": "string", "enum": ["running", "degraded", "stale", "paused"]}],
+            "from_reason": [
+                {"type": "string", "enum": ["person", "wake_cap", "cost_cap", "error", "timeout"]},
+                {"type": "null"},
+            ],
+        },
+        "required": ["state", "reason", "from_state", "from_reason"],
+    },
+    "monitor.update": {
+        "properties": {
+            "interval_s": [{"type": "integer", "minimum": 60, "maximum": 86400}],
+            "wakes_per_hour": [{"type": "integer", "minimum": 1, "maximum": 60}],
+            "daily_cost_cap_micro_usd": [{"type": "integer", "minimum": 0, "maximum": 1000000000000}],
+            "paused": [{"type": "boolean"}],
+        },
+        "required": [],
+    },
+    "monitor.wake": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["hits", "degraded"]}],
+            "new": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "changed": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "cleared": [{"type": "integer", "minimum": 0, "maximum": 50}],
+        },
+        "required": ["wake_id", "run_id", "kind", "new", "changed", "cleared"],
+    },
+    "read.monitors": {"properties": {}, "required": []},
+    "read.task.monitor": {"properties": {}, "required": []},
 }

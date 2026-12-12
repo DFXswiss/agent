@@ -284,6 +284,40 @@
     "data_attention": {
       "$ref": "../../api/objects.json#/$defs/attention_row"
     },
+    "data_pr_watch": {
+      "type": "object",
+      "description": "the merge state the platform keeps for a link after a report changed it (PR-LIST-OPEN, ADR-608), for browsers whose user reads the link's workgroup",
+      "properties": {
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "tag": {
+          "$ref": "../../common.json#/$defs/b64u_32"
+        },
+        "watch": {
+          "anyOf": [
+            {
+              "$ref": "../../api/objects.json#/$defs/pr_watch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "wg_id",
+        "epoch",
+        "tag",
+        "watch"
+      ],
+      "additionalProperties": false
+    },
     "frame_hello": {
       "type": "object",
       "properties": {
@@ -488,6 +522,23 @@
       ],
       "additionalProperties": false
     },
+    "frame_pr_watch": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "pr_watch"
+        },
+        "data": {
+          "$ref": "#/$defs/data_pr_watch"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "frame": {
       "description": "one frame: event name and JSON data",
       "oneOf": [
@@ -538,6 +589,9 @@
         },
         {
           "$ref": "#/$defs/frame_repo_overview"
+        },
+        {
+          "$ref": "#/$defs/frame_pr_watch"
         }
       ]
     },

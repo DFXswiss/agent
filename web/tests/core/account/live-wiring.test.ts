@@ -69,6 +69,7 @@ describe('live wiring of the app session', () => {
   it('watches no terminal and keeps no terminal context (KONZEPT E-46)', async () => {
     const { app, wirings, org } = await setup();
     app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
     expect(Object.keys(wirings[0]!)).not.toContain('terminals');
     expect('terminal' in app).toBe(false);
     expect('watchTerminal' in app).toBe(false);
@@ -77,6 +78,7 @@ describe('live wiring of the app session', () => {
   it('makes the mounted views read their newest page after resync', async () => {
     const { app, store, wirings, org } = await setup();
     app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
     const refresh = vi.fn();
     const release = show(store, { scope: org, task: 't1', refresh });
     wirings[0]!.onFrame!('task', {});

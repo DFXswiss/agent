@@ -29,7 +29,9 @@ RUN-09 items 10 and 24). Fixture `valid/credential.json`.
 
 ## Journal kinds `platform.read` and `platform.refused` (additive)
 
-03-api.md section 8: "every call is journaled; every read is also an audit row". Two kinds are added to
+03-api.md section 8: "every call is journaled; every read is also an audit row" (update, ADR-063 §3 addendum,
+2026-12-12: identical reads within 300 s are counted in one `audit.repeat` row instead of a row each). Two kinds are
+added to
 `guest/journal/` (`INDEX.json`, `record.json`, one body file each, fixtures):
 
 - `platform.read {tool:"get_notifications", result_count}` - the one read the guest answers itself (its pings). The

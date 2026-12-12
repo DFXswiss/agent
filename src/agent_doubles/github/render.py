@@ -263,6 +263,8 @@ def repository(
         if repo.parent is not None:  # a fork names its parent and the root of its network (HOT-33)
             data["parent"] = repository(urls, repo.parent, form="pull")
             data["source"] = repository(urls, repo.parent.root, form="pull")
+        if repo.shows_merge_settings:  # GitHub shows the merge settings to an admin of the repository only
+            data.update(repo.merge_settings)
         return data
     omitted = PULL_REPO_OMITS if form == "pull" else PULL_REPO_OMITS - {"permissions"}
     return {key: value for key, value in data.items() if key not in omitted}

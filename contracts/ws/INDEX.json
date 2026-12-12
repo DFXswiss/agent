@@ -69,6 +69,10 @@
         {
           "type": "repo_overview",
           "data": "ws/sse/repo_overview.json"
+        },
+        {
+          "type": "pr_watch",
+          "data": "ws/sse/pr_watch.json"
         }
       ],
       "from_client": []
