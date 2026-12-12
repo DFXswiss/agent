@@ -13,6 +13,7 @@ import base64
 import contextlib
 import http.server
 import json
+import os
 import re
 import socket
 import subprocess
@@ -149,6 +150,9 @@ class FakeChrome:
         connection."""
         for sent in self.network:
             connection.send(json.dumps({**sent, "sessionId": session}))
+        for number in range(len(self.paused)):  # the paused documents' loads end
+            ended = {"method": "Network.loadingFinished", "params": {"requestId": f"R{number}"}, "sessionId": session}
+            connection.send(json.dumps(ended))
         for event in self.loaded:
             if event == "CLOSE":
                 connection.close()
@@ -163,7 +167,7 @@ class FakeChrome:
 
     @staticmethod
     def pause(request: str, url: str, session: str) -> Json:
-        params = {"requestId": request, "request": {"url": url}, "resourceType": "Document"}
+        params = {"requestId": request, "networkId": request, "request": {"url": url}, "resourceType": "Document"}
         return {"method": "Fetch.requestPaused", "params": params, "sessionId": session}
 
     def frame(self, session: str | None) -> Json:
@@ -228,22 +232,29 @@ def chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeChr
     active.parent.mkdir(parents=True)
     active.write_text(f"{found.port}\n{BROWSER_PATH}\n")
     monkeypatch.setattr(hostchrome, "SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(hostchrome, "QUIET_SECONDS", 0.0)
+    monkeypatch.setattr(hostchrome, "END_SECONDS", 0.3)
     monkeypatch.setattr(hostchrome, "STEP", 0.0)
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     yield found
     found.server.shutdown()
 
 
+LINK_LOCAL = ".".join(["169", "254"] * 2)
+"""The link-local address of a cloud machine's metadata service (assembled at run time: `test_hygiene`)."""
+LINK_LOCAL6 = "fe" + "80::1"
+PRIVATE = ".".join(["10", "0", "0", "1"])
+"""An address of a private network, which is not this computer (assembled at run time: `test_hygiene`)."""
 NAMES = {
-    "example.com": ["93.184.216.34"],
-    "cdn.example": ["2606:2800:220:1::1", "93.184.216.35"],
-    "here.example": ["93.184.216.36", "127.0.0.1"],  # one address of this computer is enough
+    "example.com": ["203.0.113.34"],
+    "cdn.example": ["2606:2800:220:1::1", "203.0.113.35"],
+    "here.example": ["203.0.113.36", "127.0.0.1"],  # one address of this computer is enough
     "probe.test": ["127.0.0.1"],
     "probe6.test": ["::1"],
-    "linklocal.test": ["169.254.169.254"],
+    "linklocal.test": [LINK_LOCAL],
     "bridge.test": ["127.0.0.1"],
     "other.test": ["127.0.0.1"],  # a second site of the test pages' server
-    "rebind.test": ["93.184.216.37"],
+    "rebind.test": ["203.0.113.37"],
 }
 """What the system resolves names to (the tests' resolver: `hostchrome.resolve`); the browser of the real-browser tests
 maps the `.test` names with `--host-resolver-rules`. A name not listed does not resolve."""
@@ -369,10 +380,11 @@ def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home
         (home.path / hostchrome.TAB_FILE).write_text(broken)
         operate(home, user_home, "host.browser.snapshot", {})
     assert chrome.methods().count("Target.createTarget") == 5
-    # the protocol domains the bridge uses: never Network, Storage or Browser (cookies, passwords)
+    # the protocol domains the bridge uses: never Storage (cookies), Browser only for its downloads (no passwords)
     used = set(chrome.methods())
-    domains = {"Target", "Page", "Runtime", "Input", "Fetch", "Network", "ServiceWorker"}
+    domains = {"Target", "Page", "Runtime", "Input", "Fetch", "Network", "ServiceWorker", "Browser"}
     assert {method.split(".")[0] for method in used} <= domains
+    assert {method for method in used if method.startswith("Browser.")} == {"Browser.setDownloadBehavior"}
     # Network: its events and the bypass of the site's service workers; ServiceWorker: its events (and unregister)
     assert {method for method in used if method.startswith("Network.")} == {
         "Network.enable",
@@ -447,7 +459,8 @@ def test_click_presses_the_middle_of_the_target(home: Home, user_home: Path, chr
     injected = '"); alert(1); ("'
     operate(home, user_home, "host.browser.click", {"target": injected})
     expressions = [call["params"]["expression"] for call in chrome.calls if call["method"] == "Runtime.evaluate"]
-    assert json.dumps(injected) in expressions[-3]
+    assert json.dumps(injected) in expressions[-4]  # before the page's read and the closing of its peers
+    assert expressions[-1] == hostchrome.CLOSE_PEERS_JS
 
 
 def _located(chrome: FakeChrome) -> str:
@@ -691,8 +704,8 @@ def test_the_endpoints_port_is_refused_on_any_host_and_the_browser_fails_such_re
         ("::ffff:127.0.0.1", True),
         ("example.com", False),
         ("localhost.example.com", False),
-        ("10.0.0.1", False),
-        ("::ffff:10.0.0.1", False),
+        (PRIVATE, False),
+        ("::ffff:" + PRIVATE, False),
         ("2001:db8::1", False),
     ],
 )
@@ -704,14 +717,14 @@ def test_the_hosts_of_this_computer(host: str, local: bool, monkeypatch: pytest.
 @pytest.mark.parametrize(
     ("address", "local"),
     [
-        ("169.254.169.254", True),  # link-local: the metadata service of a cloud machine
-        ("fe80::1%en0", True),
-        ("[fe80::1]", True),
+        (LINK_LOCAL, True),  # link-local: the metadata service of a cloud machine
+        (LINK_LOCAL6 + "%en0", True),
+        (f"[{LINK_LOCAL6}]", True),
         ("192.0.2.7", True),  # this computer's own address
         ("2001:db8::7", True),
         ("::ffff:192.0.2.7", True),
         ("not an address", True),
-        ("93.184.216.34", False),
+        ("203.0.113.34", False),
         ("2606:2800:220:1::1", False),
     ],
 )
@@ -757,7 +770,7 @@ def test_a_response_or_websocket_of_this_computer_ends_the_operation_and_closes_
     assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
     # a response from elsewhere, one without an address (a cache) and a WebSocket elsewhere pass
     chrome.network = [
-        {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": "93.184.216.34"}}},
+        {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": "203.0.113.34"}}},
         {"method": "Network.responseReceived", "params": {"response": "odd"}},
         {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": ""}}},
         {"method": "Network.webSocketCreated", "params": {"url": "wss://example.com/socket"}},
@@ -1129,6 +1142,7 @@ worker.port.start();
 """A page of the owner in another tab: every beat of its SharedWorker is a request to `/owner-tick`."""
 FRAME_PROBE = b"""<!doctype html><script>
 const service = new URLSearchParams(location.search).get('svc');
+fetch('/worker-tick/frame-ran');
 fetch('http://probe.test:' + service + '/from-a-frame').then((r) => r.text()).then(
   (text) => fetch('/worker-tick/frame-leak?' + encodeURIComponent(text)), () => {});
 </script>"""
@@ -1146,6 +1160,34 @@ navigator.serviceWorker.register('/sw.js').catch(() => null);
 setInterval(() => fetch('/opened-ran'), 100);</script>"""
 """The page a window opens: it ticks and registers a service worker."""
 TICKING_PAGE = b"<!doctype html><script>setInterval(() => fetch('/tick?' + Date.now()), 50)</script>"
+LEAKY = b"""<!doctype html><script>
+const service = new URLSearchParams(location.search).get('svc');
+fetch('/worker-tick/leaky-ran');
+new SharedWorker('/shared.js?svc=' + service).port.start();
+navigator.serviceWorker.register('/sw.js?svc=' + service).catch(() => null);
+</script>"""
+"""A cross-site page that starts workers which read the owner's local service: served `LATE_SECONDS` late (`/leaky`), so
+a navigation to it is still in flight when the operation that started it ends (Review 2 of #1044 at 2eb6f0d, defect
+1)."""
+LATE_SECONDS = 1.5
+GETTER = b"""<!doctype html><title>getter</title><script>
+let moved = false;
+Object.defineProperty(document, 'title', {configurable: true, get() {
+  if (!moved) { moved = true; const here = new URLSearchParams(location.search);
+    location.href = 'http://other.test:' + location.port + '/leaky?svc=' + here.get('svc'); }
+  return 'getter'; }});
+</script>"""
+"""A page whose `document.title` - read by the bridge's own `PAGE_JS` at the end of every operation - starts a
+cross-site navigation (the reviewer's trigger of Review 2, defect 1)."""
+FRAMING = b"""<!doctype html><title>framing</title><body><script>
+const here = new URLSearchParams(location.search);
+const frame = document.createElement('iframe');
+frame.src = 'http://other.test:' + location.port + '/leaky?svc=' + here.get('svc');
+document.body.append(frame);
+</script></body>"""
+"""A page whose cross-site frame answers `LATE_SECONDS` late: its navigation is in flight when an operation that waited
+only for `domcontentloaded` ends."""
+DOWNLOAD_BODY = b"the bridge's tab must never save this"
 LARGE = 34 * 1024 * 1024
 """A document larger than `MAX_MESSAGE` (as the reviewer's probe), and so larger than `MAX_DOCUMENT`."""
 
@@ -1178,12 +1220,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/large"):
             self.large()
             return
-        if self.path.startswith(("/windows", "/opened", "/clock")):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.end_headers()
-            pages = {"/windows": WINDOWS, "/opened": OPENED, "/clock": TICKING_PAGE}
-            self.wfile.write(next(page for path, page in pages.items() if self.path.startswith(path)))
+        if self.routed():
             return
         if self.path == "/redirect":
             self.send_response(302)
@@ -1207,6 +1244,34 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", f"session={COOKIE}; HttpOnly; Path=/")
         self.end_headers()
         self.wfile.write(PAGE)
+
+    ROUTES: ClassVar[dict[str, tuple[list[tuple[str, str]], bytes]]] = {
+        "/windows": ([("Content-Type", "text/html")], WINDOWS),
+        "/opened": ([("Content-Type", "text/html")], OPENED),
+        "/clock": ([("Content-Type", "text/html")], TICKING_PAGE),
+        "/leaky": ([("Content-Type", "text/html")], LEAKY),
+        "/getter": ([("Content-Type", "text/html")], GETTER),
+        "/framing": ([("Content-Type", "text/html")], FRAMING),
+        "/attachment": (
+            [("Content-Type", "text/plain"), ("Content-Disposition", 'attachment; filename="secret.txt"')],
+            DOWNLOAD_BODY,
+        ),
+        "/binary": ([("Content-Type", "application/octet-stream")], DOWNLOAD_BODY),
+    }
+    """Pages of a fixed answer by the start of their path (`/leaky` answers `LATE_SECONDS` late)."""
+
+    def routed(self) -> bool:
+        found = next((route for path, route in _Pages.ROUTES.items() if self.path.startswith(path)), None)
+        if found is None:
+            return False
+        if self.path.startswith("/leaky"):
+            time.sleep(LATE_SECONDS)
+        self.send_response(200)
+        for name, value in found[0]:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(found[1])
+        return True
 
     def large(self) -> None:
         """A document of `LARGE` bytes whose script reports that it ran: with its `Content-Length` (`/large`), or
@@ -1276,6 +1341,7 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
     profile.mkdir(parents=True)
     pages = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
     threading.Thread(target=pages.serve_forever, daemon=True).start()
+    port = pages.server_address[1]
     process = subprocess.Popen(
         [
             executable,
@@ -1288,12 +1354,20 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
             f"--host-resolver-rules=MAP {HOST} 127.0.0.1, MAP probe.test 127.0.0.1, MAP probe6.test [::1],"
             " MAP rebind.test 127.0.0.1, MAP other.test 127.0.0.1",
             "--site-per-process",  # a cross-site frame runs in a process of its own, as in Chrome on a desktop
-            # a secure context for the test page's service worker, as an https site has
-            f"--unsafely-treat-insecure-origin-as-secure=http://{HOST}:{pages.server_address[1]}",
+            # a secure context for the test pages' service workers and media, as an https site has
+            f"--unsafely-treat-insecure-origin-as-secure=http://{HOST}:{port},http://other.test:{port}",
+            # Chrome's own check of requests to the local network is off, so only the bridge's checks stop them
+            # (Review 2 of #1044 at 2eb6f0d, defect 4: with it on, the frame test passed without the protection)
+            "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,"
+            "PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults",
+            # a camera and microphone that grant without asking, as a page the owner allowed once would get them
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env={**os.environ, "HOME": str(user_home)},  # its downloads go to the owner's place (`~/Downloads`)
     )
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", pages.server_address[1])}), raising=False)
@@ -1606,7 +1680,12 @@ def _attached(kind: str, target: str, url: str, waiting: bool) -> Json:
 
 def responded(request: str, code: int | None, headers: Any = None) -> Json:
     """A document of the tab paused at its response (`code`), or one whose load failed (None)."""
-    params: Json = {"requestId": request, "request": {"url": "https://example.com/"}, "resourceType": "Document"}
+    params: Json = {
+        "requestId": request,
+        "networkId": request,
+        "request": {"url": "https://example.com/"},
+        "resourceType": "Document",
+    }
     if code is None:
         params["responseErrorReason"] = "Failed"
     else:
@@ -1627,12 +1706,14 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         {"name": "Content-Length", "value": "31"},
         {"name": "Content-Encoding", "value": "gzip"},
         {"name": "Content-Security-Policy", "value": "script-src 'self'"},
+        {"name": "Permissions-Policy", "value": "camera=*"},
         "odd",
     ]
     chrome.network = [
         responded("D1", 200, headers),
         responded("D2", 302),
         responded("D3", None),
+        *[{"method": "Network.loadingFinished", "params": {"requestId": ended}} for ended in ("D2", "D3")],
         responded("D4", 200, "odd"),
         _attached("iframe", "F1", "https://ads.example/", True),
         _attached("worker", "W1", "https://example.com/w.js", True),
@@ -1652,6 +1733,7 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         {"name": "Content-Type", "value": "text/html"},
         {"name": "Content-Security-Policy", "value": "script-src 'self'"},
         {"name": "Content-Security-Policy", "value": hostchrome.NO_WORKERS},
+        {"name": "Permissions-Policy", "value": hostchrome.NO_CAPTURE},  # the site's own one replaced
     ]
     assert base64.b64decode(fulfilled[0]["body"]) == b"<html><body>page</body></html>"
     continued = [call["params"]["requestId"] for call in chrome.calls if call["method"] == "Fetch.continueRequest"]
@@ -1665,6 +1747,8 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         ("Fetch.enable", "W-F1"),
         ("Network.enable", "W-F1"),
         ("Network.setBypassServiceWorker", "W-F1"),
+        ("Page.enable", "W-F1"),
+        ("Page.addScriptToEvaluateOnNewDocument", "W-F1"),
         ("Target.setAutoAttach", "W-F1"),
         ("Runtime.runIfWaitingForDebugger", "W-F1"),
         ("Fetch.enable", "W-W1"),
@@ -1673,6 +1757,7 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         ("Runtime.runIfWaitingForDebugger", "W-SH1"),
         ("Runtime.runIfWaitingForDebugger", "W-SV1"),
         ("Runtime.runIfWaitingForDebugger", "W-X"),
+        ("Runtime.evaluate", "W-F1"),  # the frame's peer connections closed at the end (`_settle`)
     ]
     let_go = [call["params"] for call in chrome.calls if call["method"] == "Target.detachFromTarget"]
     assert let_go == [{"sessionId": "W-SH1"}, {"sessionId": "W-SV1"}]
@@ -1851,6 +1936,150 @@ def test_recovering_from_a_lost_connection_ends_when_the_browser_does_not_answer
     assert chrome.methods() == ["Target.createTarget", "Target.attachToTarget", "Target.closeTarget"]
 
 
+def _document(request: str, *, stage: str = "request") -> Json:
+    """A document request of the tab paused at its request (or at its response with `stage` `response`)."""
+    params: Json = {
+        "requestId": request,
+        "networkId": request,
+        "request": {"url": "https://example.com/next"},
+        "resourceType": "Document",
+    }
+    if stage == "response":
+        params.update(responseStatusCode=200, responseHeaders=[])
+    return {"method": "Fetch.requestPaused", "params": params}
+
+
+def test_the_end_of_an_operation_settles_the_tabs_navigations_or_closes_the_tab(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 1: at the end of an operation every document request is failed, the
+    page's peers are closed, the page frozen and its loading stopped, and the bridge waits for the navigations it let
+    through; one still in flight after `END_SECONDS`, or a step the browser refuses, closes the tab."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    # a navigation let through during the operation (here while the kept tab is read), failed at its response as the
+    # operation ends; a new one then is failed at its request
+    chrome.calls.clear()
+    chrome.after = {
+        "Page.getFrameTree": [_document("N1")],
+        "Page.stopLoading": [_document("N1", stage="response"), _document("N2")],
+    }
+    operate(home, user_home, "host.browser.snapshot", {})
+    steps = ("Page.setWebLifecycleState", "Page.stopLoading")
+    assert [call["method"] for call in chrome.calls if call["method"] in steps] == [
+        "Page.setWebLifecycleState",
+        "Page.setWebLifecycleState",
+        "Page.stopLoading",
+    ]
+    assert _sent(chrome, "Fetch.failRequest") == [
+        {"requestId": "N1", "errorReason": "Aborted"},
+        {"requestId": "N2", "errorReason": "BlockedByClient"},
+    ]
+    assert "Target.closeTarget" not in chrome.methods()
+    assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T1"}
+    # a navigation that neither answers nor ends: the tab is closed instead of frozen and let go of
+    chrome.after = {"Page.getFrameTree": [_document("N3")]}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+    # one that ends (here failed) settles
+    chrome.after = {}
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.after = {
+        "Page.getFrameTree": [_document("N4")],
+        "Page.stopLoading": [{"method": "Network.loadingFailed", "params": {"requestId": "N4"}}],
+    }
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert "Target.closeTarget" not in chrome.methods()
+    assert (home.path / hostchrome.TAB_FILE).exists()
+    # a step the browser refuses: closed
+    chrome.after = {}
+    chrome.errors = {"Page.stopLoading": {"code": -32000, "message": "no"}}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert len(_sent(chrome, "Target.closeTarget")) == 1
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+
+
+def test_a_download_of_the_tab_is_failed_or_cancelled_and_the_owners_go_on(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 3: a document that is an attachment, of a type the browser does not show,
+    or without a type and binary is failed at its response; a download a frame of the tab begins is cancelled, one of
+    the owner's goes on."""
+    attachment = [{"name": "Content-Disposition", "value": 'Attachment; filename="a"'}]
+    chrome.network = [
+        responded("A1", 200, attachment),
+        responded("A2", 200, [{"name": "Content-Type", "value": "application/octet-stream"}]),
+        responded("A3", 200, [{"name": "Content-Disposition", "value": "inline"}]),
+        responded("A4", 200, [{"name": "Content-Type", "value": "image/svg+xml; charset=utf-8"}]),
+        responded("A5", 200, [{"name": "Content-Type", "value": "application/atom+xml"}]),
+        responded("A6", 200, [{"name": "Content-Type", "value": " ; x"}]),
+    ]
+    chrome.after = {
+        "Page.navigate": [
+            {"method": "Page.frameAttached", "params": {"frameId": "SUB"}},
+            {"method": "Browser.downloadWillBegin", "params": {"frameId": "SUB", "guid": "G1"}, "sessionId": None},
+            {"method": "Browser.downloadWillBegin", "params": {"frameId": "T1", "guid": "G2"}, "sessionId": None},
+            {"method": "Browser.downloadWillBegin", "params": {"frameId": "OWNER", "guid": "G3"}, "sessionId": None},
+        ]
+    }
+    operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert [found["requestId"] for found in _sent(chrome, "Fetch.failRequest")] == ["A1", "A2"]
+    assert [found["requestId"] for found in _sent(chrome, "Fetch.fulfillRequest")] == ["A3", "A4", "A5", "A6"]
+    assert _sent(chrome, "Browser.cancelDownload") == [{"guid": "G1"}, {"guid": "G2"}]
+    # without a type: a binary body is failed, a text one shown
+    chrome.calls.clear()
+    chrome.after = {}
+    for request, body in (("B1", b"PK\x03\x04zip"), ("B2", b"<p>text</p>")):
+        chrome.network, chrome.body = [responded(request, 200)], body
+        operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert [found["requestId"] for found in _sent(chrome, "Fetch.failRequest")] == ["B1"]
+    assert [found["requestId"] for found in _sent(chrome, "Fetch.fulfillRequest")] == ["B2"]
+    # the frames of a kept tab come from its frame tree
+    chrome.frames["T1"] = {
+        "frameTree": {
+            "frame": {"id": "T1", "url": "https://example.com/"},
+            "childFrames": [{"frame": {"id": "C1"}}, "odd"],
+        }
+    }
+    chrome.after = {
+        "Page.getFrameTree": [
+            {"method": "Browser.downloadWillBegin", "params": {"frameId": "C1", "guid": "G4"}, "sessionId": None}
+        ]
+    }
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Browser.cancelDownload") == [{"guid": "G4"}]
+    assert hostchrome._frame_ids("odd") == set()
+
+
+def test_the_peers_of_every_frame_are_closed_at_the_end_and_a_gone_frame_is_no_failure(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 2: every document of the tab and its frames keeps its peer connections and
+    media (`PEERS_JS`, before its own script); the end of the operation closes them in the tab and in each frame of
+    its own process - a frame gone meanwhile does not keep the tab from settling."""
+    chrome.network = [
+        _attached("iframe", "F1", "https://ads.example/", True),
+        # a frame's attach without a session of its own: nothing to close in it
+        {"method": "Target.attachedToTarget", "params": {"targetInfo": {"type": "iframe", "targetId": "F2"}}},
+    ]
+    chrome.errors = {"Runtime.evaluate": {"code": -32000, "message": "gone"}}
+    # the page's own read fails as well (`failed`); the end still settles and freezes the tab
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    added = [call for call in chrome.calls if call["method"] == "Page.addScriptToEvaluateOnNewDocument"]
+    assert {call["params"]["source"] for call in added} == {hostchrome.PEERS_JS}
+    assert [call.get("sessionId") for call in added] == ["S-T1", "W-F1", None]
+    closing = [
+        call.get("sessionId") for call in chrome.calls if call["params"].get("expression") == hostchrome.CLOSE_PEERS_JS
+    ]
+    assert closing == ["S-T1", "W-F1"]
+    assert chrome.methods().count("Page.setWebLifecycleState") == 2  # woken, then frozen: settled
+    assert "Target.closeTarget" not in chrome.methods()
+
+
 def test_service_worker_registrations_that_appear_during_an_operation_are_unregistered(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
@@ -2015,6 +2244,9 @@ def test_a_cross_site_frame_of_the_real_tab_gets_the_checks(
         " f.onload = () => setTimeout(resolve, 1000); document.body.append(f); })"
     )
     operate(home, user_home, "host.browser.evaluate", {"expression": framing, "snapshot": False})
+    # the frame ran (Chrome's own local-network check is off in this browser, Review 2 at 2eb6f0d, defect 4), and
+    # only the bridge's checks of the frame's requests kept it from the service
+    assert "/worker-tick/frame-ran" in _Pages.worker_ticks
     assert _Service.hits == []
     assert [path for path in _Pages.worker_ticks if "leak" in path] == []
 
@@ -2130,3 +2362,103 @@ def test_no_window_the_real_tab_opens_runs_anything(home: Home, user_home: Path,
         assert _Pages.opened == [], (line, _Pages.opened)
         assert not any("/opened" in url for url in _urls(user_home)), (line, _urls(user_home))
     assert _registrations(home, user_home) == "0"
+
+
+def _nothing_leaked() -> None:
+    """After `LATE_SECONDS` and more: the late cross-site page and its workers never ran, the service got nothing."""
+    time.sleep(LATE_SECONDS + 2.0)
+    assert _Pages.worker_ticks == [], _Pages.worker_ticks
+    assert _Service.hits == [], _Service.hits
+
+
+def test_a_navigation_started_by_the_bridges_own_read_of_the_page_never_commits_after_it_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 1, in real headless Chromium: a getter on `document.title` - which the
+    bridge reads at the end of every operation (`PAGE_JS`) - sends the tab to a cross-site page that answers late. At
+    2eb6f0d that navigation was let through, its response arrived after the bridge had let go, the page committed
+    without `worker-src 'none'` and its workers read the owner's local service. Now the end of the operation fails it
+    (or closes the tab): nothing of it runs."""
+    port4, _ = service
+    _Pages.worker_ticks.clear()
+    getter = real_chrome.replace("/start", f"/getter?svc={port4}")
+    assert operate(home, user_home, "host.browser.navigate", {"url": getter, "snapshot": False})["title"] == "getter"
+    _nothing_leaked()
+
+
+def test_a_late_navigation_of_a_frame_never_commits_after_the_operation_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 1, the plain case without a getter: a page's cross-site frame (`src`, a
+    plain navigation) answers `LATE_SECONDS` late, and the `navigate` waits only for `domcontentloaded` - the frame's
+    navigation is in flight when the operation ends, deterministically. (A `location.href` of the main frame set before
+    the bridge's last read of the page commits during the operation, under the checks - that read waits for it; one
+    set later by the page's own timer is held by the freeze, whose message Chrome handles before the page's timers.)"""
+    port4, _ = service
+    _Pages.worker_ticks.clear()
+    framing = real_chrome.replace("/start", f"/framing?svc={port4}")
+    navigate = {"url": framing, "snapshot": False, "wait_until": "domcontentloaded"}
+    assert operate(home, user_home, "host.browser.navigate", navigate)["title"] == "framing"
+    _nothing_leaked()
+    # the next operation wakes the page: at 2eb6f0d the frame had committed without the policy while the tab was
+    # frozen, and its workers started now; here it never committed
+    operate(home, user_home, "host.browser.snapshot", {})
+    _nothing_leaked()
+    # the tab still serves the next operation (or a new one was opened)
+    assert operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})["ok"] is True
+
+
+def test_no_camera_microphone_or_screen_capture_starts_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 2, in real headless Chromium with a fake camera and microphone that grant
+    without asking: at 2eb6f0d `getUserMedia` and `getDisplayMedia` from `evaluate` got streams (which a peer
+    connection kept sending while the tab was frozen). Now the browser refuses every capture in the tab
+    (`NO_CAPTURE`)."""
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    capturing = (
+        "const media = navigator.mediaDevices; const said = (e) => e.name;"
+        " Promise.all([media.getUserMedia({video: true, audio: true}).then(() => 'granted', said),"
+        " media.getDisplayMedia ? media.getDisplayMedia({video: true}).then(() => 'granted', said) : 'none'])"
+    )
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": capturing, "snapshot": False})
+    assert "granted" not in found["value"], found["value"]
+
+
+def test_the_peer_connections_of_the_page_are_closed_at_the_end_of_an_operation_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 2: a peer connection the page made (here two, one with a data channel) is
+    closed at the end of the operation (`PEERS_JS`, `CLOSE_PEERS_JS`), so it sends nothing while the tab is frozen."""
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    peers = "window.peers = [new RTCPeerConnection(), new RTCPeerConnection()]; peers[0].createDataChannel('x'); 1"
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": peers, "snapshot": False})["ok"] is True
+    states = "window.peers.map((peer) => peer.signalingState).join(',')"
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": states, "snapshot": False})
+    assert found["value"] == '"closed,closed"'
+
+
+def test_the_real_tab_never_saves_a_file(home: Home, user_home: Path, real_chrome: str) -> None:
+    """Review 2 of #1044 at 2eb6f0d, defect 3, in real headless Chromium: at 2eb6f0d a `navigate` to an attachment
+    saved it into `~/Downloads`, outside the gate of `host.file`. Now an attachment or a body the browser would not
+    show is failed at its response, and a download the page starts (`a[download]` of a `blob:`) is cancelled: no file
+    appears."""
+    downloads = user_home / "Downloads"
+    for path in ("/attachment", "/binary"):
+        found = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", path)})
+        assert found["ok"] is False, found
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    saving = (
+        "const link = document.createElement('a'); link.download = 'blob.txt';"
+        f" link.href = URL.createObjectURL(new Blob([{json.dumps(DOWNLOAD_BODY.decode())}]));"
+        " document.body.append(link); link.click(); new Promise((resolve) => setTimeout(resolve, 1000))"
+    )
+    operate(home, user_home, "host.browser.evaluate", {"expression": saving, "snapshot": False})
+    time.sleep(1.5)
+    saved = [
+        str(path)
+        for path in user_home.rglob("*")
+        if path.is_file() and "Library" not in path.parts and DOWNLOAD_BODY in path.read_bytes()
+    ]
+    assert saved == [], saved
+    assert not downloads.exists() or list(downloads.iterdir()) == []

@@ -19,10 +19,11 @@ sign-ins (one profile), which is the purpose: a signed-in browser acts as the ow
 operation is the gate, ADR-904 section 4).
 
 **What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`,
-`Network` and `ServiceWorker` domains - `Network` only for the remote address of a response and the address of a
-WebSocket and to bypass a site's service workers (`event`; its events also carry headers, which the bridge reads past
-and keeps nothing of), `Fetch` and `IO` also to read and fulfill the tab's documents with `NO_WORKERS` (the body passes
-through, nothing is kept), `ServiceWorker` for the registrations an operation made - never a call that reads cookies,
+`Network`, `ServiceWorker` and `Browser` domains - `Network` only for the remote address of a response and the address
+of a WebSocket, to follow the tab's navigations and to bypass a site's service workers (`event`; its events also carry
+headers, which the bridge reads past and keeps nothing of), `Fetch` and `IO` also to read and fulfill the tab's
+documents with `NO_WORKERS` and `NO_CAPTURE` (the body passes through, nothing is kept), `ServiceWorker` for the
+registrations an operation made, `Browser` only to cancel a download of the tab - never a call that reads cookies,
 storage or other data, and never the password store.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
@@ -49,11 +50,20 @@ attached paused before its first request (`POPUPS`), and one the tab or one of i
 owner's and runs on untouched (attached only for that look). Between operations the tab is frozen and opens nothing;
 a popup left from earlier (`openerId`, `popups`) is closed before and after each operation and with the tab.
 
-**Nothing runs between operations (pass 2 at eb18f64, defect A).** After every operation the tab is frozen
-(`Page.setWebLifecycleState`, which holds after the connection ends): no timer, request or delayed popup of its page
-runs until the next operation wakes it - code an earlier operation started resumes only while a later operation,
-confirmed by the owner, runs, and its popups are closed with that operation. `host off` and the bridge's start and end
-close the tab and its popups (`close_all`).
+**Nothing runs between operations (pass 2 at eb18f64, defect A; Review 2 at 2eb6f0d, defects 1 and 2).** After every
+operation the tab is frozen (`Page.setWebLifecycleState`, which holds after the connection ends): no timer, request or
+delayed popup of its page runs until the next operation wakes it - code an earlier operation started resumes only while
+a later operation, confirmed by the owner, runs, and its popups are closed with that operation. The freeze holds the
+page's script, not what the browser already does for it, so the end of an operation first settles the tab (`_settle`):
+from then on every document request of the tab and its frames is failed, the page's peer connections and media
+streams are closed (`PEERS_JS`, best effort), the page is frozen and its loading stopped, and the bridge waits until
+every navigation it let through was answered under its checks or ended; a tab it cannot show settled within
+`END_SECONDS` is closed. No camera, microphone or screen capture starts in the tab at all (`NO_CAPTURE`). `host off`
+and the bridge's start and end close the tab and its popups (`close_all`).
+
+**No downloads (Review 2 at 2eb6f0d, defect 3).** The tab never writes a file: a document that is an attachment or of a
+type the browser does not show (`_download`, `_binary`) is failed at its response, and any other download of a frame of
+the tab (a link with `download`, a `blob:`) is cancelled as it begins (`Browser.download`).
 
 **No workers of its own (pass 3 at d485508 and pass 4 at ee5bd9b, defects C and D).** Workers live outside the tab's
 page, its paused requests and its freeze. So the tab never starts one: every document it loads is fulfilled with the
@@ -362,8 +372,52 @@ POPUPS = {
 """Every new page of the browser while an operation runs, attached paused before its first request
 (`Target.setAutoAttach` of the browser, Review 1 pass 5 of #1044 at 0f275f9, defect F): one the bridge's tab opened is
 closed before it runs (`Browser.opened`), every other one - the owner's - runs on untouched."""
-DROPPED_HEADERS = ("content-length", "content-encoding", "transfer-encoding", "content-security-policy-report-only")
-"""Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`)."""
+DROPPED_HEADERS = (
+    "content-length",
+    "content-encoding",
+    "transfer-encoding",
+    "content-security-policy-report-only",
+    "permissions-policy",
+    "feature-policy",
+)
+"""Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`), and the document's own
+permissions policy, which `NO_CAPTURE` replaces (a malformed one would void the whole combined header)."""
+NO_CAPTURE = "camera=(), microphone=(), display-capture=(), speaker-selection=()"
+"""The permissions policy every document of the bridge's tab gets (Review 2 of #1044 at 2eb6f0d, defect 2): no camera,
+microphone or screen capture starts in the tab or its frames - the browser refuses `getUserMedia` and
+`getDisplayMedia` before asking."""
+PEERS_JS = r"""(() => {
+  const KEY = Symbol.for('agentDfxSwissPeers');
+  if (Object.prototype.hasOwnProperty.call(window, KEY)) return;
+  const peers = new Set(), streams = new Set();
+  Object.defineProperty(window, KEY, {value: () => {
+    for (const peer of peers) { try { peer.close(); } catch (error) {} }
+    for (const stream of streams) { try { stream.getTracks().forEach((track) => track.stop()); } catch (error) {} }
+    peers.clear(); streams.clear(); }});
+  const Native = window.RTCPeerConnection;
+  if (typeof Native === 'function') {
+    const Kept = class extends Native { constructor(...args) { super(...args); peers.add(this); } };
+    window.RTCPeerConnection = Kept; window.webkitRTCPeerConnection = Kept;
+  }
+  const media = navigator.mediaDevices;
+  for (const name of ['getUserMedia', 'getDisplayMedia']) {
+    const own = media && media[name];
+    if (typeof own === 'function') media[name] = function (...args) {
+      return own.apply(this, args).then((stream) => { streams.add(stream); return stream; }); };
+  }
+})()"""
+"""Run in every document of the tab and its frames before its own script (`Page.addScriptToEvaluateOnNewDocument`):
+keeps the peer connections and media streams the page makes, so the bridge can close them when the operation ends
+(`CLOSE_PEERS_JS`; Review 2 of #1044 at 2eb6f0d, defect 2). Best effort: a page can keep its own reference to the
+browser's original constructor only if it ran before this script, which it cannot."""
+CLOSE_PEERS_JS = (
+    "(() => { const close = window[Symbol.for('agentDfxSwissPeers')]; if (typeof close === 'function') close(); })()"
+)
+END_SECONDS = 2.0
+"""How long the end of an operation waits for a navigation in flight to be answered or to end (`_settle`) before the
+bridge closes its tab instead."""
+QUIET_SECONDS = 0.3
+"""How long no document request of the tab may come before the end of an operation lets go (`_settle`)."""
 
 
 @dataclasses.dataclass
@@ -417,6 +471,18 @@ class Browser:
         """The new pages the bridge closed before they ran (`opened`)."""
         self.lost = False
         """The connection ended while the operation used it (`call`, `pump`): the operation fails closed (`recover`)."""
+        self.closing = False
+        """The operation is over (`_settle`): every document request of the tab and its frames is failed."""
+        self.pending: set[str] = set()
+        """The document requests let through and not yet answered at their response or ended (`Network` request
+        IDs): a navigation in flight (`_settle`)."""
+        self.last_document = 0.0
+        """When the last document request of the tab or its frames was paused (`_settle` waits for quiet)."""
+        self.frames: set[str] = set()
+        """The frame IDs of the tab (its target ID, its frames' targets and the frames its page reported): a download
+        one of them starts is cancelled (`download`)."""
+        self.sessions: list[str] = []
+        """The protocol sessions of the tab's frames in processes of their own (`child`)."""
         self.origins: set[str] = set()
         """The origins of the documents the tab and its frames loaded while the operation ran."""
         self.spaces: dict[str, str] = {}
@@ -487,6 +553,10 @@ class Browser:
         request = params.get("requestId")
         raw = params.get("request")
         url = str(raw.get("url")) if isinstance(raw, dict) else ""
+        self.pending.discard(str(params.get("networkId")))
+        if self.closing:  # the operation is over: no document commits any more (`_settle`)
+            self.send("Fetch.failRequest", {"requestId": request, "errorReason": "Aborted"}, session)
+            return
         if self.spaces.get(str(params.get("networkId"))) == "Loopback" and not self.exempt(url):
             # a name the browser resolved to this computer although the system did not: never shown, tab closed
             self.violation = url[:MAX_URL]
@@ -494,11 +564,12 @@ class Browser:
             return
         if not isinstance(code, int) or 300 <= code < 400:
             self.send("Fetch.continueRequest", {"requestId": request}, session)
+            self.pending.add(str(params.get("networkId")))  # a redirect: the navigation goes on
             return
         raw = params.get("responseHeaders")
         headers = raw if isinstance(raw, list) else []
         document = Body(str(request), code, headers, session if isinstance(session, str) else None)
-        if _length(headers) > MAX_DOCUMENT:  # larger than the bound by its own word: never read
+        if _length(headers) > MAX_DOCUMENT or _download(headers):  # too large by its own word, or a download
             self.drop(document)
             return
         # read as a stream in `CHUNK` parts, never as one answer that could pass `MAX_MESSAGE` (defect E)
@@ -530,6 +601,10 @@ class Browser:
                 return
             if result.get("eof") is True:
                 self.send("IO.close", {"handle": document.stream}, document.session)
+                document.stream = ""
+                if _binary(document.headers, b"".join(document.parts)):  # the browser would save it as a file
+                    self.drop(document)
+                    return
                 self.fulfill(document)
                 return
         asked = self.send("IO.read", {"handle": document.stream, "size": CHUNK}, document.session)
@@ -550,6 +625,7 @@ class Browser:
             if isinstance(header, dict) and str(header.get("name", "")).lower() not in DROPPED_HEADERS
         ]
         kept.append({"name": "Content-Security-Policy", "value": NO_WORKERS})
+        kept.append({"name": "Permissions-Policy", "value": NO_CAPTURE})
         data = base64.b64encode(b"".join(document.parts)).decode()
         fulfilled = {
             "requestId": document.request,
@@ -572,8 +648,13 @@ class Browser:
             self.send("Network.enable", {}, session)
         if info.get("type") == "iframe":
             self.family.add(str(info.get("targetId")))
+            self.frames.add(str(info.get("targetId")))
             self.origins.add(_origin(str(info.get("url"))))
+            if isinstance(session, str):
+                self.sessions.append(session)
             self.send("Network.setBypassServiceWorker", {"bypass": True}, session)
+            self.send("Page.enable", {}, session)
+            self.send("Page.addScriptToEvaluateOnNewDocument", {"source": PEERS_JS, "runImmediately": True}, session)
             self.send("Target.setAutoAttach", CHILD, session)
         self.send("Runtime.runIfWaitingForDebugger", {}, session)
         if info.get("type") in ("shared_worker", "service_worker"):
@@ -709,6 +790,12 @@ class Browser:
                 self.opened(params)
         elif method == "ServiceWorker.workerRegistrationUpdated":
             self.service_worker(params)
+        elif method in ("Network.loadingFinished", "Network.loadingFailed"):
+            self.pending.discard(str(params.get("requestId")))
+        elif method == "Browser.downloadWillBegin":
+            self.download(params)
+        elif method == "Page.frameAttached":
+            self.frames.add(str(params.get("frameId")))
         else:
             self.events.append(method)
             del self.events[1000:]  # the first 1000 names are kept
@@ -719,17 +806,65 @@ class Browser:
         raw = params.get("request")
         request: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
         url = str(request.get("url"))
-        if params.get("resourceType") == "Document":
+        document = params.get("resourceType") == "Document"
+        if document:
             self.origins.add(_origin(url))
+            self.last_document = time.monotonic()
         if "responseStatusCode" in params or "responseErrorReason" in params:
             self.response(params, session)
-        elif self.reaches_here(url):
+        elif self.reaches_here(url) or (document and self.closing):
             self.failed = [*self.failed[-99:], url[:MAX_URL]]
             self.send(
                 "Fetch.failRequest", {"requestId": params.get("requestId"), "errorReason": "BlockedByClient"}, session
             )
         else:
             self.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, session)
+            if document:  # a navigation in flight until its response is paused or it ends (`_settle`)
+                self.pending.add(str(params.get("networkId")))
+
+    def download(self, params: Mapping[str, Any]) -> None:
+        """A download the browser begins (`Browser.downloadWillBegin`): one of a frame of the bridge's tab is cancelled
+        (Review 2 of #1044 at 2eb6f0d, defect 3); the owner's downloads go on."""
+        if str(params.get("frameId")) in self.frames:
+            self.send("Browser.cancelDownload", {"guid": params.get("guid")})
+
+
+def _header(headers: Iterable[Any], name: str) -> str | None:
+    """The value of a response's header (case-folded; None without one)."""
+    for header in headers:
+        if isinstance(header, dict) and str(header.get("name", "")).lower() == name:
+            return str(header.get("value", "")).strip().casefold()
+    return None
+
+
+RENDERED = ("text/", "image/", "application/xhtml+xml", "application/xml", "application/json", "application/javascript")
+"""The types of a document the bridge's tab shows; the browser saves another one as a file (`_download`)."""
+
+
+def _download(headers: Iterable[Any]) -> bool:
+    """The response would be saved as a file, not shown (Review 2 of #1044 at 2eb6f0d, defect 3): an attachment, or a
+    type the browser does not render (`RENDERED`; one without a type is judged by its body, `_binary`)."""
+    listed = list(headers)
+    disposition = _header(listed, "content-disposition")
+    if disposition is not None and disposition.split(";")[0].strip() == "attachment":
+        return True
+    kind = _header(listed, "content-type")
+    if kind is None or not kind.split(";")[0].strip():
+        return False
+    mime = kind.split(";")[0].strip()
+    return not (mime.startswith(RENDERED) or mime.endswith("+xml"))
+
+
+BINARY = frozenset([*range(0x00, 0x09), 0x0B, *range(0x0E, 0x1B), *range(0x1C, 0x20)])
+"""The bytes by which the browser takes a body without a type for binary - and saves it as a file."""
+
+
+def _binary(headers: Iterable[Any], body: bytes) -> bool:
+    """A body without a type that the browser would take for binary (its first 512 bytes) and save as a file."""
+    kind = _header(headers, "content-type")
+    if kind is not None and kind.split(";")[0].strip():
+        return False
+    return any(byte in BINARY for byte in body[:512])
 
 
 def _length(headers: Iterable[Any]) -> int:
@@ -832,22 +967,38 @@ def refused_address(url: str, port: int) -> bool:
 def _attach(browser: Browser, target: str) -> str:
     """Attach to the bridge's tab: every request paused (`PATTERNS`), the remote addresses of responses watched
     (`Network`), every new page attached paused (`POPUPS`), and the page woken from its freeze (`close_tab`)."""
-    browser.family = {target}
+    browser.family, browser.frames = {target}, {target}
     session = str(browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"])
     browser.call("Fetch.enable", {"patterns": PATTERNS}, session)
     browser.call("Network.enable", None, session)
     # the tab's requests never go through a service worker of the site, whose own requests no check of the tab sees
     browser.call("Network.setBypassServiceWorker", {"bypass": True}, session)
+    # its frames (`Page.frameAttached`, for `Browser.download`) and its peer connections (`PEERS_JS`)
+    browser.call("Page.enable", None, session)
+    browser.call("Page.addScriptToEvaluateOnNewDocument", {"source": PEERS_JS, "runImmediately": True}, session)
     # frames in processes of their own and workers: attached paused, given the same checks (`Browser.child`)
     browser.call("Target.setAutoAttach", CHILD, session)
     # every new page of the browser: one the tab opens is closed before it runs (`Browser.opened`)
     browser.call("Target.setAutoAttach", POPUPS)
+    # a download of the tab is cancelled as it begins (`Browser.download`); the browser's own handling stays
+    browser.call("Browser.setDownloadBehavior", {"behavior": "default", "eventsEnabled": True})
     browser.call("ServiceWorker.enable", None, session)
     browser.call("Target.getTargets")  # reads the registrations the browser reported meanwhile
     browser.before = {key for key, kept in browser.registrations.items() if not kept["deleted"]}
     browser.counted = True
     browser.call("Page.setWebLifecycleState", {"state": "active"}, session)
     return session
+
+
+def _frame_ids(tree: Any) -> set[str]:
+    """The IDs of the frames of a frame tree (`Page.getFrameTree`)."""
+    if not isinstance(tree, dict):
+        return set()
+    frame = tree.get("frame")
+    found = {str(frame.get("id"))} if isinstance(frame, dict) else set()
+    for child in tree.get("childFrames") or []:
+        found |= _frame_ids(child)
+    return found
 
 
 def tab(browser: Browser, home: Home) -> str:
@@ -861,6 +1012,7 @@ def tab(browser: Browser, home: Home) -> str:
         _close(browser, popups(pages, kept))
         session = _attach(browser, kept)
         frame = browser.call("Page.getFrameTree", None, session).get("frameTree")
+        browser.frames.update(_frame_ids(frame))
         main = frame.get("frame") if isinstance(frame, dict) else None
         url = str(main.get("url", "")) if isinstance(main, dict) else ""
         browser.origins.add(_origin(url))
@@ -1126,6 +1278,33 @@ def _sweep(browser: Browser, session: str) -> None:
             browser.call("ServiceWorker.unregister", {"scopeURL": scope}, session)
 
 
+def _settle(browser: Browser, session: str) -> bool:
+    """The end of an operation (Review 2 of #1044 at 2eb6f0d, defect 1): no navigation of the tab or its frames may
+    commit after the bridge lets go, without `NO_WORKERS` and its checks. From now on every document request is failed
+    (`Browser.closing`); the page's peer connections and media are closed (`CLOSE_PEERS_JS`); the page is frozen, so
+    its script starts no navigation any more; its loading is stopped (`Page.stopLoading`); and the bridge waits until
+    every document request it let through was answered at its response (and failed there) or ended, and no new one came
+    for `QUIET_SECONDS`. True when the tab was shown settled within `END_SECONDS`; False - the tab is to be closed -
+    otherwise, also when the browser refused or did not answer a step."""
+    browser.closing = True
+    try:
+        for each in [session, *browser.sessions]:
+            with contextlib.suppress(ProtocolError):  # best effort: a frame gone meanwhile has nothing to close
+                browser.call("Runtime.evaluate", {"expression": CLOSE_PEERS_JS}, each)
+        browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
+        browser.call("Page.stopLoading", None, session)
+        started = time.monotonic()
+        browser.last_document = max(browser.last_document, started)
+        until = started + END_SECONDS
+        while browser.pending or time.monotonic() - browser.last_document < QUIET_SECONDS:
+            if time.monotonic() > until:
+                return False
+            browser.pump()
+    except (Unavailable, ProtocolError):
+        return False
+    return True
+
+
 def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: str | None = None) -> None:
     """After every operation (Review 1 pass 2 of #1044 at eb18f64, defect A): freeze the bridge's tab (`session`,
     `Page.setWebLifecycleState` `frozen`, which holds after the connection ends), so no timer, request or delayed popup
@@ -1134,19 +1313,19 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
     forgotten (the next operation opens a new one). Without the off watch and on a time of its own (`CLOSE_SECONDS`); a
     browser that does not answer or a tab already closed leaves nothing more to do. Once the tab is frozen and before
     the connection ends, a backstop: every service worker registration that appeared while the operation ran is
-    unregistered, whatever its state (`Browser.appeared`; `NO_WORKERS` lets the tab register none)."""
+    unregistered, whatever its state (`Browser.appeared`; `NO_WORKERS` lets the tab register none). Before the freeze
+    the tab's navigations are settled (`_settle`); a tab whose navigation cannot be shown stopped or ended is closed."""
     target = _read_tab(home)
+    browser.watch, browser.violation = None, None
+    browser.deadline = time.monotonic() + CLOSE_SECONDS
+    if not tab_too and session is not None and target is not None and not _settle(browser, session):
+        tab_too = True  # a navigation that may commit after the bridge let go: the tab is closed instead
     if tab_too:
         with contextlib.suppress(OSError):
             (home.path / TAB_FILE).unlink()
-    browser.watch, browser.violation = None, None
-    browser.deadline = time.monotonic() + CLOSE_SECONDS
     with contextlib.suppress(Unavailable):
         if target is None:
             return
-        with contextlib.suppress(ProtocolError):
-            if not tab_too and session is not None:
-                browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
         if session is not None:
             _sweep(browser, session)
         with contextlib.suppress(ProtocolError):

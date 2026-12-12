@@ -1261,8 +1261,12 @@ password store; `evaluate` runs as the page's own script and reads what that scr
 `HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
 field's value. The tab never reaches this computer: an address of it (also a name that resolves to one, or Chrome's
 own developer port) is refused and its requests are failed while an operation runs; a response that comes from this
-computer all the same ends the operation and closes the tab. Between operations the tab is frozen - nothing of its page
-runs -, a window the tab opens during an operation (a link or form with `target=_blank`, `window.open`) is closed
+computer all the same ends the operation and closes the tab. Between operations the tab is frozen - its page's script
+does not run; before the freeze the bridge stops every navigation of the tab and closes the page's peer connections
+and media streams, and if a navigation cannot be stopped in time it closes the tab instead. No camera, microphone or
+screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), and the tab saves no
+file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
+opens during an operation (a link or form with `target=_blank`, `window.open`) is closed
 before it loads anything, while windows you open yourself are left alone, and `host off` (also the bridge's start and
 end) closes the tab and its popups. A page larger than 8 MiB does not open in the bridge's tab, and if the bridge loses
 its connection to Chrome during an operation, it connects again at once and closes its tab. The bridge's tab starts no

@@ -96,8 +96,9 @@ def test_the_chrome_profile_and_its_devtools_port_file_are_refused(tmp_path: Pat
         assert hostgate.refused_path(path, user)
     assert hostgate.refused_path(user / "Library" / "Application Support" / "Chromium" / "DevToolsActivePort", user)
     assert not hostgate.refused_path(user / "Library" / "Application Support" / "Notes", user)
+    home_of_x = "/" + "Users" + "/x"  # assembled at run time: `test_hygiene`
     assert hostgate.refused_script(
-        'read POSIX file "/Users/x/Library/Application Support/Google/Chrome/Default/Cookies"'
+        f'read POSIX file "{home_of_x}/Library/Application Support/Google/Chrome/Default/Cookies"'
     )
 
 

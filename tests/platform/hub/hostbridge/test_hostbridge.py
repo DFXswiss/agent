@@ -417,6 +417,31 @@ def test_a_waiting_notice_goes_only_to_an_owner_who_reads_the_workgroup(scene: S
     assert written == []
 
 
+def test_a_session_that_waits_again_and_again_pushes_once_while_the_notice_is_unread(scene: Scene) -> None:
+    """Review 2 of #1044 at 2eb6f0d: `host.waiting` is not written again for the same task while an earlier one is
+    unread - a session whose operations wait for the laptop again and again pushes the owner once; once read, the next
+    one notifies again."""
+    now = scene.desk.hub.clock()
+
+    def waiting(task: Any) -> int:
+        with scene.desk.hub.pool.connection() as connection, connection.transaction():
+            written = rules.host_waiting_rule(
+                connection,
+                cast(Any, scene.owner.id),
+                org=cast(Any, scene.draft.id),
+                wg=cast(Any, scene.wg),
+                task=cast(Any, task),
+                operation=cast(Any, uuid7()),
+                now=now,
+            )
+        return len(written)
+
+    assert [waiting(scene.task), waiting(scene.task)] == [1, 0]
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.notification SET read_at = created_at WHERE kind = 'host.waiting'")
+    assert waiting(scene.task) == 1
+
+
 @pytest.mark.parametrize("op_type", ["host.applescript", *service.BROWSER_TYPES])
 def test_the_operations_of_stage_s4b_take_the_same_path(scene: Scene, op_type: str) -> None:
     """ADR-904 stage S4b adds operations on S4a's path: the hub decides each like `host.exec` - admitted, handed to the

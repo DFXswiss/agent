@@ -240,9 +240,10 @@ that lists the row, or the question the row names); **no** – not possible, wit
   owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
   its own; a switch off ends a browser operation within a fraction of a second, also while a call waits for the
   browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
-  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network` and `ServiceWorker` domains
-  (`Network` only for the remote address of a response and of a WebSocket, `IO` only for the body of the tab's
-  documents), never a cookie or password store, and a snapshot never shows a
+  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network`, `ServiceWorker` and
+  `Browser` domains (`Network` only for the remote address of a response and of a WebSocket and to follow the tab's
+  navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel a download of the tab), never a
+  cookie or password store, and a snapshot never shows a
   password field's value. The tab never reaches this computer - the browser's own developer endpoint, whose origin
   could read every cookie and tab, or the owner's local services: a `navigate` to an address of this computer
   (loopback, unspecified, link-local, its own addresses) or to the endpoint's port is refused, and while an operation
@@ -251,7 +252,14 @@ that lists the row, or the question the row names); **no** – not possible, wit
   this computer all the same (a name the browser resolved otherwise) or a WebSocket to it ends the operation and closes
   the tab - such a request may have reached the service once. A tab found at such an address is closed before the next
   operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). After every operation the tab
-  is frozen, so no timer, request or delayed popup of its page runs until the next operation; the tab opens no window
+  is frozen, so no timer, request or delayed popup of its page runs until the next operation - the freeze holds the
+  page's script, not what the browser already does for it, so the end of an operation first settles the tab: every
+  further document request of it and its frames is failed, its peer connections and media streams are closed, the page
+  is frozen and its loading stopped, and the bridge waits until every navigation it let through was answered under its
+  checks or ended, else it closes the tab (Review 2 of #1044, defect 1); no camera, microphone or screen capture starts
+  in the tab (every document gets a permissions policy denying them, defect 2); the tab saves no file - an attachment
+  or a document the browser would not show is failed at its response, any other download of the tab cancelled as it
+  begins (defect 3); the tab opens no window
   that runs: while an operation runs every new page of the browser is attached paused before its first request, and
   one the tab or its frames opened (`target=_blank`, also with `noopener`, `window.open`, a form) is closed right there,
   while every other new page - the owner's - runs on untouched; a popup left from earlier is closed before and after
@@ -265,7 +273,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
   connects again at once and closes its tab and popups before anything else; `host off` and the
   bridge's start and end close the tab and its popups,
   `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy (Review 1 of #1044 at
-  c68142f and its passes 2 to 5). The script of `host.applescript`, the expression of `evaluate`, the typed text and
+  c68142f and its passes 2 to 5, Review 2 at 2eb6f0d). The script of `host.applescript`, the expression of `evaluate`, the typed text and
   the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
   decision of 2026-12-12). Residual, accepted with this section: the tab has the owner's
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
@@ -274,12 +282,15 @@ that lists the row, or the question the row names); **no** – not possible, wit
   site that needs a worker does not work in the bridge's tab; a service worker registration of the owner's that
   appears in another tab during an operation for a site the tab loaded is unregistered as well (the site registers it
   again on its next visit); after a lost connection, a document or popup the browser let go of may start in the moment
-  until the bridge has connected again and closed it; and
+  until the bridge has connected again and closed it; the closing of peer connections is best effort (a page could
+  reach an unwrapped constructor through a fresh frame of its own; capture is denied by the policy all the same), and a
+  site's own permissions policy is replaced by the bridge's in its tab; a download of the owner's is never touched,
+  and a page that is a PDF or another type the browser does not render does not open in the bridge's tab; and
   the owner's own addresses are found best effort (the names of the computer and its outgoing addresses). A session
   that waits
   with `wait_seconds` makes the hub notify the owner - the notification `host.waiting` of the task, in the app and as a
-  push notification (variant `laptop`), naming only the operation; the hub, not the laptop, sends it, from the
-  admission that starts the wait. The four writes of the bridge (`PUT /v1/me/host`, the poll, the answer and the
+  push notification (variant `laptop`), naming only the operation, and not again for the same task while an earlier
+  one is unread; the hub, not the laptop, sends it, from the admission that starts the wait. The four writes of the bridge (`PUT /v1/me/host`, the poll, the answer and the
   release) admit only the owner's personal agent tool: the agent a platform session holds (a hosted orchestrator or
   hosted session, `hub.agent.session_id`) is refused (`personal_agent_only`), so no session can switch the bridge on
   again, release it or answer in place of the laptop. Deviation: the menu bar switch is not built - this repository has
