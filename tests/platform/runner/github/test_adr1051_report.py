@@ -13,10 +13,11 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_runner.github import budgets, events, quota
-from agent_runner.github.client import GitHubSettings, RateGate
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubSettings, RateGate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 SESSION = "01930099-0000-7000-8000-0000000000a1"
@@ -311,6 +312,76 @@ def test_a_held_step_a_person_waits_for_raises_the_alarm_once_per_window() -> No
         {"alert": "github_person_held", "value": 171},
         {"alert": "github_person_held", "value": 5},
     ]
+
+
+GRAPHQL_FLOORS = {"read": 1500, "background": 4000}
+
+
+def refusing(ctx: Any, refusal: str) -> GitHubClient:
+    """A client of `installation:31` whose `graphql` budget refuses a read: by the scheduler below the hub's read floor,
+    by the rate gate closed beyond `RATE_WAIT_MAX_S`, or by GitHub's own `403` for the used-up budget."""
+    budget = seen(gate(ctx).budget("graphql"))
+    if refusal == "scheduler":
+        budget.shared = quota.Shared(
+            limit=6750,
+            remaining=1000,  # below the hub's read floor of 1 500
+            reset=3600.0,
+            sessions=1,
+            floors=GRAPHQL_FLOORS,
+            low=False,
+            until=NOW + 60,
+            following=GRAPHQL_FLOORS,
+        )
+    elif refusal == "gate":
+        budget.blocked_until = NOW + 2400
+
+    async def answer_of(_request: httpx.Request) -> httpx.Response:
+        headers = {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-limit": "6750",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": str(int(NOW + 2400)),
+        }
+        return httpx.Response(403, json={"message": "API rate limit exceeded"}, headers=headers)
+
+    async def no_sleep(_seconds: float) -> None:
+        raise AssertionError("a query with a REST fallback never waits")
+
+    return GitHubClient(
+        api_url="https://api.example",
+        web_url="https://example",
+        token="double-token",  # not a secret: the mock answers every token alike
+        wall=lambda: NOW,
+        sleep=no_sleep,
+        gate=gate(ctx),
+        transport=httpx.MockTransport(answer_of),
+    )
+
+
+@pytest.mark.parametrize("refusal", ["scheduler", "gate", "github"])
+def test_a_query_with_a_rest_fallback_that_fails_at_once_is_no_hold_and_alarms_nobody(refusal: str) -> None:
+    """Review 1 of the merge with #1052: a `graphql_try` refused for its budget - by the scheduler (the hub's read
+    floor), the rate gate or GitHub - fails at once and its caller reads with REST now: nobody waited, so it counts no
+    hold of its lane, the report names none and no `github_person_held` alarm is raised (ADR-1051 section 5)."""
+    hub = Hub()
+    hub.answer = answer()
+    ctx = context(hub)
+    client = refusing(ctx, refusal)
+
+    async def main() -> None:
+        async with client:
+            with pytest.raises(GitHubError, match="rate_limited"):
+                await client.graphql_try("query Q { x }", {})
+
+    asyncio.run(main())
+    budget = gate(ctx).budget("graphql")
+    assert (budget.held, budget.longest) == ({}, {})
+    asyncio.run(budgets.report(ctx))
+    (item,) = [item for item in hub.reports[0]["budgets"] if item["resource"] == "graphql"]
+    assert set(item["held"].values()) == {0}
+    assert set(item["longest"].values()) == {0}
+    assert hub.audits == []
+    assert "github_person_held" not in ctx.log.getvalue()
 
 
 def test_the_hub_s_low_alarm_is_raised_once_per_window() -> None:

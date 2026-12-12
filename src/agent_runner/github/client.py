@@ -48,7 +48,8 @@ that), and a `GET` that is already on its way for the same token and URL is join
 ADR-1052: a client of a GitHub App reads (`GET`, `graphql_read`, `download`) with the read token of its installation and
 repository (`read_with`) and keeps its answers under that token's key; writes, GraphQL mutations and Git fetches go
 with its own token. A query with REST as its fallback (`graphql_try`) never waits for the `graphql` budget and leaves
-the running step's note as it was when it fails.
+the running step's note as it was when it fails; such a refusal counts no hold of its lane (ADR-1051 section 5: its
+caller reads with REST at once, nobody waits).
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
@@ -229,6 +230,13 @@ class _Ask:
 
 _NO_WAIT: ContextVar[bool] = ContextVar("github_no_wait", default=False)
 """A query with a REST fallback runs (`GitHubClient.graphql_try`): no request of it waits for a used-up budget."""
+
+
+def _held() -> bool:
+    """Whether a refused request counts as a hold of its lane (`quota.Budget.waited`, the hub's held-step alarm,
+    ADR-1051 section 5): not while a query with a REST fallback runs (`_NO_WAIT`) - it fails at once and its caller
+    reads with REST now, so nobody waits for it."""
+    return not _NO_WAIT.get()
 
 
 @dataclass
@@ -512,13 +520,15 @@ class GitHubClient:
     async def _gate_wait(self, resource: str = "core", lane: str = "read") -> None:
         """Wait for a closed rate gate of `resource` (at most `RATE_WAIT_MAX_S`, else `rate_limited`). A write is sent
         at once instead (ADR-1051 section 3): the gate is this daemon's last word, GitHub's 0 may have passed or been
-        seen late, and GitHub itself refuses a write it does not take - so a write is tried once, never held here."""
+        seen late, and GitHub itself refuses a write it does not take - so a write is tried once, never held here. A
+        query with a REST fallback (`graphql_try`) fails at once and counts no hold (`_held`): nobody waits for it."""
         budget = self.gate.budget(resource)
         wait = budget.blocked_until - self.wall()
         if wait <= 0 or lane == "write":
             return
         if wait > RATE_WAIT_MAX_S or _NO_WAIT.get():  # a query with a REST fallback goes to REST at once
-            budget.waited(lane, wait)
+            if _held():
+                budget.waited(lane, wait)
             raise self._limited(wait)
         await self.sleep(wait)
 
@@ -570,13 +580,15 @@ class GitHubClient:
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` until the reset, noted for the running step (the pipeline holds or waits it; the keeper
-        skips) and counted as a hold of its lane (`quota.Budget.waited`). The lane of the admitted request."""
+        skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
+        The lane of the admitted request."""
         kind, session = quota.CALLER.get()
         lane = quota.lane_of(method, kind)
         budget = self.gate.budget(resource)
         wait = budget.hold(lane, session, self.wall())
         if wait is not None:
-            budget.waited(lane, wait)
+            if _held():
+                budget.waited(lane, wait)
             raise self._limited(wait)
         return lane
 
@@ -765,7 +777,7 @@ class GitHubClient:
             except GitHubError:
                 data = None
             refused = self._refusal(status, answer_headers, data, exhausted)
-            if refused.kind == "rate_limited":  # GitHub's own refusal holds the lane as the scheduler's would
+            if refused.kind == "rate_limited" and _held():  # GitHub's own refusal holds as the scheduler's would
                 self.gate.budget(resource).waited(lane, refused.retry_after or 0.0)
             raise refused
 
