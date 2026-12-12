@@ -141,9 +141,10 @@ async def post_relay_grants(context: Context, principal: ActiveDevice, body: Gra
     whose session got one is told to read its desired state (`reconcile`)."""
     now, root, executor = context.clock(), context.config.platform_root_key, device_id(principal)
     items = [item.model_dump() for item in body.items]
+    online = relay.Online(now, context.config.device_online_seconds)
 
     def work(connection: Any) -> tuple[dict[str, Any], list[UUID]]:
-        answer = relay.store_grants(connection, executor, root, items, now)
+        answer = relay.store_grants(connection, executor, root, items, online)
         stored = set(answer["stored"])
         sessions = [item["session_id"] for item in items if item["grant_id"] in stored]
         rows = connection.execute(
@@ -179,13 +180,20 @@ class SecretsRequest(Closed):
 
 @router.post("/v1/platform/central-secrets", auth="root", right="root")
 async def post_secrets(context: Context, body: SecretsRequest) -> dict[str, Any]:
-    """The operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`); each
-    central executor that got one is told to read them (`reconcile`)."""
+    """The operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`). Once one
+    is stored every active platform device is told to read its desired state (`reconcile`): the executors that got
+    one read them, and the flag `secrets` of every device may change with them (`store.functions`)."""
     now, root = context.clock(), context.config.platform_root_key
     items = [item.model_dump() for item in body.items]
-    answer = await _run(context, lambda connection: secrets.store_items(connection, root, items, now))
-    for device in sorted({entry["device"] for entry in answer["results"] if entry["result"] == secrets.STORED}):
-        hint(UUID(device), "reconcile")
+
+    def work(connection: Any) -> tuple[dict[str, Any], list[UUID]]:
+        answer = secrets.store_items(connection, root, items, now)
+        stored = any(entry["result"] == secrets.STORED for entry in answer["results"])
+        return answer, sorted(platform_devices(connection)) if stored else []
+
+    answer, devices = await _run(context, work)
+    for device in devices:
+        hint(device, "reconcile")
     return answer
 
 

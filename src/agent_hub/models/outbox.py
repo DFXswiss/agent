@@ -200,6 +200,11 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 
+def _online(item: ItemContext) -> relay.Online:
+    """The hub time and online window of the push: an executor serves the relay only while it is online."""
+    return relay.Online(item.now, item.push.online_seconds)
+
+
 def session_of(item: ItemContext, session_id: str) -> tuple[UUID, UUID, UUID, UUID]:
     """`session_on_device`, or a session the pushing central executor serves through the model relay (ADR-538
     section 3a: the relay reports what the provider answered, `agent_hub.central.relay.session_served`)."""
@@ -209,7 +214,7 @@ def session_of(item: ItemContext, session_id: str) -> tuple[UUID, UUID, UUID, UU
         settings = scheduler_settings.access()
         if error.code != "forbidden" or settings is None:
             raise
-        if not relay.session_served(item.connection, item.device, settings.root_key, session_id):
+        if not relay.session_served(item.connection, item.device, settings.root_key, session_id, _online(item)):
             raise
     row = item.connection.execute(
         "SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = %s", (session_id,)
@@ -231,9 +236,10 @@ def relayed_elsewhere(item: ItemContext, session_id: str) -> bool:
     settings = scheduler_settings.access()
     if settings is None:
         return False
-    if relay.session_served(item.connection, item.device, settings.root_key, session_id):
+    online = _online(item)
+    if relay.session_served(item.connection, item.device, settings.root_key, session_id, online):
         return False
-    return relay.relayed(item.connection, settings.root_key, session_id)
+    return relay.relayed(item.connection, settings.root_key, session_id, online)
 
 
 def access_observation(item: ItemContext, body: AccessObservationBody) -> None:

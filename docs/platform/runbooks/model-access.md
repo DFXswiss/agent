@@ -44,8 +44,11 @@ Each command seals the secret to every valid central executor (the device keys f
 verifies) and prints the result per executor (`stored`, `kept`, `not_central`, ...). The central executor reads them
 within a minute: the relay serves DFX access with the platform key, the DFX key issuer and the spend measurement run
 there, and every pool token becomes a further subscription of `--owner` with `use: pool` (the page "My
-subscriptions" of that account lists it; release it to organizations as every such subscription, ADR-788). Then the
-hub names the function `secrets` and the runner devices stop issuing DFX keys and measuring the spend. Run the
+subscriptions" of that account lists it; release it to organizations as every such subscription, ADR-788). Only once
+an online central executor holds the newest version of both the platform key and the management key does the hub
+name the function `secrets`, and only then do the runner devices stop issuing DFX keys and measuring the spend: until
+both are imported (and while no executor that holds them is online) the runner devices go on with their own files, so
+import the platform key and the management key first. Run the
 commands again after a new central executor is named (it gets the newest value) and when a key or token is renewed;
 `--remove` ends a secret. The files on the runner devices stay until the strip (P6), for the sessions whose guest has
 no boot key.

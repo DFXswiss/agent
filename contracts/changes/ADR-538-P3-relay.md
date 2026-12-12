@@ -67,7 +67,8 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
   sealed to the asking device, only for a valid central executor that announced `central.secrets`; else empty.
 - `central.functions` gains `secrets` (feature `central.secrets`, announced with `central.relay` only by an
   installation that can serve them - `RELAY_URL` and `RELAY_LISTEN` set, `sync.ws.RELAY_FEATURES` - and used by the
-  hub only for a device a valid central certificate names): a runner device of the platform stops issuing DFX keys (`dfx_key_state
+  hub only for a device a valid central certificate names), named only while such an executor is online and holds
+  the newest version of both the platform key and the management key: a runner device of the platform stops issuing DFX keys (`dfx_key_state
   {issuer: false}`) and measuring the platform key's spend while it is named.
 - `api/me-devices.response.json`: `features` of a device takes up to 40 tokens (before 32;
   `agent_hub.device.features.MAX_FEATURES`): a fully set up central executor with the relay's settings announces 33

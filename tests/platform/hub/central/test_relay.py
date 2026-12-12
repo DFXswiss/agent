@@ -22,7 +22,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
-from .test_central import central_state, certificate, features, post, root_public
+from .test_central import ONLINE_SECONDS, central_state, certificate, features, post, root_public
 
 Json = dict[str, Any]
 
@@ -74,15 +74,33 @@ def report_key(desk: Desk, device: Actor, session: str, key: str, *, later: int 
         relay.record_key(connection, UUID(device.id), UUID(session), key, desk.hub.clock() + timedelta(seconds=later))
 
 
+def presence(desk: Desk, device: Actor, *, seen_ago: int = 0, disconnected: bool = False) -> None:
+    """The device's live connection with its last heartbeat `seen_ago` seconds before the hub clock, or ended."""
+    now = desk.hub.clock()
+    seen = now - timedelta(seconds=seen_ago)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at,"
+            " disconnected_at) VALUES (%s, 'test', %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET"
+            " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = EXCLUDED.disconnected_at",
+            (device.id, seen, seen, now if disconnected else None),
+        )
+
+
+def online(desk: Desk) -> relay.Online:
+    return relay.Online(desk.hub.clock(), ONLINE_SECONDS)
+
+
 def executor_ready(desk: Desk, executor: Actor, runner: Actor) -> None:
     post(desk, certificate(desk, executor))
     features(desk, executor, "central.relay")
     features(desk, runner, "model.relay")
+    presence(desk, executor)
 
 
 def store(desk: Desk, executor: Actor, items: list[Json]) -> Json:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        return relay.store_grants(connection, UUID(executor.id), root_public(), items, desk.hub.clock())
+        return relay.store_grants(connection, UUID(executor.id), root_public(), items, online(desk))
 
 
 def item(session: str, key: str = KEY, grant: str | None = None) -> Json:
@@ -99,7 +117,7 @@ def test_nothing_is_listed_without_an_executor_that_announced_the_relay(desk: De
     assert "relay" not in seen
     assert "relay" not in seen["functions"]
     with desk.hub.pool.connection() as connection:
-        assert relay.listed(connection, UUID(executor.id), root_public()) == []
+        assert relay.listed(connection, UUID(executor.id), root_public(), online(desk)) == []
     assert store(desk, executor, [item(session)])["refused"][0]["reason"] == relay.NOT_CENTRAL
 
 
@@ -127,12 +145,12 @@ def test_the_executor_gets_the_sessions_and_the_runner_the_grant(desk: Desk, two
     assert store(desk, executor, [grant]) == {"stored": [grant["grant_id"]], "refused": []}
     assert central_state(desk, executor)["relay"]["sessions"][0]["grant_id"] == grant["grant_id"]
     with desk.hub.pool.connection() as connection:
-        found = relay.grants_for(connection, UUID(runner.id), [session], root_public())
+        found = relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk))
     assert found == {session: {"grant_id": grant["grant_id"], "boot_key": KEY, "sealed": SEALED}}
     # the grant is the newest for the key; a newer key leaves the runner without one until the executor seals again
     report_key(desk, runner, session, NEW_KEY, later=1)
     with desk.hub.pool.connection() as connection:
-        assert relay.grants_for(connection, UUID(runner.id), [session], root_public()) == {}
+        assert relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk)) == {}
     assert store(desk, executor, [item(session)])["refused"][0]["reason"] == relay.STALE_KEY
     newer = item(session, NEW_KEY)
     assert store(desk, executor, [newer])["stored"] == [newer["grant_id"]]
@@ -162,6 +180,8 @@ def test_the_device_state_carries_the_grant_to_the_sessions_device(desk: Desk) -
     assert "relay" not in entry()  # its executor is no valid central executor that serves the relay
     post(desk, certificate(desk, executor))
     features(desk, executor, "central.relay")
+    assert "relay" not in entry()  # its executor is not online
+    presence(desk, executor)
     assert entry()["relay"] == {"grant_id": grant, "boot_key": KEY, "sealed": SEALED}
 
 
@@ -201,7 +221,7 @@ def test_a_device_of_an_organization_and_a_runner_without_the_feature_get_nothin
     report_key(desk, runner, mine, KEY)
     assert central_state(desk, executor)["relay"]["sessions"] == []
     with desk.hub.pool.connection() as connection:
-        assert relay.grants_for(connection, UUID(runner.id), [mine], root_public()) == {}
+        assert relay.grants_for(connection, UUID(runner.id), [mine], root_public(), online(desk)) == {}
 
 
 def test_a_key_of_a_former_device_is_not_listed(desk: Desk, two: tuple[Actor, Actor]) -> None:
@@ -245,13 +265,14 @@ def test_the_outbox_handlers_of_the_relay(
     now = desk.hub.clock()
     with desk.hub.pool.connection() as connection, connection.transaction():
         # the runner's `relay_key`: kept for the session on it, at the device's time when it is not ahead
-        pushed = SimpleNamespace(connection=connection, device=UUID(runner.id), now=now)
+        window = SimpleNamespace(online_seconds=ONLINE_SECONDS)
+        pushed = SimpleNamespace(connection=connection, device=UUID(runner.id), now=now, push=window)
         ahead = format_time(now + timedelta(hours=1))
         handlers.relay_key(pushed, RelayKeyBody(session_id=session, boot_key=KEY, at=ahead))  # type: ignore[arg-type]
         assert connection.execute(
             "SELECT reported_at FROM hub.relay_key WHERE session_id = %s", (session,)
         ).fetchall() == [(now,)]
-        from_executor = SimpleNamespace(connection=connection, device=UUID(executor.id), now=now)
+        from_executor = SimpleNamespace(connection=connection, device=UUID(executor.id), now=now, push=window)
         with pytest.raises(HubError) as raised:  # a key of a session on another device
             handlers.relay_key(from_executor, RelayKeyBody(session_id=session, boot_key=KEY, at=ahead))  # type: ignore[arg-type]
         assert raised.value.code == "forbidden"
@@ -284,8 +305,9 @@ def test_the_outbox_handlers_of_the_relay(
             handlers.access_observation(from_executor, seen)  # type: ignore[arg-type]
         assert raised.value.code == "not_found"
         other, _ = desk.fleet.platform_device()
+        stranger = SimpleNamespace(connection=connection, device=UUID(other.id), now=now, push=window)
         with pytest.raises(HubError) as raised:
-            handlers.session_of(SimpleNamespace(connection=connection, device=UUID(other.id)), session)  # type: ignore[arg-type]
+            handlers.session_of(stranger, session)  # type: ignore[arg-type]
         assert raised.value.code == "forbidden"
         with pytest.raises(HubError) as raised:
             handlers.session_of(from_executor, uuid7())  # type: ignore[arg-type]
@@ -299,11 +321,11 @@ def test_the_relay_serves_only_the_sessions_of_its_grants(desk: Desk, two: tuple
 
     def served(device: Actor, wanted: str = session) -> bool:
         with desk.hub.pool.connection() as connection:
-            return relay.session_served(connection, UUID(device.id), root_public(), wanted)
+            return relay.session_served(connection, UUID(device.id), root_public(), wanted, online(desk))
 
     def relayed(wanted: str = session) -> bool:
         with desk.hub.pool.connection() as connection:
-            return relay.relayed(connection, root_public(), wanted)
+            return relay.relayed(connection, root_public(), wanted, online(desk))
 
     assert (served(executor), relayed()) == (False, False)
     report_key(desk, runner, session, KEY)
@@ -343,7 +365,7 @@ def test_each_session_has_one_executor_and_a_failed_one_strands_none(
 
     def listing(executor: Actor) -> list[Json]:
         with desk.hub.pool.connection() as connection:
-            return relay.listed(connection, UUID(executor.id), root_public())
+            return relay.listed(connection, UUID(executor.id), root_public(), online(desk))
 
     # both may issue while no grant exists
     assert [entry["grant_id"] for entry in listing(first)] == [None]
@@ -355,22 +377,22 @@ def test_each_session_has_one_executor_and_a_failed_one_strands_none(
     assert listing(second) == []
     assert store(desk, second, [item(session)])["refused"][0]["reason"] == relay.NOT_LISTED
     with desk.hub.pool.connection() as connection:
-        assert set(relay.grants_for(connection, UUID(runner.id), [session], root_public())) == {session}
+        assert set(relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk))) == {session}
         # only the executor of the grant reports for the session, not the other valid one
-        assert relay.session_served(connection, UUID(first.id), root_public(), session)
-        assert not relay.session_served(connection, UUID(second.id), root_public(), session)
+        assert relay.session_served(connection, UUID(first.id), root_public(), session, online(desk))
+        assert not relay.session_served(connection, UUID(second.id), root_public(), session, online(desk))
     # the first stops serving (no longer announces the relay): the second gets the session without a grant, the
     # runner gets no grant of the failed executor any more, and the second's new grant takes over
     features(desk, first)
     assert [entry["grant_id"] for entry in listing(second)] == [None]
     with desk.hub.pool.connection() as connection:
-        assert relay.grants_for(connection, UUID(runner.id), [session], root_public()) == {}
+        assert relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk)) == {}
     taken = item(session)
     desk.hub.clock.advance(1)  # a later grant: the newest per session and key counts
     assert store(desk, second, [taken])["stored"] == [taken["grant_id"]]
     assert [entry["grant_id"] for entry in listing(second)] == [taken["grant_id"]]
     with desk.hub.pool.connection() as connection:
-        found = relay.grants_for(connection, UUID(runner.id), [session], root_public())
+        found = relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk))
     assert found[session]["grant_id"] == taken["grant_id"]
     # the first comes back: the session stays with the second and is not listed to the first
     features(desk, first, "central.relay")
@@ -385,9 +407,68 @@ def test_every_live_session_is_listed(desk: Desk, two: tuple[Actor, Actor], monk
         report_key(desk, runner, session, KEY)
     monkeypatch.setattr(relay, "PAGE", 2)  # three pages, the last one short
     with desk.hub.pool.connection() as connection:
-        listed = relay.listed(connection, UUID(executor.id), root_public())
+        listed = relay.listed(connection, UUID(executor.id), root_public(), online(desk))
     assert [entry["session_id"] for entry in listed] == sessions
     monkeypatch.setattr(relay, "PAGE", 5)  # a full last page, then an empty one
     with desk.hub.pool.connection() as connection:
-        listed = relay.listed(connection, UUID(executor.id), root_public())
+        listed = relay.listed(connection, UUID(executor.id), root_public(), online(desk))
     assert [entry["session_id"] for entry in listed] == sessions
+
+
+def test_a_crashed_executor_strands_no_session(desk: Desk, three: tuple[Actor, Actor, Actor]) -> None:
+    """ADR-538 sections 1 and 3a step 2: an executor that crashed or lost its connection keeps its certificate and its
+    announced features, but serves nothing - its session is listed to the next online executor, the runner gets no
+    grant of it any more, and its reports are no longer taken (the online check of `store.route_operation`)."""
+    runner, first, second = three
+    executor_ready(desk, first, runner)
+    executor_ready(desk, second, runner)
+    session = session_on(desk, runner)
+    report_key(desk, runner, session, KEY)
+
+    def state() -> tuple[list[Any], list[Any], set[str], bool, bool]:
+        with desk.hub.pool.connection() as connection:
+            return (
+                [entry["grant_id"] for entry in relay.listed(connection, UUID(first.id), root_public(), online(desk))],
+                [entry["grant_id"] for entry in relay.listed(connection, UUID(second.id), root_public(), online(desk))],
+                set(relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk))),
+                relay.session_served(connection, UUID(first.id), root_public(), session, online(desk)),
+                relay.relayed(connection, root_public(), session, online(desk)),
+            )
+
+    grant = item(session)
+    store(desk, first, [grant])
+    assert state() == ([grant["grant_id"]], [], {session}, True, True)
+    # the first's heartbeat goes stale (a crash: its connection is never ended), certificate and features unchanged
+    presence(desk, first, seen_ago=ONLINE_SECONDS)
+    assert state() == ([], [None], set(), False, False)
+    assert store(desk, first, [item(session)])["refused"][0]["reason"] == relay.NOT_CENTRAL
+    # a heartbeat within the window: the first serves again
+    presence(desk, first, seen_ago=ONLINE_SECONDS - 1)
+    assert state() == ([grant["grant_id"]], [], {session}, True, True)
+    # the first's connection ended (disconnected) with a fresh heartbeat: it serves nothing either
+    presence(desk, first, disconnected=True)
+    assert state() == ([], [None], set(), False, False)
+    # the second takes the session over
+    taken = item(session)
+    desk.hub.clock.advance(1)
+    presence(desk, second)
+    assert store(desk, second, [taken])["stored"] == [taken["grant_id"]]
+    with desk.hub.pool.connection() as connection:
+        found = relay.grants_for(connection, UUID(runner.id), [session], root_public(), online(desk))
+    assert found[session]["grant_id"] == taken["grant_id"]
+
+
+def test_the_central_store_has_one_online_check(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    """`store.online` is the presence rule of the scheduler (`stream.presence.online_devices`), in the input order."""
+    from agent_hub.central import store as central_store  # noqa: PLC0415
+
+    first, second = two
+    presence(desk, first)
+    presence(desk, second, seen_ago=ONLINE_SECONDS)
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        found = central_store.online(
+            connection, [UUID(second.id), UUID(first.id)], now=now, online_seconds=ONLINE_SECONDS
+        )
+        assert found == [UUID(first.id)]
+        assert central_store.online(connection, [], now=now, online_seconds=ONLINE_SECONDS) == []

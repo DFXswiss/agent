@@ -156,6 +156,7 @@ def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
         request.device_id,
         [item["session_id"] for item in sessions],
         request.config.platform_root_key,
+        relay.Online(request.now, request.config.device_online_seconds),
     )
     for item in sessions:
         if item["session_id"] in found:

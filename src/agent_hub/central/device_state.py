@@ -109,9 +109,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     platform = store.is_platform_device(request.connection, request.device_id)
     executor = platform and store.is_executor(request.connection, request.device_id, root)
     head = platform_log.stored_head(request.connection) if executor else None
+    window = request.config.device_online_seconds
+    online = relay.Online(request.now, window)
     section: dict[str, Any] = {
         "api": API,
-        "functions": store.functions(request.connection, request.device_id, root),
+        "functions": store.functions(
+            request.connection, request.device_id, root, now=request.now, online_seconds=window
+        ),
         "executor": executor,
         "certificates": store.valid_certificates(request.connection, root) if platform else [],
         "operations": _operations(request) if executor else [],
@@ -119,8 +123,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
         **({} if head is None else {"platform_head": head.seq}),
     }
-    if executor and relay.serves(request.connection, request.device_id, root):
-        section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root)}
+    if executor and relay.serves(request.connection, request.device_id, root, online):
+        section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
     return {"central": section}
 
 

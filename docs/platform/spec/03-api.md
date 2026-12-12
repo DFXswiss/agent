@@ -1496,8 +1496,13 @@ central executor (`not_central`), never below the newest version (`stale`), the 
 of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets` (root, read
 `platform.central_secrets`) lists the newest version of every secret without its ciphertext; `GET
 /v1/device/central-secrets` (read `device.central_secrets`) gives a valid central executor that announced
-`central.secrets` the items of the newest versions sealed to it, any other device none. While `secrets` is named, a
-runner device of the platform issues no DFX key and measures no spend. The operator names a central executor with
+`central.secrets` the items of the newest versions sealed to it, any other device none. The hub names `secrets` only
+while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
+platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
+runner device keeps issuing DFX keys and measuring the spend with its own files. While `secrets` is named, a runner
+device of the platform issues no DFX key and measures no spend. A central executor serves the relay (`relay`, the
+list, the grants, the reports) likewise only while it is online, so the sessions of a crashed one go to another
+executor. The operator names a central executor with
 `agent-hub platform central --device ID`, which signs the certificate at the head of the platform log it verified
 itself.
 

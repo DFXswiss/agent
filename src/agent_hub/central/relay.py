@@ -12,8 +12,9 @@ as it keeps every other sealed item.
   `model.relay` and reported a boot key, each with its current access order (`agent_hub.models.access.orders`), its
   family (`hub.session.bound_family`; an unbound session takes the family of its order's kind,
   `agent_hub.models.access.GATEWAY`), and `grant_id`: the newest grant stored for its current key when this executor
-  issued it, null when there is none or its executor is no longer a valid central executor that announces
-  `central.relay` (ADR-538 section 1: any executor answers - a session is never stranded at a failed one). A session
+  issued it, null when there is none or its executor no longer serves the relay - no longer a valid central executor
+  that announces `central.relay`, or not online (`serves`, the online check of `agent_hub.central.store.online`;
+  ADR-538 section 1: any executor answers - a session is never stranded at a failed or crashed one). A session
   whose newest grant belongs to **another** valid executor is not listed to this one: each session is served by one
   executor, and the executor that no longer finds a session in its list ends its grant. The executor issues a new
   grant for a listed session whose `grant_id` is null or names a grant it does not hold live (it lost it, or ended it
@@ -36,6 +37,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -103,9 +105,24 @@ def record_key(connection: Connection, device: UUID, session: UUID, boot_key: st
     connection.execute(KEY_INSERT, (session, device, raw, at))
 
 
-def serves(connection: Connection, device: UUID, root_key: bytes) -> bool:
-    """`device` is a valid central executor that announced `central.relay`."""
-    return store.is_executor(connection, device, root_key) and bool(store._announced(connection, [device], FEATURE))
+@dataclass(frozen=True)
+class Online:
+    """The hub time and `AGENT_HUB_DEVICE_ONLINE_SECONDS`: an executor serves only while it is online
+    (`agent_hub.central.store.online`)."""
+
+    now: datetime
+    seconds: int
+
+
+def serves(connection: Connection, device: UUID, root_key: bytes, online: Online) -> bool:
+    """`device` is a valid central executor that announced `central.relay` and is online (`store.online`, the check of
+    `store.route_operation`): a crashed or disconnected executor keeps its certificate and its features, but serves
+    nothing, so its sessions go to another executor (ADR-538 section 1)."""
+    return (
+        store.is_executor(connection, device, root_key)
+        and bool(store._announced(connection, [device], FEATURE))
+        and bool(store.online(connection, [device], now=online.now, online_seconds=online.seconds))
+    )
 
 
 def _current_keys(connection: Connection, sessions: Iterable[UUID]) -> dict[UUID, tuple[UUID, bytes]]:
@@ -122,9 +139,9 @@ def _newest_grants(connection: Connection, sessions: Iterable[UUID]) -> dict[tup
     }
 
 
-def _serving(connection: Connection, executors: Iterable[UUID], root_key: bytes) -> set[UUID]:
-    """The executors among `executors` that are valid and announce `central.relay` now (each checked once)."""
-    return {executor for executor in set(executors) if serves(connection, executor, root_key)}
+def _serving(connection: Connection, executors: Iterable[UUID], root_key: bytes, online: Online) -> set[UUID]:
+    """The executors among `executors` that serve the relay now (`serves`, each checked once)."""
+    return {executor for executor in set(executors) if serves(connection, executor, root_key, online)}
 
 
 def _live_rows(connection: Connection) -> list[Any]:
@@ -148,14 +165,14 @@ def _family(bound: str | None, model_access: str | None) -> str | None:
     return None if gateway is None else FAMILY_OF_GATEWAY.get(gateway)
 
 
-def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict[str, Any]]:
+def listed(connection: Connection, executor: UUID, root_key: bytes, online: Online) -> list[dict[str, Any]]:
     """`central.relay.sessions` for `executor` (module docstring); empty for any other device."""
-    if not serves(connection, executor, root_key):
+    if not serves(connection, executor, root_key, online):
         return []
     sessions = {cast(UUID, row[0]): row for row in _live_rows(connection)}
     keys = _current_keys(connection, sessions)
     grants = _newest_grants(connection, sessions)
-    valid = _serving(connection, (grant[2] for grant in grants.values() if grant[2] != executor), root_key)
+    valid = _serving(connection, (grant[2] for grant in grants.values() if grant[2] != executor), root_key, online)
     valid.add(executor)
     from agent_hub.models import access  # noqa: PLC0415 - the decision imports this area's store
 
@@ -187,14 +204,14 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
 
 
 def store_grants(
-    connection: Connection, executor: UUID, root_key: bytes, items: Iterable[Mapping[str, str]], now: datetime
+    connection: Connection, executor: UUID, root_key: bytes, items: Iterable[Mapping[str, str]], online: Online
 ) -> dict[str, Any]:
     """Store the grants a central executor issued (module docstring); `{stored, refused}`."""
-    entries = list(items)
-    if not serves(connection, executor, root_key):
+    entries, now = list(items), online.now
+    if not serves(connection, executor, root_key, online):
         recorder.unchanged()
         return {"stored": [], "refused": [{"grant_id": item["grant_id"], "reason": NOT_CENTRAL} for item in entries]}
-    known = {item["session_id"]: item for item in listed(connection, executor, root_key)}
+    known = {item["session_id"]: item for item in listed(connection, executor, root_key, online)}
     stored: list[str] = []
     refused: list[dict[str, str]] = []
     for item in entries:
@@ -223,7 +240,7 @@ def store_grants(
 
 
 def grants_for(
-    connection: Connection, device: UUID, sessions: Iterable[str], root_key: bytes
+    connection: Connection, device: UUID, sessions: Iterable[str], root_key: bytes, online: Online
 ) -> dict[str, dict[str, str]]:
     """`sessions[].relay` of the device's sessions (module docstring); empty for a runner without `model.relay`."""
     if not store._announced(connection, [device], RUNNER_FEATURE):
@@ -231,7 +248,7 @@ def grants_for(
     wanted = [UUID(session) for session in sessions]
     keys = _current_keys(connection, wanted)
     grants = _newest_grants(connection, wanted)
-    valid = _serving(connection, (grant[2] for grant in grants.values()), root_key)
+    valid = _serving(connection, (grant[2] for grant in grants.values()), root_key, online)
     out: dict[str, dict[str, str]] = {}
     for session, (reporter, key) in keys.items():
         grant = grants.get((session, key))
@@ -256,15 +273,15 @@ def _current_grant(connection: Connection, session_id: str) -> Grant | None:
     return _newest_grants(connection, [session]).get((session, found[1]))
 
 
-def session_served(connection: Connection, device: UUID, root_key: bytes, session_id: str) -> bool:
+def session_served(connection: Connection, device: UUID, root_key: bytes, session_id: str, online: Online) -> bool:
     """`device` serves the session through the relay (module docstring): it issued the newest grant for the
-    session's current key and is a valid central executor that announces `central.relay`. One session is checked."""
+    session's current key and serves the relay now (`serves`). One session is checked."""
     grant = _current_grant(connection, session_id)
-    return grant is not None and grant[2] == device and serves(connection, device, root_key)
+    return grant is not None and grant[2] == device and serves(connection, device, root_key, online)
 
 
-def relayed(connection: Connection, root_key: bytes, session_id: str) -> bool:
+def relayed(connection: Connection, root_key: bytes, session_id: str, online: Online) -> bool:
     """The session runs through the relay now (module docstring): the executor of the newest grant for its current
-    key is valid and announces `central.relay`."""
+    key serves the relay now (`serves`)."""
     grant = _current_grant(connection, session_id)
-    return grant is not None and serves(connection, grant[2], root_key)
+    return grant is not None and serves(connection, grant[2], root_key, online)

@@ -28,7 +28,7 @@ from tests.platform.hub.conftest import root_private_key
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
-from .test_central import certificate, features, post, root_public
+from .test_central import central_state, certificate, features, post, root_public
 
 SECRET_ID = "01a269d0-0000-7000-8000-0000000000a1"
 NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
@@ -42,14 +42,20 @@ def two(desk: Desk) -> tuple[Actor, Actor]:
 
 
 def sealed_for(
-    device: Actor, *, version: int = 1, secret: str = "PLATFORMKEY", root: Ed25519PrivateKey | None = None
+    device: Actor,
+    *,
+    version: int = 1,
+    secret: str = "PLATFORMKEY",
+    root: Ed25519PrivateKey | None = None,
+    kind: str = "platform_model_key",
+    secret_id: str = SECRET_ID,
 ) -> dict[str, Any]:
     fields = {
         "created_at": "2026-12-12T12:00:00.000Z",
         "device": device.id,
-        "id": SECRET_ID,
-        "kind": "platform_model_key",
-        "name": "platform",
+        "id": secret_id,
+        "kind": kind,
+        "name": secretformat.KINDS[kind],
         "version": version,
     }
     kem = X25519PrivateKey.generate().public_key().public_bytes_raw()
@@ -112,13 +118,77 @@ def test_each_executor_gets_its_own_newest_entries(desk: Desk, two: tuple[Actor,
 def test_the_routes_of_the_operator(desk: Desk, two: tuple[Actor, Actor], published: Any) -> None:
     executor, _runner = two
     post(desk, certificate(desk, executor))
-    answer = desk.hub.root.post("/v1/platform/central-secrets", json={"items": [sealed_for(executor)]})
+    sent = sealed_for(executor)
+    published.clear()  # the hints of the stored certificate
+    answer = desk.hub.root.post("/v1/platform/central-secrets", json={"items": [sent]})
     assert answer.status_code == 200, answer.text
     assert answer.json()["results"][0]["result"] == "stored"
     told = {str(found.audience.id) for found in published.items() if found.frame == "reconcile"}
-    assert executor.id in told
+    assert {executor.id, _runner.id} <= told  # the flag `secrets` of every platform device may change with it
     listing = desk.hub.root.get("/v1/platform/central-secrets").json()
     assert [entry["version"] for entry in listing["secrets"]] == [1]
+    published.clear()
+    again = desk.hub.root.post("/v1/platform/central-secrets", json={"items": [sent]})
+    assert again.json()["results"][0]["result"] == "kept"
+    assert not [found for found in published.items() if found.frame == "reconcile"]  # nothing stored, nobody told
+
+
+MANAGEMENT_ID = "01a269d0-0000-7000-8000-0000000000a2"
+
+
+def test_the_secrets_are_central_only_once_an_online_executor_holds_both_keys(
+    desk: Desk, two: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR-538 section 7 item 4: the hub names `secrets` only while a valid central executor that announced
+    `central.secrets` is online and holds the newest version of both the platform key and the management key - before
+    the operator imported them every runner device keeps issuing DFX keys and measuring the spend with its own files."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+    from agent_runner.relay import keys as runner_keys  # noqa: PLC0415
+
+    from .test_relay import presence  # noqa: PLC0415
+
+    executor, runner = two
+    post(desk, certificate(desk, executor))
+    features(desk, executor, "central.relay", "central.secrets")
+    presence(desk, executor)
+    key_file = tmp_path / "management"
+    key_file.write_text("FILEKEY\n")
+    key_file.chmod(0o600)
+
+    def runner_view() -> tuple[bool, str | None, str | None]:
+        """The flag the runner device reads and the keys its issuer and spend measurement take from it."""
+        desired = {"central": central_state(desk, runner)}
+        service = SimpleNamespace(env=SimpleNamespace(desired=desired))
+        monkeypatch.setattr(gateways, "running_service", lambda _context: service)
+        plain = SimpleNamespace(config=SimpleNamespace(relay_url=None, relay_listen=None))
+        named = "secrets" in desired["central"]["functions"]
+        return named, runner_keys.management_key(plain, key_file), runner_keys.spend_key(plain, key_file)
+
+    # certified, configured, online - but nothing imported: the runner keeps its files (its issuer announces true)
+    assert "relay" in central_state(desk, runner)["functions"]
+    assert runner_view() == (False, "FILEKEY", "FILEKEY")
+    # only the platform key: still not central
+    assert store(desk, [sealed_for(executor)]) == [secrets.STORED]
+    assert runner_view() == (False, "FILEKEY", "FILEKEY")
+    # both keys: the secrets are central, the runner device stops issuing and measuring
+    management = sealed_for(executor, kind="platform_management_key", secret_id=MANAGEMENT_ID, secret="MGMT")
+    assert store(desk, [management]) == [secrets.STORED]
+    assert runner_view() == (True, None, None)
+    # the holder goes offline (stale heartbeat): the runner devices take their files again
+    presence(desk, executor, seen_ago=30)
+    assert runner_view() == (False, "FILEKEY", "FILEKEY")
+    presence(desk, executor)
+    assert runner_view()[0] is True
+    # a newer version of the management key sealed only to another executor: this one no longer holds the newest
+    post(desk, certificate(desk, runner))
+    newer = sealed_for(runner, kind="platform_management_key", secret_id=MANAGEMENT_ID, version=2, secret="MGMT2")
+    assert store(desk, [newer]) == [secrets.STORED]
+    assert runner_view()[0] is False  # the other executor holds it, but announced no central.secrets
+    # the other executor announces the feature, is online and gets the newest platform key too: it holds both
+    features(desk, runner, "central.secrets")
+    presence(desk, runner)
+    assert store(desk, [sealed_for(runner, version=2)]) == [secrets.STORED]
+    assert central_state(desk, executor)["functions"] == ["relay", "secrets"]
 
 
 def test_the_format_refuses_what_it_does_not_know() -> None:
