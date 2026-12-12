@@ -4,7 +4,7 @@
 // today" the tasks closed since local midnight. The overview keeps the chosen one in its address
 // (`?situation=…`); it carries no search text, so nothing private reaches the hub on a reload.
 import { formatTime } from '../encoding/time';
-import { type GroupFilter, type ListKind, NO_FILTER } from '../store/slices/attention';
+import { type AttentionSummary, type GroupFilter, type ListKind, NO_FILTER } from '../store/slices/attention';
 import { localMidnight } from './load';
 
 /** The situations in their order (also the values of `?situation=`). */
@@ -12,6 +12,14 @@ export const SITUATIONS = ['mine', 'blocked', 'working', 'done'] as const;
 export type Situation = (typeof SITUATIONS)[number];
 
 export const isSituation = (value: unknown): value is Situation => SITUATIONS.includes(value as Situation);
+
+/** The counter of the hub's summary of an organization that counts the list of each situation (rule E-58). */
+export const SITUATION_FIELD: Readonly<Record<Situation, keyof AttentionSummary>> = {
+  mine: 'needs_decision_mine',
+  blocked: 'blocked',
+  working: 'working',
+  done: 'closed_since',
+};
 
 /** The list of attention records behind a situation. */
 export interface SituationList {

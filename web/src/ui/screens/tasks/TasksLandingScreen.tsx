@@ -8,7 +8,8 @@
 //   user – all tasks, the three ticket statuses and the urgent ones. A figure leads to the full list with that filter
 //   set (`?status=`, `?urgency=`).
 // - One quiet control, the situation (`?situation=mine|blocked|working|done`, as before): chosen, the list shows the
-//   first ten tasks of that situation of the route's organization (the hub's attention list).
+//   first ten tasks of that situation of the route's organization (the hub's attention list) and "Show all {n}" with
+//   the hub's counter of that situation in this organization.
 // - The list (C3): the ten tasks with the newest activity across the readable workgroups, one row each (title once,
 //   workgroup, the hub's status mark, owner, relative time), then "Show all {n}" with the hub's number.
 // - "Capture task" leads to the capture form of the full list (`?capture=1`).
@@ -16,9 +17,17 @@
 // full list: it opens there, so links and bookmarks from before keep working (C6).
 import { useMemo } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
+import {
+  isSituation,
+  type Situation,
+  SITUATION_FIELD,
+  SITUATIONS,
+  situationList,
+} from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { formatNumber } from '../../../core/i18n';
+import type { OrgState } from '../../../core/log/state';
+import type { Directory } from '../../../core/tasks/directory';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { STATUSES } from '../../../core/tasks/tickets';
@@ -28,6 +37,7 @@ import { useQueryParam } from '../../calm/useQuery';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
+import { useSummary } from '../home/hooks';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
@@ -100,7 +110,6 @@ export function TasksLandingScreen() {
     ),
     figure('urgent', t('tickets.urgency.urgent'), counts?.byUrgency.urgent, '?urgency=urgent'),
   ];
-  const list = situation === null ? null : situationList(situation, userId, now);
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="tasks.landing">
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
@@ -123,7 +132,7 @@ export function TasksLandingScreen() {
       <Overview
         figures={figures}
         testId="tasks.summary"
-        {...(list === null && showAll(loaded, `${base}/all`, t('tasks.show-all')))}
+        {...(situation === null && showAll(loaded, `${base}/all`, t('tasks.show-all')))}
       >
         <CountsFailed loaded={loaded} />
         <FilterBar
@@ -133,7 +142,7 @@ export function TasksLandingScreen() {
           onReset={() => setSituation(null)}
           testId="tasks.bar"
         />
-        {list === null ? (
+        {situation === null ? (
           <TaskTable
             org={org}
             orgs={verified}
@@ -157,22 +166,54 @@ export function TasksLandingScreen() {
             }
           />
         ) : (
-          <AttentionGroup
+          <SituationEntries
             key={situation}
             org={org}
-            category={list.category}
-            filter={list.filter}
-            title={t(`attention.counter.${situation}`)}
-            empty={t(`tasks.situation.empty.${situation}`)}
+            situation={situation}
             state={state}
             userId={userId}
             directory={directory}
             now={now}
-            limit={OVERVIEW_LIMIT}
             allTo={`${base}/all?situation=${situation}`}
           />
         )}
       </Overview>
     </main>
+  );
+}
+
+/**
+ * The first ten entries of a chosen situation with "Show all {n}": the number is the hub's counter of that situation
+ * in the route's organization (`SITUATION_FIELD` of its attention summary, rule E-58), kept current as the counters
+ * of the start page are (`useSummary`); while the hub has not answered, the link names no number.
+ */
+function SituationEntries(props: {
+  readonly org: string;
+  readonly situation: Situation;
+  readonly state: OrgState;
+  readonly userId: string;
+  readonly directory: Directory;
+  readonly now: number;
+  readonly allTo: string;
+}) {
+  const { org, situation } = props;
+  const { t } = useI18n();
+  const summary = useSummary(org);
+  const list = situationList(situation, props.userId, props.now);
+  return (
+    <AttentionGroup
+      org={org}
+      category={list.category}
+      filter={list.filter}
+      title={t(`attention.counter.${situation}`)}
+      empty={t(`tasks.situation.empty.${situation}`)}
+      state={props.state}
+      userId={props.userId}
+      directory={props.directory}
+      now={props.now}
+      limit={OVERVIEW_LIMIT}
+      allTo={props.allTo}
+      total={summary?.[SITUATION_FIELD[situation]] ?? null}
+    />
   );
 }

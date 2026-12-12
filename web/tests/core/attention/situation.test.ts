@@ -2,7 +2,7 @@
 // narrowed as the hub's summary counts it.
 import { describe, expect, it } from 'vitest';
 import { localMidnight } from '../../../src/core/attention/load';
-import { isSituation, SITUATIONS, situationList } from '../../../src/core/attention/situation';
+import { isSituation, SITUATION_FIELD, SITUATIONS, situationList } from '../../../src/core/attention/situation';
 import { formatTime } from '../../../src/core/encoding/time';
 import { NO_FILTER } from '../../../src/core/store/slices/attention';
 import { T0 } from '../log/world';
@@ -25,6 +25,15 @@ describe('situations', () => {
     expect(situationList('done', 'me', T0)).toEqual({
       category: 'closed',
       filter: { owner: null, after: formatTime(localMidnight(T0)) },
+    });
+  });
+
+  it('name the counter of the summary that counts each list', () => {
+    expect(SITUATION_FIELD).toEqual({
+      mine: 'needs_decision_mine',
+      blocked: 'blocked',
+      working: 'working',
+      done: 'closed_since',
     });
   });
 });

@@ -303,6 +303,60 @@ describe('the landing page of the tasks', () => {
     expect(router.state.location.search).toBe('');
   });
 
+  it('names the number of the chosen situation the hub counted in this organization', async () => {
+    const t = await world(12);
+    // the hub's counters of the route's organization (rule E-58): more than the entries it delivered with the page
+    const summary = {
+      needs_decision: 40,
+      needs_decision_mine: 37,
+      blocked: 21,
+      working: 15,
+      done_since: 9,
+      open_working: 15,
+      open_waiting: 40,
+      open_no_agent: 21,
+      closed_since: 4,
+      open_answer: 40,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 21,
+      open_paused: 0,
+      open_result: 0,
+      open_todo: 0,
+      open_total: 76,
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => summary);
+    t.client.on(`GET /v1/orgs/${t.org}/attention`, (_body, target) => ({
+      items:
+        new URLSearchParams(target.split('?')[1]).get('category') === 'closed'
+          ? []
+          : Array.from({ length: 12 }, (_, index) => ({
+              task: taskRow(t, { task_id: id(index) }),
+              attention: attention(id(index), { waits_for: t.me.id, since: at(59 - index) }),
+            })),
+      next_before: 'older',
+    }));
+    mount(t, '?situation=mine');
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(10));
+    const all = () => screen.getByTestId('attention.overview.show-all');
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 37'));
+    expect(all()).toHaveAttribute('href', `/o/${t.org}/tasks/all?situation=mine`);
+    expect(all()).toHaveAttribute('data-total', '37');
+    expect(screen.queryByTestId('attention.overview.remainder')).toBeNull();
+    // each situation names its own counter of the summary
+    fireEvent.change(situationSelect(), { target: { value: 'blocked' } });
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 21'));
+    fireEvent.change(situationSelect(), { target: { value: 'working' } });
+    await waitFor(() => expect(all()).toHaveTextContent('Show all 15'));
+    // "Finished today": four tasks, none more than the page shows, so no link
+    fireEvent.change(situationSelect(), { target: { value: 'done' } });
+    expect(await screen.findByTestId('attention.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention.overview.show-all')).toBeNull();
+    // the numbers were read from the summary of the route's organization
+    expect(t.client.of(`GET /v1/orgs/${t.org}/attention/summary`).length).toBeGreaterThan(0);
+  });
+
   it('ignores an unknown situation in the address', async () => {
     const t = await world(1);
     mount(t, '?situation=later');
