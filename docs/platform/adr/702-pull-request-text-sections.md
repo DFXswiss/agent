@@ -112,14 +112,17 @@ shape).
   the section after the summary.
 - Remaining risk: a line that is no heading but looks like one (`**Notes**`) after a section is counted into that
   section, within its bound, rather than refused as `section_unknown`; a paragraph line that is only inline code,
-  underlined, is read as code and counted the same way, and so is a heading that does not start its line (`text
-  <h2>Notes</h2>`, `- ## Notes`, `> ## Notes`). A section heading written as an HTML heading over several lines
+  underlined, is read as code and counted the same way, and so is a heading that does not start its line (`text <h2>Notes</h2>`, `- ## Notes`, `> ## Notes`).
+  A section heading written as an HTML heading over several lines
   (`<h2>`, the name, `</h2>`) starts the section at its name line: the `<h2>` line before it counts as a summary line
-  (after another section it is `section_unknown`), and the `</h2>` line counts into the section. The gate reads a list
+  (after another section it is `section_unknown`), and the `</h2>` line counts into the section.
+  The gate reads a list
   item's next paragraph by its indent alone (two spaces or a tab after a blank line), not by the item's content
   column, and an indented line below a list item as that item's text; a `#` line indented by four spaces below a `#`
-  heading is code in CommonMark but is refused here as a heading. A line of `-` below a line the gate reads as a
+  heading is code in CommonMark but is refused here as a heading.
+  A line of `-` below a line the gate reads as a
   paragraph but CommonMark does not - an HTML block (`<div>`), a link reference definition (`[a]: http://x`), an empty
   bullet followed by an indented line - is refused as a setext heading, and `Notes`, `    ---`, `===` passes, because
-  the gate judges the stripped indented line. These cases are rare and err on the strict side or within a section's
+  the gate judges the stripped indented line.
+  These cases are rare and err on the strict side or within a section's
   bound.
