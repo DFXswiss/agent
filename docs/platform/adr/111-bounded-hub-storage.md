@@ -109,10 +109,13 @@ pruned count make up its head and that the XORs match (`agent_hub.backup.restore
 missing unnoticed. The web treats a seq a pull does not return as an event it does not read
 (`web/src/core/net/sse.ts`), the runner's pull never asks for terminal output.
 
-Prepared, not decided: the pictures of the platform browser. A `browser.action` event carries the JPEG of the page
-after the action (ADR-085). `hub.prune_browser` (migration 0051) removes such events the same way and into the same
-account, and `agent-hub storage-cleanup --phase browser` runs it; no default run includes that phase, no job calls
-it, and the browser keeps recording. Whether these pictures go is the owner's decision.
+Prepared, not decided: the pictures of the platform browser. Until 2026-12-12 a `browser.action` event carried the
+JPEG of the page after the action (ADR-085). Since the owner's decision of that day (ADR-085 amendment: the hub stores
+no pictures) the runner writes the entry as text only, so no new picture arrives. `hub.prune_browser` (migration 0051)
+removes such events the same way and into the same account, and `agent-hub storage-cleanup --phase browser` runs it;
+no default run includes that phase and no job calls it. The hub cannot tell a sealed entry with a picture from one
+without, so the phase removes every stored entry, the text record included; whether the pictures stored before the
+decision go that way is the owner's decision.
 
 Under E-66 the removal of `session.terminal` events and the prepared removal of `browser.action` events are a recorded
 exception, not changed by section 7: E-46 orders the deletion of recordings, E-66 forbids the hub to delete. The owner

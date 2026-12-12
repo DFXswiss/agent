@@ -267,7 +267,7 @@ sentence names devices of an organization itself, that sentence holds.
       save cost and order work, they protect no secret, and the size stays bounded by the device's `WORKVM_MAX_SIZE` and its
       free resources.
     - The `browser.action` event of every browser step (action, target, typed text - masked for a password field -,
-      URL, title and the picture of the page; `workvm/browser.py` `_action_event`) is built by the runner and sealed
+      URL and title, no picture since the ADR-085 amendment of 2026-12-12; `workvm/browser.py` `_action_event`) is built by the runner and sealed
       under the workgroup key today. It is one more function that needs the workgroup key on the runner (the list
       above): with P7 the browser VM's guest builds the record and hands it sealed, and the party D-538-3 names for the
       session's events writes the event. The same holds for the `browser.state` event (device-authored, with the URL)

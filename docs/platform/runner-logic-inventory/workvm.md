@@ -452,10 +452,10 @@
 - risk: medium
 
 ### WV-33  What the browser record keeps
-- where: `src/agent_runner/workvm/browser.py` `redact_url` (109), `picture` (202), `Browsers._action_event` (538)
-- names: `agent_runner.workvm.browser:redact_url`, `agent_runner.workvm.browser:SECRET_PARAMETERS`, `agent_runner.workvm.browser:MASK`, `agent_runner.workvm.browser:picture`, `agent_runner.workvm.browser:IMAGE_BYTES`, `agent_runner.workvm.browser:IMAGE_WIDTH`, `agent_runner.workvm.browser:EVENT_TEXT_LIMIT`
+- where: `src/agent_runner/workvm/browser.py` `redact_url` (106), `Browsers._action_event` (527)
+- names: `agent_runner.workvm.browser:redact_url`, `agent_runner.workvm.browser:SECRET_PARAMETERS`, `agent_runner.workvm.browser:MASK`, `agent_runner.workvm.browser:EVENT_TEXT_LIMIT`
 - kind: policy-check, threshold
-- decides: which URL parameters are redacted (`code`, `state`), that typed text of a password field is masked, and when the picture is left out.
+- decides: which URL parameters are redacted (`code`, `state`) and that typed text of a password field is masked. The picture after an action is gone with the ADR-085 amendment of 2026-12-12 (the hub stores no pictures; `picture`, `IMAGE_BYTES` and `IMAGE_WIDTH` are removed): no choice of the device about it remains.
 - inputs: the helper's answer, constants of the release.
 - hub knows today: nothing (the event is sealed).
 - two devices differ: a version with another redaction list writes one-time secrets into the record.

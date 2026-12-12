@@ -3,6 +3,9 @@
 Browser as a platform operation (ADR-085, 13-work-vm.md §13). Small decisions of the package; the architecture is in
 the ADR.
 
+Changed 2026-12-12 by the owner's decision "the hub stores no pictures" (ADR-085 amendment of that day): decisions 6,
+13 and 18 hold only for the live picture; the record (`browser.action`) is text only and carries no picture.
+
 1. **The browser session is the operation, the click is an entry.** §11 asks for a record per request of a session;
    a request is "a browser" (`browser.open`). A record and a hub round trip per click would make the browser slow
    enough that a model would fall back to scripts in the work VM, which nobody sees. Every click is an encrypted
