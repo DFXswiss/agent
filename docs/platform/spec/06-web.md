@@ -626,14 +626,25 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
-  figure the list shows. One sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
+  figure the list shows. After "now" every subscription counts with what it will have then (2026-12-12, owner: "Die
+  Berechnung der Vorschau, blaue Linie, ist fehlerhaft." – the line stopped at about 92 %): every window free again at
+  its reset (one without a reset at the latest one period after its reading: 5 hours, a week), a used-up one 0 % until
+  its release (a release that has passed, a deferral that ends, or – without a known release – the latest reset of its
+  used-up windows), so without further use the line reaches 100 % within at most 7 days. A subscription that does not
+  recover without an action – refused by the provider (a new login), or not usable without any known end – counts at
+  "now" as in the list and is left out of the line after it; one sentence below the chart, never folded, names per line
+  how many and why ("… – not recovering without an action, so not in the preview after “now”: 3 refused by the
+  provider (log in again), 1 not usable without a known end." – German "nicht nutzbar ohne bekanntes Ende", the page's
+  word for a state that is not usable), so the line never ends below 100 % unexplained. One
+  sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
   written, "already now", "not within 7 days"). The legend names every line once, without values; the tooltip and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
   "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
   Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
-  – of `GET /v1/me/subscriptions/summary`, ADR-091 §3e); the agent tool's `subscriptions history --preview` and
-  `subscriptions summary` give the same rule over the 7 days of the milestones.
+  – of `GET /v1/me/subscriptions/summary` with each line's `held`, ADR-091 §3e); the agent tool's `subscriptions
+  history --preview` and `subscriptions summary` give the same rule over the 7 days of the milestones, with the
+  subscriptions that do not recover.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md); a calm page since
   [ADR-796](../adr/796-calm-pages.md), §12.3c): the page `/subscriptions/usage` of the category "AI subscriptions"
   (2026-12-02: the section below the categories made the page `/subscriptions` too long), one name everywhere – the

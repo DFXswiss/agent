@@ -15,7 +15,7 @@ import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { historyRange, historyWindow, leadRange } from '../../src/core/subscriptions/summary';
 import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
-import { PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
+import { PreviewHeld, PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
 import { TICK_MS } from '../../src/ui/subscriptions/texts';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import {
@@ -403,6 +403,100 @@ describe('the course of "net free"', () => {
     expect(within(section_).getByTestId('subscriptions.preview.milestones')).toBeVisible();
   });
 
+  /** The page with the hub's `held` of the chart's preview (`ahead`; null: the hub gives no chart preview) and of the
+   *  7 days of the milestones (`preview`), on its line. */
+  async function heldPage(ahead: unknown[] | null, preview: unknown[]): Promise<HTMLElement> {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    type Line = { held?: unknown };
+    type Shown = { preview: { lines: Line[] }; ahead: { lines: Line[] } | null };
+    const withHeld = (found: Shown): Shown => ({
+      ...found,
+      preview: { ...found.preview, lines: found.preview.lines.map((line) => ({ ...line, held: preview })) },
+      ahead:
+        ahead === null || found.ahead === null
+          ? null
+          : { ...found.ahead, lines: found.ahead.lines.map((line) => ({ ...line, held: ahead })) },
+    });
+    t.client.on(SUMMARY, async (body, target) => {
+      const found = (await served(body, target)) as { general: Shown; fable: Shown };
+      return { ...found, general: withHeld(found.general), fable: withHeld(found.fable) };
+    });
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    return section_;
+  }
+
+  it('names the subscriptions that do not recover of the chart preview when the two previews differ', async () => {
+    // the chart's preview (`ahead`) is the one the chart draws: its sentence, not the one of the milestones' 7 days
+    const section_ = await heldPage([{ reason: 'blocked', count: 1 }], [{ reason: 'unknown_release', count: 2 }]);
+    expect(within(section_).getByTestId('subscriptions.preview.held')).toHaveTextContent(
+      /: 1 refused by the provider \(log in again\)\.$/,
+    );
+  });
+
+  it('names those of the 7 days while the hub gives no preview of the chart', async () => {
+    const section_ = await heldPage(null, [{ reason: 'unknown_release', count: 2 }]);
+    expect(within(section_).getByTestId('subscriptions.preview.held')).toHaveTextContent(
+      /: 2 not usable without a known end\.$/,
+    );
+  });
+
+  it('names below the chart, unfolded, the subscriptions of a line that do not recover without an action', async () => {
+    const held = [
+      { reason: 'blocked', count: 3 },
+      { reason: 'unknown_release', count: 1 },
+    ];
+    const section_ = await heldPage(held, held);
+    const note = within(section_).getByTestId('subscriptions.preview.held');
+    expect(note).toBeVisible();
+    expect(note).toHaveTextContent(
+      'DFX Workspace · Claude – not recovering without an action, so not in the preview after “now”: 3 refused by the provider (log in again),' +
+        ' 1 not usable without a known end.',
+    );
+    // switched off, the chart is the course alone and names nothing of the preview
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
+    await waitFor(() => expect(within(section_).queryByTestId('subscriptions.preview.held')).toBeNull());
+  });
+
+  it('names nothing below the chart while every subscription recovers', async () => {
+    const t = await world();
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    expect(within(section_).queryByTestId('subscriptions.preview.held')).toBeNull();
+  });
+
+  it('names a line that does not recover by its own label, also when it is not the first', () => {
+    const found = {
+      from: T0,
+      to: T0 + 7 * DAY_MS,
+      x: [T0, T0 + 7 * DAY_MS],
+      lines: new Map([
+        ['workspace:claude', [10, 100]],
+        ['view:claude', [0, 60]],
+      ]),
+      milestones: new Map(),
+      held: new Map([
+        ['workspace:claude', []],
+        ['view:claude', [{ reason: 'blocked' as const, count: 2 }]],
+      ]),
+    };
+    render(
+      <I18nProvider value={createI18n('de')}>
+        <PreviewHeld preview={found} labels={['DFX Workspace · Claude', 'Nur Ansicht · Claude']} />
+      </I18nProvider>,
+    );
+    const items = within(screen.getByTestId('subscriptions.preview.held')).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveAttribute('data-line', 'view:claude');
+    expect(items[0]).toHaveTextContent(
+      'Nur Ansicht · Claude – ohne Handlung nicht erholbar, darum nach „jetzt“ nicht in der Vorschau: 2 vom Anbieter' +
+        ' abgewiesen (neu anmelden).',
+    );
+  });
+
   it('says "not within 7 days" for a mark a line does not reach', () => {
     const found = {
       from: T0,
@@ -419,6 +513,7 @@ describe('the course of "net free"', () => {
           ],
         ],
       ]),
+      held: new Map(),
     };
     render(
       <I18nProvider value={createI18n('de')}>
