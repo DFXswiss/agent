@@ -34,6 +34,11 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
    one or a network error is tried again after `RETRY_S`.
 
+6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
+   centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
+   which keeps it as its own pending row, writes it by step 4 and confirms it; the runner device deletes its row
+   then.
+
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
 """
@@ -129,9 +134,26 @@ async def _keep(context: Any, item: Pending) -> None:
         )
 
 
+WATCHED = "renewal_watched"
+
+
+def watched(context: Any) -> dict[str, str | None]:
+    """Record ID -> why its pending row went (None while it is there), kept only for the records a caller put in: a
+    central executor reads how a renewal it took from a runner device ended (`central.renewals`, ADR-538 step P2)."""
+    found = getattr(context, WATCHED, None)
+    if isinstance(found, dict):
+        return found
+    made: dict[str, str | None] = {}
+    setattr(context, WATCHED, made)
+    return made
+
+
 async def _drop(context: Any, record_id: str, reason: str) -> None:
     async with store_session(context.pool) as conn:
         await conn.execute("DELETE FROM runner.subscription_renewal WHERE id = %s", (record_id,))
+    seen = watched(context)
+    if record_id in seen:
+        seen[record_id] = reason
     _line(context, f"pending_dropped id={record_id} reason={reason}")
 
 
