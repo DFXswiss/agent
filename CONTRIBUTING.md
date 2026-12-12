@@ -28,6 +28,17 @@
 - **A moved target branch is never a reason to wait.** `develop` moves all the time. A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work unfinished. Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it. "Final state", "final head" and "final head of the change" always mean the state of your own change: your planned commits are made and the review findings are fixed, whatever the target branch does.
 - **Migrations** (`.agent/migrations.json` names the series; [ADR-386](docs/platform/adr/386-migration-numbers-of-parallel-pull-requests.md), [ADR-504](docs/platform/adr/504-migration-ids-instead-of-numbers.md)). A migration on `develop` is never edited, renamed or removed; a change is a new migration. Refer to a migration everywhere by its full stem. A numbered series takes the next free number `NNNN_<name>.sql`. A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`. The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations. A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
 
+## Internal content belongs in DFXswiss/intern
+
+Rule of the owner, verbatim:
+
+> interne arbeitspläne, und co, das dokumentieren wir alles im intern repo.
+> die anderen 7 repos sollen nur das beinhalten was wirklich in dieses repo gehört und sollen nur die ist situation abbilden. keine historie, keine "geplant" und so
+
+In English: Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern). This repository contains only what belongs to it and describes only the current state: no history, no "planned"/roadmap/TODO content.
+
+This section is the single allowed mention of a private repository in this repository.
+
 ## The frontend shows what the database holds
 
 Owner rule of 2026-12-10, binding for `web/`, `native/` and the hub routes they read: "Das Frontend zeigt an, was in der Datenbank steht. Punkt. Nichts anderes. Wenn das heute nicht der Fall ist, dann ist das ein Bug."
