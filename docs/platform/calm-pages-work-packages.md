@@ -43,14 +43,6 @@ listed as sub-views of their route.
 
 Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`.
 
-**Converted** with pull request #1034: the three routes left the allow-list, and their full lists are the sub-pages
-`/o/:org/situation`, `/o/:org/tasks/all` and `/o/:org/w/:wg/all`
-([spec/06-web.md §4.0, §5.1 and §5.1a](spec/06-web.md#40-situation-view-home-of-an-organization-oorg-kor-39-adr-076)).
-What follows is the record of what was found and aimed at. Left open by the package: the filters of the task lists
-still live in the page's state (D-796-4), all ten situations stay (D-796-6), `FilterBar` holds single choices only, so
-the other filters of the task lists keep their own controls behind "More filters", and the view "By person" of the
-start page still lists its people in a window of its own.
-
 Pull request #704 (merged on 2026-12-08, after the measurements below) rebuilt the task board, the task list and the
 phone bar in the "DFX Work" design. WP-1 does not start from the screens that were measured: it applies the criteria
 to what #704 left, and measures again first.
@@ -616,7 +608,7 @@ packages change one file:
 
 | Package | Routes | Waits for | Parallel with |
 |---|---|---|---|
-| WP-1 (converted, #1034) | `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` and their sub-pages `/o/:org/situation`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all` | #796 (#704 is merged) | WP-2 … WP-7 |
+| WP-1 | `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` | #796 (#704 is merged) | WP-2 … WP-7 |
 | WP-2 | `/o/:org/t/:task` (12 tabs), `/o/:org/s/:session` (3 tabs), `/o/:org/starts` | #796 | WP-1, WP-3 … WP-7 |
 | WP-3 | `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/skills`, `/o/:org/billing`, `/o/:org/w/:wg/settings` | #796 | the other page packages |
 | WP-4 | `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit` | #796 | the other page packages |
