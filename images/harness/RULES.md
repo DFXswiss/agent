@@ -328,8 +328,11 @@ Operation types and parameter examples:
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
 - `github.merge` – merge a pull request at exactly `head_sha` when your instruction asks for it; the workgroup may
-  require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing:
-  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
+  require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing.
+  `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
+  them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
+  with one of them, never with `merge_method`:
+  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you. Never read a mailbox in a work VM and never
