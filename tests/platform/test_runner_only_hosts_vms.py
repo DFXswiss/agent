@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.platform import doc_rows
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KONZEPT = REPO_ROOT / "docs" / "platform" / "KONZEPT.md"
 RUNNER = REPO_ROOT / "src" / "agent_runner"
@@ -94,7 +96,6 @@ DEVIATIONS = frozenset(
         "E-79 CPU-Kerne und RAM",
     }
 )
-ROW_RE = re.compile(r"^\| ([^|]+) \|", re.MULTILINE)
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 RULE_RE = re.compile(r"\bE-(?:62|76|78|79)\b")
 
@@ -114,7 +115,8 @@ def services(sources: dict[str, str]) -> set[str]:
 def deviations(text: str) -> set[str]:
     """The rows of the open deviations that belong to E-62, E-76, E-78 or E-79."""
     table = text.split('<a id="d-offen"></a>', 1)[1]
-    cells = {LINK_RE.sub(r"\1", cell).strip() for cell in ROW_RE.findall(table)}
+    entries = doc_rows.entries(table, "Regel / Stelle")  # one entry per deviation (ADR-1040)
+    cells = {LINK_RE.sub(r"\1", entry["Regel / Stelle"]).strip() for entry in entries}
     return {cell for cell in cells if RULE_RE.search(cell)}
 
 
@@ -138,8 +140,10 @@ def test_the_checks_find_what_they_look_for() -> None:
     planted = {"a.py": 'LABEL = "swiss.dfx.agent-extra"', "b.py": '"swiss.dfx.agent-runner.plist"'}
     assert services(planted) == {"swiss.dfx.agent-extra", "swiss.dfx.agent-runner"}
     table = (
-        "| [E-62](#e-62) Vorher | a | b |\n"
-        '<a id="d-offen"></a>\n\n| Regel / Stelle | Stand | Schließt |\n|---|---|---|\n'
-        "| [E-11](#e-11) Anderes | a | b |\n| [E-34](#e-34), [E-78](#e-78) Neues | a | b |\n"
+        "- Regel / Stelle: [E-62](#e-62) Vorher\n"
+        '<a id="d-offen"></a>\n\n'
+        "- Regel / Stelle: [E-11](#e-11) Anderes\n  - Stand: a\n"
+        "- Regel / Stelle: [E-34](#e-34), [E-78](#e-78) Neues\n  - Stand: a\n\n"
+        "| Regel / Stelle | Stand |\n|---|---|\n| [E-79](#e-79) Tabelle | a |\n"
     )
-    assert deviations(table) == {"E-34, E-78 Neues"}
+    assert deviations(table) == {"E-34, E-78 Neues", "E-79 Tabelle"}

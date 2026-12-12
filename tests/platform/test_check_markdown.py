@@ -155,6 +155,13 @@ def test_code_spans() -> None:
 def test_protected_spans() -> None:
     assert TOOL.protected("[a](b.c 'T. X') d") == [False] * 3 + [True] * 12 + [False] * 2
     assert TOOL.protected("`](x)`") == [True] * 6
+    # a tag or a link destination that starts inside a code span protects nothing behind the code span
+    assert found("See `<a b` here. Next one c>.\n") == [
+        "a.md:1: one-sentence-per-line: a new sentence starts at column 18"
+    ]
+    assert found("See `](x` 'here. Next one y').\n") == [
+        "a.md:1: one-sentence-per-line: a new sentence starts at column 18"
+    ]
 
 
 def test_cells() -> None:
@@ -221,6 +228,8 @@ def test_scan(text: str, expected: list[str]) -> None:
 def test_scan_starts_and_paragraphs() -> None:
     lines = TOOL.scan("> - a\n>   b\n\nc\n")
     assert [(line.start, line.paragraph) for line in lines] == [(4, 0), (4, 0), (0, -1), (0, 1)]
+    # a lazy continuation line belongs to the paragraph of the block quote it continues
+    assert [line.paragraph for line in TOOL.scan("> a\nlazy\n> b\n")] == [0, 0, 0]
 
 
 def test_long_lines_that_are_exempt() -> None:
@@ -232,16 +241,46 @@ def test_long_lines_that_are_exempt() -> None:
 def test_data_tables_keep_their_form(monkeypatch: pytest.MonkeyPatch) -> None:
     table = "| A | B |\n|---|---|\n| One. Two. | " + "x " * 220 + "|\n"
     assert len(found(table, "d.md")) == 3
-    monkeypatch.setattr(TOOL, "DATA_TABLES", {("d.md", "| A | B |"): "tests/test_d.py"})
-    assert found(table, "d.md") == []
+    monkeypatch.setattr(TOOL, "DATA_TABLES", {("d.md", "| A | B |"): "ADR-001: tests/test_d.py"})
+    # a kept table skips `table-prose` only: its lines still keep the bound
+    assert found(table, "d.md") == ["d.md:3: line-length: 455 characters (at most 400)"]
     assert found("Text\n", "d.md") == [
         "d.md:1: data-table: no table has the header '| A | B |'; remove its entry from DATA_TABLES"
     ]
     assert len(found(table, "e.md")) == 3
 
 
-def test_every_data_table_names_an_existing_test() -> None:
-    assert [test for test in TOOL.DATA_TABLES.values() if not (REPO_ROOT / test).is_file()] == []
+# The exemptions as they stand; the lists may lose entries, a new entry needs a change of this test and its review.
+KEPT_TABLES = frozenset(
+    {
+        ("DESIGN.md", "| Type | Tag | Who writes | Who executes |"),
+        ("DESIGN.md", "| Draft idea | Why refused |"),
+    }
+)
+KEPT_FILES = frozenset(
+    {
+        *("KEY-PROTOCOL.md", "PROTOCOL.md", "README.md", "RECORD-PROTOCOL.md"),
+        *("docs/a38-job-adapters.md", "docs/conflict-mandate.md", "docs/device-protocol.md"),
+        *("docs/github-accounts.md", "docs/github-app-company-identity.md", "docs/team-record.md"),
+        "skills/session-store/SKILL.md",
+        *(f"src/agent_cli/skills/{name}/SKILL.md" for name in ("conflicts", "error-fix", "review-loop", "spine")),
+        "src/agent_cli/skills/session-store/SKILL.md",
+    }
+)
+
+
+def test_the_exemptions_only_shrink() -> None:
+    assert set(TOOL.DATA_TABLES) <= KEPT_TABLES
+    assert TOOL.EXEMPT_FILES <= KEPT_FILES
+    assert set(TOOL.EXEMPT_PREFIXES) <= {"pilots/browser_use/"}
+    assert set(TOOL.EXEMPT_NAMES) <= {"agents.md"}
+
+
+def test_every_kept_table_names_the_rule_and_an_existing_file() -> None:
+    for reason in TOOL.DATA_TABLES.values():
+        rule, _, path = reason.partition(": ")
+        assert rule.startswith("ADR-"), reason
+        assert (REPO_ROOT / path).is_file(), reason
 
 
 @pytest.mark.parametrize(
@@ -301,6 +340,13 @@ def test_make_platform_lint_runs_the_check() -> None:
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     recipe = makefile.split("\nplatform-lint:\n", 1)[1].split("\n\n", 1)[0]
     assert "\t$(PYTHON) scripts/check_markdown.py" in recipe.splitlines()
+
+
+def test_the_required_check_runs_it_on_every_pull_request() -> None:
+    """`platform-pr-check` is dispatched for every pull request after Review 1, Markdown-only ones included; the gate
+    dispatches `platform-static` only for its paths."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "platform-pr-check.yml").read_text(encoding="utf-8")
+    assert "\n        run: python3 -I scripts/check_markdown.py\n" in workflow
 
 
 def test_this_repository_passes() -> None:

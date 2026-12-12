@@ -23,8 +23,9 @@ The rules (ADR-1040 section 2 states them; the functions below are their exact d
 - `data-table`: an entry of `DATA_TABLES` names a table its file does not have.
 
 Exempt files (`exempt`): the files named `agents.md` in any case, which a platform session can neither write nor
-commit (protected names, ADR-045), and the legacy files outside the platform areas (ADR-001), which change only by an
-order of the owner. Exempt tables (`DATA_TABLES`): the tables a test reads row by row as data.
+commit (protected names, ADR-045), and the legacy files outside the platform areas (ADR-001) that
+`tests/platform/test_legacy_untouched.py` freezes unless an `ORDERED_*` entry there allows their change. Exempt from
+`table-prose` (`DATA_TABLES`): the tables a rule forces to stay tables; `line-length` holds for them too.
 """
 
 from __future__ import annotations
@@ -50,50 +51,22 @@ ABBREVIATIONS = frozenset(
     }
 )
 
-# Tables a test reads row by row as data: (file, header row) -> the test. They keep their form; `table-prose` and
-# `line-length` skip their rows. The list only shrinks: an entry leaves it in the change that makes its test read a
-# list.
-_PARITY = "docs/platform/agent-parity.md"
-_INVENTORY = "docs/platform/runner-logic-inventory.md"
-_REQUIREMENTS = "docs/platform/spec/01-requirements.md"
-_KEY_MODEL = "docs/platform/key-model.md"
-_CI_START_RULE = "tests/platform/test_ci_start_rule.py"
-_RUNNER_DECISIONS = "tests/platform/test_runner_decisions.py"
+# Tables that must stay tables: (file, header row) -> the rule that forces it. `table-prose` skips their rows;
+# `line-length` holds for them like for every line. A test reads a table as data through `tests/platform/doc_rows.py`,
+# which reads a list as well, so a test alone forces no table. The list only shrinks
+# (`test_the_exemptions_only_shrink`).
 DATA_TABLES: dict[tuple[str, str], str] = {
-    (_PARITY, "| Action | Screen | Command | State |"): "tests/platform/test_agent_parity.py",
-    (_PARITY, "| Route | Actions |"): "tests/platform/test_agent_parity.py",
-    (_PARITY, "| Step | Way without a person | Kind |"): "tests/platform/test_without_person.py",
-    (_INVENTORY, "| ID | Risk | Verdict | Kind | Where | Decides | Package |"): _RUNNER_DECISIONS,
-    (_INVENTORY, "| Module | Items |"): _RUNNER_DECISIONS,
-    (_REQUIREMENTS, "| ID | Ref | Requirement | Decision / interpretation | Comp | Spec | Tests |"): (
-        "tests/platform/test_konzept.py"
-    ),
-    (_REQUIREMENTS, "| ID | Ref | Decision | ADR | Comp | Spec | Tests |"): "tests/platform/test_konzept.py",
-    (_REQUIREMENTS, "| ID | Ref | Requirement | Status | As built today | Package |"): "tests/platform/test_konzept.py",
-    (_REQUIREMENTS, "| ID | Ref | Rule (short) | Status | Where |"): "tests/platform/test_konzept.py",
-    (_REQUIREMENTS, "| ID | Requirement | Comp | Spec | Tests |"): "tests/platform/test_konzept.py",
-    (_KEY_MODEL, "| Rule | Statement | Enforced by | Evidence |"): "tests/platform/test_key_model.py",
-    (_KEY_MODEL, "| Concept | Bearing on the key model | Status | Section |"): "tests/platform/test_key_model.py",
-    (
-        "docs/platform/spec/15-prerequisites.md",
-        "| Code | Where | Class | Why it is needed | Handling: the step the platform starts (E-05) | Started by |",
-    ): "tests/platform/test_prerequisites.py",
-    ("docs/platform/spec/08-monitoring.md", "| Metric | Type | Labels |"): "tests/platform/monitoring/test_assets.py",
-    ("docs/platform/KONZEPT.md", "| Regel / Stelle | Gebauter Stand heute | Schließt |"): (
-        "tests/platform/test_konzept_part_d.py"
-    ),
-    ("docs/platform/adr/902-no-ci-before-review-1.md", "| Workflow | Before | Now | Reason |"): _CI_START_RULE,
-    ("docs/a38.md", "| Path | Role |"): _CI_START_RULE,
-    # a legacy test (ADR-001), which stays as it is
-    ("DESIGN.md", "| Type | Tag | Who writes | Who executes |"): "tests/test_order_docs.py",
-    ("DESIGN.md", "| Draft idea | Why refused |"): "tests/test_order_docs.py",
+    # tests/test_order_docs.py, a legacy test that matches these rows as whole lines and may not change (ADR-001,
+    # tests/platform/test_legacy_untouched.py)
+    ("DESIGN.md", "| Type | Tag | Who writes | Who executes |"): "ADR-001: tests/test_order_docs.py",
+    ("DESIGN.md", "| Draft idea | Why refused |"): "ADR-001: tests/test_order_docs.py",
 }
 
 # Protected names (ADR-045, ADR-492): a platform session can neither check out nor write nor commit them.
 EXEMPT_NAMES = frozenset({"agents.md"})
-# Legacy files outside the platform areas (ADR-001), which change only by an order of the owner
-# (tests/platform/test_legacy_untouched.py); the Browser Use pilot also keeps the exact bytes its results were measured
-# with. An entry leaves the list in the change that converts the file by such an order.
+# Legacy files outside the platform areas (ADR-001) that tests/platform/test_legacy_untouched.py freezes: converting one
+# needs an `ORDERED_*` entry there. Frozen, they get no parallel changes and so no conflicts; the Browser Use pilot also
+# keeps the exact prompt bytes its results were measured with. An entry leaves the list in the change that converts it.
 EXEMPT_PREFIXES = ("pilots/browser_use/",)
 EXEMPT_FILES = frozenset(
     {
@@ -223,7 +196,7 @@ class _Scanner:
     raw: list[str]
     lines: list[Line] = field(default_factory=list)
     stack: list[_Container] = field(default_factory=list)
-    leaf: str | None = None  # paragraph, fence, code, html, table
+    leaf: str | None = None  # paragraph, fence, html, table
     fence: str = ""
     html_end: re.Pattern[str] | None = None
     paragraph: int = -1
@@ -320,14 +293,14 @@ class _Scanner:
         if rest.strip():
             return False
         self._add("blank", pos)
-        self.leaf = "code" if self.leaf == "code" else None
+        self.leaf = None
         return True
 
     def _indented_code(self, rest: str, pos: int) -> bool:
         if self.leaf == "paragraph" or _indent(rest) < 4:
             return False
         self._add("code", pos)
-        self.leaf = "code"
+        self.leaf = None  # indented code continues by its indentation alone, also across blank lines
         return True
 
     def _fence(self, rest: str, pos: int) -> bool:
@@ -544,7 +517,7 @@ def findings(path: str, text: str) -> Iterator[str]:
     exempt_rows, missing = data_rows(path, lines)
     yield from missing
     for line in lines:
-        long = len(line.text) > LINE_BOUND and line.kind != "code" and line.number not in exempt_rows
+        long = len(line.text) > LINE_BOUND and line.kind != "code"
         if long and not single_token(line.text[line.start :]):
             yield f"{path}:{line.number}: line-length: {len(line.text)} characters (at most {LINE_BOUND})"
     for line, mask in prose_lines(lines):

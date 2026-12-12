@@ -21,6 +21,8 @@ from types import ModuleType
 
 import pytest
 
+from tests.platform import doc_rows
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS = REPO_ROOT / "docs" / "platform"
 KONZEPT = DOCS / "KONZEPT.md"
@@ -63,7 +65,8 @@ DASH = "\N{EN DASH}"
 RULE_HEADING_RE = re.compile(r"^### (E-(\d{2})) " + DASH + r" \S", re.MULTILINE)
 DATE_RE = re.compile(r"^- \*\*Datum:\*\* (\d{4}-\d{2}-\d{2})\b", re.MULTILINE)
 KONZEPT_LINK_RE = re.compile(r"(?:^|/)KONZEPT\.md(?:#(.*))?$")
-ROW_RE = re.compile(r"^\| (R-\d+\.\d+|K-[\d.]+|E-\d{2}) \| ([^|]*) \|", re.MULTILINE)
+# A requirement ID (R-, K-, E-; not the R-P guardrails) of the requirement lists (one entry per row, ADR-1040).
+ROW_RE = re.compile(r"R-\d+\.\d+|K-[\d.]+|E-\d{2}")
 # "KONZEPT §3", "KONZEPT §14.6", "KONZEPT Grundprinzip"; further numbers of the same list ("§3, §7, §14.6").
 SHORT_REF_RE = re.compile(r"KONZEPT (Grundprinzip|§\d+(?:\.\d+)?(?:, §\d+(?:\.\d+)?)*)")
 BARE_KONZEPT_RE = re.compile(r"\bKONZEPT\b(?!\.md)")
@@ -152,10 +155,11 @@ def link_problems(source: Path, text: str, offered: set[str]) -> list[str]:
 
 def row_problems(text: str) -> list[str]:
     """Every requirement row (R-, K-, E-; not the R-P guardrails) cites KONZEPT.md in its Ref column."""
+    rows = [(entry["ID"], entry.get("Ref", "")) for entry in doc_rows.entries(text, "ID", ("Ref",))]
     return [
         f"{row}: Ref column does not link KONZEPT.md"
-        for row, ref in ROW_RE.findall(text)
-        if not any(KONZEPT_LINK_RE.search(target) for target in DOCS_RULES.links(ref))
+        for row, ref in rows
+        if ROW_RE.fullmatch(row) and not any(KONZEPT_LINK_RE.search(target) for target in DOCS_RULES.links(ref))
     ]
 
 
@@ -239,7 +243,7 @@ def test_requirements_cite_existing_anchors() -> None:
     offered = DOCS_RULES.anchors(konzept_text())
     assert link_problems(REQUIREMENTS, text, offered) == []
     assert row_problems(text) == []
-    listed = set(re.findall(r"^\| (E-\d{2}) \|", text, re.MULTILINE))
+    listed = {entry["ID"] for entry in doc_rows.entries(text, "ID") if re.fullmatch(r"E-\d{2}", entry["ID"])}
     assert {rule_id for rule_id, _ in rules(konzept_text())} <= listed
 
 
@@ -325,12 +329,13 @@ def test_link_problems_check_only_konzept_fragments(tmp_path: Path) -> None:
 
 def test_row_problems() -> None:
     text = (
+        "| ID | Ref | Requirement |\n|---|---|---|\n"
         "| R-1.1 | [§1 b1](../KONZEPT.md#k-1-b1) | x |\n"
         "| R-1.2 | §1 b2 | x |\n"
         "| K-3.5 | [§3 b5](../KONZEPT.md#k-3-b5) | x |\n"
         "| E-01 | [E-01](other.md#e-01) | x |\n"
-        "| R-P.1 | not a concept row | x |\n"
-        "| R-0 | 5 |\n"
+        "| R-P.1 | not a concept row | x |\n\n"
+        "- ID: R-0\n  - Requirement: 5\n"
     )
     assert row_problems(text) == [
         "R-1.2: Ref column does not link KONZEPT.md",

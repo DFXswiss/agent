@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from agent_runner.operations.pipeline import HOLD_CODES
+from tests.platform import doc_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTER = REPO_ROOT / "docs" / "platform" / "spec" / "15-prerequisites.md"
@@ -50,7 +51,16 @@ RAISERS = frozenset(
 CLASSES = frozenset({"technical", "third_party", "option", "rights", "credit", "input"})
 CODE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 REGISTER_HEADING = "## 5. Register"
-ROW_RE = re.compile(r"^\| `([a-z][a-z0-9_]*)` \|(.*)\|\s*$")
+ROW_RE = re.compile(r"`([a-z][a-z0-9_]*)`")
+# The register: one entry per code (ADR-1040), its cells nested under it (`doc_rows`).
+REGISTER_HEADERS = (
+    "Code",
+    "Where",
+    "Class",
+    "Why it is needed",
+    "Handling: the step the platform starts (E-05)",
+    "Started by",
+)
 
 
 def _json(name: str) -> dict[str, Any]:
@@ -158,13 +168,13 @@ def register_rows() -> dict[str, list[str]]:
     """`code -> cells` of the register table (Where, Class, Why, Handling, Started by)."""
     rows: dict[str, list[str]] = {}
     text = REGISTER.read_text(encoding="utf-8")
-    for line in text[text.index(REGISTER_HEADING) :].splitlines():
-        match = ROW_RE.match(line)
+    for entry in doc_rows.entries(text[text.index(REGISTER_HEADING) :], REGISTER_HEADERS[0], REGISTER_HEADERS[1:]):
+        match = ROW_RE.fullmatch(entry[REGISTER_HEADERS[0]])
         if match is None:
             continue
         code = match.group(1)
         assert code not in rows, f"{code}: two rows in the register"
-        rows[code] = [cell.strip() for cell in match.group(2).split(" | ")]
+        rows[code] = doc_rows.cells(entry, REGISTER_HEADERS[1:])
     return rows
 
 
