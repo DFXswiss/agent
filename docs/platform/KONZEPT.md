@@ -1182,7 +1182,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bildschirm-, Terminal- und Videoaufzeichnungen sind verboten: keine Aufzeichnung von Bildschirm- oder
   Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
   im Hub, in Checkpoints, in Sicherungen oder im Web. Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
-  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand. Vorhandene
+  Werkzeugaufrufe mit den Fakten ihres Ergebnisses (seit dem Entscheid vom 2026-12-12 ohne Ergebnistext und ohne
+  Dateiinhalte, [E-67](#e-67): der Hub speichert keine Kopien von Code), Hook-Entscheide und Dateiänderungen als Pfade
+  und Fakten - den Stand hält Git. Vorhandene
   Aufzeichnungen werden vollständig gelöscht. Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
 - **Wortlaut:** „Bildschirmaufzeichnungen sind verboten! wir arbeiten ausschliesslich mit text und versioniertem text a
   la git“ und „alle videodateien vollständig löschen! mittels pr sicherstellen das sowas nie wieder passiert. wir
