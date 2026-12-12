@@ -54,6 +54,7 @@ def record(
     record_id: str | None = None,
     author: Actor | None = None,
     body: Json | None = None,
+    signer: Actor | None = None,
 ) -> Json:
     writer = author or owner
     return sealed.seal(
@@ -65,7 +66,7 @@ def record(
         ts=format_time(desk.hub.clock()),
         recipients={device.id: device.identity.kem_public() for device in recipients},
         body=json.dumps(body or BODY).encode(),
-        signer=writer.identity.sig,
+        signer=(signer or writer).identity.sig,
     )
 
 
@@ -122,8 +123,9 @@ def test_a_record_is_sealed_to_exactly_the_central_executors(desk: Desk) -> None
     # only the executor's device key opens what the hub stored; the hub holds ciphertext only
     stored = central_read(desk, central, owner)
     assert stored == sealed_record
-    plain = sealed.open_(stored, owner.identity.sig.public_key().public_bytes_raw(), device=central.id,
-                         device_kem=central.identity.kem)
+    plain = sealed.open_(
+        stored, owner.identity.sig.public_key().public_bytes_raw(), device=central.id, device_kem=central.identity.kem
+    )
     assert json.loads(plain) == BODY
     assert all(CANARY not in text for text in dump_central(desk))
     meta = listing(owner)["credentials"]
@@ -152,9 +154,7 @@ def test_replace_repeat_and_conflicts(desk: Desk) -> None:
     assert put(owner, second, 1).json() == {"version": 2}
     assert [(row[1], row[2]) for row in rows(desk, owner)] == [(KIND, 2)]
     # the replaced version stays in the row history, without its ciphertext (E-66)
-    kept = desk.world.rows(
-        "SELECT old_values FROM hub.row_history WHERE table_name = 'central_credential' ORDER BY id"
-    )
+    kept = desk.world.rows("SELECT old_values FROM hub.row_history WHERE table_name = 'central_credential' ORDER BY id")
     assert kept
     assert all("ct" not in item[0] for item in kept)
     assert kept[-1][0]["version"] == 1
@@ -166,6 +166,8 @@ def test_a_write_out_of_form_is_refused(desk: Desk) -> None:
     assert error(put(owner, record(desk, other, [central], author=owner), 0))[1] == "header_invalid"
     assert error(put(owner, record(desk, owner, [central], kind=sealed.GOOGLE_API_KEY), 0))[1] == "header_invalid"
     assert error(put(owner, record(desk, owner, [central], author=other), 0))[1] == "signature_invalid"
+    # signed by the caller but naming another author
+    assert error(put(owner, record(desk, owner, [central], author=other, signer=owner), 0))[1] == "header_invalid"
     broken = record(desk, owner, [central])
     broken["sig"] = record(desk, owner, [central])["sig"]
     assert error(put(owner, broken, 0))[1] == "signature_invalid"
@@ -242,7 +244,9 @@ def test_a_record_not_sealed_to_the_reading_executor(desk: Desk) -> None:
 def test_usable_needs_a_valid_recipient(desk: Desk) -> None:
     owner, central = desk.scene.writer, executor(desk)
     assert put(owner, record(desk, owner, [central]), 0).json() == {"version": 1}
-    assert usable(desk, owner) and not usable(desk, owner, sealed.GOOGLE_API_KEY) and not usable(desk, owner, "github")
+    assert usable(desk, owner)
+    assert not usable(desk, owner, sealed.GOOGLE_API_KEY)
+    assert not usable(desk, owner, "github")
     desk.fleet.platform.post({"type": "device_decertify", "device": central.id})
     assert not usable(desk, owner)
     assert listing(owner)["credentials"][0]["usable"] is False
@@ -326,7 +330,11 @@ def test_the_executor_stores_the_login_it_answers(desk: Desk) -> None:
     assert error(write(device, login))[:2] == (403, "forbidden")
     assert error(write(central, check))[:2] == (403, "forbidden")
     assert error(write(central, login, sealed.OPENAI_API_KEY))[:2] == (403, "forbidden")
-    body = {"record": record(desk, user, [central], kind=kind, author=central), "expected_version": 0, "request_id": login}
+    body = {
+        "record": record(desk, user, [central], kind=kind, author=central),
+        "expected_version": 0,
+        "request_id": login,
+    }
     assert desk.client(central).put(f"/v1/device/model-credentials/{user.id}/github", json=body).status_code == 403
     assert desk.client(central).put(f"/v1/device/model-credentials/nobody/{kind}", json=body).status_code == 403
     assert write(central, login).json() == {"version": 1}
@@ -342,9 +350,11 @@ def test_the_model_access_purpose_names_central_executors_only() -> None:
     ]
     takers = frozenset({"b-online", "c-offline"})
     ordered, preferred = purposes.choose(rows_in, purposes.MODEL_ACCESS, org=None, wg=None, first=None, central=takers)
-    assert [item["device_id"] for item in ordered] == ["b-online", "c-offline"] and preferred == "b-online"
+    assert [item["device_id"] for item in ordered] == ["b-online", "c-offline"]
+    assert preferred == "b-online"
     ordered, preferred = purposes.choose(
         rows_in, purposes.MODEL_ACCESS, org=None, wg=None, first=None, central=frozenset({"c-offline"})
     )
-    assert [item["device_id"] for item in ordered] == ["c-offline"] and preferred is None
+    assert [item["device_id"] for item in ordered] == ["c-offline"]
+    assert preferred is None
     assert purposes.choose(rows_in, purposes.MODEL_ACCESS, org=None, wg=None, first=None) == ([], None)
