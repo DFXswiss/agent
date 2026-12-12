@@ -7,8 +7,9 @@ operation fails `upstream_error` (`BROKEN`) and nothing of the answer is used:
 
 1. the header has the form of an event header (E1, E2) and names this operation's organization, workgroup, task,
    session and operation with the kind `host.answer`;
-2. its `lh` lies within the organization's log this device verified, and its author is, at `lh` and now, the task owner
-   or an agent of the task owner (`OrgState.acting`) - no other member, device or support person;
+2. its `lh` lies within the organization's log this device verified, and its author is, at `lh` and now, an active
+   member (`OrgState.member`) that is the task owner or an agent of the task owner (`OrgState.acting`) - no other
+   member, device or support person, and no agent revoked or member removed before `lh` or since;
 3. the signature verifies under the author's key at `lh` and the ciphertext opens with the workgroup key of the
    header's epoch (`load_scope_key`);
 4. the body is the operation's result object (`contracts/ops/objects.json#/$defs/result_host_exec`, `result_host_file`;
@@ -116,7 +117,8 @@ async def open_answer(context: Any, operation: Operation, owner: str | None, sea
     if owner is None or log is None or lh > log.head.seq:
         raise _broken()
     at, now = log.state_at(lh), log.state
-    signer = at.principals.get(author)
+    # active at lh and now, and the task owner or an agent of the task owner at both (Review 2 of #998, defect 6)
+    signer = at.member(author)
     if signer is None or now.member(author) is None or at.acting(author) != owner or now.acting(author) != owner:
         raise _broken()
     found = runtime(context)

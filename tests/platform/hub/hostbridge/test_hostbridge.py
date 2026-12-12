@@ -440,6 +440,34 @@ def test_the_answer_is_checked_against_the_request(scene: Scene) -> None:
     assert scene.answer(operation, reason="failed").json() == {"recorded": True}
 
 
+def test_an_answer_outside_its_contract_is_refused(scene: Scene) -> None:
+    """Review 2 of #998, defect 9: the sealed answer has exactly the shape of `me-host-answer.request.json` - no other
+    key, an event header, strict base64url `ct` of 16 bytes to 256 KiB and a 64-byte `sig` - else `400
+    request_invalid` and the request stays taken."""
+    _ready(scene)
+    operation = scene.operation()
+    scene.answered(operation)
+    scene.poll()
+    good = scene.envelope(operation)
+    header = good["header"]
+    broken: list[Json] = [
+        {**good, "extra": 1},
+        {**good, "header": {**header, "extra": 1}},
+        {**good, "header": {key: value for key, value in header.items() if key != "lh"}},
+        {**good, "header": {**header, "salt": "short"}},
+        {**good, "ct": "!!!!" * 8},
+        {**good, "ct": "c2VhbGVk"},  # 6 bytes: shorter than the tag
+        {**good, "ct": "A" * 349528},  # more than 256 KiB
+        {**good, "sig": ""},
+        {**good, "sig": "B" * 43},
+        {key: value for key, value in good.items() if key != "sig"},
+    ]
+    for envelope in broken:
+        response = scene.answer(operation, answer=envelope, checked=False)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), envelope.keys()
+    assert scene.answer(operation, answer=good).json() == {"recorded": True}
+
+
 def test_only_the_owners_agent_tool_is_the_bridge(scene: Scene) -> None:
     browser = cast(Any, scene.owner.client)
     for method, path, body in (

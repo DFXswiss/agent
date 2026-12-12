@@ -214,6 +214,26 @@ def test_a_denied_question_and_a_credential_tool_reach_the_session_as_refusals(b
     assert not (tool.root / "question.txt").exists() or "gh auth" not in (tool.root / "question.txt").read_text()
 
 
+def test_a_file_whose_answer_would_not_fit_its_seal_reaches_the_session_as_too_large(bench: Bench) -> None:
+    """Review 2 of #998, defect 3: a binary file read as text grows past the seal's limit; the bridge answers
+    `too_large` (the session gets `size_exceeded`) and serves on - before, the seal's error ended the bridge and the
+    request stayed open until its time ran out."""
+    tool = bench.owner.tool
+    run_ok(tool, "host", "release", "--wg", bench.wg)
+    bench.serve()
+    binary = tool.root / "binary.bin"
+    binary.write_bytes(b"\xff" * 131072)
+    read = bench.register("host.file", {"action": "read", "path": str(binary)})
+    bench.ask(read)
+    assert bench.serve()["handled"] == {"too_large": 1}
+    assert bench.ask(read) == {"outcome": "failed", "code": "size_exceeded", "message": service.REASONS["too_large"][1]}
+    # the same file as base64 fits and arrives whole
+    encoded = bench.register("host.file", {"action": "read", "path": str(binary), "encoding": "base64"})
+    bench.ask(encoded)
+    assert bench.serve()["handled"] == {"ok": 1}
+    assert bench.opened(bench.ask(encoded)["answer"])["bytes"] == 131072
+
+
 def test_the_owner_switches_the_bridge_off_and_the_session_carries_on(bench: Bench) -> None:
     tool = bench.owner.tool
     run_ok(tool, "host", "release", "--wg", bench.wg)

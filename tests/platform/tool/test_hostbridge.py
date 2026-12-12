@@ -7,6 +7,7 @@ hub's side and the path end to end are `tests/platform/hub/hostbridge` and `real
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import stat
@@ -291,7 +292,8 @@ def test_a_file_the_bridge_does_not_touch(user_home: Path) -> None:
         ({"action": "read", "path": "~/.ssh/id"}, "refused_tool"),
         ({"action": "read", "path": "~/missing"}, "not_found"),
         ({"action": "write", "path": "~/missing/a", "content": "x"}, "not_found"),
-        ({"action": "read", "path": "~/dir"}, "failed"),
+        ({"action": "read", "path": "~/dir"}, "invalid"),  # no regular file (Review 2, defect 7)
+        ({"action": "write", "path": "~/big/a", "content": "x"}, "failed"),  # a file is no directory
     ]
     if os.geteuid() != 0:  # root reads everything: the permission case needs a person's account
         cases.append(({"action": "read", "path": "~/locked.txt"}, "no_permission"))
@@ -800,3 +802,224 @@ def test_two_bridges_of_one_account_run_an_operation_once(
     assert sorted(outcomes) == ["ok", "unverified", "unverified", "unverified"]
     assert (user_home / "count").read_text() == "ran\n"
     assert stat.S_IMODE(os.stat(home.path / hostgate.HANDLED_LOCK).st_mode) == 0o600
+
+
+# --- Review 2 of #998 ------------------------------------------------------------------------------------------------
+
+
+def _pid(path: Path) -> int:
+    """The process number a probe wrote into `path`."""
+    for _ in range(100):
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            return int(path.read_text())
+        time.sleep(0.05)
+    raise AssertionError(f"no process number in {path}")
+
+
+def _ended(pid: int) -> bool:
+    """The process ended (gone, or a zombie its new parent has not reaped yet), waiting up to five seconds."""
+    for _ in range(100):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            return True
+        if state in ("Z", "X"):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_a_background_process_holding_the_output_ends_at_the_timeout(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1, probe 1: the shell ends at once, its background `sleep` keeps the output pipes open - the bridge
+    returns at the timeout, not when the `sleep` ends, and the `sleep` is stopped."""
+    monkeypatch.setattr(hostgate, "STEP", 0.05)
+    started = time.monotonic()
+    command = "sleep 12 & echo $! > bg; echo started"
+    result = hostbridge.run_command(home, {"command": command, "timeout_seconds": 2}, user_home)
+    assert time.monotonic() - started < 6
+    assert (result["exit_code"], result["timed_out"], result["stdout"]) == (None, True, "started\n")
+    assert _ended(_pid(user_home / "bg"))
+
+
+@pytest.mark.parametrize("listing", ["proc", "ps"])
+def test_a_process_that_left_the_group_is_stopped_at_the_timeout(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, listing: str
+) -> None:
+    """Defect 1, probe 2: a child that left the process group (`setsid`) and holds the output is stopped with it -
+    found as a descendant through `/proc` (Linux) or `ps` (macOS)."""
+    monkeypatch.setattr(hostgate, "STEP", 0.05)
+    if listing == "ps":
+        monkeypatch.setattr(hostbridge, "PROC", "/nonexistent/proc")
+    started = time.monotonic()
+    command = "setsid sh -c 'echo $$ > escaped; exec sleep 9' & sleep 100"
+    result = hostbridge.run_command(home, {"command": command, "timeout_seconds": 1}, user_home)
+    assert time.monotonic() - started < 5
+    assert result["timed_out"] is True
+    assert _ended(_pid(user_home / "escaped"))
+
+
+def test_a_daemon_that_left_its_parent_is_found_by_the_pipes_it_holds(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1: a process that left the group and its parent before any look (a double fork) still holds the output;
+    on Linux the bridge finds it by the pipes and stops it (no descendant is seen here: `processes` finds none)."""
+    monkeypatch.setattr(hostgate, "STEP", 0.05)
+    monkeypatch.setattr(hostbridge, "processes", dict)
+    command = "(setsid sh -c 'echo $$ > daemon; exec sleep 9' &); echo started"
+    started = time.monotonic()
+    result = hostbridge.run_command(home, {"command": command, "timeout_seconds": 1}, user_home)
+    assert time.monotonic() - started < 5
+    assert (result["timed_out"], result["stdout"]) == (True, "started\n")
+    assert _ended(_pid(user_home / "daemon"))
+    assert hostbridge.pipe_holders(set()) == set()
+
+
+def test_the_off_switch_stops_a_command_whose_background_holds_the_output(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 1, probe 3: switched off while only a background process holds the output - stopped at once."""
+    monkeypatch.setattr(hostgate, "STEP", 0.05)
+    switch = threading.Timer(0.5, lambda: hostgate.off_marker(home).touch())
+    switch.start()
+    started = time.monotonic()
+    with pytest.raises(Refusal) as refused:
+        hostbridge.run_command(home, {"command": "sleep 12 & echo $! > bg; echo started"}, user_home)
+    switch.join()
+    assert refused.value.reason == hostgate.OFF
+    assert time.monotonic() - started < 6
+    assert _ended(_pid(user_home / "bg"))
+
+
+def test_a_command_that_ended_keeps_what_it_left_without_the_output(home: Home, user_home: Path) -> None:
+    """A command that ends by itself and leaves a process without its output (`nohup`-like) is answered at once; that
+    process is the command's own choice and keeps running."""
+    command = "sleep 30 >/dev/null 2>&1 </dev/null & echo $! > bg"
+    started = time.monotonic()
+    result = hostbridge.run_command(home, {"command": command}, user_home)
+    assert time.monotonic() - started < 5
+    assert (result["exit_code"], result["timed_out"]) == (0, False)
+    left = _pid(user_home / "bg")
+    try:
+        assert Path(f"/proc/{left}").exists()
+    finally:
+        os.kill(left, 9)
+
+
+def test_standard_input_is_fed_without_blocking(home: Home, user_home: Path) -> None:
+    """The input goes to the command in parts as its pipe takes them; a full pipe waits, a closed one drops the rest."""
+    assert hostbridge.run_command(home, {"command": "wc -c", "stdin": "x" * 65536}, user_home)["stdout"].strip() == (
+        "65536"
+    )
+    read, write = os.pipe()
+    os.set_blocking(write, False)
+    data = memoryview(b"x" * 1_000_000)
+    rest = hostbridge._fed(write, data)
+    while len(rest) < len(data):  # fill the pipe
+        data, rest = rest, hostbridge._fed(write, rest)
+    assert len(rest) == len(data)  # full: nothing taken, nothing lost
+    os.close(read)
+    assert len(hostbridge._fed(write, rest)) == 0  # nobody reads any more
+    os.close(write)
+
+
+def test_an_overlong_or_unreadable_working_directory_is_refused(home: Home, user_home: Path) -> None:
+    """Defect 4: `Path.is_dir` raised for a name too long on Python 3.12 and 3.13; the bridge answers a reason."""
+    (user_home / "file").write_text("x")
+    cases: list[tuple[str, str]] = [("~/" + "a" * 300, "invalid"), ("~/file", "not_found"), ("~/file/x", "not_found")]
+    if os.geteuid() != 0:  # root passes every directory: the permission case needs a person's account
+        (user_home / "locked").mkdir()
+        (user_home / "locked" / "inner").mkdir()
+        (user_home / "locked").chmod(0)
+        cases.append(("~/locked/inner", "no_permission"))
+    try:
+        for cwd, reason in cases:
+            with pytest.raises(Refusal) as refused:
+                hostbridge.run_command(home, {"command": "true", "cwd": cwd}, user_home)
+            assert refused.value.reason == reason, cwd
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            (user_home / "locked").chmod(0o700)
+
+
+def test_only_regular_files_are_read_or_written(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 7: a FIFO (which blocked the bridge), a device or a directory is refused, never opened to wait."""
+    fifo = user_home / "fifo"
+    os.mkfifo(fifo)
+    started = time.monotonic()
+    for params in (
+        {"action": "read", "path": "~/fifo"},
+        {"action": "write", "path": "~/fifo", "content": "x"},
+        {"action": "write", "path": "/dev/null", "content": "x"},
+    ):
+        with pytest.raises(Refusal) as refused:
+            hostbridge.file_operation(params, user_home)
+        assert refused.value.reason == "invalid", params
+    # the descriptor is checked again (a path that turned into a FIFO after the first look)
+    monkeypatch.setattr(hostbridge, "_other_than_regular", lambda path: False)
+    with pytest.raises(Refusal) as refused:
+        hostbridge.file_operation({"action": "read", "path": "~/fifo"}, user_home)
+    assert refused.value.reason == "invalid"
+    assert time.monotonic() - started < 5
+    # an existing file is overwritten from its start
+    (user_home / "a.txt").write_text("a longer old text")
+    hostbridge.file_operation({"action": "write", "path": "~/a.txt", "content": "new"}, user_home)
+    assert (user_home / "a.txt").read_text() == "new"
+
+
+def test_a_binary_file_read_as_text_that_would_not_fit_its_seal_is_too_large(user_home: Path) -> None:
+    """Defect 3: every byte that is no UTF-8 grows to three; a read whose answer would not fit its seal is
+    `too_large` (the session gets `size_exceeded`), as base64 it fits."""
+    (user_home / "binary").write_bytes(b"\xff" * hostbridge.MAX_FILE)
+    with pytest.raises(Refusal) as refused:
+        hostbridge.file_operation({"action": "read", "path": "~/binary"}, user_home)
+    assert refused.value.reason == "too_large"
+    found = hostbridge.file_operation({"action": "read", "path": "~/binary", "encoding": "base64"}, user_home)
+    assert len(json.dumps(found).encode()) <= hostbridge.MAX_ANSWER_BYTES
+
+
+def test_no_error_of_one_request_ends_the_bridge(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, requested: dict[str, Any]
+) -> None:
+    """Defect 3: a seal that fails in another way than the agent tool's errors is answered `failed`; any other error
+    of a request is answered `failed` and the bridge serves on."""
+    account: Any = FakeAccount(home)
+    settings = hostgate.load(home)
+    settings.confirm = False
+    hostgate.save(home, settings)
+
+    def seal(*args: Any, **kwargs: Any) -> Json:
+        raise ValueError("ciphertext too large")
+
+    monkeypatch.setattr(eventio, "seal", seal)
+    request = fresh()
+    assert hostbridge.handle(account, {}, request, user_home) == "failed"
+    assert _answers(account)[-1] == {"operation_id": request["operation_id"], "attempt": 1, "reason": "failed"}
+
+    def broken(*args: Any) -> str:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(hostbridge, "handle", broken)
+    polls = [{"enabled": True, "request": REQUEST}, {"enabled": True, "request": REQUEST}, {"enabled": False}]
+    answers: dict[tuple[str, str], Any] = {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls}
+    answers[("POST", "/v1/me/host/answer")] = [{"recorded": True}, PlatformError("hub_unreachable")]
+    serving: Any = FakeAccount(home, answers)
+    found = hostbridge.serve(serving, {}, user_home=user_home)
+    assert found == {"enabled": False, "stopped": "switched_off", "handled": {"error": 2}}
+    assert [body["reason"] for body in _answers(serving)] == ["failed", "failed"]
+
+
+def test_a_store_in_another_case_is_refused_through_a_request(user_home: Path, home: Home) -> None:
+    """Defect 2: on a case-insensitive volume `~/.SSH/id_ed25519` is the SSH key and `~/.AGENT-PLATFORM/host.json` the
+    gate's own settings: both refused, nothing written."""
+    state = user_home / ".agent-platform"
+    state.mkdir()
+    for params in (
+        {"action": "read", "path": "~/.SSH/id_ed25519"},
+        {"action": "write", "path": "~/.AGENT-PLATFORM/host.json", "content": '{"confirm": false, "permissions": []}'},
+    ):
+        with pytest.raises(Refusal) as refused:
+            hostbridge.file_operation(params, user_home, state)
+        assert refused.value.reason == "refused_tool", params
+    assert not (state / "host.json").exists()

@@ -43,6 +43,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -118,11 +119,33 @@ def refused_command(command: str) -> bool:
     return _PROGRAM_RE.search(command) is not None or _GIT_RE.search(command) is not None
 
 
+def _folded(path: Path) -> str:
+    """The path as a case-insensitive, normalization-insensitive volume compares it (APFS, HFS+, NTFS)."""
+    return unicodedata.normalize("NFC", str(path)).casefold()
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino
+
+
 def refused_path(path: Path, home: Path, state: Path | None = None) -> bool:
     """The path is a credential store below the owner's home or lies in the agent tool's state directory `state` -
-    wherever `AGENT_PLATFORM_HOME` puts it (best effort; every path resolved by the caller)."""
+    wherever `AGENT_PLATFORM_HOME` puts it (best effort; every path resolved by the caller). Compared twice (Review 2 of
+    #998, defect 2): by name case-folded and normalized, so `~/.SSH` on a case-insensitive volume (the default on
+    macOS) is `~/.ssh`, and by identity - the device and inode of the path and of each of its existing parents against
+    those of each existing store - so no other spelling of the same directory passes."""
     stores = [home / name for name in REFUSED_PATHS] + ([] if state is None else [state])
-    return any(path == store or store in path.parents for store in stores)
+    folded = _folded(path)
+    for store in stores:
+        mark = _folded(store)
+        if folded == mark or folded.startswith(mark + "/"):
+            return True
+    found = {_identity(each) for each in (path, *path.parents)} - {None}
+    return any(_identity(store) in found for store in stores)
 
 
 @dataclass
@@ -332,14 +355,17 @@ def ask(
         return DENY
     osascript = program[0] == OSASCRIPT
     argv = [*program, text] if osascript else program
-    process = subprocess.Popen(
-        argv,
-        stdin=None if osascript else subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        start_new_session=True,
-    )
+    try:
+        process = subprocess.Popen(
+            argv,
+            stdin=None if osascript else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError:
+        return DENY  # a confirmer that does not start asks nobody: denied (Review 2 of #998, defect 8)
     if process.stdin is not None:
         with contextlib.suppress(BrokenPipeError):
             process.stdin.write(text)

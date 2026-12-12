@@ -261,6 +261,70 @@ def test_an_organization_the_device_does_not_hold_is_not_opened(
     run(store_dsn, body)
 
 
+class Standing:
+    """An organization state as the device holds it, with the author's standing changed: not an active member
+    (`active` false: an agent revoked, a member removed) or acting for another user (`acting`)."""
+
+    def __init__(self, real: Any, *, active: bool = True, acting: str | None = None) -> None:
+        self.real = real
+        self.principals = real.principals
+        self.active = active
+        self.acting_for = acting
+
+    def member(self, principal: str) -> Any:
+        return self.real.member(principal) if self.active else None
+
+    def acting(self, principal: str) -> str:
+        return self.acting_for or self.real.acting(principal)
+
+
+class Shifted:
+    """The organization's log with the author's standing at `lh` (`at`) and now (`now`) changed."""
+
+    def __init__(self, log: Any, at: Json, now: Json) -> None:
+        self.log, self.at, self.now = log, at, now
+        self.head = log.head
+
+    def state_at(self, lh: int) -> Standing:
+        return Standing(self.log.state_at(lh), **self.at)
+
+    @property
+    def state(self) -> Standing:
+        return Standing(self.log.state, **self.now)
+
+
+@pytest.mark.parametrize(
+    ("label", "at", "now"),
+    [
+        ("an agent revoked after it signed", {}, {"active": False}),
+        ("a member removed after signing", {}, {"active": False}),
+        ("not yet or no longer active when it signed", {"active": False}, {}),
+        ("acting for another user when it signed", {"acting": "bob"}, {}),
+        ("acting for another user now", {}, {"acting": "bob"}),
+    ],
+)
+def test_the_author_stands_as_the_owners_at_lh_and_now(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, label: str, at: Json, now: Json
+) -> None:
+    """Review 2 of #998, defect 6: the author's standing is checked at `lh` and now, each condition on its own - an
+    answer whose author changed standing between them is not opened; with the standing unchanged it is."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        op = operation()
+        good = sealed(env, op, EXEC_RESULT)
+        env.hub.route = lambda method, target, body: (200, {"outcome": "ok", "answer": good})  # type: ignore[method-assign]
+        book = book_for(env.context)
+        original = book.log
+        changes = {key: pid(value) if key == "acting" else value for key, value in at.items()}
+        later = {key: pid(value) if key == "acting" else value for key, value in now.items()}
+        monkeypatch.setattr(book, "log", lambda org: Shifted(original(org), changes, later))
+        assert (await _fails(context(env, op_env, {"command": "ls"}, op=op))).message == answer.BROKEN, label
+        monkeypatch.setattr(book, "log", lambda org: Shifted(original(org), {}, {}))
+        assert await request(context(env, op_env, {"command": "ls"}, op=op)) == EXEC_RESULT
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize(
     ("op_type", "result", "fits"),
     [

@@ -21,9 +21,14 @@ running on an own device of that organization, ADR-904 decisions 5 and 13). What
 - `host allow --task <id> --category shell|files --minutes <n>` and `host revoke [--task <id>]`: standing permissions.
 
 `host.exec` runs `/bin/sh -c <command>` in the working directory (default the home directory), with standard input,
-a timeout (default 60 s; the process group is stopped when it ends) and each output stream kept to its first
+a timeout (default 60 s) and each output stream kept to its first
 `MAX_OUTPUT` bytes (`MAX_ANSWER_BYTES` for the whole sealed answer). `host.file` reads or writes one file of at most
-`MAX_FILE` bytes. Paths are absolute or start with `~/`.
+`MAX_FILE` bytes of a regular file. Paths are absolute or start with `~/`.
+
+The bridge waits for a command until it has ended and closed its output, never past the timeout or a switch off: then
+it stops the command's process group, every descendant it saw (also one that left the group with `setsid`) and, on
+Linux, every process still holding the output pipes (`Family`). On macOS a process that left the group and its parent
+within one `hostgate.STEP` is not found; it can no longer hold the bridge, which stops reading at once.
 """
 
 from __future__ import annotations
@@ -33,8 +38,10 @@ import contextlib
 import json
 import os
 import re
+import select
+import signal
+import stat
 import subprocess
-import threading
 import time
 import unicodedata
 from collections.abc import Callable, Mapping
@@ -69,6 +76,8 @@ environment."""
 TYPES = ("host.exec", "host.file")
 ANSWER_KIND = "host.answer"
 SHELL = "/bin/sh"
+PROC = "/proc"
+"""Where Linux lists its processes (`processes`, `pipe_holders`); on macOS `ps` lists them."""
 
 
 class Refusal(Exception):
@@ -150,16 +159,81 @@ def _text(params: Mapping[str, Any], name: str, high: int, default: str | None =
 # --- carrying it out -------------------------------------------------------------------------------------------------
 
 
-def _reader(stream: Any, kept: bytearray, counted: list[int]) -> None:
-    """Read a stream to its end, keeping its first `MAX_OUTPUT` bytes and counting all of them."""
-    while True:
-        chunk = stream.read(65536)
-        if not chunk:
-            return
-        counted[0] += len(chunk)
-        room = MAX_OUTPUT - len(kept)
-        if room > 0:
-            kept.extend(chunk[:room])
+def _keep(kept: bytearray, counted: list[int], chunk: bytes) -> None:
+    """Keep the first `MAX_OUTPUT` bytes of a stream and count all of them."""
+    counted[0] += len(chunk)
+    room = MAX_OUTPUT - len(kept)
+    if room > 0:
+        kept.extend(chunk[:room])
+
+
+def processes() -> dict[int, tuple[int, str]]:
+    """Every process of this computer as `{pid: (parent pid, start)}` - from `PROC` where it exists (Linux), else
+    from `ps` (macOS); `start` tells a process from a later one with the same number."""
+    found: dict[int, tuple[int, str]] = {}
+    if Path(PROC).is_dir():
+        for entry in os.scandir(PROC):
+            if entry.name.isdigit():
+                with contextlib.suppress(OSError, IndexError, ValueError):
+                    fields = Path(entry.path, "stat").read_text().rsplit(")", 1)[1].split()
+                    found[int(entry.name)] = (int(fields[1]), fields[19])
+        return found
+    listed = subprocess.run(
+        ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "lstart="], capture_output=True, text=True, check=False
+    )
+    for line in listed.stdout.splitlines():
+        with contextlib.suppress(ValueError):
+            pid, parent, start = line.split(None, 2)
+            found[int(pid)] = (int(parent), start.strip())
+    return found
+
+
+def pipe_holders(inodes: set[int]) -> set[int]:
+    """The processes other than this one that hold one of the pipes `inodes` (Linux: `PROC/<pid>/fd`; elsewhere none
+    are found - the bridge still never waits for them)."""
+    holders: set[int] = set()
+    if not Path(PROC).is_dir():
+        return holders
+    links = {f"pipe:[{inode}]" for inode in inodes}
+    for entry in os.scandir(PROC):
+        if entry.name.isdigit() and int(entry.name) != os.getpid():
+            with contextlib.suppress(OSError):
+                if any(os.readlink(fd.path) in links for fd in os.scandir(Path(entry.path, "fd"))):
+                    holders.add(int(entry.name))
+    return holders
+
+
+class Family:
+    """The processes a command started: its process group and every descendant seen at a look (`look`, each `STEP`
+    while it runs) - also one that left the group with `setsid` - so a timeout or a switch off stops them all (`stop`),
+    together with every process still holding the command's output pipes."""
+
+    def __init__(self, root: int, inodes: set[int]) -> None:
+        self.root = root
+        self.inodes = inodes
+        self.seen: dict[int, str] = {}
+
+    def look(self) -> dict[int, tuple[int, str]]:
+        table = processes()
+        family = {self.root, *self.seen}
+        grown = True
+        while grown:
+            grown = False
+            for pid, (parent, start) in table.items():
+                if parent in family and pid not in family:
+                    family.add(pid)
+                    self.seen[pid] = start
+                    grown = True
+        return table
+
+    def stop(self) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.root, signal.SIGKILL)
+        table = self.look()
+        doomed = {pid for pid, start in self.seen.items() if pid in table and table[pid][1] == start}
+        for pid in doomed | pipe_holders(self.inodes):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, signal.SIGKILL)
 
 
 def environment(environ: Mapping[str, str]) -> dict[str, str]:
@@ -181,8 +255,7 @@ def run_command(
     cwd = expand(str(_text(params, "cwd", 1024, "~/")), user_home)
     timeout = _int(params, "timeout_seconds", 1, 600, DEFAULT_TIMEOUT)
     stdin = (_text(params, "stdin", 65536) or "").encode()
-    if not cwd.is_dir():
-        raise Refusal("not_found")
+    _require_dir(cwd)
     if watch.off(now=True):
         raise Refusal(hostgate.OFF)
     started = time.monotonic()
@@ -200,49 +273,104 @@ def run_command(
         raise Refusal("no_permission") from None
     except OSError:
         raise Refusal("failed") from None
-    out, err, counts = bytearray(), bytearray(), ([0], [0])
-    readers = [
-        threading.Thread(target=_reader, args=(process.stdout, out, counts[0]), daemon=True),
-        threading.Thread(target=_reader, args=(process.stderr, err, counts[1]), daemon=True),
-    ]
-    for reader in readers:
-        reader.start()
-    feeder = threading.Thread(target=_feed, args=(process, stdin), daemon=True)
-    feeder.start()
-    timed_out = switched_off = False
-    while process.poll() is None:
-        if watch.off():
-            switched_off = True
-            hostgate.stop(process)
-            break
-        if time.monotonic() - started > timeout:
-            timed_out = True
-            hostgate.stop(process)
-            break
-        time.sleep(hostgate.STEP)
-    for reader in (*readers, feeder):
-        reader.join()
-    if switched_off:
+    run = _Run(process, stdin)
+    how = "error"
+    try:
+        how = run.follow(watch, started + timeout)
+    finally:
+        # a command that ended by itself keeps what it left running without the output pipes (its own choice)
+        run.end(stop=how != "ended")
+    if how == hostgate.OFF:
         raise Refusal(hostgate.OFF)
+    timed_out = how == "timeout"
     code = process.returncode
     return {
         "exit_code": None if timed_out or code < 0 else code,
-        "stdout": out.decode("utf-8", errors="replace"),
-        "stderr": err.decode("utf-8", errors="replace"),
-        "stdout_bytes": counts[0][0],
-        "stderr_bytes": counts[1][0],
-        "truncated": counts[0][0] > len(out) or counts[1][0] > len(err),
+        "stdout": run.out.decode("utf-8", errors="replace"),
+        "stderr": run.err.decode("utf-8", errors="replace"),
+        "stdout_bytes": run.counts[0][0],
+        "stderr_bytes": run.counts[1][0],
+        "truncated": run.counts[0][0] > len(run.out) or run.counts[1][0] > len(run.err),
         "timed_out": timed_out,
         "duration_ms": int((time.monotonic() - started) * 1000),
     }
 
 
-def _feed(process: subprocess.Popen[bytes], data: bytes) -> None:
-    stream = cast(IO[bytes], process.stdin)  # Popen with stdin=PIPE
-    with contextlib.suppress(BrokenPipeError, OSError):
-        stream.write(data)
-    with contextlib.suppress(BrokenPipeError, OSError):
-        stream.close()
+class _Run:
+    """A command's pipes while the bridge follows it (`run_command`): its output read and kept, its standard input fed
+    as the pipe takes it, without ever blocking."""
+
+    def __init__(self, process: subprocess.Popen[bytes], stdin: bytes) -> None:
+        self.process = process
+        self.pipes = cast(tuple[IO[bytes], IO[bytes], IO[bytes]], (process.stdin, process.stdout, process.stderr))
+        self.out, self.err, self.counts = bytearray(), bytearray(), ([0], [0])
+        self.streams = {
+            self.pipes[1].fileno(): (self.out, self.counts[0]),
+            self.pipes[2].fileno(): (self.err, self.counts[1]),
+        }
+        self.family = Family(process.pid, {os.fstat(fd).st_ino for fd in self.streams})
+        self.feed: int | None = self.pipes[0].fileno()
+        os.set_blocking(self.feed, False)
+        self.pending = memoryview(stdin)
+
+    def follow(self, watch: hostgate.OffWatch, deadline: float) -> str:
+        """Until the command has ended and closed its output - also output a background process of it still holds -
+        but never past the deadline or a switch off (Review 2 of #998, defect 1): `ended`, `timeout` or `off`."""
+        while self.streams or self.process.poll() is None:
+            if self.feed is not None and not self.pending:
+                self.pipes[0].close()
+                self.feed = None
+            if watch.off():
+                return hostgate.OFF
+            if time.monotonic() > deadline:
+                return "timeout"
+            self.family.look()
+            self._step()
+        return "ended"
+
+    def _step(self) -> None:
+        writes = [] if self.feed is None else [self.feed]
+        readable, writable, _ = select.select(list(self.streams), writes, [], hostgate.STEP)
+        for fd in readable:
+            chunk = os.read(fd, 65536)
+            if chunk:
+                _keep(*self.streams[fd], chunk)
+            else:
+                del self.streams[fd]
+        if writable:
+            self.pending = _fed(cast(int, self.feed), self.pending)
+
+    def end(self, *, stop: bool) -> None:
+        if stop:
+            self.family.stop()
+            hostgate.stop(self.process)
+        for pipe in self.pipes:
+            pipe.close()
+
+
+def _fed(fd: int, pending: memoryview) -> memoryview:
+    """Write what the non-blocking standard input takes; what is left (nothing once the command closed it)."""
+    try:
+        return pending[os.write(fd, pending[:65536]) :]
+    except BlockingIOError:
+        return pending
+    except OSError:
+        return pending[:0]
+
+
+def _require_dir(path: Path) -> None:
+    """The working directory exists as a directory: `not_found` otherwise, `no_permission`, and `invalid` for a path
+    the system refuses (a name too long, Review 2 of #998, defect 4 - `Path.is_dir` raises that on Python 3.12)."""
+    try:
+        found = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        raise Refusal("not_found") from None
+    except PermissionError:
+        raise Refusal("no_permission") from None
+    except OSError:
+        raise Refusal("invalid") from None
+    if not stat.S_ISDIR(found.st_mode):
+        raise Refusal("not_found")
 
 
 def file_operation(params: Mapping[str, Any], user_home: Path, state_dir: Path | None = None) -> dict[str, Any]:
@@ -263,12 +391,16 @@ def file_operation(params: Mapping[str, Any], user_home: Path, state_dir: Path |
         if action == "read":
             if "content" in params:
                 raise Refusal("invalid")
-            with path.open("rb") as handle:
+            with _regular(path, os.O_RDONLY) as handle:
                 data = handle.read(MAX_FILE + 1)
             if len(data) > MAX_FILE:
                 raise Refusal("too_large")
             content = data.decode("utf-8", errors="replace") if encoding == "utf8" else base64.b64encode(data).decode()
-            return {"action": "read", "path": raw, "bytes": len(data), "content": content, "encoding": encoding}
+            result = {"action": "read", "path": raw, "bytes": len(data), "content": content, "encoding": encoding}
+            # every byte that is no UTF-8 becomes U+FFFD (3 bytes): the answer must still fit its seal (defect 3)
+            if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_ANSWER_BYTES:
+                raise Refusal("too_large")
+            return result
         text = _text(params, "content", 174764)
         if text is None:
             raise Refusal("invalid")
@@ -278,7 +410,9 @@ def file_operation(params: Mapping[str, Any], user_home: Path, state_dir: Path |
             raise Refusal("invalid") from None
         if len(data) > MAX_FILE:
             raise Refusal("too_large")
-        path.write_bytes(data)
+        with _regular(path, os.O_WRONLY | os.O_CREAT) as handle:
+            handle.truncate(0)
+            handle.write(data)
         return {"action": "write", "path": raw, "bytes": len(data)}
     except FileNotFoundError:
         raise Refusal("not_found") from None
@@ -286,6 +420,28 @@ def file_operation(params: Mapping[str, Any], user_home: Path, state_dir: Path |
         raise Refusal("no_permission") from None
     except OSError:
         raise Refusal("failed") from None
+
+
+def _other_than_regular(path: Path) -> bool:
+    """The path exists and is no regular file (checked before opening; the descriptor is checked again)."""
+    try:
+        return not stat.S_ISREG(os.stat(path).st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def _regular(path: Path, flags: int) -> IO[bytes]:
+    """The path opened as a regular file; `invalid` for anything else - a FIFO, a device, a directory, a socket - which
+    is never read or written (Review 2 of #998, defect 7: a FIFO blocked the bridge). Opened without blocking, then
+    checked on the descriptor, so a FIFO is never waited for."""
+    if _other_than_regular(path):
+        raise Refusal("invalid")
+    fd = os.open(path, flags | os.O_NONBLOCK, 0o666)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Refusal("invalid")
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, "rb" if flags == os.O_RDONLY else "wb")
 
 
 def bounded(result: dict[str, Any]) -> dict[str, Any]:
@@ -427,8 +583,9 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
             session=str(request["session_id"]),
             ref=str(request["operation_id"]),
         )
-    except PlatformError:
-        # no key of the workgroup's current epoch on this laptop (or its rotation is owed): the result cannot be sealed
+    except Exception:
+        # no key of the workgroup's current epoch on this laptop (or its rotation is owed), or a result the seal
+        # refuses: the result cannot be sealed, and the session learns it at once
         _answer(account, request, {"reason": "failed"})
         return "failed"
     _answer(account, request, {"answer": sealed})
@@ -511,6 +668,11 @@ def serve(
                 if once:
                     raise
                 outcome = "error"  # the answer did not reach the hub: the hub ends the request by its own time
+            except Exception:
+                # no single request ends the bridge (Review 2 of #998, defect 3); the session learns it failed
+                with contextlib.suppress(Exception):
+                    _answer(account, request, {"reason": "failed"})
+                outcome = "error"
             handled[outcome] = handled.get(outcome, 0) + 1
         if once:
             break

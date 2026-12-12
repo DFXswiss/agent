@@ -44,7 +44,9 @@ import psycopg
 
 from agent_hub.audit.agents import session_actor
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto import event
+from agent_hub.crypto.encoding import b64u_decode, format_time, require_keys
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.vault.store import owner_only
 
@@ -55,6 +57,9 @@ ENDED = ("stopped", "failed")
 ANSWER_KIND = "host.answer"
 """The kind in the header of the bridge's sealed answer (the event format of 04-crypto.md section 4.3; never stored as
 an event)."""
+ENVELOPE_KEYS = frozenset({"header", "ct", "sig"})
+AEAD_TAG = 16
+"""Bytes of the AES-GCM tag: the shortest ciphertext of a sealed answer."""
 ONLINE = timedelta(seconds=60)
 """A switched-on bridge counts as connected this long after its last poll (it polls again within `routes.HOLD`)."""
 TAKE = timedelta(seconds=30)
@@ -549,10 +554,18 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime) -> dict
 
 
 def _envelope_fits(found: Stored, sealed: Mapping[str, Any]) -> bool:
-    """The answer is a sealed envelope of this request (content-free checks of its header; the session's device
-    verifies the signature and opens it)."""
-    header = sealed.get("header")
-    if not isinstance(header, dict) or not isinstance(sealed.get("ct"), str) or not isinstance(sealed.get("sig"), str):
+    """The answer is a sealed envelope of this request, as `contracts/api/me-host-answer.request.json` describes it
+    (Review 2 of #998, defect 9): exactly `header`, `ct` and `sig`; an event header (E1, E2); `ct` strict base64url of
+    16 bytes to 256 KiB (E8); `sig` strict base64url of 64 bytes; and the header names this request. Content-free: the
+    session's device verifies the signature and opens it."""
+    try:
+        envelope = require_keys(dict(sealed), ENVELOPE_KEYS)
+        header = event.check_header(envelope["header"])
+        ct = b64u_decode(envelope["ct"])
+        b64u_decode(envelope["sig"], 64)
+    except CryptoError:
+        return False
+    if not AEAD_TAG <= len(ct) <= event.MAX_CT_BYTES:
         return False
     expected = {
         "kind": ANSWER_KIND,

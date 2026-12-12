@@ -9,6 +9,7 @@ import json
 import os
 import stat
 import subprocess
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -267,3 +268,47 @@ def test_a_question_ends_when_the_hub_switches_the_bridge_off(home: Home, tmp_pa
     watch.asked = 0.0
     assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?", watch=watch) == hostgate.OFF
     assert hostgate.is_off(home)
+
+
+# --- Review 2 of #998 ------------------------------------------------------------------------------------------------
+
+
+def test_a_store_in_another_case_or_normalization_is_refused(tmp_path: Path) -> None:
+    """Defect 2: on a case-insensitive volume (the default on macOS) `~/.SSH` is `~/.ssh` and `~/.AGENT-PLATFORM` the
+    state directory: compared case-folded and normalized, whether the store exists or not."""
+    user = tmp_path / "user"
+    assert hostgate.refused_path(user / ".SSH" / "id_ed25519", user)
+    assert hostgate.refused_path(user / ".Config" / "GH" / "hosts.yml", user)
+    assert hostgate.refused_path(user / "library" / "keychains" / "login.keychain-db", user)
+    state = user / ".agent-platform"
+    assert hostgate.refused_path(user / ".AGENT-PLATFORM" / "host.json", user, state)
+    decomposed = tmp_path / unicodedata.normalize("NFD", "Z\u00fcrich")  # as HFS+ writes it
+    assert hostgate.refused_path(decomposed / "host.json", user, tmp_path / unicodedata.normalize("NFC", "Z\u00fcrich"))
+    assert not hostgate.refused_path(user / ".sshx" / "a", user)  # a name that only starts like a store
+    assert not hostgate.refused_path(user / "Documents" / ".ssh-notes.txt", user)
+
+
+def test_a_store_under_another_spelling_is_refused_by_its_identity(tmp_path: Path) -> None:
+    """Defect 2: a path that names an existing store differently - here a link the caller did not resolve, on a
+    case-insensitive volume the same directory in another case - is the store by its device and inode."""
+    user = tmp_path / "user"
+    (user / ".ssh").mkdir(parents=True)
+    (user / ".ssh" / "id").write_text("secret")
+    (user / "alias").symlink_to(user / ".ssh")
+    state = tmp_path / "state"
+    state.mkdir()
+    (user / "tool").symlink_to(state)
+    assert hostgate.refused_path(user / "alias" / "id", user)
+    assert hostgate.refused_path(user / "alias", user)
+    assert hostgate.refused_path(user / "tool" / "host.json", user, state)
+    (user / "docs").mkdir()
+    assert not hostgate.refused_path(user / "docs" / "a.txt", user, state)  # stores that do not exist count nothing
+
+
+def test_a_confirmer_that_does_not_start_is_a_deny(home: Home, tmp_path: Path) -> None:
+    """Defect 8: a named confirmer that is missing or cannot be run asks nobody - denied, never an error."""
+    home.ensure_dir()
+    plain = tmp_path / "not-executable"
+    plain.write_text("#!/bin/sh\nexit 0\n")
+    for named in (str(tmp_path / "missing"), str(plain), str(tmp_path)):
+        assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: named}, "run ls?") == hostgate.DENY, named
