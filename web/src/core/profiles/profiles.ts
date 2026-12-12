@@ -15,11 +15,23 @@ export const NAME_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 export const REACHES = ['task', 'workgroup', 'all'] as const;
 export type Reach = (typeof REACHES)[number];
 /** The built-in roles (derived from the operation classes by the hub; `analysis`: ADR-097 section 2; `orchestrator`:
- *  the hosted orchestrator, ADR-320 section 3). */
-export const ROLES = ['read_only', 'development', 'security', 'review', 'merge', 'analysis', 'orchestrator'] as const;
-/** The built-in role only the creation of a hosted orchestrator gives a task (ADR-320 section 3): never a choice for a
- *  task's profile (the hub refuses it, `403 forbidden` reason `orchestrator`). */
-export const HOSTED_ONLY = 'orchestrator';
+ *  the hosted orchestrator, ADR-320 section 3; `task_orchestrator`: the main session of a task handled by an
+ *  orchestrator session, ADR-1012 section 2). */
+export const ROLES = [
+  'read_only',
+  'development',
+  'security',
+  'review',
+  'merge',
+  'analysis',
+  'orchestrator',
+  'task_orchestrator',
+] as const;
+/** The built-in roles only the platform gives (the twin of the hub's `ASSIGNED_ONLY_BY_THE_PLATFORM`): `orchestrator`
+ *  comes only with the creation of a hosted orchestrator (ADR-320 section 3), `task_orchestrator` only with a task's
+ *  handling (ADR-1012 section 2). Never a choice for a task's profile: the hub refuses both, `403 forbidden` with the
+ *  reason `orchestrator` or `task_orchestrator`. */
+export const PLATFORM_ONLY: ReadonlySet<string> = new Set(['orchestrator', 'task_orchestrator']);
 
 export interface AgentProfile {
   readonly name: string;

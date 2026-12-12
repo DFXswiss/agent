@@ -10,8 +10,10 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.features import AGENT_PROFILES
-from agent_hub.profiles.model import BUILTIN, CLASSES, RIGHTS
+from agent_hub.features import TASK_HANDLING
+from agent_hub.profiles.model import BUILTIN, CLASSES, ORCHESTRATOR, RIGHTS, TASK_ORCHESTRATOR
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -57,6 +59,17 @@ def test_the_listing_names_the_roles_and_the_classes(ops: Ops) -> None:
     assert [item["name"] for item in body["profiles"]] == sorted(BUILTIN)
     assert all(item["scope"] == "builtin" and item["updated_at"] is None for item in body["profiles"])
     assert _listing(ops, ops.scene.stranger).status_code == 404
+
+
+@switched_off
+def test_with_task_handling_off_the_listing_leaves_out_the_orchestrator_session_profile(ops: Ops) -> None:
+    """ADR-1012 section 6: while the feature is off nothing of it is shown, also not its built-in profile."""
+    assert not ops.hub.config.features.enabled(TASK_HANDLING)
+    response = _listing(ops, ops.scene.reader)
+    assert response.status_code == 200, response.text
+    names = [item["name"] for item in response.json()["profiles"]]
+    assert names == sorted(set(BUILTIN) - {TASK_ORCHESTRATOR})
+    assert ORCHESTRATOR in names
 
 
 def test_a_writer_defines_a_workgroup_profile(ops: Ops, published: MemoryPublisher) -> None:

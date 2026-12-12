@@ -1191,7 +1191,7 @@ valid only next to `browser.open`) is what the browser tools that act in a page 
 
 | Endpoint | Right | Purpose |
 |---|---|---|
-| `GET /v1/workgroups/{wg}/agent-profiles` | wg:read | `{profiles:[{name,operations,reads,scope:"builtin"|"org"|"wg",updated_at}], classes:{type:class}}` (read resource `workgroup.agent_profiles`) |
+| `GET /v1/workgroups/{wg}/agent-profiles` | wg:read | `{profiles:[{name,operations,reads,scope:"builtin"|"org"|"wg",updated_at}], classes:{type:class}}` (read resource `workgroup.agent_profiles`); the built-in `task_orchestrator` only while the feature `task_handling` is on (ADR-1012 §6) |
 | `PUT /v1/workgroups/{wg}/agent-profiles/{name}` | wg:write | `{operations,reads}` → `{}`; unknown types `400 request_invalid` with pointers, a built-in name `400 request_invalid` `/name`; audited `agent_profile.set` |
 | `DELETE /v1/workgroups/{wg}/agent-profiles/{name}` | wg:write | `{}`; unknown `404`; audited `agent_profile.delete` |
 | `PUT /v1/orgs/{org}/agent-profiles/{name}`, `DELETE …` | org:admin | the same for the organization |

@@ -24,7 +24,8 @@ built-in profile `orchestrator` comes only with the creation of a hosted orchest
 gets it by a change and a task with it never changes it, `403 forbidden` with detail `{"reason": "orchestrator"}`,
 also for the user's agent (`hosted.locked`). The built-in `task_orchestrator` comes only with a task's handling
 `orchestrator`, computed for its main session (ADR-1012 section 2): no task gets it by a change, `403 forbidden` with
-detail `{"reason": "task_orchestrator"}`.
+detail `{"reason": "task_orchestrator"}`; while the feature `task_handling` is off the listing leaves it out (ADR-1012
+section 6: nothing of the feature is shown).
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
 from agent_hub.device.features import AGENT_PROFILES, outdated_devices
 from agent_hub.errors import HubError
+from agent_hub.features import TASK_HANDLING
 from agent_hub.github.identities import MAX_DETAIL_DEVICES
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -179,6 +181,9 @@ async def list_profiles(context: Context, principal: CurrentPrincipal, wg: str) 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg_id)
         listing = store.listing(connection, _wg_org(connection, wg_id), wg_id)
+        if not context.config.features.enabled(TASK_HANDLING):
+            # the feature off: its built-in profile is shown nowhere (ADR-1012 section 6)
+            listing = [item for item in listing if item["name"] != model.TASK_ORCHESTRATOR]
         return {"profiles": listing, "classes": {**CLASSES, **RIGHTS}}  # the rights are chosen like types (ADR-912)
 
     return await _in_transaction(context, work)
