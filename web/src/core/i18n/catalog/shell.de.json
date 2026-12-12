@@ -3,6 +3,7 @@
   "logo.alt": "DFX",
   "loading": "Wird geladen",
   "nav.label": "Hauptnavigation",
+  "nav.badge": "{count} neu",
   "settings": "Konto und Einstellungen",
   "signin": "Anmelden",
   "live": "Live",

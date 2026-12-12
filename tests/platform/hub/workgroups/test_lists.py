@@ -290,6 +290,8 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 "vms": [],
                 # ADR-471: whom the platform device serves and how much runs on it (counts only)
                 "serves": {"orgs": 1, "joined_by_itself": False, "sessions": 0, "vms": 0},
+                # ADR-1006: no platform operator retired it
+                "retired": None,
             }
         ]
     }
