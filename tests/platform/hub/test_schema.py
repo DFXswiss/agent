@@ -2118,7 +2118,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
             # change (ADR-695; a link's rows go with the link): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
@@ -2133,19 +2133,23 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit", "vault_item", "vault_send"):
+        elif table in (
+            "task_pin",
+            "session_access",
+            "access_limit",
+            "vault_item",
+            "vault_send",
+            "repo_watch",
+            "repo_snapshot",
+            "repo_item",
+        ):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
-            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram)
-            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("repo_watch", "repo_snapshot", "repo_item"):
+            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a watched repository is removed by a mark, an older version of a pull request or a snapshot is marked
-            # superseded: none is deleted (E-66; ADR-1035, migration 20261212121117_repo_overview)
+            # superseded (ADR-1035, migration 20261212121117_repo_overview)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table == "repo_change":
-            # every change of the overview is kept (E-66; ADR-1035)
-            assert granted == {"SELECT", "INSERT"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
             # migration 20261210111730_central_executor)

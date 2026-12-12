@@ -14,6 +14,9 @@ export const CI_TONE: Readonly<Record<CiState, string>> = {
   none: 'text-gray-700',
 };
 
+/** The ID of the total row of the table (no watched entry: it never links). */
+export const TOTAL_ID = 'total';
+
 export function repoPath(org: string, watch?: string): string {
   const base = `/o/${encodeURIComponent(org)}/repos`;
   return watch === undefined ? base : `${base}/${encodeURIComponent(watch)}`;
@@ -68,7 +71,9 @@ export function useColumns(org: string): Column<RepoRow>[] {
       id: 'repo',
       header: t('repos.column.repo'),
       cell: (row) =>
-        row.repo === null ? (
+        row.id === TOTAL_ID ? (
+          <strong data-testid="repos.total">{row.repo}</strong>
+        ) : row.repo === null ? (
           <span className="text-gray-600" data-testid="repos.locked">
             {t('repos.locked')}
           </span>

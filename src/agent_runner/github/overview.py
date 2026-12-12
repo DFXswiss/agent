@@ -60,7 +60,6 @@ FEATURE = "central.repo_overview"
 PAGE = 100
 PAGES_MAX = 20
 BATCH = 50
-TICK_S = 1.0
 RELEASE_HEADS = frozenset({"develop", "staging"})
 BRANCHES = ("develop", "staging", "main")
 ROLLUP = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure", "PENDING": "pending", "EXPECTED": "pending"}
@@ -72,9 +71,8 @@ PULL_FIELDS = (
     " labels(first: 20) { nodes { name } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
 )
 _BRANCH = "{ target { ... on Commit { statusCheckRollup { state } } } }"
-FACTS = (
-    "isPrivate defaultBranchRef { name } issues(states: OPEN) { totalCount }"
-    + "".join(f' {name}: ref(qualifiedName: "refs/heads/{name}") {_BRANCH}' for name in BRANCHES)
+FACTS = "isPrivate defaultBranchRef { name } issues(states: OPEN) { totalCount }" + "".join(
+    f' {name}: ref(qualifiedName: "refs/heads/{name}") {_BRANCH}' for name in BRANCHES
 )
 FULL = (
     "query RepoOverview($owner: String!, $name: String!, $after: String) {"
@@ -82,7 +80,9 @@ FULL = (
     " pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {"
     f" pageInfo {{ hasNextPage endCursor }} nodes {{ {PULL_FIELDS} }} }} }} }}"
 )
-FACTS_QUERY = f"query RepoFacts($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {FACTS} }} }}"
+FACTS_QUERY = (
+    f"query RepoFacts($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {FACTS} }} }}"
+)
 
 
 def pulls_query(count: int) -> str:
@@ -355,7 +355,9 @@ async def entry_client(context: Any, entry: Entry) -> Any:
     except (CheckFailed, HubTransportError):
         raise Unreadable("github_not_connected") from None
     try:
-        async with ops.identity_client(context, ops.on_repo(operation, entry.repo, ops.READ_OVERVIEW), found.data()) as c:
+        async with ops.identity_client(
+            context, ops.on_repo(operation, entry.repo, ops.READ_OVERVIEW), found.data()
+        ) as c:
             yield c
     except ops.NotConnected:
         raise Unreadable("github_not_connected") from None
@@ -398,7 +400,8 @@ async def read_full(client: GitHubClient, repo: str) -> tuple[Facts, list[Mappin
 
 
 async def read_pulls(client: GitHubClient, repo: str, numbers: list[int]) -> tuple[Facts, list[Mapping[str, Any]]]:
-    """The pull requests `numbers` of `repo` (at most `BATCH`) and its facts; a number GitHub does not know is left out."""
+    """The pull requests `numbers` of `repo` (at most `BATCH`) and its facts; a number GitHub does not know is left
+    out."""
     variables: dict[str, object] = {**_owner_name(repo), **{f"n{index}": n for index, n in enumerate(numbers)}}
     repository = await _query(client, pulls_query(len(numbers)), variables)
     found = [repository.get(f"p{index}") for index in range(len(numbers))]
@@ -412,7 +415,9 @@ async def read_facts(client: GitHubClient, repo: str) -> Facts:
 # -- reporting -----------------------------------------------------------------------------------------------------
 
 
-async def _keys_of(context: Any, storage_key: bytes, entry: Entry) -> tuple[int, dict[str, bytes], list[tuple[int, bytes]]]:
+async def _keys_of(
+    context: Any, storage_key: bytes, entry: Entry
+) -> tuple[int, dict[str, bytes], list[tuple[int, bytes]]]:
     """The entry's epoch with its overview keys - the tag of a pull request stays the same for the entry's life, so a
     rotation of the workgroup key never makes the hub take a pull request for a new one - and the link keys of every
     epoch of the workgroup this device holds (`Unreadable("keys_missing")` without the entry's)."""
@@ -428,7 +433,13 @@ async def _keys_of(context: Any, storage_key: bytes, entry: Entry) -> tuple[int,
 
 
 def pull_item(
-    entry: Entry, node: Mapping[str, Any], facts: Facts, epoch: int, found: dict[str, bytes], links: list[tuple[int, bytes]]
+    entry: Entry,
+    node: Mapping[str, Any],
+    *,
+    facts: Facts,
+    epoch: int,
+    found: dict[str, bytes],
+    links: list[tuple[int, bytes]],
 ) -> dict[str, Any]:
     """The report item of one pull request (module docstring)."""
     tag, sealed, fp = crypto.seal_pull(found, watch_id=entry.watch_id, epoch=epoch, body=body_of(node, entry.repo))
@@ -474,7 +485,8 @@ async def _opened_keys(context: Any, storage_key: bytes, entry: Entry) -> dict[i
 
 
 async def held_open(context: Any, storage_key: bytes, entry: Entry) -> set[int]:
-    """The numbers of the pull requests the hub holds open for the entry (their bodies opened with their epoch's key)."""
+    """The numbers of the pull requests the hub holds open for the entry (their bodies opened with their epoch's
+    key)."""
     keys = await _opened_keys(context, storage_key, entry)
     numbers: set[int] = set()
     for item in entry.open:
@@ -483,7 +495,11 @@ async def held_open(context: Any, storage_key: bytes, entry: Entry) -> set[int]:
             continue
         try:
             body = crypto.open_pull(
-                found, watch_id=entry.watch_id, epoch=int(item["epoch"]), pull_tag=str(item["tag"]), sealed=item["sealed"]
+                found,
+                watch_id=entry.watch_id,
+                epoch=int(item["epoch"]),
+                pull_tag=str(item["tag"]),
+                sealed=item["sealed"],
             )
         except (CryptoError, KeyError, TypeError, ValueError):
             continue
@@ -505,7 +521,7 @@ async def full_round(context: Any, storage_key: bytes, state: State, entry: Entr
     state.heads[entry.watch_id] = {
         str(node.get("headRefOid") or "").lower(): int(node["number"]) for node in nodes if node.get("state") == "OPEN"
     }
-    items = [pull_item(entry, node, facts, epoch, found, links) for node in nodes]
+    items = [pull_item(entry, node, facts=facts, epoch=epoch, found=found, links=links) for node in nodes]
     await report(context, entry.watch_id, {"snapshot": facts.snapshot(), "pulls": items})
 
 
@@ -519,7 +535,7 @@ async def pulls_round(context: Any, storage_key: bytes, state: State, entry: Ent
     for node in nodes:
         if node.get("state") == "OPEN":
             heads[str(node.get("headRefOid") or "").lower()] = int(node["number"])
-    items = [pull_item(entry, node, facts, epoch, found, links) for node in nodes]
+    items = [pull_item(entry, node, facts=facts, epoch=epoch, found=found, links=links) for node in nodes]
     await report(context, entry.watch_id, {"snapshot": facts.snapshot(), "pulls": items})
 
 
@@ -552,9 +568,9 @@ async def _guarded(context: Any, entry: Entry, work: Any) -> None:
 async def round_once(context: Any, storage_key: bytes, now: float) -> None:
     """One round: the assignment when due, then every due read (module docstring)."""
     state = state_for(context)
-    if state.hinted or state.assigned_at is None or now - state.assigned_at >= state.refresh_s:
-        if not await assignment(context, storage_key, state, now):
-            return
+    stale = state.hinted or state.assigned_at is None or now - state.assigned_at >= state.refresh_s
+    if stale and not await assignment(context, storage_key, state, now):
+        return
     for entry in list(state.entries.values()):
         watch = entry.watch_id
         if watch not in state.full_at or now - state.full_at[watch] >= _interval(context, state, entry):
@@ -579,7 +595,7 @@ async def round_once(context: Any, storage_key: bytes, now: float) -> None:
 
 
 async def run(context: Any) -> None:
-    """The daemon task: a round on every hint or event, and at least every `TICK_S` while reads are due."""
+    """The daemon task: a round on every hint or event, and at least every `pause` (the hub's timing)."""
     state = state_for(context)
     settings = github_client.settings_for(context)
     while not context.stopping.is_set():
@@ -594,8 +610,6 @@ async def run(context: Any) -> None:
 
 
 def pause(state: State) -> float:
-    """How long the daemon waits for a hint or an event before its next round: `TICK_S` while reads are due, the
-    hub's `min_interval_s` while it reads entries (a full read may come due), `refresh_s` without any."""
-    if any(state.pulls_due.values()) or state.facts_due:
-        return TICK_S
+    """How long the daemon waits for a hint or an event before its next round: the hub's `min_interval_s` while it
+    reads entries (a read an event asked for, or a full read, may come due), its `refresh_s` without any."""
     return state.min_interval_s if state.entries else state.refresh_s

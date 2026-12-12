@@ -220,8 +220,8 @@ async def route(
     """Route the events of one answer of the feed (its `events` and `hooks` are lists, `pull`) and mark its owners
     live while this device can route what comes (module docstring, "Liveness"); the number of events applied (those
     that name a repository)."""
-    from agent_runner.github import approval_gate  # noqa: PLC0415 - approval_gate reads checks through merge -> events
-    from agent_runner.github import overview  # noqa: PLC0415 - overview waits with `until` of this module
+    # approval_gate reads checks through merge -> events, overview waits with `until` of this module
+    from agent_runner.github import approval_gate, overview  # noqa: PLC0415
 
     events: list[Any] = answer["events"]
     hooks: list[Any] = answer["hooks"]

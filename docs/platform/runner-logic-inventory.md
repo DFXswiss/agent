@@ -1041,6 +1041,7 @@ covers that.
 | `src/agent_runner/crypto/platformkey.py` | CR-52, CR-53 |
 | `src/agent_runner/crypto/prnotice.py` | none - sealed notice format |
 | `src/agent_runner/crypto/recovery.py` | none - code and proof format |
+| `src/agent_runner/crypto/repos.py` | none - sealed format of the repository overview (ADR-1035) |
 | `src/agent_runner/crypto/request.py` | none - envelope format |
 | `src/agent_runner/crypto/runlog.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/signed.py` | none - sealed object shape |
@@ -1099,7 +1100,7 @@ covers that.
 | `src/agent_runner/github/gitobj.py` | none - hashing and parsing |
 | `src/agent_runner/github/gitwire.py` | none - wire parsing only |
 | `src/agent_runner/github/heavy.py` | none - docstring only, removed |
-| `src/agent_runner/github/hints.py` | none - routes the content-free hint `github_events` to the feed task |
+| `src/agent_runner/github/hints.py` | none - routes the content-free hints `github_events` and `repo_overview` to their tasks |
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
@@ -1117,6 +1118,7 @@ covers that.
 | `src/agent_runner/github/operator.py` | GB-09, GB-10, GB-11 |
 | `src/agent_runner/github/operator_audit.py` | GB-12 |
 | `src/agent_runner/github/ops.py` | GB-13, GB-14, GB-15, GB-16 |
+| `src/agent_runner/github/overview.py` | none - reads the entries the hub assigns at the timing the hub sends and applies the hub's class rule of ADR-1035 section 6; which of the hub's two intervals applies follows the webhook liveness of DW-02 |
 | `src/agent_runner/github/pages.py` | GB-17 |
 | `src/agent_runner/github/people.py` | GB-18 |
 | `src/agent_runner/github/precheck.py` | GB-19, GB-20 |

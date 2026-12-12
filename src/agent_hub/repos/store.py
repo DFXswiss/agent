@@ -157,7 +157,15 @@ def watches(connection: Connection, org: UUID, user: UUID) -> list[dict[str, Any
 
 
 def add_watch(
-    connection: Connection, org: UUID, watch_id: UUID, wg: UUID, epoch: int, sealed: str, user: UUID, now: datetime
+    connection: Connection,
+    org: UUID,
+    watch_id: UUID,
+    *,
+    wg: UUID,
+    epoch: int,
+    sealed: str,
+    user: UUID,
+    now: datetime,
 ) -> UUID:
     """A new active entry with the ID the client made (its sealed name is bound to it); `params_invalid` for a
     workgroup of another organization, `quota_exceeded` beyond `WATCH_MAX`, `id_conflict` for an ID that exists."""
@@ -189,7 +197,7 @@ def remove_watch(connection: Connection, org: UUID, watch_id: UUID, user: UUID, 
     return None if row is None else cast(UUID, row[0])
 
 
-# -- the reader ---------------------------------------------------------------------------------------------------------
+# -- the reader --------------------------------------------------------------------------------------------------------
 
 
 def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime, online_seconds: int) -> UUID | None:
@@ -260,7 +268,7 @@ def assigned(
     }
 
 
-# -- the report ---------------------------------------------------------------------------------------------------------
+# -- the report --------------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -398,11 +406,11 @@ def report(
     return Reported(org_id, wg_id, changed)
 
 
-# -- the read -----------------------------------------------------------------------------------------------------------
+# -- the read ----------------------------------------------------------------------------------------------------------
 
 
 def _zero() -> dict[str, int]:
-    return {name: 0 for name in (*COUNTS, "open_issues")}
+    return dict.fromkeys((*COUNTS, "open_issues"), 0)
 
 
 def _counts(connection: Connection, watch_ids: list[UUID]) -> dict[UUID, dict[str, int]]:

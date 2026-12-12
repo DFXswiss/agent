@@ -1806,6 +1806,19 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
 
+### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
+
+The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off). The
+landing page shows the hub's totals as six figures (open, drafts, conflicts, red CI, ready to merge, open issues),
+the note of every repository whose `develop` or `staging` is red (it blocks every merge there), and a table with one
+row per watched repository - open, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the
+time or error of the newest read - and the total row; at most ten rows, "Show all" leads to `/o/:org/repos/all`. A row
+opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to GitHub, author, head → base,
+class, CI, review, time of the last change, the task linking to its page) with the filters class, author and "without
+living task" and the switch to the release pull requests. An org admin manages the list at `/o/:org/repos/manage`.
+Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you". Every frame
+`repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
+
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
 - **Links.** A pull request belongs to a task through a link: the device registers one after

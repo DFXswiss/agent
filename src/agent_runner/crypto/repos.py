@@ -47,7 +47,9 @@ _LOGIN_MAX = 64
 def keys(workgroup_key: bytes) -> dict[str, bytes]:
     """The four keys of the overview under one workgroup epoch (module docstring)."""
     found = require_bytes(workgroup_key, KEY_BYTES)
-    return {name: hkdf(found, P + label) for name, label in (("watch", WATCH), ("pull", PULL), ("tag", TAG), ("fp", FP))}
+    return {
+        name: hkdf(found, P + label) for name, label in (("watch", WATCH), ("pull", PULL), ("tag", TAG), ("fp", FP))
+    }
 
 
 def repo_name(repo: object) -> str:
@@ -68,7 +70,9 @@ def seal_watch(
     """The b64u `sealed` name of a watched repository; `nonce` is fixed only by tests."""
     text = canonical({"repo": repo_name(repo)})
     padded = text + bytes(WATCH_BYTES - len(text))
-    return b64u_encode(aead.seal_blob(require_bytes(key, KEY_BYTES), padded, watch_aad(org, wg, epoch, watch_id), nonce))
+    return b64u_encode(
+        aead.seal_blob(require_bytes(key, KEY_BYTES), padded, watch_aad(org, wg, epoch, watch_id), nonce)
+    )
 
 
 def open_watch(key: bytes, *, org: str, wg: str, epoch: int, watch_id: str, sealed: object) -> str:
@@ -153,6 +157,10 @@ def open_pull(found: dict[str, bytes], *, watch_id: str, epoch: int, pull_tag: s
         data = json.loads(text.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         fail("header_invalid")
-    if not isinstance(data, dict) or pull_body(data) != text or tag(found["tag"], data["repo"], data["number"]) != pull_tag:
+    if (
+        not isinstance(data, dict)
+        or pull_body(data) != text
+        or tag(found["tag"], data["repo"], data["number"]) != pull_tag
+    ):
         fail("header_invalid")
     return data

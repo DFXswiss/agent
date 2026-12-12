@@ -18,7 +18,9 @@ import pytest
 
 from agent_runner.crypto import context as link_crypto
 from agent_runner.crypto import repos as crypto
-from agent_runner.github import overview
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.github import client as github_client
+from agent_runner.github import events, identity, ops, overview
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -37,8 +39,15 @@ def sealed_name(repo: str = REPO) -> str:
 
 
 def entry_item(**changes: Any) -> dict[str, Any]:
-    item = {"watch_id": WATCH, "org_id": ORG, "wg_id": WG, "epoch": 1, "sealed": sealed_name(), "added_by": ADMIN,
-            "open": []}
+    item = {
+        "watch_id": WATCH,
+        "org_id": ORG,
+        "wg_id": WG,
+        "epoch": 1,
+        "sealed": sealed_name(),
+        "added_by": ADMIN,
+        "open": [],
+    }
     item.update(changes)
     return item
 
@@ -110,15 +119,17 @@ class GitHub:
     asked: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
-        name = query.split("(")[0].split()[-1]
+        name = query.split("(", maxsplit=1)[0].rsplit(maxsplit=1)[-1]
         self.asked.append((name, dict(variables)))
         if self.error is not None:
             raise self.error
         if name == "RepoOverview":
             index = 0 if variables["after"] is None else int(variables["after"])
             more = index + 1 < len(self.pages)
-            page = {"pageInfo": {"hasNextPage": more, "endCursor": str(index + 1) if more else None},
-                    "nodes": self.pages[index]}
+            page = {
+                "pageInfo": {"hasNextPage": more, "endCursor": str(index + 1) if more else None},
+                "nodes": self.pages[index],
+            }
             return {"repository": {**self.facts, "pullRequests": page}}
         if name == "RepoPulls":
             found = {key: self.pulls.get(value) for key, value in variables.items() if key.startswith("n")}
@@ -143,7 +154,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
     live = SimpleNamespace(is_live=lambda _repo, _now: False)
     settings = SimpleNamespace(cache=live, wall=lambda: 1000.0)
     monkeypatch.setattr(overview, "runtime", lambda _context: SimpleNamespace(client=hub, storage_key=b"s" * 32))
-    monkeypatch.setattr(overview.github_client, "settings_for", lambda _context: settings)
+    monkeypatch.setattr(github_client, "settings_for", lambda _context: settings)
 
     async def key(_context: Any, _storage: bytes, wg: str, epoch: int) -> bytes | None:
         return held.get(epoch) if wg == WG else None
@@ -160,10 +171,14 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
 
     monkeypatch.setattr(overview, "_key", key)
     monkeypatch.setattr(overview, "_epochs", epochs)
-    monkeypatch.setattr(overview.identity, "resolve", resolve)
-    monkeypatch.setattr(overview.ops, "identity_client", identity_client)
-    hub.answers[("GET", overview.TARGET)] = {"entries": [entry_item()], "refresh_s": 60, "live_refresh_s": 300,
-                                             "min_interval_s": 5}
+    monkeypatch.setattr(identity, "resolve", resolve)
+    monkeypatch.setattr(ops, "identity_client", identity_client)
+    hub.answers[("GET", overview.TARGET)] = {
+        "entries": [entry_item()],
+        "refresh_s": 60,
+        "live_refresh_s": 300,
+        "min_interval_s": 5,
+    }
     return World(context, hub, github, held)
 
 
@@ -204,8 +219,16 @@ def test_the_class_of_a_pull_request(changes: dict[str, Any], expected: str) -> 
 
 def test_the_counted_pull_requests_and_the_states() -> None:
     found = overview.classify(node(1), DEVELOP)
-    assert found == {"state": "open", "class": "ready", "draft": False, "release": False, "counted": True,
-                     "ci": "success", "mergeable": "clean", "review": "approved"}
+    assert found == {
+        "state": "open",
+        "class": "ready",
+        "draft": False,
+        "release": False,
+        "counted": True,
+        "ci": "success",
+        "mergeable": "clean",
+        "review": "approved",
+    }
     assert overview.classify(node(1, baseRefName="main"), DEVELOP)["counted"] is False
     assert overview.classify(node(1, baseRefName="main"), NO_DEVELOP)["counted"] is True
     assert overview.classify(node(1, headRefName="develop", baseRefName="main"), NO_DEVELOP)["counted"] is False
@@ -217,7 +240,8 @@ def test_the_counted_pull_requests_and_the_states() -> None:
 def test_the_facts_of_a_repository() -> None:
     facts = overview.facts_of(FACTS)
     assert facts == overview.Facts(False, "main", 4, {"develop": "success", "staging": None, "main": "none"})
-    assert facts.has_develop and facts.snapshot()["open_issues"] == 4
+    assert facts.has_develop
+    assert facts.snapshot()["open_issues"] == 4
     assert overview.facts_of({"issues": {"totalCount": 0}}).default == ""
     for bad in ({}, {"issues": {"totalCount": -1}}, {"issues": {"totalCount": True}}):
         with pytest.raises(GitHubError):
@@ -235,15 +259,19 @@ def test_an_event_schedules_what_it_asks_for(world: World) -> None:
     overview.wake(world.context, {"event": "pull_request", "repo": REPO, "number": 3})
     overview.wake(world.context, {"event": "status", "repo": REPO, "head_sha": "A" * 40})
     overview.wake(world.context, {"event": "check_suite", "repo": REPO, "head_sha": "b" * 40})
-    assert state.facts_due == {WATCH} and state.pulls_due == {WATCH: {3, 7}} and state.wake.is_set()
+    assert state.facts_due == {WATCH}
+    assert state.pulls_due == {WATCH: {3, 7}}
+    assert state.wake.is_set()
     state.wake.clear()
     state.facts_due.clear()
     overview.wake(world.context, {"event": "pull_request", "repo": "other/repo", "number": 1})
     overview.wake(world.context, {"event": "pull_request", "repo": REPO})
     overview.wake(world.context, {"event": "pull_request", "number": 1})
-    assert not state.wake.is_set() and not state.facts_due
+    assert not state.wake.is_set()
+    assert not state.facts_due
     run(overview.hint(world.context, {}))
-    assert state.hinted and state.wake.is_set()
+    assert state.hinted
+    assert state.wake.is_set()
 
 
 def test_the_pause_follows_the_hub(world: World) -> None:
@@ -251,8 +279,6 @@ def test_the_pause_follows_the_hub(world: World) -> None:
     assert overview.pause(state) == state.refresh_s
     state.entries[WATCH] = None  # type: ignore[assignment]
     assert overview.pause(state) == state.min_interval_s
-    state.facts_due.add(WATCH)
-    assert overview.pause(state) == overview.TICK_S
 
 
 # -- the assignment --------------------------------------------------------------------------------------------------
@@ -305,8 +331,11 @@ def test_a_full_read_reports_every_pull_request_and_the_ended_ones(world: World)
     ]
     run(overview.round_once(world.context, b"s", 100.0))
     (body,) = reports(world)
-    assert body["snapshot"] == {"private": False, "open_issues": 4,
-                                "branches": {"develop": "success", "staging": None, "main": "none"}}
+    assert body["snapshot"] == {
+        "private": False,
+        "open_issues": 4,
+        "branches": {"develop": "success", "staging": None, "main": "none"},
+    }
     pulls = {item["tag"]: item for item in body["pulls"]}
     assert len(pulls) == 4
     merged = pulls[crypto.tag(KEYS["tag"], REPO, 9)]
@@ -339,7 +368,8 @@ def test_single_pull_requests_and_the_facts_are_read_when_due(world: World) -> N
     run(overview.round_once(world.context, b"s", 101.0))
     (body,) = reports(world)
     assert {item["state"] for item in body["pulls"]} == {"open", "closed"}
-    assert state.heads[WATCH][f"{5:040x}"] == 5 and f"{6:040x}" not in state.heads[WATCH]
+    assert state.heads[WATCH][f"{5:040x}"] == 5
+    assert f"{6:040x}" not in state.heads[WATCH]
     # a pull request read a moment ago waits for the hub's interval; the facts come next
     state.pulls_due[WATCH] = {5}
     world.hub.sent.clear()
@@ -361,13 +391,14 @@ def test_a_read_that_fails_is_reported_with_its_code(world: World, monkeypatch: 
     world.github.error = GitHubError("server_error")
     count = len(reports(world))
     run(overview.round_once(world.context, b"s", 900.0))
-    assert len(reports(world)) == count and any("read_failed" in line for line in world.context.log.lines)
+    assert len(reports(world)) == count
+    assert any("read_failed" in line for line in world.context.log.lines)
     world.github.error = None
 
     async def refused(_request: Any) -> Any:
         raise CheckFailed("github_not_connected", message="no")
 
-    monkeypatch.setattr(overview.identity, "resolve", refused)
+    monkeypatch.setattr(identity, "resolve", refused)
     run(overview.round_once(world.context, b"s", 1300.0))
     assert reports(world)[-1]["error"] == "github_not_connected"
 
@@ -384,10 +415,10 @@ def test_a_repository_github_does_not_answer_and_a_client_that_does_not_open(
 
     @contextlib.asynccontextmanager
     async def closed(_context: Any, _operation: Any, _data: Any) -> AsyncIterator[Any]:
-        raise overview.ops.NotConnected()
-        yield  # pragma: no cover - the generator form of the context manager
+        raise ops.NotConnected()
+        yield  # type: ignore[unreachable]  # pragma: no cover - the generator form
 
-    monkeypatch.setattr(overview.ops, "identity_client", closed)
+    monkeypatch.setattr(ops, "identity_client", closed)
     run(overview.round_once(world.context, b"s", 500.0))
     assert reports(world)[-1]["error"] == "github_not_connected"
 
@@ -419,7 +450,7 @@ def test_the_daemon_runs_rounds_until_it_stops(world: World, monkeypatch: pytest
         return event.is_set()
 
     monkeypatch.setattr(overview, "round_once", round_once)
-    monkeypatch.setattr(overview.events, "until", until)
+    monkeypatch.setattr(events, "until", until)
     run(overview.run(world.context))
     assert calls == [1000.0, 1000.0]
     assert sum("round_crashed" in line for line in world.context.log.lines) == 2
@@ -441,7 +472,8 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(overview, "_epochs", lambda _context, _wg: asyncio.sleep(0, [1, 5]))
     run(overview.round_once(world.context, b"s", 2.0))
     (body,) = reports(world)
-    assert len(body["pulls"]) == 2 and [link["epoch"] for link in body["pulls"][0]["links"]] == [1]
+    assert len(body["pulls"]) == 2
+    assert [link["epoch"] for link in body["pulls"][0]["links"]] == [1]
 
 
 def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -451,7 +483,7 @@ def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.Monkey
         world.context.stopping.set()
         return False
 
-    monkeypatch.setattr(overview.events, "until", until)
+    monkeypatch.setattr(events, "until", until)
     run(overview.run(world.context))
     assert world.hub.sent == []
 
@@ -460,9 +492,10 @@ def test_the_live_interval_and_the_key_store(world: World, monkeypatch: pytest.M
     state = overview.state_for(world.context)
     entry = overview.Entry(WATCH, ORG, WG, 1, ADMIN, REPO, [])
     live = SimpleNamespace(cache=SimpleNamespace(is_live=lambda _repo, _now: True), wall=lambda: 1.0)
-    monkeypatch.setattr(overview.github_client, "settings_for", lambda _context: live)
+    monkeypatch.setattr(github_client, "settings_for", lambda _context: live)
     assert overview._interval(world.context, state, entry) == state.live_refresh_s
-    assert overview._time().endswith("Z") and len(overview._time()) == 24
+    assert overview._time().endswith("Z")
+    assert len(overview._time()) == 24
 
 
 def test_the_key_store_of_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -482,7 +515,7 @@ def test_the_key_store_of_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def load(_conn: Any, _storage: bytes, scope: str, scope_id: str, epoch: int) -> bytes:
         if epoch == 3:
-            raise overview.CryptoError("decrypt_failed")
+            raise CryptoError("decrypt_failed")
         return bytes([epoch]) * 32
 
     monkeypatch.setattr(overview, "session", session)

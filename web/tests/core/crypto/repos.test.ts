@@ -7,9 +7,10 @@ import * as repos from '../../../src/core/crypto/repos';
 import { Secret } from '../../../src/core/crypto/secret';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { utf8 } from '../../../src/core/encoding/bytes';
+import { sealPull } from '../repos/seal';
 import { codeOf } from './helpers';
 
-export const VECTOR = {
+const VECTOR = {
   wk: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8',
   org: '11111111-1111-7111-8111-111111111111',
   wg: '22222222-2222-7222-8222-222222222222',
@@ -38,20 +39,6 @@ export const VECTOR = {
 
 const workgroupKey = () => Secret.of(b64uDecode(VECTOR.wk));
 const binding = { org: VECTOR.org, wg: VECTOR.wg, epoch: VECTOR.epoch, watchId: VECTOR.watchId };
-
-/** A pull request body sealed by the browser as the runner seals it (for the tests of the data layer). */
-export async function sealPull(
-  keys: repos.RepoKeys,
-  watchId: string,
-  epoch: number,
-  body: repos.PullBody,
-): Promise<{ tag: string; sealed: string }> {
-  const tag = await repos.pullTag(keys.tag, body.repo, body.number);
-  const text = utf8(repos.pullBodyText(body));
-  const padded = new Uint8Array(Math.ceil(text.length / repos.PULL_BLOCK) * repos.PULL_BLOCK);
-  padded.set(text);
-  return { tag, sealed: b64uEncode(await aead.sealBlob(keys.pull, padded, repos.pullAad(watchId, epoch, tag))) };
-}
 
 describe('repository overview sealing', () => {
   it('opens what the runner sealed', async () => {
@@ -92,9 +79,9 @@ describe('repository overview sealing', () => {
     const other = await repos.pullTag(keys.tag, VECTOR.pull.body.repo, 43);
     expect(await codeOf(() => repos.openPull(keys, watchId, epoch, other, VECTOR.pull.sealed))).toBe('decrypt_failed');
     expect(await codeOf(() => repos.openPull(keys, watchId, epoch, VECTOR.pull.tag, 5))).toBe('header_invalid');
-    expect(await codeOf(() => repos.openPull(keys, watchId, epoch, VECTOR.pull.tag, b64uEncode(new Uint8Array(128))))).toBe(
-      'header_invalid',
-    );
+    expect(
+      await codeOf(() => repos.openPull(keys, watchId, epoch, VECTOR.pull.tag, b64uEncode(new Uint8Array(128)))),
+    ).toBe('header_invalid');
     const sealText = async (text: string, tag = VECTOR.pull.tag) => {
       const padded = new Uint8Array(repos.PULL_BLOCK);
       padded.set(utf8(text));
@@ -104,9 +91,9 @@ describe('repository overview sealing', () => {
     const moved = repos.pullBodyText({ ...VECTOR.pull.body, number: 43 });
     const bad = repos.pullBodyText({ ...VECTOR.pull.body, repo: 'bad name' });
     for (const text of ['[1]', '{"a":1}', 'not json', spaced, moved, bad]) {
-      expect(await codeOf(async () => repos.openPull(keys, watchId, epoch, VECTOR.pull.tag, await sealText(text)))).toBe(
-        'header_invalid',
-      );
+      expect(
+        await codeOf(async () => repos.openPull(keys, watchId, epoch, VECTOR.pull.tag, await sealText(text))),
+      ).toBe('header_invalid');
     }
     // a body whose bytes are no UTF-8
     const padded = new Uint8Array(repos.PULL_BLOCK);

@@ -16,10 +16,10 @@ the orchestrator asked GitHub one GraphQL query per repository per pass (8 repos
 10 to 60 seconds per pass); `agent-platform pr list --org` took 7 minutes and answered 2607 links (1.9 MB), and only
 for pull requests linked to tasks.
 
-The hub cannot read GitHub (it holds no credential, rule E-62) and stores no repository, commit, pull request number or
+The hub cannot read GitHub (it holds no credential, rule [E-62](../KONZEPT.md#e-62)) and stores no repository, commit, pull request number or
 text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries). The central
 executor holds the credentials, the workgroup keys of the organizations it serves and the platform key the webhook
-deliveries are sealed for (ADR-538, ADR-798 addendum 1). A device decides nothing (rule E-76): what it reads, when and
+deliveries are sealed for (ADR-538, ADR-798 addendum 1). A device decides nothing (rule [E-76](../KONZEPT.md#e-76)): what it reads, when and
 for whom comes from the hub.
 
 The counting rule of the owner (2026-12-12): "open pull requests" are the pull requests from a feature branch into
@@ -33,7 +33,7 @@ The counting rule of the owner (2026-12-12): "open pull requests" are the pull r
 A watched repository (`hub.repo_watch`) belongs to an organization and one of its workgroups (the default workgroup
 unless the admin names another): its name `<owner>/<name>` is sealed under that workgroup's key (`sealed`, section 5)
 with the epoch; the hub keeps the ID, organization, workgroup, epoch, who added it and when, and who removed it and
-when. Removing an entry sets `removed_at` (rule E-66: the row and everything read for it stay).
+when. Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the row and everything read for it stay).
 
 - Readable for every reader of the workgroup (every member reads the default workgroup; every org admin reads every
   workgroup, ADR-058). A private repository is therefore listed in a workgroup whose readers may see it: the existing
@@ -98,7 +98,7 @@ read and the time of the read, or the error code of a read that failed. Per pull
 The hub keeps (migration `repo_overview`):
 
 - `hub.repo_pull`: one row per version of a pull request, written only when something changed (a clear field or `fp`);
-  the previous version is marked `superseded_at` and stays (rule E-66). The current rows are those without
+  the previous version is marked `superseded_at` and stays (rule [E-66](../KONZEPT.md#e-66)). The current rows are those without
   `superseded_at`; a pull request that ended keeps its last row with `state` `merged` or `closed`.
 - `hub.repo_snapshot`: the repository's state, one row per change, the previous one marked `superseded_at`.
 - `hub.repo_change`: append-only, one row per change the hub sees when it writes a version: `opened`, `merged`,
@@ -142,7 +142,8 @@ branch in a repository without `develop` (the owner's counting rule). The hub co
 the repositories the reader reads: `open` (counted), `draft`, `conflict`, `red`, `ready`, `superseded`, each among the
 counted ones, and `open_issues`; release pull requests are never counted and are listed only with `release=only`. A
 red CI on `develop` or `staging` is answered as `blocked: true` on the repository (it blocks every merge there). The
-client computes none of these figures (KONZEPT E-58, CONTRIBUTING "The frontend shows what the database holds").
+client computes none of these figures ([E-58](../KONZEPT.md#e-58), CONTRIBUTING "The frontend shows what the database
+holds").
 
 A pull request's task: the hub joins its link tags with `hub.pr_link` of the entry's workgroup and answers the task,
 its number and state, and `living` - the task is not closed and its newest main session has not ended (`failed`,
@@ -194,7 +195,7 @@ that file in its own pull request.
 
 ## Rejected alternatives
 
-- **The hub reads GitHub itself**: the hub holds no credential (rule E-62) and must not see repositories in the clear.
+- **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.
 - **One sealed snapshot per repository**: the hub could not count, total or filter (the client would compute figures,
   E-58), and every change would store the whole repository again (some 30 KB each, several hundred times a day per
   busy repository, kept forever by E-66). Per pull request a version is about 600 bytes.

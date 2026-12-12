@@ -15,9 +15,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { Unlocking } from '../../unlock/Unlocking';
 import { useOrgView } from '../tasks/hooks';
 import { useOverview } from './hooks';
-import { BlockedNote, Branches, repoPath, useColumns, useFigures } from './parts';
-
-export const TOTAL_ID = 'total';
+import { BlockedNote, Branches, repoPath, TOTAL_ID, useColumns, useFigures } from './parts';
 
 /** The total row: the hub's totals under the label "Total". */
 export function totalRow(overview: RepoOverview, label: string): RepoRow {

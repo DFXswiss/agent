@@ -16,7 +16,7 @@ import {
   type RepoPull,
 } from '../../../src/core/repos/overview';
 import { countChange, frames } from '../../../src/core/store/slices/repos';
-import { sealPull } from '../crypto/repos.test';
+import { sealPull } from './seal';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const WATCH = '0190f000-0000-7000-8000-00000000a001';
@@ -86,7 +86,11 @@ describe('loadOverview', () => {
       counts: COUNTS,
       pulls: [
         await pullItem(t, 1, { task: living }),
-        await pullItem(t, 2, { class: 'draft', draft: true, task: { id: TASK, number: null, state: 'closed', living: false } }),
+        await pullItem(t, 2, {
+          class: 'draft',
+          draft: true,
+          task: { id: TASK, number: null, state: 'closed', living: false },
+        }),
         { ...(await pullItem(t, 3)), sealed: 'A'.repeat(380) },
       ],
     };
@@ -135,7 +139,13 @@ describe('loadOverview', () => {
 
   it('refuses answers outside the form', async () => {
     const t = await taskWorld();
-    const good = { ...(await watchRow(t)), private: false, blocked: false, branches: { develop: null, staging: null, main: null }, counts: ZERO };
+    const good = {
+      ...(await watchRow(t)),
+      private: false,
+      blocked: false,
+      branches: { develop: null, staging: null, main: null },
+      counts: ZERO,
+    };
     const cases: unknown[] = [
       null,
       { repos: null, totals: ZERO, blocked: 0 },
@@ -178,13 +188,15 @@ describe('the watched list', () => {
     expect(body.wg_id).toBe(t.wg);
     const keys = await repoKeys(keyOf(t));
     const { openWatch } = await import('../../../src/core/crypto/repos');
-    expect(await openWatch(keys.watch, { org: t.org, wg: t.wg, epoch: body.epoch, watchId: body.id }, body.sealed)).toBe(
-      'Example-Org/App',
-    );
+    expect(
+      await openWatch(keys.watch, { org: t.org, wg: t.wg, epoch: body.epoch, watchId: body.id }, body.sealed),
+    ).toBe('Example-Org/App');
     await expect(addWatch(t.context, t.org, t.wg, 'no slash', rows)).rejects.toThrow('header_invalid');
-    await expect(addWatch(t.context, t.org, '0190f000-0000-7000-8000-00000000ffff', 'a/b', rows)).rejects.toMatchObject({
-      code: 'workgroup_key_missing',
-    });
+    await expect(addWatch(t.context, t.org, '0190f000-0000-7000-8000-00000000ffff', 'a/b', rows)).rejects.toMatchObject(
+      {
+        code: 'workgroup_key_missing',
+      },
+    );
     await expect(addWatch(t.context, '0190f000-0000-7000-8000-00000000eeee', t.wg, 'a/b', rows)).rejects.toMatchObject({
       code: 'not_loaded',
     });

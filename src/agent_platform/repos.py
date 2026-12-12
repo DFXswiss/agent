@@ -193,9 +193,9 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
                 body = open_body(str(row.get("id")), keys, item) if isinstance(item, dict) else None
                 if body is None:
                     continue
-                found = pull_of(body, item)
-                if _keep(found, args):
-                    pulls.append({name: found[name] for name in fields})
+                pulled = pull_of(body, item)
+                if _keep(pulled, args):
+                    pulls.append({name: pulled[name] for name in fields})
             line["pulls"] = pulls
         lines.append(line)
     found: dict[str, Any] = {"repos": lines, "blocked": answer.get("blocked")}
@@ -222,18 +222,27 @@ def changes(account: Account, org: str, since: str, wanted: set[str] | None) -> 
         name = names.get(watch)
         if wanted is not None and (name is None or name.lower() not in wanted):
             continue
-        line: dict[str, Any] = {"at": item.get("at"), "repo": name, "kind": item.get("kind"),
-                                "from": item.get("from"), "to": item.get("to")}
+        line: dict[str, Any] = {
+            "at": item.get("at"),
+            "repo": name,
+            "kind": item.get("kind"),
+            "from": item.get("from"),
+            "to": item.get("to"),
+        }
         if "branch" in item:
             line["branch"] = item["branch"]
         else:
             row = rows.get(watch, {})
             body = open_body(watch, _keys(ring, row.get("wg_id"), item.get("epoch")), item)
-            line.update({"number": None, "title": None, "url": None} if body is None else {
-                "number": body["number"],
-                "title": body["title"],
-                "url": f"https://github.com/{body['repo']}/pull/{body['number']}",
-            })
+            line.update(
+                {"number": None, "title": None, "url": None}
+                if body is None
+                else {
+                    "number": body["number"],
+                    "title": body["title"],
+                    "url": f"https://github.com/{body['repo']}/pull/{body['number']}",
+                }
+            )
         found.append(line)
     return {"since": since, "changes": found, "more": answer.get("more") is True}
 
@@ -280,7 +289,9 @@ def watch_add(account: Account, org: str, wg: str | None, repos: list[str]) -> d
             kept.append(repo)
             continue
         watch = uuid7()
-        sealed = crypto.seal_watch(crypto.keys(key)["watch"], org=org, wg=target, epoch=epoch, watch_id=watch, repo=repo)
+        sealed = crypto.seal_watch(
+            crypto.keys(key)["watch"], org=org, wg=target, epoch=epoch, watch_id=watch, repo=repo
+        )
         account.call(
             "POST",
             f"/v1/orgs/{segment(org)}/repo-watches",

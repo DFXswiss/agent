@@ -23,7 +23,7 @@ BODY = {
     "head": "feature/x",
     "number": 12,
     "repo": "Example-Org/Example.Repo",
-    "title": "Grüezi – a title",
+    "title": "Grüezi \u2013 a title",
     "updated_at": "2026-12-12T12:00:00Z",
 }
 
@@ -48,7 +48,7 @@ def test_the_shared_values_of_the_browser_twin() -> None:
         "head": "feature/grüezi",
         "number": 42,
         "repo": "Example-Org/Example.Repo",
-        "title": 'Grüezi – a title with "quotes" and \\ backslash',
+        "title": 'Grüezi \u2013 a title with "quotes" and \\ backslash',
         "updated_at": "2026-12-12T12:00:00Z",
     }
     name = crypto.seal_watch(
@@ -110,7 +110,8 @@ def test_a_pull_request_seals_and_opens_bound_to_its_tag() -> None:
     assert crypto.open_pull(KEYS, watch_id=WATCH, epoch=1, pull_tag=tag, sealed=sealed) == BODY
     # equal content, equal fingerprint, whatever the nonce
     again = crypto.seal_pull(KEYS, watch_id=WATCH, epoch=1, body=BODY)
-    assert (again[0], again[2]) == (tag, fp) and again[1] != sealed
+    assert (again[0], again[2]) == (tag, fp)
+    assert again[1] != sealed
     assert crypto.seal_pull(KEYS, watch_id=WATCH, epoch=1, body={**BODY, "title": "other"})[2] != fp
     # another tag of the same entry does not open it
     other = crypto.tag(KEYS["tag"], "example-org/example.repo", 13)

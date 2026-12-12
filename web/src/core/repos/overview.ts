@@ -221,8 +221,8 @@ export async function loadOverview(
     params.set('pulls', '1');
     if (query.release === true) params.set('release', '1');
   }
-  const suffix = params.size > 0 ? `?${params.toString()}` : '';
-  const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/repo-overview${suffix}`);
+  const path = `/v1/orgs/${encodeURIComponent(org)}/repo-overview`;
+  const body = await context.client.request('GET', params.size > 0 ? `${path}?${params.toString()}` : path);
   if (!isRecord(body) || !Array.isArray(body.repos) || !isCount(body.blocked)) invalid();
   const repos: RepoRow[] = [];
   for (const value of body.repos) repos.push(await row(context.store, org, value));

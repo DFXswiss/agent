@@ -7,7 +7,7 @@ they do not exist.
 | `GET /v1/orgs/{org}/repo-watches` | `org:member`: the entries of the workgroups the caller reads |
 | `POST /v1/orgs/{org}/repo-watches` | `org:admin`: audit `repo_watch.add` |
 | `POST /v1/orgs/{org}/repo-watches/{id}/remove` | `org:admin`: audit `repo_watch.remove` |
-| `GET /v1/orgs/{org}/repo-overview` | `org:member`: counts, pull requests (`watch`, `pulls`, `release`), changes (`since`) |
+| `GET /v1/orgs/{org}/repo-overview` | `org:member`: counts, pull requests (`watch`, `pulls`, `release`), changes |
 | `GET /v1/device/repo-overview` | `device`: platform devices only (the entries the device reads) |
 | `POST /v1/device/repo-overview/{watch}` | `device`: the entry's reader only |
 
@@ -68,9 +68,7 @@ class WatchRequest(Closed):
     """Made by the client (04-crypto.md section 1): the sealed name is bound to it."""
     wg_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     epoch: Annotated[StrictInt, Field(ge=1, le=MAX_EPOCH)]
-    sealed: Annotated[
-        StrictStr, Field(pattern=B64U, min_length=WATCH_SEALED_LENGTH, max_length=WATCH_SEALED_LENGTH)
-    ]
+    sealed: Annotated[StrictStr, Field(pattern=B64U, min_length=WATCH_SEALED_LENGTH, max_length=WATCH_SEALED_LENGTH)]
 
 
 class EmptyRequest(Closed):
@@ -150,7 +148,7 @@ def _frame(org: UUID, wg: UUID) -> None:
     publish(Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg)}, wg_id=wg)
 
 
-def _audit(connection: Any, user: UUID, action: str, org: UUID, wg: UUID, watch: UUID, now: datetime) -> None:
+def _audit(connection: Any, *, user: UUID, action: str, org: UUID, wg: UUID, watch: UUID, now: datetime) -> None:
     append_audit(
         connection,
         AuditRow(
@@ -169,9 +167,7 @@ def _audit(connection: Any, user: UUID, action: str, org: UUID, wg: UUID, watch:
 
 
 def _hint_reader(context: HubContext, connection: Any, org: UUID, now: datetime) -> UUID | None:
-    return store.reader_of(
-        connection, org, context.config.platform_root_key, now, context.config.device_online_seconds
-    )
+    return store.reader_of(connection, org, context.config.platform_root_key, now, context.config.device_online_seconds)
 
 
 @router.get(
@@ -197,8 +193,10 @@ async def post_watch(body: WatchRequest, context: Context, principal: CurrentPri
 
     def work(connection: Any) -> tuple[UUID, UUID | None]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        watch = store.add_watch(connection, org_id, UUID(body.id), wg, body.epoch, body.sealed, user, now)
-        _audit(connection, user, "repo_watch.add", org_id, wg, watch, now)
+        watch = store.add_watch(
+            connection, org_id, UUID(body.id), wg=wg, epoch=body.epoch, sealed=body.sealed, user=user, now=now
+        )
+        _audit(connection, user=user, action="repo_watch.add", org=org_id, wg=wg, watch=watch, now=now)
         return watch, _hint_reader(context, connection, org_id, now)
 
     watch, reader = await _run(context, work)
@@ -219,7 +217,7 @@ async def remove_watch(
         wg = store.remove_watch(connection, org_id, watch, user, now)
         if wg is None:
             raise HubError("not_found")
-        _audit(connection, user, "repo_watch.remove", org_id, wg, watch, now)
+        _audit(connection, user=user, action="repo_watch.remove", org=org_id, wg=wg, watch=watch, now=now)
         return wg, _hint_reader(context, connection, org_id, now)
 
     wg, reader = await _run(context, work)

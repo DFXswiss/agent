@@ -98,17 +98,17 @@ def install(hub: HubFake) -> None:
         listed = [item for item in readable(request, org) if query.get("watch") in (None, item["id"])]
         if "since" in query:
             ids = {item["id"] for item in listed}
-            found = [item for item in repos(hub).changes if item["watch_id"] in ids and item["at"] > query["since"]]
-            return 200, {"changes": found, "more": False}
-        totals = dict.fromkeys(COUNTS, 0)
-        rows = []
+            changed = [item for item in repos(hub).changes if item["watch_id"] in ids and item["at"] > query["since"]]
+            return 200, {"changes": changed, "more": False}
+        totals: dict[str, int] = dict.fromkeys(COUNTS, 0)
+        rows: list[Json] = []
         for item in listed:
             state = repos(hub).state.get(item["id"], {})
             counts = state.get("counts", dict.fromkeys(COUNTS, 0))
             for name in COUNTS:
                 totals[name] += counts[name]
             branches = state.get("branches", {"develop": None, "staging": None, "main": None})
-            found = {
+            found: Json = {
                 **row(item),
                 "private": state.get("private"),
                 "branches": branches,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_platform.account import Account
 from agent_runner.crypto import repos as crypto
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
@@ -66,19 +67,27 @@ def test_the_watched_list_is_sealed_and_opened(tool: Tool, hub: HubFake, account
     org, wg, keys = place(hub, account)
     ids = watched(tool, org, "Example-Org/Backend", "example-org/app")
     stored = repos(hub).watches[0]
-    assert stored["wg_id"] == wg and stored["id"] == ids["Example-Org/Backend"]
-    assert crypto.open_watch(keys["watch"], org=org, wg=wg, epoch=1, watch_id=stored["id"], sealed=stored["sealed"]) == (
-        "Example-Org/Backend"
-    )
+    assert stored["wg_id"] == wg
+    assert stored["id"] == ids["Example-Org/Backend"]
+    assert crypto.open_watch(
+        keys["watch"], org=org, wg=wg, epoch=1, watch_id=stored["id"], sealed=stored["sealed"]
+    ) == ("Example-Org/Backend")
     # a repository listed already (whatever its case) is not added again
     code, again = tool.run("repo", "watch", "add", "--org", org, "example-org/backend", "Example-Org/Docs")
-    assert code == 0 and again["listed_already"] == ["example-org/backend"]
+    assert code == 0
+    assert again["listed_already"] == ["example-org/backend"]
     assert [item["repo"] for item in again["added"]] == ["Example-Org/Docs"]
     code, listed = tool.run("repo", "watch", "list", "--org", org)
-    assert code == 0 and listed["max"] == 50
-    assert [item["repo"] for item in listed["watches"]] == ["Example-Org/Backend", "example-org/app", "Example-Org/Docs"]
+    assert code == 0
+    assert listed["max"] == 50
+    assert [item["repo"] for item in listed["watches"]] == [
+        "Example-Org/Backend",
+        "example-org/app",
+        "Example-Org/Docs",
+    ]
     code, removed = tool.run("repo", "watch", "remove", "--org", org, "EXAMPLE-ORG/APP")
-    assert code == 0 and removed["removed"] == [ids["example-org/app"]]
+    assert code == 0
+    assert removed["removed"] == [ids["example-org/app"]]
     assert tool.run("repo", "watch", "remove", "--org", org, "example-org/app")[0] != 0
     assert tool.run("repo", "watch", "add", "--org", org, "no-slash")[0] != 0
     assert tool.run("repo", "watch", "add", "--org", org, "--wg", uuid7(), "a/b")[0] != 0
@@ -104,9 +113,15 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
     repos(hub).state[app] = {"counts": counts, "pulls": [pull(keys, app, "Example-Org/App", 7)]}
     code, shown = tool.run("repo", "overview", "--org", org)
     assert code == 0, shown
-    assert shown["totals"] == dict.fromkeys(COUNTS, 2) and shown["blocked"] == 1
+    assert shown["totals"] == dict.fromkeys(COUNTS, 2)
+    assert shown["blocked"] == 1
     first = shown["repos"][0]
-    assert (first["repo"], first["blocked"], first["locked"], first["counts"]) == ("Example-Org/Backend", True, False, counts)
+    assert (first["repo"], first["blocked"], first["locked"], first["counts"]) == (
+        "Example-Org/Backend",
+        True,
+        False,
+        counts,
+    )
     assert [item["number"] for item in first["pulls"]] == [1, 2]
     assert first["pulls"][0] == {
         "number": 1,
@@ -125,15 +140,18 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
     }
     # filters of what the hub sent, the asked fields, one repository, a summary, the release pull requests
     code, shown = tool.run("repo", "overview", "--org", org, "--class", "draft", "--fields", "number,author")
-    assert shown["repos"][0]["pulls"] == [{"number": 2, "author": "other"}] and shown["repos"][1]["pulls"] == []
+    assert shown["repos"][0]["pulls"] == [{"number": 2, "author": "other"}]
+    assert shown["repos"][1]["pulls"] == []
     code, shown = tool.run("repo", "overview", "--org", org, "--author", "OTHER", "--fields", "number")
     assert [repo["pulls"] for repo in shown["repos"]] == [[{"number": 2}], []]
     code, shown = tool.run("repo", "overview", "--org", org, "--no-task", "--fields", "number")
     assert [repo["pulls"] for repo in shown["repos"]] == [[{"number": 2}], [{"number": 7}]]
     code, shown = tool.run("repo", "overview", "--org", org, "--repo", "example-org/app", "--fields", "number")
-    assert [repo["repo"] for repo in shown["repos"]] == ["Example-Org/App"] and "totals" not in shown
+    assert [repo["repo"] for repo in shown["repos"]] == ["Example-Org/App"]
+    assert "totals" not in shown
     code, shown = tool.run("repo", "overview", "--org", org, "--summary")
-    assert all("pulls" not in repo for repo in shown["repos"]) and len(shown["repos"]) == 2
+    assert all("pulls" not in repo for repo in shown["repos"])
+    assert len(shown["repos"]) == 2
     code, shown = tool.run("repo", "overview", "--org", org, "--release", "--fields", "number,class")
     assert shown["repos"][0]["pulls"] == [{"number": 3, "class": "release"}]
     for bad in (("--fields", "number,nope"), ("--fields", ","), ("--repo", "no-slash"), ("--since", "yesterday")):
@@ -145,8 +163,17 @@ def test_a_row_without_a_key_is_locked_and_a_broken_name_refused(tool: Tool, hub
     org, wg, _keys = place(hub, account)
     watched(tool, org, "Example-Org/Backend")
     repos(hub).watches.append(
-        {"org": org, "id": uuid7(), "wg_id": wg, "epoch": 99, "sealed": "A" * 250 + "Q", "added_by": account.id,
-         "added_at": NOW, "read_at": None, "read_error": None}
+        {
+            "org": org,
+            "id": uuid7(),
+            "wg_id": wg,
+            "epoch": 99,
+            "sealed": "A" * 250 + "Q",
+            "added_by": account.id,
+            "added_at": NOW,
+            "read_at": None,
+            "read_error": None,
+        }
     )
     code, shown = tool.run("repo", "overview", "--org", org)
     assert code == 0, shown
@@ -166,27 +193,84 @@ def test_the_changes_since_a_time(tool: Tool, hub: HubFake, account: User) -> No
     backend, app = ids["Example-Org/Backend"], ids["Example-Org/App"]
     opened = pull(keys, backend, "Example-Org/Backend", 5)
     repos(hub).changes = [
-        {"id": uuid7(), "watch_id": backend, "at": "2026-12-12T12:00:01.000Z", "kind": "opened", "from": None,
-         "to": "ready", "tag": opened["tag"], "epoch": 1, "sealed": opened["sealed"]},
-        {"id": uuid7(), "watch_id": backend, "at": "2026-12-12T12:00:02.000Z", "kind": "class", "from": "ready",
-         "to": "red", "tag": opened["tag"], "epoch": 1, "sealed": "A" * 300},
-        {"id": uuid7(), "watch_id": app, "at": "2026-12-12T12:00:03.000Z", "kind": "branch", "from": "success",
-         "to": "failure", "branch": "develop"},
-        {"id": uuid7(), "watch_id": app, "at": "2026-12-11T00:00:00.000Z", "kind": "branch", "from": None,
-         "to": "success", "branch": "main"},
+        {
+            "id": uuid7(),
+            "watch_id": backend,
+            "at": "2026-12-12T12:00:01.000Z",
+            "kind": "opened",
+            "from": None,
+            "to": "ready",
+            "tag": opened["tag"],
+            "epoch": 1,
+            "sealed": opened["sealed"],
+        },
+        {
+            "id": uuid7(),
+            "watch_id": backend,
+            "at": "2026-12-12T12:00:02.000Z",
+            "kind": "class",
+            "from": "ready",
+            "to": "red",
+            "tag": opened["tag"],
+            "epoch": 1,
+            "sealed": "A" * 300,
+        },
+        {
+            "id": uuid7(),
+            "watch_id": app,
+            "at": "2026-12-12T12:00:03.000Z",
+            "kind": "branch",
+            "from": "success",
+            "to": "failure",
+            "branch": "develop",
+        },
+        {
+            "id": uuid7(),
+            "watch_id": app,
+            "at": "2026-12-11T00:00:00.000Z",
+            "kind": "branch",
+            "from": None,
+            "to": "success",
+            "branch": "main",
+        },
     ]
     code, shown = tool.run("repo", "overview", "--org", org, "--since", "2026-12-12T13:00:00+01:00")
     assert code == 0, shown
-    assert shown["since"] == NOW and shown["more"] is False
+    assert shown["since"] == NOW
+    assert shown["more"] is False
     assert shown["changes"] == [
-        {"at": "2026-12-12T12:00:01.000Z", "repo": "Example-Org/Backend", "kind": "opened", "from": None, "to": "ready",
-         "number": 5, "title": "Change 5", "url": "https://github.com/Example-Org/Backend/pull/5"},
-        {"at": "2026-12-12T12:00:02.000Z", "repo": "Example-Org/Backend", "kind": "class", "from": "ready", "to": "red",
-         "number": None, "title": None, "url": None},
-        {"at": "2026-12-12T12:00:03.000Z", "repo": "Example-Org/App", "kind": "branch", "from": "success",
-         "to": "failure", "branch": "develop"},
+        {
+            "at": "2026-12-12T12:00:01.000Z",
+            "repo": "Example-Org/Backend",
+            "kind": "opened",
+            "from": None,
+            "to": "ready",
+            "number": 5,
+            "title": "Change 5",
+            "url": "https://github.com/Example-Org/Backend/pull/5",
+        },
+        {
+            "at": "2026-12-12T12:00:02.000Z",
+            "repo": "Example-Org/Backend",
+            "kind": "class",
+            "from": "ready",
+            "to": "red",
+            "number": None,
+            "title": None,
+            "url": None,
+        },
+        {
+            "at": "2026-12-12T12:00:03.000Z",
+            "repo": "Example-Org/App",
+            "kind": "branch",
+            "from": "success",
+            "to": "failure",
+            "branch": "develop",
+        },
     ]
-    code, shown = tool.run("repo", "overview", "--org", org, "--since", "2026-12-12T11:00:00Z", "--repo", "Example-Org/App")
+    code, shown = tool.run(
+        "repo", "overview", "--org", org, "--since", "2026-12-12T11:00:00Z", "--repo", "Example-Org/App"
+    )
     assert [item["kind"] for item in shown["changes"]] == ["branch"]
 
 
@@ -194,23 +278,30 @@ def test_a_locked_row_names_no_pull_request(tool: Tool, hub: HubFake, account: U
     org, wg, keys = place(hub, account)
     watch = uuid7()
     repos(hub).watches.append(
-        {"org": org, "id": watch, "wg_id": wg, "epoch": 99, "sealed": "A" * 250 + "Q", "added_by": account.id,
-         "added_at": NOW, "read_at": None, "read_error": None}
+        {
+            "org": org,
+            "id": watch,
+            "wg_id": wg,
+            "epoch": 99,
+            "sealed": "A" * 250 + "Q",
+            "added_by": account.id,
+            "added_at": NOW,
+            "read_at": None,
+            "read_error": None,
+        }
     )
     repos(hub).state[watch] = {"counts": dict.fromkeys(COUNTS, 0), "pulls": [pull(keys, watch, "a/b", 1)]}
     code, shown = tool.run("repo", "overview", "--org", org)
-    assert code == 0 and shown["repos"][0]["pulls"] == []
+    assert code == 0
+    assert shown["repos"][0]["pulls"] == []
 
 
-def test_without_the_workgroup_key_nothing_is_added(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: Any
-) -> None:
+def test_without_the_workgroup_key_nothing_is_added(tool: Tool, hub: HubFake, account: User, monkeypatch: Any) -> None:
     org, _wg, _keys = place(hub, account)
-    from agent_platform import repos as tool_repos  # noqa: PLC0415 - the module of the command under test
-
-    monkeypatch.setattr(tool_repos.Account, "keys", lambda self, org: {})
+    monkeypatch.setattr(Account, "keys", lambda self, org: {})
     code, shown = tool.run("repo", "watch", "add", "--org", org, "a/b")
-    assert code != 0 and shown["error"] == "workgroup_key_missing"
+    assert code != 0
+    assert shown["error"] == "workgroup_key_missing"
     assert repos(hub).watches == []
 
 

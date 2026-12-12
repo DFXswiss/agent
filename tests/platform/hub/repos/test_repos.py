@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.orgs import rights
 from agent_hub.repos import store
 from agent_hub.stream import publish
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
@@ -72,7 +73,11 @@ def pull(index: int, **changes: Any) -> Json:
     return item
 
 
-SNAPSHOT: Json = {"private": False, "open_issues": 3, "branches": {"develop": "success", "staging": None, "main": "none"}}
+SNAPSHOT: Json = {
+    "private": False,
+    "open_issues": 3,
+    "branches": {"develop": "success", "staging": None, "main": "none"},
+}
 
 
 def report(desk: Desk, device: Actor, watch: str, **body: Any) -> Any:
@@ -81,9 +86,14 @@ def report(desk: Desk, device: Actor, watch: str, **body: Any) -> Any:
     )
 
 
-def overview(desk: Desk, actor: Actor | None = None, *, contract: bool = True, **query: str) -> Any:
+def overview(
+    desk: Desk, *, actor: Actor | None = None, contract: bool = True, params: dict[str, str] | None = None, **query: str
+) -> Any:
+    query = {**query, **(params or {})}
     client = (actor or desk.scene.reader).browser
-    return client.get(f"/v1/orgs/{desk.scene.org}/repo-overview", params=query, extensions={} if contract else NOT_CONTRACT)
+    return client.get(
+        f"/v1/orgs/{desk.scene.org}/repo-overview", params=query, extensions={} if contract else NOT_CONTRACT
+    )
 
 
 def frames(published: publish.MemoryPublisher, name: str) -> list[Any]:
@@ -118,7 +128,9 @@ def test_an_admin_adds_and_removes_and_readers_list(desk: Desk, published: publi
     assert audit_rows(desk, "repo_watch.remove")[0]["target_id"] == watch
     assert desk.scene.reader.browser.get(watches_path(desk)).json()["watches"] == []
     # the row stays (E-66), a second removal names nothing
-    assert desk.fleet.rows("SELECT removed_by FROM hub.repo_watch WHERE id = %s", watch) == [(UUID(desk.scene.admin.id),)]
+    assert desk.fleet.rows("SELECT removed_by FROM hub.repo_watch WHERE id = %s", watch) == [
+        (UUID(desk.scene.admin.id),)
+    ]
     assert desk.scene.admin.browser.post(f"{watches_path(desk)}/{watch}/remove", json={}).status_code == 404
     assert desk.scene.admin.browser.post(f"{watches_path(desk)}/nope/remove", json={}).status_code == 404
 
@@ -201,13 +213,17 @@ def test_no_central_executor_means_no_reader(desk: Desk) -> None:
 def test_a_report_keeps_versions_only_on_a_change(desk: Desk, published: publish.MemoryPublisher) -> None:
     watch, device = added(desk), reader(desk)
     published.clear()
-    first = report(desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2, **{"class": "draft", "draft": True})])
+    first = report(
+        desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2, **{"class": "draft", "draft": True})]
+    )
     assert first.json() == {"changed": True}
     assert [item.data for item in frames(published, "repo_overview")] == [
         {"org_id": desk.scene.org, "wg_id": desk.scene.wg}
     ]
     published.clear()
-    again = report(desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2, **{"class": "draft", "draft": True})])
+    again = report(
+        desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2, **{"class": "draft", "draft": True})]
+    )
     assert again.json() == {"changed": False}
     assert frames(published, "repo_overview") == []
     # a class change, a merge and a branch that turned red
@@ -257,7 +273,9 @@ def test_a_report_of_another_device_or_form_is_refused(desk: Desk) -> None:
     assert report(desk, desk.scene.device, watch, snapshot=SNAPSHOT).status_code == 403
     assert report(desk, device, new_id(), snapshot=SNAPSHOT).status_code == 404
     assert report(desk, device, watch, pulls=[pull(1), pull(1)]).status_code == 400
-    bad = desk.client(device).post(f"/v1/device/repo-overview/{watch}", json={"read_at": "yesterday"}, extensions=NOT_CONTRACT)
+    bad = desk.client(device).post(
+        f"/v1/device/repo-overview/{watch}", json={"read_at": "yesterday"}, extensions=NOT_CONTRACT
+    )
     assert bad.status_code == 400
 
 
@@ -268,7 +286,8 @@ def linked(desk: Desk, index: int, *, closed: bool = False, ended: bool = False)
     task, session = desk.scene.start_session()
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
-            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+            " VALUES (%s, 1, %s, %s, %s, %s)",
             (desk.scene.wg, tag(50 + index), task, session, desk.hub.clock()),
         )
         if closed:
@@ -301,12 +320,18 @@ def test_the_overview_counts_and_lists(desk: Desk) -> None:
     assert found["totals"] == counts
     assert found["blocked"] == 1
     (repo,) = found["repos"]
-    assert (repo["counts"], repo["blocked"], repo["private"], repo["branches"]) == (counts, True, False, red["branches"])
+    assert (repo["counts"], repo["blocked"], repo["private"], repo["branches"]) == (
+        counts,
+        True,
+        False,
+        red["branches"],
+    )
     assert "pulls" not in repo
     one = overview(desk, watch=watch, pulls="1").json()["repos"][0]["pulls"]
     assert {item["tag"] for item in one} == {tag(index) for index in (1, 2, 3, 4, 5, 7, 8)}
     tasks = {item["tag"]: item["task"] for item in one}
-    assert tasks[tag(1)]["id"] == living and tasks[tag(1)]["living"] is True
+    assert tasks[tag(1)]["id"] == living
+    assert tasks[tag(1)]["living"] is True
     assert tasks[tag(2)] == {"id": closed, "number": tasks[tag(2)]["number"], "state": "closed", "living": False}
     assert tasks[tag(3)] is None
     release = overview(desk, watch=watch, pulls="1", release="1").json()["repos"][0]["pulls"]
@@ -318,20 +343,22 @@ def test_the_overview_counts_and_lists(desk: Desk) -> None:
     assert all(item["sealed"] == BODY for item in changes["changes"])
 
 
-def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
     watch = added(desk)
     (repo,) = overview(desk).json()["repos"]
     assert (repo["private"], repo["branches"], repo["blocked"]) == (None, dict.fromkeys(store.BRANCHES), False)
     assert repo["counts"] == dict.fromkeys((*store.COUNTS, "open_issues"), 0)
-    assert overview(desk, desk.scene.stranger).status_code == 404
+    assert overview(desk, actor=desk.scene.stranger).status_code == 404
     assert overview(desk, watch=new_id()).status_code == 404
     assert overview(desk, watch=new_id(), since="2026-01-01T00:00:00.000Z").status_code == 404
     for name, value in (("pulls", "yes"), ("release", "2"), ("since", "now"), ("watch", "x")):
-        response = overview(desk, contract=False, **{name: value})
+        response = overview(desk, contract=False, params={name: value})
         assert response.status_code == 400
         assert response.json()["detail"]["pointers"] == [f"/{name}"]
     # an entry of a workgroup the caller does not read is left out
-    monkeypatch.setattr(store.rights, "can", lambda *args, **kwargs: False)
+    monkeypatch.setattr(rights, "can", lambda *args, **kwargs: False)
     assert store.watches.__name__  # the route reads through `readable_wgs`
     with desk.hub.pool.connection() as connection:
         assert store.overview(connection, UUID(desk.scene.org), UUID(desk.scene.reader.id))["repos"] == []
@@ -368,4 +395,7 @@ def test_store_helpers_without_entries(desk: Desk) -> None:
         assert store._open_pulls(connection, []) == {}
         assert store._tasks(connection, UUID(desk.scene.wg), []) == {}
         org = UUID(desk.scene.org)
-        assert store.changes(connection, org, UUID(desk.scene.reader.id), desk.hub.clock()) == {"changes": [], "more": False}
+        assert store.changes(connection, org, UUID(desk.scene.reader.id), desk.hub.clock()) == {
+            "changes": [],
+            "more": False,
+        }
