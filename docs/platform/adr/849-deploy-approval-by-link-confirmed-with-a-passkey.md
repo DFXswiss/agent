@@ -3,7 +3,9 @@
 Status: Proposed (2026-12-09); the owner decided Q1, Q2 and Q3 on 2026-12-12 (section 8). The mailbox, the request
 format and the gate rules come from the general two-key deploy gate, which is designed outside this repository and is
 itself not built yet (section 6). Amends [ADR-076](076-situation-view-and-attention-categories.md) §2 (rule 3a and the
-follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (section 3).
+follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (section 3). Does not change the amendment of
+2026-12-12 of [ADR-758](758-three-environments-each-follows-its-branch.md) for this platform's own production
+(section 2, "This platform's own production").
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -150,15 +152,24 @@ What remains against it, none of it a limit of the gate:
   approval the person does not know of remove the line. This is detection after the fact: a deploy that two such
   approvals started has already happened.
 
-**Images built by CI.** For a request with `artifact image`, the approvers confirm that the image digest was built from
+**Images built by CI.** For a request with `artifact image`, the approvers confirm that a digest built by CI belongs to
 the commit; a person in a browser cannot check that. The platform therefore asks for passkey approvals only for
-requests whose artifact is built by the target from the commit (`source`, `npm`; section 3). That is a refusal of the
-honest platform, not of the gate: a compromised platform can still serve a page for an image request, and the gate
-counts such an approval like any other.
+artifacts the target builds from the commit itself: `artifact source`, and `artifact npm`, for which the gate design
+has the publishing target build the commit, set exactly the named versions and publish only them (section 3). That
+is a refusal of the honest platform, not of the gate: a compromised platform can still serve a page for an image
+request, and the gate counts such an approval like any other.
 
 **One person, two keys.** Because the persons do not have to differ, a person whose principal has two keys in the list -
 for example an approval passkey and a key on an approver device - approves a deploy alone. That is the owner's rule,
 not a compromise; whether a person gets a second key is the team's decision when it installs the lines.
+
+**This platform's own production.** The amendment of 2026-12-12 of
+[ADR-758](758-three-environments-each-follows-its-branch.md) and CONTRIBUTING.md still say that production of this
+platform is released only after two SSH approvals from two different approver devices. This decision does not change
+that text: whether the owner's two-key rule (Q2) replaces it for this platform's production, so that its gate may also
+list approval passkeys, is a change of those texts for the owner (CONTRIBUTING.md is the owner's), named as a
+follow-up in the pull request of this amendment. Until then the operators of that target list no approval passkey for
+production.
 
 ### 3. Operations
 Three operation types, each short, executed by the central executor ([ADR-538](538-a-runner-is-only-hardware.md) §4;
@@ -167,13 +178,16 @@ stays open while a person decides, and none runs longer than the 10 minutes of a
 platform has no credential and no access to any target** (Q3): it reads GitHub and the mailbox and writes into the
 mailbox with the owner's GitHub identity, as any approver writes there; the gate fetches everything itself.
 
-**Reading the mailbox.** The executor never checks the mailbox out. It reads single files at the expected paths
-through the GitHub API with the owner's identity, at most 8 KiB each, and ignores everything else of the tree:
-`requests/<environment>/<id>.txt` (a request), `requests/<environment>/<id>.*.sig` (approvals held) and the target's
-signed status `status/<environment>/<target>.status` with `status/<environment>/<target>.status.sig` (T4).
+**Reading the mailbox.** The executor never checks the mailbox out and never lists it. It reads single files at the
+expected paths through the GitHub API with the owner's identity, at most 8 KiB each, and ignores everything else of
+the tree: `requests/<environment>/<id>.txt` (a request; `<id>` matches `^[a-z0-9][a-z0-9-]{0,62}$`, anything else is
+refused before a path is built) and the target's signed status `status/<environment>/<target>.status` with
+`status/<environment>/<target>.status.sig` (T4). The approvals the gate holds come from that status, not from the
+signature files.
 
 **The request text** has exactly the lines of the gate's format, in this order, with LF line ends, printable ASCII, at
-most 4096 bytes:
+most 4096 bytes; the `artifact` line is either one `artifact source`, one `artifact image …`, or one or more
+consecutive `artifact npm …` lines:
 
 ```
 dfx-deploy-approval-v1
@@ -187,16 +201,19 @@ not-after <UTC, YYYY-MM-DDTHH:MM:SSZ>
 nonce <32 lower-case hex>
 ```
 
-The executor parses it strictly: an unknown, repeated, missing or reordered line, another value form, an `issued` in
-the future (more than 5 minutes), a `not-after` in the past or a lifetime `not-after − issued` above the target's
-maximum (section 4) is `params_invalid` naming the line. The text came from an untrusted writer of the mailbox; the
+The executor parses it strictly: an unknown, missing or reordered line, a repeated line other than consecutive
+`artifact npm` lines, a mix of `artifact npm` with another artifact form, the same package named twice, another value
+form, an `issued` in the future (beyond the clock skew the gate allows, 5 minutes in the gate design), a `not-after` in
+the past or a lifetime `not-after − issued` above the target's maximum (section 4) is `params_invalid` naming the
+line. The text came from an untrusted writer of the mailbox; the
 platform shows it, signs nothing else and never renders a text of its own from it.
 
 **`deploy.approval_request` `{target, request?, commit_sha?, approver?, note?}`** – class `merge` (ADR-524 §7:
 releasing to production belongs with merging). `target` names one of the owner's `deploy_gate_target` records by its
 label (`^[a-z0-9][a-z0-9-]{0,62}$`, section 4). Exactly one of `request` (the `<id>` of a request in the mailbox, as
-the release automation writes it after a merge) and `commit_sha` (40 lower-case hex digits; the executor then writes a
-new request, below). `approver` optional, a user ID of a member who reads the session's workgroup (default: the person
+the release automation writes it after a merge; `^[a-z0-9][a-z0-9-]{0,62}$`, otherwise `params_invalid`) and
+`commit_sha` (40 lower-case hex digits; the executor then writes a new request, below; only for a record whose
+`artifact` is `source`, section 4, otherwise `params_invalid`). `approver` optional, a user ID of a member who reads the session's workgroup (default: the person
 whose instruction started the turn); `note` optional, 1–500 characters, shown on the page as the session's words.
 Dedupe fields: target, request or commit_sha, approver; window 24 h. As
 [ADR-012](012-operations-contracts-and-idempotency.md) says, the `succeeded` request holds its slot for the whole
@@ -221,21 +238,25 @@ are the normal case: each gets a request of their own.
      record names for the environment (the compare `<branch>...commit` answers `identical` or `behind`; otherwise
      `params_invalid`: "the commit is not on the branch of this environment").
   3. The target's signed status (T4): the executor verifies its signature with the record's status key in the
-     namespace `dfx-deploy-status` and reads the deployed commit, the approvals the gate holds for this request (with
-     their keys and principals), the targets marked dirty and the rollout state, and the status time. A missing status,
-     a bad signature or a status older than 15 minutes is `upstream_error`, retryable, naming the target label.
+     namespace `dfx-deploy-status`, checks that it names the record's repository, environment and target, and reads the
+     deployed commit, the approvals the gate holds for this request (with their keys and principals), the targets
+     marked dirty, the rollout state and the status time. A missing status, a bad signature, a status for another
+     target or one older than 15 minutes is `upstream_error`, retryable, naming the target label.
   4. The commit is a descendant of the deployed commit (the compare `deployed...commit` answers `ahead`); the deployed
      commit itself is answered `succeeded` with `already_deployed: true` and no request; an older commit or a diverged
      one is `params_invalid` ("the platform asks for no rollback"; the gate itself allows one as a new request, T8).
-- **A new mailbox request** (`commit_sha` given, after checks 2-4 for that commit): the executor writes the request text
-  with `artifact source`, `issued` now, `not-after` the target's maximum lifetime later and a nonce of 16 bytes from the
-  operating system's random source to `requests/<environment>/<request_id>.txt` of the record's environment, through
-  the write path of `deploy.approval_deliver` (below).
 - **The compare** the page shows, built by the executor: the pull requests merged between the deployed and the new
   commit (number, title, author, merge commit), the commits without a pull request, the changed paths (at most 1000,
   then `truncated`) and what the deploy will do – the targets the status marks dirty and, where it names them, their
   actions. The platform does not guess actions from paths: a target whose status names no actions shows "the target
   names no actions".
+- **A new mailbox request** (`commit_sha` given), the last step before the request is stored, after checks 2-4 and the
+  compare: the executor writes the request text with `artifact source`, `issued` now, `not-after` the target's maximum
+  lifetime later and a nonce of 16 bytes from the operating system's random source to
+  `requests/<environment>/<request_id>.txt` of the record's environment, through the write path of
+  `deploy.approval_deliver` (below). `request_id` is derived from the operation ID, so a retry of the same operation
+  finds the file it already wrote and reuses its text, with the same nonce and times, instead of writing a second
+  request; the text then passes the parser again like a mailbox request.
 - **The request** is stored sealed under the workgroup key as an event of the task (`deploy.request`:
   `{request_id, operation_id, target, record_id, mailbox_request, text, namespace, commit_sha, deployed_sha, compare,
   status, blob_sha256, approver, note, expires}`), so the hub sees its metadata only
@@ -321,10 +342,14 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
 4. writes the armored signature to `requests/<environment>/<id>.passkey-<k>.sig`, where `<k>` is the first 16 bytes of
    the SHA-256 of the public key blob in hex, as one signed commit with the owner's GitHub identity on the mailbox's
    default branch (the write path of `github.commit`, run by the executor, never by a session). A non-fast-forward is
-   retried on the new tip. The file name is only for people: the gate takes the key from the signature (T7).
+   retried on the new tip, at most three times, then `upstream_error` (retryable). The file name is only for people:
+   the gate takes the key from the signature (T7).
 
 Writing the same file again writes the same bytes, so the operation is retryable at every step, also after a restart
-or a lost answer; a file already present with these bytes is `succeeded`. Result: `{request_id, target, environment,
+or a lost answer; a file already present with these bytes is `succeeded`. A file already present at that path with
+other bytes (an earlier approval of the same key for the same request, or a write by another writer of the mailbox) is
+replaced by this signature in the same signed commit; the earlier bytes stay in the mailbox's history, and the gate
+counts one key once in any case. Result: `{request_id, target, environment,
 commit_sha, placed: true, approvals: {held, needed: 2}}`, the approvals read from the status, which the gate updates on
 its next run. When an approval is still missing it says that an approval by another key of the target's list is
 needed, on the platform or on an approver device.
@@ -361,7 +386,8 @@ holds the same request and signature anyway.
 - A new record kind `deploy_gate_target` in the sealed records of ADR-110 §3, **one record per target** (several per
   user, each with its record ID, like `mailbox`), sealed under the owner's `CK`; the hub never sees its content. Body:
   `label` (the name sessions use), `repository` (`owner/name` of the code at GitHub), `environment` (`dev`, `stg` or
-  `prd`), `branch` (the branch of that environment), `target` (the target line of the request text), `mailbox`
+  `prd`), `branch` (the branch of that environment), `target` (the target line of the request text), `artifact` (the
+  artifact form the target deploys: `source`, `image` or `npm`), `mailbox`
   (`owner/name` of the approval mailbox at GitHub), `status_key` (the target's public status key, one OpenSSH line),
   `max_lifetime_hours` (the gate's maximum lifetime of a request for this environment) and the release `use {wgs}`, as
   `cloudflare_pages` (ADR-524 §2).
@@ -370,16 +396,25 @@ holds the same request and signature anyway.
   by the gate's allowed-signers list. Write access to the mailbox lets one place requests and signatures, or withhold
   and delete them - never approve.
 - Agent tool: `agent-platform credentials set-deploy-gate-target --label <label> --repository <owner/name>
-  --environment <env> --branch <branch> --target <target> --mailbox <owner/name> --status-key <line>
+  --environment <env> --branch <branch> --target <target> --artifact <form> --mailbox <owner/name> --status-key <line>
   --max-lifetime-hours <n> [--release <wg>]...`. `credentials list` shows the label, the environment and the released
   workgroups; `credentials retire --kind deploy_gate_target --id <id>` retires one. The web client knows the kind
   (lists, checks, changes, retires).
+- **Several records of one kind** reuse the machinery of the existing multi-record kinds
+  (`src/agent_hub/credentials/records.py`, module docstring and lines 91-107): `deploy_gate_target` joins
+  `MULTI_KINDS` with its bound in `MAX_RECORDS` (200, as `mailbox`), the hub migration of step 3 widens
+  `credential_primary_check` for the kind as `0040_mailboxes` and `0075_personal_rules_per_workgroup` did, a user's
+  first record becomes primary as for `mailbox` (no endpoint uses the primary mark of this kind), records are written
+  and addressed by ID through `put_identity`, and the change notices and the `CK` rotation (`rotate`) take the kind like
+  every multi-record kind.
 - **No deletion** ([E-66](../KONZEPT.md#e-66): the hub does not delete what it received). A record is never deleted and
   never overwritten by retiring. Retiring leaves the stored row (`hub.credential`: header, ciphertext, signature and
-  version) exactly as it is and only sets a mark outside the sealed body, `retired_at`, as `hub.passkey.removed_at` and
-  `hub.github_hook.retired_at` do today (a hub migration of step 3 adds the column). The executor refuses a retired
-  record like a missing one (`not_found`, naming the label). A retired record is never stored again: a new record takes
-  a new ID.
+  version) as it is and only sets a mark outside the sealed body, `retired_at`, as `hub.passkey.removed_at` and
+  `hub.github_hook.retired_at` do today (a hub migration of step 3 adds the column). A later `CK` rotation re-encrypts
+  a retired record like every record of the owner and keeps its `retired_at`; replacing sealed credential content in a
+  rotation is an exception E-66 already lists ([Offene Abweichungen](../KONZEPT.md#d-offen), E-66 (a)). The executor refuses a retired record like a
+  missing one (`not_found`, naming the label). The agent tool and the web client never store a retired record again: a
+new record takes a new ID.
 - **One label per target.** Sessions select a record by its `label`, so storing a record (agent tool, web client) is
   refused when its `label` equals the label of another record of the owner that is not retired (`params_invalid`,
   naming the record); a retired record's label may be used again. The executor re-checks it at every operation and
@@ -419,13 +454,15 @@ repository, not as part of this decision:
   other remote system - can change the list, override the check or switch it off. The list accepts lines of the type
   `sk-ecdsa-sha2-nistp256@openssh.com`.
 - **T2** for a signature of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, the gate reads the flags and the
-  origin from the signature and requires user verification (`0x04`), the exact origin of the platform and no
+  origin from the signature and requires user verification (`0x04`), an origin that belongs to the key's `application`
+  (the RP ID of the platform environment that enrolled it; each environment of ADR-758 has its own) and no
   `crossOrigin` true in the `clientDataJSON`; OpenSSH checks user presence itself.
 - **T3** dropped by the owner decision Q2 of 2026-12-12 (section 8): there is no cap on passkey approvals. The number
   stays free so that the other requirements keep theirs.
 - **T4** publishes after every run a status into the mailbox (`status/<environment>/<target>.status`), signed with a
-  status key of its own (`ssh-keygen -Y sign`, namespace `dfx-deploy-status`; the private key never leaves the target):
-  the deployed commit, the approvals held per open request with key fingerprint and principal, the targets marked dirty
+  status key of its own (`ssh-keygen -Y sign`, namespace `dfx-deploy-status`; the private key never leaves the target),
+  for which it holds write access to the mailbox (and only read access to the code): its repository, environment and
+  target, the deployed commit, the approvals held per open request with key fingerprint and principal, the targets marked dirty
   (and their actions where it can), the rollout state with its reason, and the time. The status informs the person; it
   decides nothing.
 - **T5** fetches the code itself, read-only from GitHub, and deploys a commit only when it is on the branch of the
@@ -435,10 +472,13 @@ repository, not as part of this decision:
   for another.
 - **T7** deploys only when two valid approvals by **two distinct keys** of its list verify for exactly that request
   text. Every key counts the same, whatever its type, its `application` (a platform passkey key or a key of an approver
-  device) or its principal. Approvals are told apart by the public key inside the signature (`-Y find-principals`),
-  never by a file name or path: WebAuthn signatures differ at every gesture, so one key may have several files, and
-  they count once. One approval is never enough; two are, also when both are platform passkeys.
-- **T8** freshness and replay, as the gate design has them: a request whose `issued` lies in the future, whose
+  device) or its principal. The gate counts distinct key fingerprints taken from the public key blob inside each
+  signature; `-Y verify` (and `-Y find-principals`) only check that the key is listed and the signature valid. Never a
+  file name or path: WebAuthn signatures differ at every gesture, so one key may have several files, and they count
+  once; a key listed under several principals counts once; two keys of one principal count twice. One approval is
+  never enough; two are, also when both are platform passkeys.
+- **T8** freshness and replay, as the gate design has them: a request whose `issued` lies in the future (beyond the
+  gate's clock skew, 5 minutes there), whose
   `not-after` has passed or whose lifetime exceeds the gate's maximum is refused; a nonce is never accepted twice; a
   request whose `issued` is not newer than that of the last request deployed to the same target is refused. A rollback
   is a new request for an older artifact with two new approvals.
@@ -457,32 +497,42 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
 2. **Approval passkey registration** (section 5): hub purpose `approval`, the refusals, the sign-in refusal, the settings
    section with line and fingerprint. Tests: `tests/test_passkey_approval_credential.py` (ES256 only, UV required, no
    extensions, refused at sign-in), `web/tests/core/account/approval-key.test.ts`.
-3. **Record kind `deploy_gate_target`** (section 4): contract `contracts/credentials/deploy_gate_target.json`, hub
-   migration for `retired_at`, agent tool commands, web client kind. Tests: `tests/platform/tool/test_deploy_gate_target.py`
-   (`list` shows label, environment and release only; a second record with the same label refused; the executor
-   refuses an ambiguous label; `retire` keeps the row byte for byte and sets only `retired_at`; the executor refuses a
-   retired record; a new record with the retired label is stored and a request with that label reaches the new record;
-   there is no delete path), `web/tests/core/credentials/deploy-gate-target.test.ts`.
-4. **Mailbox client in the central executor**: bounded reads of single files at the expected paths (never a checkout),
-   the strict request parser, the status verification, the signed write of a signature file with retry on a
-   non-fast-forward. Tests: `tests/platform/runner/deployapproval/test_mailbox.py` against a fake GitHub API (every
-   form of the request text refused line by line, a file over 8 KiB, a forged or stale status, a write that meets a
-   moved tip, the same file written twice).
+3. **Record kind `deploy_gate_target`** (section 4): contract `contracts/credentials/deploy_gate_target.json`, the kind
+   in `MULTI_KINDS` and `MAX_RECORDS`, one hub migration created with `scripts/new_migration.py hub deploy_gate_target
+   --purpose …` (the `hub` series takes IDs, `.agent/migration-ids.json`) that widens `credential_primary_check` and
+   adds `retired_at`, the change notices and the `CK` rotation for the kind, agent tool commands, web client kind.
+   Tests: `tests/platform/tool/test_deploy_gate_target.py` (`list` shows label, environment and release only; a second
+   record with the same label refused; the executor refuses an ambiguous label; more than `MAX_RECORDS` records
+   refused; `retire` keeps the row byte for byte and sets only `retired_at`; a `CK` rotation re-encrypts a retired
+   record and keeps `retired_at`; the executor refuses a retired record; a new record with the retired label is stored
+   and a request with that label reaches the new record; there is no delete path),
+   `web/tests/core/credentials/deploy-gate-target.test.ts`.
+4. **Mailbox client in the central executor**: bounded reads of single files at the expected paths (never a checkout,
+   never a listing), the strict request parser, the status verification, the signed write of a file with at most three
+   retries on a non-fast-forward. Tests: `tests/platform/runner/deployapproval/test_mailbox.py` against a fake GitHub
+   API (every form of the request text refused line by line; one and several consecutive `artifact npm` lines
+   accepted, a mix with another form and a package named twice refused; a request `<id>` outside its pattern refused
+   before any path is built; a file over 8 KiB; a forged, stale or other-target status; a write that meets a moved
+   tip, and one that still fails after three retries; the same file written twice; a file present with other bytes
+   replaced).
 5. **`deploy.approval_request` and `deploy.status`**: contracts in `contracts/ops/`, classes, pre-checks, the GitHub
-   checks, the image refusal, a new mailbox request for `commit_sha`, compare, sealed `deploy.request` with its
-   registration metadata, the waiting `deploy.status`, the amendment of ADR-076 (rule 3a, the open request kept across
-   prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every new refusal. Tests:
-   `tests/platform/runner/deployapproval/test_request.py`, `tests/platform/runner/deployapproval/test_status.py`, a hub
+   checks, the image refusal, a new mailbox request for `commit_sha` written last and reused on a retry, compare,
+   sealed `deploy.request` with its registration metadata, the waiting `deploy.status`, the amendment of ADR-076 (rule
+   3a, the open request kept across prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every
+   new refusal. Tests: `tests/platform/runner/deployapproval/test_request.py` (also: a `commit_sha` request whose
+   compare fails writes nothing into the mailbox; a retry after the write reuses the written request; `commit_sha` for
+   a record whose artifact is not `source` refused), `tests/platform/runner/deployapproval/test_status.py`, a hub
    test of the attention derivation next to the existing ones (an open request stays `needs_decision/approval` across a
    later human prompt and a subagent wake, and leaves it at decision and at expiry; with approver A's notice unread, a
    request to approver B notifies B, and B's notice detail names the reason `approval`);
    `tests/platform/test_prerequisites.py` stays green.
 6. **Approval page, `deploy.decision` and the continuation** (web client, hub event kind): the page, the blob check,
    the ceremony, decline, the view's actions of the amended ADR-076 §8 and the agent tool's `--approve`/`--decline` of
-   §7, `request_closed` with its enum entry and its row, the continuation cause `deploy` in `credentials.acting` with
-   the runner migration `NNNN_deploy_continuation` that widens `platform_prompt_cause_check` (`NNNN` the next free
-   number of the runner series on develop when step 6 is written), the attention refresh at a decision and the expiry
-   job. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator,
+   §7, `request_closed` with its enum entry and its row, the continuation cause `deploy` in `credentials.acting`
+   (`CAUSES`, `src/agent_runner/credentials/acting.py:178`) with a runner migration created with
+   `scripts/new_migration.py runner deploy_continuation --purpose …` (the `runner` series takes IDs) that widens
+   `platform_prompt_cause_check`, as `20261210102738_wait_wake` did for `wait`, the attention refresh at a decision
+   and the expiry job. Tests: `web/e2e/deploy-approval.spec.ts` with the Chromium virtual authenticator,
    `web/tests/core/deploy/page.test.ts`, a hub test of the event (only the approver, only once, `request_closed` after
    a decision and after expiry, the record leaves `needs_decision` at both) next to the existing event tests, a runner
    test of the continuation (written once with the requesting turn's acting user, none when that person no longer
@@ -491,9 +541,10 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
 7. **`deploy.approval_deliver`**: the checks, the signature file, the result and the audit items. Tests:
    `tests/platform/runner/deployapproval/test_delivery.py` against the fake mailbox of step 4 and a fake gate that
    applies T1, T2 and T5-T8 with `ssh-keygen -Y verify`: two platform passkey keys deploy, as do a passkey and a device
-   key and two keys of one principal; one key that signed twice (two files) does not; an expired request, a reused
-   nonce, an older `issued` and a commit that is not on the branch are refused; a retired record is refused before
-   anything is written; a delivery repeated after a restart writes nothing new.
+   key and two keys of one principal; one key that signed twice (two files) does not, nor one key listed under two
+   principals; an expired request, a reused nonce, an older `issued` and a commit that is not on the branch are
+   refused; a retired record is refused before anything is written; a delivery repeated after a restart writes
+   nothing new; a signature file present with other bytes is replaced.
 8. **Spec and guide**: 03-api.md (types, events), 04-crypto.md (what the hub sees), the operation list of the guide and
    `agent-parity.md`. Tests: `tests/platform/test_docs.py`, `tests/platform/test_konzept.py`.
 
