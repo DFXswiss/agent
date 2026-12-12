@@ -2583,10 +2583,11 @@ the client shows nothing of this section and sends no `handling`.
   and merges, writes no code itself) - each with its one sentence, preselected with the organization's
   `default_handling` (`GET /v1/orgs/{org}/task-handling`). Before it is read, and when it cannot be read, no option is
   chosen and the task goes with its prompt and without `handling`, so the hub applies the organization's preselection;
-  a failed read is said below the options with "Try again", which reads it again. A choice of the person always wins
-  and is sent. "To-do only" (once chosen or preselected) sends the captured task (only `task.meta`), the other two the
-  task with its prompt and `handling`; a request repeated after a lost answer keeps its `handling`, or its lack of
-  one, until the person chooses. The model select (§4.1)
+  the capture dialog captures a plain to-do (only `task.meta`, no `handling`) while no option is chosen, so no agent
+  starts. A failed read is said below the options with "Try again", which reads it again. A choice of the person
+  always wins and is sent. "To-do only" (once chosen or preselected) sends the captured task (only `task.meta`), the
+  other two the task with its prompt and `handling`; a request repeated after a lost answer keeps its `handling`, or
+  its lack of one, until the person chooses. The model select (§4.1)
   stays; without a chosen model the hub applies the organization's role model.
 - **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
   main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
