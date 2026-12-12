@@ -112,8 +112,13 @@ the operations, the runs and the wakes) in pull request #949
   placed again either (no loop); the monitor goes `stale` the same way.
 - **The device executes a run** (P2): it resumes the session's VM if it is suspended, but never the model's turn. It
   hands the guest the sealed check version and the sealed state of the last successful run, and the device opens both
-  (§5). The guest runs the check as the account `agent-monitor`: no network, no workspace, an empty temporary
-  directory, the cgroup bounds of a work VM command, and the time limit of the order. Each request on the socket
+  (§5). The guest runs the check in a transient unit as a user of its own per run (systemd's `DynamicUser`, so no
+  two runs in a VM share a UID, and `ProtectProc=invisible` hides every other run's processes, environment and
+  root): no network, no workspace, its private `/tmp` as the only writable place, the run directory below
+  `/run/agent-monitor` with its script and its socket read-only and no other run's directory (an empty read-only file
+  system over `/run/agent-monitor` with only its own directory bound in; the parent is root's alone), the cgroup bounds
+  of a work VM command, and the time limit of the order. So one run can neither see nor connect to another run's
+  socket nor read its script. Each request on the socket
   becomes an operation of the task's main session (acting user: the person who chose the mode, for the audit only,
   ADR-636) and goes through the ordinary pipeline: the guest's control process journals it like the session's own
   `request_operation` with the one field `origin: "monitor"` (which the session's tools cannot set: `pending.create`
@@ -234,7 +239,9 @@ run:
     orchestrator, and on the signal of an ended turn (`task.state` `idle`) one `turn_end` per start - the newest
     delivered wake of the task, or the newest prompt the agent of the task owner's own hosted orchestrator session
     wrote to the task (`hub.monitor.asked_at`; another member's orchestrator never counts), whichever is later, told
-    once. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
+    once. A wake's delivery is reported after its prompt; when the turn it started ended before that report reached the
+    hub (the task went idle after the wake was ordered and is idle at the report), the report orders that `turn_end`
+    through the same check, so it is never lost. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
     requesting device and lists, per owner, the newest undelivered notice of each task: a newer event of a task
     supersedes its older pending ones. The device hands an owner's listed notices to the session as **one** platform
     prompt (one turn of the orchestrator, not one per notice; each task's number with its latest event) through the
@@ -322,7 +329,7 @@ A session of a monitor:
 | Package | Content | Needs |
 |---|---|---|
 | P1 (this pull request) | ADR; the catalogue entry (test-only, `test: true`, until P2); hub migration; records; the hub's decisions (schedule, new/changed/cleared, wake orders, brakes, stale sweep, `monitor.alert`); the person routes, the run report and the wake delivery of §8; device state section `monitor`; contracts; harness brief; tests | – |
-| P2 | The four operations (contracts, classes, profiles) and their device routes; runner and guest: the run in the session VM (account `agent-monitor`, socket, bounds), sealing and opening, the report, the wake delivery with the hits as prompt, placing the main session for a run; the catalogue entry offered everywhere (`test: false`) | P1 |
+| P2 | The four operations (contracts, classes, profiles) and their device routes; runner and guest: the run in the session VM (a dynamic user per run, socket, bounds), sealing and opening, the report, the wake delivery with the hits as prompt, placing the main session for a run; the catalogue entry offered everywhere (`test: false`) | P1 |
 | P3 | Orchestrator: `hub.monitor_notice` and its delivery as platform prompts of the hosted orchestrator (built with P2 in pull request #949); `PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`, `task pause|resume`, `monitor list|show`, `task create --monitor`, the orchestrator guide's routing of monitor questions from Telegram (pull request #948) | P1, P2 |
 | P4 | Web: the task page's monitor block, the chip in the task list, the page "Monitors", the text of `monitor.alert` | P1 |
 

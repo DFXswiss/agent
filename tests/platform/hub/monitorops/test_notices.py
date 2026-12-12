@@ -158,6 +158,69 @@ def test_the_end_of_a_turn_after_a_wake_is_told_once(ops: Ops) -> None:
     assert _ended(ops, new_id(), later) is None  # no monitor
 
 
+def _wake(ops: Ops, task: str, now: Any, key: str = "A") -> tuple[str, Any]:
+    """A wake ordered by a run's new hit `key`, not delivered yet; its ID and its order time."""
+    hit = {"digest": key * 42 + "A", "fingerprint": "B" * 42 + "A", "severity": "warn"}
+    wake = _report(ops, task, _run(ops, task, now), hits=[hit]).json()["wake_id"]
+    [row] = ops.desk.rows("SELECT ordered_at FROM hub.monitor_wake WHERE id = %s", wake)
+    return wake, row[0]
+
+
+def _state(ops: Ops, task: str, state: str, at: Any) -> None:
+    """The task's state `state` since `at`, with its transition (as `taskstate._write_state` writes it)."""
+    ops.desk.execute("UPDATE hub.task SET state = %s, state_reason = NULL WHERE id = %s", state, task)
+    ops.desk.execute(
+        "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s,"
+        " (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.task_transition WHERE task_id = %s), %s, NULL, %s, NULL)",
+        task,
+        task,
+        state,
+        at,
+    )
+
+
+def _delivered(ops: Ops, task: str, wake: str) -> int:
+    return int(ops.fleet.client(ops.device).put(f"/v1/device/tasks/{task}/monitor/wakes/{wake}", json={}).status_code)
+
+
+def test_a_turn_that_ends_before_the_wake_s_report_is_told_once(ops: Ops) -> None:
+    """The device reports a wake after its prompt; the turn it started ends first (a short turn, a late report): the
+    end finds no start, the report orders the notice - exactly one."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _orchestrator(ops)
+    _state(ops, task, "idle", now - timedelta(seconds=30))  # idle since before the wake
+    wake, ordered_at = _wake(ops, task, now)
+    _state(ops, task, "working", ordered_at + timedelta(milliseconds=10))  # the wake's prompt starts a turn
+    _state(ops, task, "idle", ordered_at + timedelta(milliseconds=20))  # and it ends before the report
+    assert _ended(ops, task, ordered_at + timedelta(milliseconds=20)) is None  # the end finds no start yet
+    assert _delivered(ops, task, wake) == 200
+    assert [event for event, _at in _notices(ops, task)] == ["turn_end"]
+    [listed] = _section(ops)["notices"]
+    assert (listed["task_id"], listed["event"]) == (task, "turn_end")
+    assert _delivered(ops, task, wake) == 200  # a repeat of the report changes nothing
+    assert _ended(ops, task, _now(ops) + timedelta(seconds=5)) is None  # a later look at that end: told already
+    assert [event for event, _at in _notices(ops, task)] == ["turn_end"]
+
+
+def test_a_wake_reported_while_its_turn_runs_or_before_it_starts_orders_no_notice(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _orchestrator(ops)
+    _state(ops, task, "idle", now - timedelta(seconds=30))
+    wake, ordered_at = _wake(ops, task, now)
+    assert _delivered(ops, task, wake) == 200  # idle since before the wake: its turn has not ended
+    assert _notices(ops, task) == []
+    later, ordered_later = _wake(ops, task, now + timedelta(seconds=200), key="C")
+    _state(ops, task, "idle", ordered_later + timedelta(milliseconds=10))
+    _state(ops, task, "working", ordered_later + timedelta(milliseconds=20))
+    assert _delivered(ops, task, later) == 200  # its turn runs: the end will tell it
+    assert _notices(ops, task) == []
+    assert ordered_at < ordered_later
+
+
 def _agent(ops: Ops, user: str, session: str | None) -> str:
     """An active agent of `user`, of the session `session` (none without)."""
     created = new_id()

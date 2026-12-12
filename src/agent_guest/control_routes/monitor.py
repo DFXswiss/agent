@@ -3,7 +3,7 @@
 * ``POST /v1/sessions/{id}/monitor/check {path}`` -> ``{script, size}``: the file of a check in the session's
   workspace (b64u, at most 256 KiB) for ``monitor.set_check``; ``path_invalid``, ``not_found``, ``size_exceeded``.
 * ``POST /v1/sessions/{id}/monitor/run {run_id, task_id, interpreter, script, salt, last_ok_at, state, timeout_s}`` ->
-  the report of the run (``monitor.run``): the check runs as the account ``agent-monitor`` with the door to the
+  the report of the run (``monitor.run``): the check runs as a dynamic user of its own with the door to the
   session's operations; the answer comes when the run ended, at most its time limit and the stop's grace later.
 
 Unknown session ``404 not_found``; a stopped or failed session ``409 state_conflict``; malformed fields

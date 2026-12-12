@@ -184,6 +184,8 @@ def test_install_places_the_specified_artefacts() -> None:
         "purge -y -q $build_packages\n",  # exactly what the build tools' install added, never `--autoremove`
     ):
         assert fragment in text, fragment
+    # a monitor's check runs as a dynamic user of its own per run (ADR-940 section 3): no shared account
+    assert "agent-monitor" not in text
 
 
 def test_the_transcription_engine_is_where_the_guest_runs_it() -> None:

@@ -15,7 +15,10 @@ the owner's only channel, and nothing piles up for an orchestrator that may neve
   prompt the agent of the task owner's own hosted orchestrator session wrote to the task, `hub.monitor.asked_at`;
   another member's orchestrator never counts) orders one notice `turn_end` - once per such start: only when the
   newest of those starts is later than the task's newest `turn_end` notice. The monitor's row is locked first, so two
-  ends at once order one notice.
+  ends at once order one notice. A wake's start is the hub's time of the device's report of its delivery, which comes
+  after the prompt: a turn that ended before that report is caught by the report itself (`wake_delivered`: the task
+  went idle after the wake was ordered and is idle now), through the same check, so the notice is never lost and
+  ordered once.
 - **Delivery** (`listed`, `delivered`): the section `monitor` of the device state lists, for every owner whose hosted
   orchestrator's newest main session is live on the requesting device (the owners are taken from the hosted
   orchestrator sessions on that device, never from a scan of all notices), the newest undelivered notice of each of
@@ -45,6 +48,7 @@ from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.sessions.derive import IDLE
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
@@ -117,6 +121,22 @@ def turn_ended(connection: Connection, task_id: UUID, now: datetime) -> UUID | N
     if not starts or (last is not None and last >= max(starts)):
         return None
     return order(connection, task, TURN_END, now)
+
+
+def wake_delivered(connection: Connection, task_id: UUID, ordered_at: datetime, now: datetime) -> UUID | None:
+    """The device reported a wake delivered (`agent_hub.monitor.store.delivered`, its `delivered_at` is `now`). The
+    device reports after the prompt, so a short turn - or a late report - can end before it: the end then found no
+    start and ordered nothing. When the task went idle after the wake was ordered (a `task_transition` to `idle`) and
+    is idle now, that turn has ended: the same check as at an end (`turn_ended`, under the monitor's row lock) orders
+    its notice `turn_end` now, once; its ID."""
+    ended = connection.execute(
+        "SELECT t.state = %s AND EXISTS (SELECT 1 FROM hub.task_transition tt WHERE tt.task_id = t.id"
+        " AND tt.state = %s AND tt.at > %s) FROM hub.task t WHERE t.id = %s",
+        (IDLE, IDLE, ordered_at, task_id),
+    ).fetchone()
+    if not cast(tuple[Any], ended)[0]:
+        return None
+    return turn_ended(connection, task_id, now)
 
 
 _ON_DEVICE = (

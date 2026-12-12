@@ -1,5 +1,5 @@
 {
-  "summary": "A monitor's check (ADR-940 P2): the control routes POST /v1/sessions/{id}/monitor/check and /monitor/run, the run as the account agent-monitor with its door to dfx.debug and loki.query (journaled with origin monitor, so the runner names the mode's chooser), the helper agent_monitor.py, and the results of the four operations of a monitor's session.",
+  "summary": "A monitor's check (ADR-940 P2): the control routes POST /v1/sessions/{id}/monitor/check and /monitor/run, the run as a dynamic user of its own with its door to dfx.debug and loki.query (journaled with origin monitor, so the runner names the mode's chooser), the helper agent_monitor.py, and the results of the four operations of a monitor's session.",
   "parts": [
     "contracts/guest/INDEX.json",
     "contracts/guest/journal/record.json",

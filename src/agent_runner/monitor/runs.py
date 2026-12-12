@@ -12,7 +12,7 @@ again (a report the hub stored changes nothing, a wake's prompt has a stable ID)
    the hub and opened under the workgroup key (`agent_runner.monitor.parts`).
 2. The session's VM is resumed when it is suspended - never the model's turn (`prompts.wake.wake_vm`, under the
    session's lock only for the resume).
-3. The guest runs the check (`POST /v1/sessions/{id}/monitor/run`): as the account `agent-monitor`, with its door to
+3. The guest runs the check (`POST /v1/sessions/{id}/monitor/run`): as a dynamic user of its own, with its door to
    the session's `dfx.debug` and `loki.query`, within the order's time limit; its answer is the run's report.
 4. The report goes to the hub (`PUT /v1/device/tasks/{task}/monitor/runs/{run}`): the hits as digests, fingerprints
    and severities only; the hits as the check wrote them and the note sealed as the result, the new state sealed as

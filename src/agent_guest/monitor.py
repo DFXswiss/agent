@@ -8,9 +8,8 @@ are those of the contract ``contracts/monitor/run.json`` (ADR-820 section 3: a f
 * ``run(context, session_id, order, sandbox)``: one run of the check (``order``: the run, its task, the opened check,
   its key salt, the state of the task's last successful run, the time limit):
 
-  1. A fresh directory below ``RUN_ROOT`` (``0700`` of the account ``ACCOUNT``, created by
-     ``images/provision/install.sh``: no login, no home, no network) holds the script and the door's socket; it is
-     removed after the run.
+  1. A fresh directory below ``RUN_ROOT`` (``0700`` of root, so no account of the VM reaches into it) holds the script
+     and the door's socket; it is removed after the run.
   2. **The door** (``Door``): a Unix socket in that directory, its path in ``AGENT_MONITOR_SOCKET``, one JSON request
      per line ``{"type", "params"}``. Only ``dfx.debug`` and ``loki.query`` pass; any other type is answered
      ``rights_denied`` before it becomes an operation, a line that is no such object ``params_invalid``. A request that
@@ -19,10 +18,14 @@ are those of the contract ``contracts/monitor/run.json`` (ADR-820 section 3: a f
      hub's checks, releases, limits and audit) and is answered as the session would be:
      ``{"ok": true, "result"}`` or ``{"ok": false, "code", "message"}``; no answer within the run's time is
      ``timeout``. Every request that became an operation counts (``operations`` of the report).
-  3. **The check** runs as ``ACCOUNT`` in a transient unit (``Sandbox``): no network (``PrivateNetwork``), no workspace
-     (the sessions' directories and the guest's sockets are inaccessible), the empty run directory as its only
-     writable place, the cgroup bounds of a session command (``sandbox.unit.RESOURCES``) and the run's time limit
-     (``RuntimeMaxSec``). Its input on stdin is ``{run_id, task_id, started_at, last_ok_at, state}``.
+  3. **The check** runs in a transient unit (``Sandbox``) as a user of its own: a dynamic user of systemd
+     (``DynamicUser``, named per run by ``user_name``), so two runs in the VM never share a UID - with
+     ``ProtectProc=invisible`` no run sees another run's processes, their environment or their root. ``RUN_ROOT`` is
+     an empty read-only file system in the unit with only the run's own directory bound into it (read-only: the
+     script and the door), so no run sees another run's directory or socket. No network (``PrivateNetwork``), no
+     workspace (the sessions' directories and the guest's sockets are inaccessible), its private ``/tmp`` as its only
+     writable place (also its ``HOME``), the cgroup bounds of a session command (``sandbox.unit.RESOURCES``) and the
+     run's time limit (``RuntimeMaxSec``). Its input on stdin is ``{run_id, task_id, started_at, last_ok_at, state}``.
   4. **Its output** (``checked``; stdout read in bytes and never held beyond ``OUTPUT_MAX + 1`` bytes - more stops
      the unit, ``bounds`` - and decoded as strict UTF-8; stderr is discarded; the unit is stopped after every run):
      one JSON object ``{"hits": [{key, severity, text, data?}], "state"?, "note"?}``
@@ -42,7 +45,6 @@ import hashlib
 import hmac
 import json
 import os
-import pwd
 import selectors
 import shutil
 import socket
@@ -61,7 +63,8 @@ from agent_guest.clock import iso_ms, uuid7
 from agent_guest.sandbox import unit
 from agent_guest.state import Session
 
-ACCOUNT = "agent-monitor"
+USER_PREFIX = "mon"
+"""The dynamic user of a run is ``mon`` and 28 hex digits of the run ID's SHA-256 (31 characters, a valid name)."""
 RUN_ROOT = "/run/agent-monitor"
 SCRIPT_MAX = 262_144
 MAX_HITS = 50
@@ -308,11 +311,13 @@ class Door:
                 json.dumps({"ok": False, "code": "limit_exceeded", "message": TOO_MANY}).encode() + b"\n"
             )
 
-    def start(self, owner: tuple[int, int]) -> None:
+    def start(self) -> None:
+        """Listen on the socket; it is open to every user (the run's dynamic user is known only when its unit starts),
+        and only the run's own unit reaches it: its directory is ``0755`` below the root-only ``RUN_ROOT``, bound into
+        no other unit (module docstring, step 3)."""
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(self.path)
-        os.chown(self.path, *owner)
-        os.chmod(self.path, 0o600)
+        os.chmod(self.path, 0o666)
         server.listen(8)
         server.settimeout(0.2)
         self._server = server
@@ -362,9 +367,9 @@ class Order:
     timeout_s: int
 
 
-def account_ids(name: str = ACCOUNT) -> tuple[int, int]:
-    entry = pwd.getpwnam(name)
-    return entry.pw_uid, entry.pw_gid
+def user_name(run_id: str) -> str:
+    """The dynamic user of a run (``USER_PREFIX``): one per run, so no two runs share a UID."""
+    return USER_PREFIX + hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:28]
 
 
 @dataclass(frozen=True)
@@ -406,10 +411,8 @@ class Sandbox:
     """The transient unit of a run (module docstring, step 3) and the place of its files."""
 
     root: str = RUN_ROOT
-    account: str = ACCOUNT
     run_command: Callable[..., subprocess.CompletedProcess[Any]] = subprocess.run
     spawn: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen
-    owner: Callable[[str], tuple[int, int]] = account_ids
 
     def environment(self, directory: str) -> dict[str, str]:
         """The environment of the program that starts the unit (the unit's own is in `command`)."""
@@ -418,8 +421,8 @@ class Sandbox:
     def command(self, run_id: str, directory: str, interpreter: str, script: str, timeout_s: int) -> list[str]:
         program, _name = INTERPRETERS[interpreter]
         properties = [
-            f"User={self.account}",
-            f"Group={self.account}",
+            "DynamicUser=yes",
+            f"User={user_name(run_id)}",
             f"WorkingDirectory={directory}",
             "UMask=0077",
             "NoNewPrivileges=yes",
@@ -428,7 +431,8 @@ class Sandbox:
             "PrivateTmp=yes",
             "ProtectSystem=strict",
             "ProtectHome=yes",
-            f"ReadWritePaths={directory}",
+            f"TemporaryFileSystem={self.root}:ro",
+            f"BindReadOnlyPaths={directory}",
             f"InaccessiblePaths={unit.SESSIONS_ROOT} -/etc/agent-guest -/var/lib/agent-guest -/run/agent-guest",
             "ProtectProc=invisible",
             "ProtectKernelTunables=yes",
@@ -442,7 +446,7 @@ class Sandbox:
         ]
         env = {
             **SYSTEM_ENV,
-            "HOME": directory,
+            "HOME": "/tmp",
             "AGENT_MONITOR_SOCKET": f"{directory}/{SOCKET_NAME}",
             "PYTHONPATH": HELPER_DIR,
         }
@@ -452,17 +456,17 @@ class Sandbox:
         argv += [f"--setenv={key}={value}" for key, value in sorted(env.items())]
         return [*argv, "--", program, script]
 
-    def prepare(self, order: Order) -> tuple[str, str, tuple[int, int]]:
-        """The run's directory and script, owned by the account."""
-        owner = self.owner(self.account)
-        os.makedirs(self.root, mode=0o711, exist_ok=True)
+    def prepare(self, order: Order) -> tuple[str, str]:
+        """The run's directory and script, root's and readable (the run's user exists only in its unit), below the
+        root-only ``RUN_ROOT`` (module docstring, steps 1 and 3)."""
+        os.makedirs(self.root, mode=0o700, exist_ok=True)
+        os.chmod(self.root, 0o700)
         directory = tempfile.mkdtemp(prefix=f"{order.run_id}-", dir=self.root)
         script = f"{directory}/{INTERPRETERS[order.interpreter][1]}"
         Path(script).write_bytes(order.script)
-        for path in (directory, script):
-            os.chown(path, *owner)
-        os.chmod(script, 0o500)
-        return directory, script, owner
+        os.chmod(script, 0o444)
+        os.chmod(directory, 0o755)
+        return directory, script
 
     def execute(self, order: Order, directory: str, script: str, stdin: bytes) -> Finished:
         """Start the unit, feed it its input and read its output in bytes, bounded in size and time (`_read`); the
@@ -555,10 +559,10 @@ def run(order: Order, ask: Ask, sandbox: Sandbox, clock: Callable[[], float] = t
             "state": order.state,
         }
     ).encode("utf-8")
-    directory, script, owner = sandbox.prepare(order)
+    directory, script = sandbox.prepare(order)
     door = Door(f"{directory}/{SOCKET_NAME}", ask, time.monotonic() + order.timeout_s)
     try:
-        door.start(owner)
+        door.start()
         try:
             done = _execute(order, sandbox, directory, script, stdin)
             ended = clock()

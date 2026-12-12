@@ -8,6 +8,7 @@ import io
 import json
 import os
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -158,7 +159,7 @@ def test_the_door_lets_only_the_two_reads_through(short_tmp: Path) -> None:
         return {"ok": True, "result": {"rows": [[1]]}}
 
     door = monitor.Door(str(short_tmp / "door.sock"), ask, time.monotonic() + 30)
-    door.start((os.getuid(), os.getgid()))
+    door.start()
     try:
         path = str(short_tmp / "door.sock")
         time.sleep(0.3)  # an accept that waits in vain goes on waiting
@@ -212,7 +213,7 @@ def test_the_door_serves_a_bounded_number_of_connections_at_once(
 
     path = str(short_tmp / "door.sock")
     door = monitor.Door(path, ask, time.monotonic() + 30)
-    door.start((os.getuid(), os.getgid()))
+    door.start()
     answers: list[Any] = []
     try:
         first = threading.Thread(target=lambda: answers.append(agent_monitor.request("dfx.debug", {}, path)))
@@ -358,9 +359,7 @@ def _local(short_tmp: Path) -> Local:
         stopped.append(argv)
         return subprocess.CompletedProcess(argv, 0, b"", b"")
 
-    sandbox = Local(
-        root=str(short_tmp / "runs"), run_command=run_command, owner=lambda _name: (os.getuid(), os.getgid())
-    )
+    sandbox = Local(root=str(short_tmp / "runs"), run_command=run_command)
     sandbox.stopped = stopped
     return sandbox
 
@@ -453,29 +452,52 @@ def _python(code: str) -> list[str]:
     return [sys.executable, "-c", code]
 
 
-def test_the_unit_runs_as_the_account_without_network(short_tmp: Path) -> None:
+def test_the_unit_runs_as_a_user_of_its_own_without_network(short_tmp: Path) -> None:
     calls: list[tuple[list[str], dict[str, Any]]] = []
     stopped: list[list[str]] = []
+    seen: list[tuple[int, int, int, int]] = []
+    root = short_tmp / "runs"
 
     def spawn(argv: list[str], **options: Any) -> subprocess.Popen[bytes]:
         calls.append((argv, options))
+        directory = Path(argv[argv.index("--") + 2]).parent
+        modes = (root, directory, directory / "check.sh", directory / monitor.SOCKET_NAME)
+        seen.append(tuple(stat.S_IMODE(path.stat().st_mode) for path in modes))  # type: ignore[arg-type]
         return subprocess.Popen(_python("import sys; sys.stdin.read(); print('{\"hits\": []}')"), **options)
 
     def run_command(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[bytes]:
         stopped.append(argv)
         return subprocess.CompletedProcess(argv, 0, b"", b"")
 
-    sandbox = monitor.Sandbox(
-        root=str(short_tmp / "runs"), run_command=run_command, spawn=spawn, owner=lambda _n: (os.getuid(), os.getgid())
-    )
+    sandbox = monitor.Sandbox(root=str(root), run_command=run_command, spawn=spawn)
     report = monitor.run(_order("echo", interpreter="bash", timeout_s=45), lambda *_: {}, sandbox)
     assert report["outcome"] == "ok"
+    # the parent is root's alone; the run's directory, script and socket are open to its dynamic user
+    assert seen == [(0o700, 0o755, 0o444, 0o666)]
     [(argv, options)] = calls
     assert argv[:6] == ["systemd-run", "--pipe", "--wait", "--collect", "--quiet", f"--unit=agent-monitor-{RUN}"]
     properties = [argv[i + 1] for i, item in enumerate(argv) if item == "-p"]
-    for needed in ("User=agent-monitor", "PrivateNetwork=yes", "RuntimeMaxSec=45", "MemoryMax=4G", "ProtectHome=yes"):
+    directory = argv[-1].rsplit("/", 1)[0]
+    for needed in (
+        "DynamicUser=yes",
+        f"User={monitor.user_name(RUN)}",
+        f"TemporaryFileSystem={root}:ro",  # no other run's directory
+        f"BindReadOnlyPaths={directory}",  # only its own, read-only
+        "ProtectProc=invisible",  # no other run's processes, environment or root
+        "PrivateTmp=yes",
+        "PrivateNetwork=yes",
+        "RestrictAddressFamilies=AF_UNIX",
+        "NoNewPrivileges=yes",
+        "CapabilityBoundingSet=",
+        "ProtectSystem=strict",
+        "RuntimeMaxSec=45",
+        "MemoryMax=4G",
+        "ProtectHome=yes",
+    ):
         assert needed in properties
+    assert not any(item.startswith(("ReadWritePaths=", "Group=")) for item in properties)
     assert any(item.startswith("InaccessiblePaths=/srv/sessions") for item in properties)
+    assert "--setenv=HOME=/tmp" in argv
     assert argv[-2].endswith("/usr/bin/bash") or argv[-2] == "/usr/bin/bash"
     assert argv[-1].endswith("/check.sh")
     assert (options["stdout"], options["stderr"], options["env"]) == (
@@ -490,22 +512,32 @@ def test_the_unit_runs_as_the_account_without_network(short_tmp: Path) -> None:
 
 
 def test_a_unit_that_does_not_start_or_whose_stop_fails(short_tmp: Path) -> None:
-    def owner(_name: str) -> tuple[int, int]:
-        return os.getuid(), os.getgid()
-
     def missing(argv: list[str], **_options: Any) -> subprocess.Popen[bytes]:
         raise FileNotFoundError(argv[0])
 
     def no_systemctl(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[bytes]:
         raise OSError("no systemctl")
 
-    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=no_systemctl, spawn=missing, owner=owner)
+    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"), run_command=no_systemctl, spawn=missing)
     report = monitor.run(_order("x"), lambda *_: {}, sandbox)
     assert (report["outcome"], report["error_code"]) == ("error", "start_failed")
 
 
-def test_the_account_is_looked_up_by_name() -> None:
-    assert monitor.account_ids("root") == (0, 0)
+def test_every_run_gets_a_user_of_its_own(short_tmp: Path) -> None:
+    """Two runs never share a UID (their dynamic users differ), and a second run's unit can neither see the first one's
+    directory nor reach its socket (its command line binds only its own directory over an empty parent)."""
+    other = RUN[:-1] + ("0" if RUN[-1] != "0" else "1")
+    names = {monitor.user_name(RUN), monitor.user_name(other)}
+    assert len(names) == 2
+    assert all(len(name) == 31 and name.startswith("mon") and name.isalnum() for name in names)
+    sandbox = monitor.Sandbox(root=str(short_tmp / "runs"))
+    first, _script = sandbox.prepare(_order("x"))
+    second, _script = sandbox.prepare(_order("x"))
+    command = sandbox.command(other, second, "python3", f"{second}/check.py", 30)
+    bound = [item for item in command if item.startswith(("BindReadOnlyPaths=", "BindPaths=", "ReadWritePaths="))]
+    assert bound == [f"BindReadOnlyPaths={second}"]
+    assert first != second
+    assert all(first not in item for item in command)
 
 
 # -- the run route ---------------------------------------------------------------------------------------------------
