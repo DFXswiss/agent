@@ -608,6 +608,25 @@ def test_usage_shows_who_used_how_much(tool: Tool, hub: HubFake, account: User) 
     assert "estimate" in found["estimate"]
     assert found["dfx_access"].startswith("agent-platform billing")
     assert "since" not in found
+    # an older hub without the people across subscriptions: none
+    assert (found["people"], found["people_total"]) == ([], None)
+    # per person across subscriptions (the owner's decision of 2026-12-11): as the hub sends it, named and marked; a
+    # malformed person is left out
+    overall = [{"user_id": account.id, "quota_percent": 30.0}, {"user_id": colleague, "quota_percent": 10.0}, "junk"]
+    state_of(hub).usage = {
+        "period": "five_hour",
+        "subscriptions": [entry],
+        "people": overall,
+        "people_total": {"people": 2, "quota_percent": 40.0},
+    }
+    code, found = tool.run("subscriptions", "usage")
+    assert code == 0, found
+    assert [(p["user_id"], p["you"], p["name"], p["quota_percent"]) for p in found["people"]] == [
+        (account.id, True, "Ada", 30.0),
+        (colleague, False, None, 10.0),
+    ]
+    assert found["people_total"] == {"people": 2, "quota_percent": 40.0}
+    assert "one subscription's quota" in found["unit"]
     # only another person's subscription: no record is opened
     state_of(hub).usage = {"period": "range", **span, "subscriptions": [foreign]}
     ranged = tool.run("subscriptions", "usage", "--period", "range", "--since", span["since"], "--until", span["until"])

@@ -147,8 +147,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/settings/connections/vault` | the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
 | `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
-| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
-| `/subscriptions/usage/all` | its full list: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103) | user |
+| `/subscriptions/usage/people` | its full list: every person of the period with search and order (§4.0, ADR-796) | user |
+| `/subscriptions/usage/all` | the view per subscription, a secondary link: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
 | `/subscriptions/usage/:subscription` | one subscription: its people, their tokens and their sessions (§4.0, ADR-796) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/manage/all` | its full list: every subscription with search, order and filters (§8.2, ADR-796) | user |
@@ -639,28 +640,40 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`). They load lazily. The period is the running 5-hour window, the
   running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
   stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
-  between the three pages keep it.
-  - **The landing page** opens with the period switch and three figures – subscriptions (the rows of the hub's
-    answer), in use (the rows the hub lists people for) and unused (the rows it lists none for). The page counts no "full" or "nearly
-    full": the hub delivers no such state (rule E-58, ADR-796 C14), so the bars of the rows – coloured as the share
-    left is on "My subscriptions" – and their order, the fullest first by the hub's measured share, carry it. Then the
-    ten fullest subscriptions somebody used, one row each: the name (an
-    own one as in the list; a further one of another owner "Shared subscription", never its owner, its ID behind the
-    copy control – ADR-703 §6, ADR-754 §9, also one the list does not hold –; another person's own one "Subscription
-    of <name>"; one of another owner outside the user's workspace marked "your use only" – a subscription of the
-    workspace, `workspace` of the hub, shows everybody of its organizations, ADR-896), the used share of the measured
-    window as a bar ("no measurement of this
-    window" without a reading), the time to its reset and the three people who used most of it with their share of
-    the tokens, the others as "+n" (oneself "you", an agent as "Agent of …"). On the landing page the people of a row
-    take at most two lines, so ten rows stay within C2 with long names as well; a longer text is cut with an ellipsis
-    and stands in full in its `title`, on the full list and on the page of the subscription. "Show all {n}" leads to
-    the full list,
-    the unused subscriptions are one line that leads to the full list filtered by them, and a row leads to the page of
-    its subscription.
-  - **The full list** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`): every subscription of
-    the answer as the same row, the fullest first, with a search (names of subscriptions and people), the orders
-    fullest, most tokens and name, and the filters use (in use, unused) and owner (my subscriptions, other
-    people's: the hub's `own`).
+  between the pages keep it.
+  - **The landing page: one row per person** (the owner's decision of 2026-12-11, verbatim: "diese darstellung macht
+    überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es
+    verbraucht hat ist absolutes detail"; before, it listed one row per subscription). It opens with the period switch
+    and three figures of the hub's `people_total` and `people` (rule E-58): people with use, consumed in total (in
+    percent of one subscription's quota; for a chosen span the tokens in total) and who consumed most (the first
+    person of the hub's order). One sentence below explains the unit: the consumption in **percent of one
+    subscription's quota** – 100 % is one subscription's full window –, estimated by the hub as the sum over the
+    subscriptions of the person's share of the tokens times the measured use of that subscription's window
+    (`quota_percent`, ADR-103 §7); the bar is the person's share of everything consumed (`quota_share`). For a chosen
+    span the provider measures no quota: the sentence says the people are ordered by tokens and the bar is the share of
+    all tokens. Then the ten people who consumed most, in the hub's order, one row each (`subusage.people.person`): the
+    name (oneself "you", a colleague by the member names of the user's organizations, an agent as its own row "Agent
+    of …"), the bar with its value as text (`role="meter"`, its percentage beside it), "≈ 60 % of one subscription"
+    (a dash without a measured window), and quieter the tokens and sessions. Which subscriptions the person used is
+    the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its name as
+    the pages name it (an own one as in the list; a further one of another owner "Shared subscription", never its
+    owner – ADR-703 §6, ADR-754 §9 –; another person's own one "Subscription of <name>") with the person's estimated
+    share of its quota and of its tokens, leading to its page. "Show all {n}" leads to the full list of the people; the
+    view per subscription is one secondary link ("Show by subscription", `/subscriptions/usage/all`), and so are the
+    unused subscriptions (that list filtered by them). Every figure is the hub's; the page computes none (owner rule of
+    2026-12-10).
+  - **The full list of the people** `/subscriptions/usage/people` (`FullListPage`, list `subscriptions.usage.persons`):
+    every person as the same row, the hub's order (most consumed) first, with a search by name and the orders most
+    consumed, most tokens and name.
+  - **The view per subscription** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`), reached only
+    through the secondary link: every subscription of the answer, one row each – the name (one of another owner
+    outside the user's workspace marked "your use only"; one of the workspace, `workspace` of the hub, shows everybody
+    of its organizations, ADR-896), the used share of the measured window as a bar ("no measurement of this window"
+    without a reading; coloured as the share left is on "My subscriptions", no level of its own, rule E-58), the time
+    to its reset and the three people who used most of it with their share of the tokens, the others as "+n" –, the
+    fullest first, with a search (names of subscriptions and people), the orders fullest, most tokens and name, and
+    the filters use (in use, unused) and owner (my subscriptions, other people's: the hub's `own`); a row leads to the
+    page of its subscription.
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
     measured use as a bar with the time of the reading and of the reset, that another person's subscription outside
     the workspace shows the user's own use only and that one of the workspace shows the use of every member of the
@@ -675,7 +688,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
-  - On all three, closed until asked for (`?explain=1`): that the share is an estimate (the provider measures per
+  - On all four, closed until asked for (`?explain=1`): that the share is an estimate (the provider measures per
     subscription only) or, for a chosen span, that the provider measures no quota for it; that "tokens in total" is
     the sum of the four kinds and mostly "cache read"; why a subscription has no measurement; and the command of the
     agent tool that lists the same figures. No ID is visible anywhere, nothing scrolls sideways, percentages follow
