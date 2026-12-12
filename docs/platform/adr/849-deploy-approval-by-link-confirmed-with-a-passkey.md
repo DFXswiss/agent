@@ -22,8 +22,8 @@ type `deploy.approval_request` (section 3).
     (through Cloudflare Access) to a restricted account whose forced command takes only bundles, signatures and a status
     query.
   - The host verifies every signature with `ssh-keygen -Y verify` against an allowed-signers list that exists only on
-    the host. Approvals by two distinct keys of that list roll out a commit; every key of the list counts the same
-    (owner decision Q2 of 2026-12-12, section 8). The host has no GitHub access; a deploy service on it rolls out every
+    the host. The rule for it is the owner's (Q2 of 2026-12-12, section 8): approvals by two distinct keys of that
+    list roll out a commit, and every key of the list counts the same (T7). The host has no GitHub access; a deploy service on it rolls out every
     two minutes.
   - Only persons approve. Automation never approves.
 - **Why the platform must not be able to approve.** Everything of a session, its work VM and the central executor of
@@ -110,13 +110,15 @@ What the platform does:
 - **The full commit SHA and the exact text to be signed** are on the page, above the confirm button, next to the
   deployed commit and the compare; nothing is abbreviated.
 - **The commit must be on `main` of the target repository**, checked by the executor against GitHub before anything is
-  shown or sent (section 3), and again by the target, which takes only bundles of `main` (T5) and moves only forward
-  (T8).
+  shown or sent (section 3). The target has no GitHub access: it checks only that the bundle's ref is
+  `refs/heads/main` (T5) and that the commit moves forward (T8), not that the commit is on GitHub's `main`. The
+  executor's check therefore holds only while the platform is honest.
 
 What this leaves open under the two-key rule: a compromised platform that gets one gesture from each of two persons
-with approval passkeys has two approvals of two distinct keys for a commit of its choice on `main`, and that commit
-rolls out, although no approver device outside the platform ever showed it. Each gesture still gives at most one
-signature; but no approval from outside the platform is needed any more.
+with approval passkeys has two approvals of two distinct keys for a commit of its choice - any commit it builds that
+descends from the deployed one, whether or not it is on GitHub's `main` - and that commit rolls out, although no
+approver device outside the platform ever fetched or showed it. Each gesture still gives at most one signature; but no
+approval from outside the platform is needed any more.
 
 **The enrollment residual.** The allowed-signers line and its fingerprint (section 5) are shown by a page the hub
 serves. A compromised hub at enrollment can show the line of a key it holds itself instead of the person's passkey;
@@ -125,8 +127,8 @@ or the person. Platform passkeys offer no source the hub does not serve: their m
 mostly give no attestation a target could check. So for this residual "the platform can never make an approval" does
 not hold, and under the two-key rule:
 
-- a hub that substituted the keys of two enrollments holds two keys of the list and **deploys alone**, any commit on
-  `main` that is a descendant of the deployed one, without any person;
+- a hub that substituted the keys of two enrollments holds two keys of the list and **deploys alone**, any commit it
+  builds that descends from the deployed one, whether or not it is on GitHub's `main`, without any person;
 - a hub that substituted one key needs only one further approval, for example one blind gesture of another person on
   the platform.
 
@@ -401,8 +403,8 @@ values of the record that are secret never enter them (above).
 A target accepts passkey approvals only when it meets these (each in its own repository, not part of this decision's
 implementation):
 
-- **T1** verifies every signature with `ssh-keygen -Y verify` against its own allowed-signers list (as today). The
-  list and the check (the target's gate) live on the target alone, owned by root and changed only by an operator at
+- **T1** verifies every signature with `ssh-keygen -Y verify` against its own allowed-signers list (the first target
+  does this today). The list and the check (the target's gate) live on the target alone, owned by root and changed only by an operator at
   the target; neither is part of anything the target fetches or applies automatically. Nothing from outside - the
   platform, GitHub, a registry or any other remote system - can change the list, override the check or switch it off.
 - **T2** for a signature of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, its script reads the flags and the
@@ -490,23 +492,25 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    `agent-parity.md`. Tests: `tests/platform/test_docs.py`, `tests/platform/test_konzept.py`.
 
 ### 8. Questions for the owner
-Each is answered with yes or no. Q1 and Q2 were decided on 2026-12-12 in the owner-decision comment on pull request
-#849; Q3 is open.
+Q1 and Q2 were decided on 2026-12-12; the decisions are recorded in the owner-decision comment on pull request #849
+(comment 7647670138). Q3 is open.
 
-- **Q1** A person's passkey as an approver next to the device keys? **Decided: yes** (2026-12-12): "Q1: yes. A person's
-  passkey is an approver next to the device keys."
-- **Q2** Passkey approvals count as at most one of the required approvals? **Decided: no** (2026-12-12), in the owner's
-  words: „nein 2 keys, egal von wo, alle keys sind gleichberechtigt“ and „das konzept ist falsch und muss angepasst
-  werden, es sind 2 keys. punkt“. A commit rolls out with approvals by two distinct keys; every registered approval
-  key counts the same, whatever its kind (approval passkey or device key) and origin; there is no cap on passkey
-  approvals (T3 dropped) and no requirement of distinct principals (T7: at least two distinct keys). Sections 2 and 6
-  carry the rule and its residuals.
+- **Q1** A person's passkey as an approver next to the device keys? **Decided: yes** (2026-12-12). The comment: "Q1:
+  yes. A person's passkey is an approver next to the device keys."
+- **Q2** Passkey approvals count as at most one of the required approvals? **Decided: no** (2026-12-12). The comment:
+  "Q2: no. The rule is exactly: two keys. Every registered approval key counts the same, whatever kind it is (approval
+  passkey or device key) and wherever it comes from. There is no cap on passkey approvals, and approvals do not have
+  to come from two distinct principals: two approvals by two different keys roll out a commit." The owner's own words,
+  given with the instruction for this amendment on 2026-12-12: „nein 2 keys, egal von wo, alle keys sind
+  gleichberechtigt“ and „das konzept ist falsch und muss angepasst werden, es sind 2 keys. punkt“. So T3 is dropped
+  and T7 requires at least two distinct keys; sections 2 and 6 carry the rule and its residuals.
 - **Q3** The delivery key and the Access service token as a platform credential? **Open:** the owner has not answered
-  it yet. The text of sections 3 and 4 and step 3 describes the case yes; a no changes how the delivery credential is
-  held. A general two-key deploy gate on the receiving device is being designed in parallel, outside this repository,
+  it yet. It is no longer only a yes or no: it also covers whether another transport replaces the delivery (below).
+  The text of sections 3 and 4 and steps 3, 4 and 7 describes the case yes; a no changes how the delivery credential
+  is held. A general two-key deploy gate on the target host is being designed in parallel, outside this repository,
   with a transport of its own for requests and signatures; whether that transport replaces the push delivery of
-  section 3 (`deploy.approval_deliver` with `deploy_target`) is being evaluated and is part of this open question. This
-  decision stays Proposed until Q3 is answered.
+  section 3 (`deploy.approval_deliver` with `deploy_target`) is being evaluated and is part of this open question; if
+  it does, the target's counting must still be T7. This decision stays Proposed until Q3 is answered.
 
 ## Consequences
 - A person approves a rollout from any browser where their approval passkey is available, without a terminal, an SSH
@@ -515,9 +519,10 @@ Each is answered with yes or no. Q1 and Q2 were decided on 2026-12-12 in the own
   platform can trick a person into one approval per gesture, or, by substituting the key at enrollment, make
   approvals under that person's principal. Under the owner's two-key rule (T7, every key equal) two such approvals
   roll out a commit: a compromised platform that tricks two persons, or substituted two keys at enrollment, deploys
-  without an approver device outside the platform, in the second case without any person. The owner accepted this
-  residual (Q2, 2026-12-12); the out-of-band fingerprint comparison and the target's record (T4) narrow and reveal
-  it, they do not prevent it.
+  without an approver device outside the platform, in the second case without any person, and the commit need not be
+  on GitHub's `main` (the target checks only the bundle's ref and the forward direction). The owner accepted this
+  residual (Q2, 2026-12-12). The out-of-band fingerprint comparison narrows the substitution case; the target's record
+  (T4) reveals both cases after the fact; neither prevents them.
 - A person whose principal has two keys in a target's list rolls out a commit alone; whether a person gets a second
   key is the operators' decision when they install the lines.
 - The hub learns from metadata and the audit that a target of a user exists (record ID), when which commit was
@@ -538,7 +543,8 @@ Each is answered with yes or no. Q1 and Q2 were decided on 2026-12-12 in the own
   person's side, which the owner excluded.
 - **At most one passkey approval per commit (T3) and two distinct principals (T7 as first proposed):** a compromised
   platform could then at most add one approval and never deploy alone. Rejected by the owner on 2026-12-12 (Q2,
-  section 8): „nein 2 keys, egal von wo, alle keys sind gleichberechtigt“; the residual this leaves is stated in
+  section 8; the owner's words with the instruction for this amendment: „nein 2 keys, egal von wo, alle keys sind
+  gleichberechtigt“); the residual this leaves is stated in
   section 2.
 - **Using the sign-in passkey:** every sign-in would be a gesture of the key that approves, so any sign-in a
   compromised page serves could be an approval. With a dedicated credential a prompt that offers it alone is an
