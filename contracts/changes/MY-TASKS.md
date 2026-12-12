@@ -20,5 +20,7 @@ one more filter.
 An older hub ignores no unknown query of these routes: it answers `400 request_invalid`, and the clients then show the
 list's error. The hub is released before the clients (ADR-758: one branch, the hub first).
 
-A later query language (ADR-906 section 6) resolves "created by or assigned to the current user" to this same filter
-of the same routes; it adds no second mechanism.
+`mine` is one of the simple filters, which ADR-906 keeps beside the query language (its section 6): it combines with
+`query`, `tz`, `group` and `people` of the same routes (the figures per person count under it). The query language has
+no equivalent: `reporter = currentUser() OR assignee = currentUser()` compares with the caller alone and knows no
+agent account of the caller. A quick filter "my tasks" is this parameter; it is no second mechanism beside the routes.

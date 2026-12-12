@@ -14,7 +14,7 @@
 //   (`linked` false).
 // - The responsible person: the task's assignee (`assignee_id`), else the person who opened the task – the signed
 //   author of the first of its oldest `task.meta` events (`opened`) that verifies and is no device, an agent account
-//   resolved to its person through the verified log (`acting`), as "only mine" does. The hub's `owner_id` is not used.
+//   resolved to its person through the verified log (`acting`). The hub's `owner_id` is not used for a pull request.
 //   When none resolves, `personError` names why – never an unknown person: `older_hub` (no `assignee_id`/`opened`),
 //   `assignee_unresolved`, `opener_unresolved`, `task_unread` (the answer named no row of the task in its workgroup).
 // - The title is the task's newest `task.meta` the hub sent (`title`), opened with the workgroup key.

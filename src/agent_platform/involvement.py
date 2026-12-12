@@ -425,8 +425,8 @@ def responsible(
     """The person responsible for the task and None, or None and the code of `RESPONSIBLE_ERRORS`: the task's
     assignee (`rule: assignee`), else the person who opened it (`rule: opener`) - the signed author of the first of its
     oldest `task.meta` events that verifies and was written by a person or an agent account (a device's is skipped),
-    an agent account resolved to its person through the organization's verified log (`via` the agent), as "only mine"
-    does. The hub's `owner_id` is not used."""
+    an agent account resolved to its person through the organization's verified log (`via` the agent). The hub's
+    `owner_id` is not used here."""
     if row is None or (row.get("org_id"), row.get("wg_id")) != place:
         return None, "task_unread"
     if "assignee_id" not in row or not isinstance(row.get("opened"), list):
