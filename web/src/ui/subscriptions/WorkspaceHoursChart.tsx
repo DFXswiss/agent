@@ -6,7 +6,7 @@
 // per person (the default: one colour per person, named from the organization's member list, oneself as "you") or per
 // access kind (a switch), at most four parts a bar – one per colour of the theme: beyond four lines the first three and
 // the hub's sum of the others ("n further people", `workspaceParts`); the tooltip and the data table name each part and the hub's total of the hour. Read when
-// shown, when the range or the organization changes and every `REFRESH_MS`; loading, failure with reload and the empty
+// shown (or with the page that shows it, `useTokenUse`), when the range or the organization changes and every `REFRESH_MS`; loading, failure with reload and the empty
 // state as the chart of the subscriptions shows them. The browser sums nothing.
 import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -35,7 +35,7 @@ import { ToggleGroup } from '../responsive/ToggleGroup';
 import { useUnits } from '../screens/monitoring/units';
 import { useAppEnv } from '../shell/context';
 import { ChartInfo } from './FreeChart';
-import { HoursChart } from './HoursChart';
+import { HoursChart, useHours } from './HoursChart';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
@@ -50,13 +50,16 @@ interface Read {
   readonly hours: WorkspaceHours;
 }
 
-function useWorkspaceHours(org: string, range: HistoryRange) {
+/** The hours of `range` of the organization `org`, read at once and every `REFRESH_MS` (`org` null: nothing is read -
+ *  the chart shows the hours its page read, `WorkspaceHoursChart`'s `hours`). */
+export function useWorkspaceHours(org: string | null, range: HistoryRange) {
   const { app } = useAppEnv();
   const [found, setFound] = useState<Read | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
-  const key = `${org} ${range.id}`;
+  const key = `${org ?? ''} ${range.id}`;
   useEffect(() => {
+    if (org === null) return;
     let live = true;
     const read = () =>
       loadWorkspaceHours(app.tasks, org, range, app.tasks.now()).then(
@@ -80,6 +83,29 @@ function useWorkspaceHours(org: string, range: HistoryRange) {
   }, []);
   return { read: found !== null && found.key === key ? found.hours : null, error, reload };
 }
+
+export type WorkspaceHoursState = ReturnType<typeof useWorkspaceHours>;
+
+/** The organization whose whole workspace the bar chart counts: the active one while the hub has `workspace_usage` on,
+ *  else null (the chart of the subscriptions the page lists). */
+function useWorkspaceOrg(): string | null {
+  const { app } = useAppEnv();
+  const org = useStore((state) => state.session.activeOrg, app.store);
+  const on = useStore(workspaceUsageOn, app.store);
+  return on && org !== null ? org : null;
+}
+
+/** The token use per hour a page reads with its list and figures (owner rule 2026-12-12: within 100 ms) for
+ *  `TokenUseChart`: the workspace's hours while it counts the workspace, else the hours of the listed subscriptions -
+ *  never both. */
+export function useTokenUse(range: HistoryRange) {
+  const org = useWorkspaceOrg();
+  const hours = useHours(range, org === null);
+  const workspace = useWorkspaceHours(org, range);
+  return { hours, workspace };
+}
+
+export type TokenUse = ReturnType<typeof useTokenUse>;
 
 /** The figures above the bars: the hub's total of the range and the people who used most, each with their tokens. */
 function Figures({ hours, name }: { readonly hours: WorkspaceHours; readonly name: (id: string) => string }) {
@@ -114,17 +140,20 @@ function Figures({ hours, name }: { readonly hours: WorkspaceHours; readonly nam
   );
 }
 
-/** The chart of the workspace `org` (module comment); `onRange` and `axis` as `HoursChart` takes them. */
+/** The chart of the workspace `org` (module comment); `onRange`, `axis` and `hours` as `HoursChart` takes them. */
 export function WorkspaceHoursChart({
   org,
   range,
   onRange,
   axis,
+  hours,
 }: {
   readonly org: string;
   readonly range: HistoryRange;
   readonly onRange?: ((id: string) => void) | undefined;
   readonly axis?: ChartAxis | undefined;
+  /** The hours its page read already (`useTokenUse`); absent, the chart reads them itself. */
+  readonly hours?: WorkspaceHoursState | undefined;
 }) {
   const { app } = useAppEnv();
   const { t } = useTexts();
@@ -132,7 +161,8 @@ export function WorkspaceHoursChart({
   const units = useUnits();
   const time = useMemo(() => hourTime(locale, localTimeZone()), [locale]);
   const [split, setSplit] = useState<WorkspaceSplit>('person');
-  const { read, error, reload } = useWorkspaceHours(org, range);
+  const own = useWorkspaceHours(hours === undefined ? org : null, range);
+  const { read, error, reload } = hours ?? own;
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org), app.store);
   const name = useCallback(
@@ -219,13 +249,17 @@ export function WorkspaceHoursChart({
 }
 
 /** The bar chart "Token use per hour" of "My subscriptions": the whole workspace of the active organization while the
- *  hub has `workspace_usage` on (`WorkspaceHoursChart`), else the subscriptions the page lists (`HoursChart`). */
-export function TokenUseChart(props: ComponentProps<typeof HoursChart>) {
-  const { app } = useAppEnv();
-  const org = useStore((state) => state.session.activeOrg, app.store);
-  const on = useStore(workspaceUsageOn, app.store);
-  if (on && org !== null) {
-    return <WorkspaceHoursChart org={org} range={props.range} onRange={props.onRange} axis={props.axis} />;
+ *  hub has `workspace_usage` on (`WorkspaceHoursChart`), else the subscriptions the page lists (`HoursChart`).
+ *  `hours` and `workspace`: what its page read (`useTokenUse`); absent, the chart reads itself. */
+export function TokenUseChart({
+  workspace,
+  ...props
+}: ComponentProps<typeof HoursChart> & { readonly workspace?: WorkspaceHoursState | undefined }) {
+  const org = useWorkspaceOrg();
+  if (org !== null) {
+    return (
+      <WorkspaceHoursChart org={org} range={props.range} onRange={props.onRange} axis={props.axis} hours={workspace} />
+    );
   }
   return <HoursChart {...props} />;
 }
