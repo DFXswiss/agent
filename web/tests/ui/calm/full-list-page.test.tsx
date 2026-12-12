@@ -445,4 +445,50 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
     expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
   });
+
+  it('keeps "Load more" and says nothing of the whole list when no loaded item is shown and the hub has more', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { text, filters: FILTERS, matches, hasMore: true, onLoadMore };
+    const view = mount(page(props), 'en', '/all#q=nothing');
+    // no loaded item matches: that is said of the loaded ones only, and the next page stays reachable
+    expect(names()).toEqual([]);
+    expect(screen.queryByTestId('calm.list.none')).toBeNull();
+    expect(screen.queryByTestId('page.empty')).toBeNull();
+    expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(
+      /^No entry loaded so far matches this selection\.$/,
+    );
+    const more = screen.getByTestId('calm.list.rows.load-more');
+    expect(more).toHaveTextContent(/^Load more$/);
+    fireEvent.click(more);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    view.update(page({ ...props, loading: true }));
+    expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
+    expect(screen.getByTestId('calm.list.rows.load-more')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('calm.list.rows.load-more')).toHaveTextContent(/^Loading…$/);
+    // the same with a filter instead of a search, and without a way to load: the text alone
+    view.update(page({ text, filters: FILTERS, matches: () => false, hasMore: true }));
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
+    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    // no item is loaded at all: neither the caller's "no item at all" nor a text about matches, only "Load more"
+    view.update(page({ ...props, items: [] }));
+    expect(screen.queryByTestId('page.empty')).toBeNull();
+    expect(screen.queryByTestId('calm.list.none')).toBeNull();
+    expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // the last page is read: the page says that no entry matches, and offers no further page
+    view.update(page({ ...props, hasMore: false }));
+    expect(screen.getByTestId('calm.list.none')).toHaveTextContent('No entry matches this selection.');
+    expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    view.update(page({ ...props, hasMore: false, items: [] }));
+    expect(screen.getByTestId('page.empty')).toBeInTheDocument();
+  });
+
+  it('says in German that no loaded entry matches', () => {
+    mount(page({ text, hasMore: true }), 'de', '/all#q=nichts');
+    expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(
+      /^Kein bisher geladener Eintrag passt zu dieser Auswahl\.$/,
+    );
+  });
 });

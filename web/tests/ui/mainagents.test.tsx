@@ -582,7 +582,12 @@ describe('windows', () => {
     // neither "50 entries" nor "x of 50 entries" of a search over the loaded names
     expect(screen.queryByTestId('home.people.count')).toBeNull();
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nobody like this' } });
-    expect(screen.getByTestId('home.people.none')).toBeInTheDocument();
+    // no loaded name matches: said of the loaded people only, and the hub's next page stays reachable
+    expect(screen.queryByTestId('home.people.none')).toBeNull();
+    expect(screen.getByTestId('home.people.none-loaded')).toHaveTextContent(
+      'No entry loaded so far matches this selection.',
+    );
+    expect(control('load-more')).toHaveTextContent('Load more');
     expect(screen.queryByTestId('home.people.count')).toBeNull();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(total()).toBe('50');
