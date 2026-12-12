@@ -6,6 +6,7 @@ import {
   errorCatalogs,
   errorMessage,
   formatEventTime,
+  formatCompact,
   formatMoney,
   formatNumber,
   interpolate,
@@ -106,6 +107,8 @@ describe('formats', () => {
   it('formats numbers per locale', () => {
     expect(formatNumber(1234.5, 'en')).toBe('1,234.5');
     expect(formatNumber(1234.5, 'de')).toBe('1.234,5');
+    expect(formatCompact(2_000_000_000, 'en')).toBe('2B');
+    expect(formatCompact(1_500_000, 'de').replace(/\s/g, ' ')).toBe('1,5 Mio.');
   });
 
   it('formats money with four decimals below one dollar', () => {

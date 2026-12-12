@@ -327,9 +327,8 @@ For this page only, therefore:
 
 1. The figures (C14) stay first. Directly below them stand the two charts of
    [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
-   with their range switch, open, without a click and without a parameter: side by side on a wide screen, so both
-   stand in the first screen and the page keeps C2 (stacked it measured 1817 px at 1470 × 923), one below the other
-   on a phone, there with a sparkline per line, as before. This is an exception to C6 for these two charts: on this
+   with their range switch, open, without a click and without a parameter, one below the other (point 6), on a phone
+   with a sparkline per line, as before. This is an exception to C6 for these two charts: on this
    page they are the main content, not a detail.
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
    C6; its open state in the address, `?list=1`). The way to the full list `/subscriptions/all` ("Show all {n}", or
@@ -349,10 +348,15 @@ For this page only, therefore:
    course of "net free" is folded behind its line (a disclosure, C6), and the switch "Fable" moves up into the head
    of the page, on the row of "Who used how much". These two alone left the page at 1 421 px with three open rows,
    so "Add subscription" moved onto the row of the closed list as well (nothing is removed). C2 holds with and
-   without rows that need an action; no overrun is accepted. Measured 2026-12-11 with the volume data set: 1 116 px
+   without rows that need an action; no overrun is accepted (amended by point 6). Measured 2026-12-11 with the volume data set: 1 116 px
    at 1470 × 923 and 1 446 px at 390 × 844 without such a row (the guard, no finding); with three of them open
    1 361 px and 1 859 px (the page plus the open section with the three tallest real rows of the data set, 65 px and
    121 px each, its heading and gaps).
+6. The owner's decision of 2026-12-11 on the two charts side by side („dieses neue design und anordnung der diagramme
+   ist unfassbar hässlich"): they stand one below the other in the full width and share one time axis; the range and
+   the switch "Preview" stand in one row above both; the legend is one line of colours and names, without values (the
+   tooltip has them); the sentences that explain a chart stand behind the (i) beside its title. The owner accepted
+   that this page may exceed C2 for it.
 
 Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged. C2
 and C3 still hold and the guard still checks the route; its measurement now waits for the course of "net free".

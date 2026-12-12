@@ -210,7 +210,7 @@ describe('the course of "net free"', () => {
     expect(section_.compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(closed).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
-    expect(within(section_).getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
+    expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours
     expect(READ.from).toBe(DAY.from - DAY.step * 1000);
     expect(Object.fromEntries(lastQuery(t))).toMatchObject({
@@ -221,7 +221,7 @@ describe('the course of "net free"', () => {
     });
     // the course alone (the switch "Preview" off): the 288 steps of the range without the lead
     // step, newest first, a gap as "–"
-    fireEvent.click(within(section_).getByTestId('subscriptions.preview.switch'));
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
     fireEvent.click(within(section_).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section_).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(288);
@@ -243,13 +243,18 @@ describe('the course of "net free"', () => {
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     const chart = await within(section_).findByTestId('uplot');
-    const toggle = within(section_).getByTestId('subscriptions.preview.switch');
+    const toggle = screen.getByTestId('subscriptions.preview.switch');
     expect(toggle).toBeChecked();
     // its name is "Preview" alone (2026-12-07: "Vorschau" instead of "Vorschau gleich lang wie der Zeitraum")
-    expect(within(section_).getByRole('checkbox', { name: 'Preview' })).toBe(toggle);
-    expect(within(section_).getByTestId('subscriptions.preview.note')).toHaveTextContent(
+    expect(screen.getByRole('checkbox', { name: 'Preview' })).toBe(toggle);
+    // the sentence about it behind the (i) beside the chart's title
+    const note = within(section_).getByTestId('subscriptions.preview.note');
+    expect(note).toHaveAccessibleName('What “Net free over time” shows');
+    fireEvent.click(note);
+    expect(screen.getByTestId('subscriptions.preview.note.text')).toHaveTextContent(
       'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
     );
+    fireEvent.click(screen.getByTestId('subscriptions.preview.note.close'));
     // the chart continues from the hub's now with the preview's texts
     expect(chart).toHaveAttribute('data-from', String(NOW / 1000));
     expect(chart).toHaveTextContent('| Preview · without further use | Preview | now | preview | 100');
@@ -323,7 +328,7 @@ describe('the course of "net free"', () => {
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     await within(section_).findByTestId('uplot');
-    fireEvent.click(within(section_).getByTestId(`subscriptions.history.range.${id}`));
+    fireEvent.click(screen.getByTestId(`subscriptions.history.range.${id}`));
     const now = NOW / 1000;
     await waitFor(() =>
       expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-span', `${now - seconds} ${now + seconds}`),
@@ -355,7 +360,7 @@ describe('the course of "net free"', () => {
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     await within(section_).findByTestId('uplot');
-    fireEvent.click(within(section_).getByTestId('subscriptions.preview.switch'));
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
     expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-span');
     const before = drawn.length;
     const alone = drawn.at(-1);
@@ -430,7 +435,7 @@ describe('the course of "net free"', () => {
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     await within(section_).findByTestId('uplot');
-    const switcher = within(section_).getByRole('radiogroup');
+    const switcher = screen.getByRole('radiogroup');
     expect(
       within(switcher)
         .getAllByRole('radio')
@@ -444,7 +449,7 @@ describe('the course of "net free"', () => {
       await held;
       return served(body, target);
     });
-    fireEvent.click(within(section_).getByTestId('subscriptions.history.range.1h'));
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.1h'));
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
     const hour = historyWindow(leadRange(historyRange('1h')), T0);
     expect(lastQuery(t).get('since')).toBe(formatTime(hour.from));
@@ -458,7 +463,7 @@ describe('the course of "net free"', () => {
     t.client.on(SUMMARY, served);
     fireEvent.keyDown(switcher, { key: 'ArrowRight' });
     expect(section_).toHaveAttribute('data-range', '5h');
-    expect(within(section_).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
+    expect(screen.getByTestId('subscriptions.history.range.5h')).toHaveFocus();
     await waitFor(() =>
       expect(lastQuery(t).get('since')).toBe(formatTime(historyWindow(leadRange(historyRange('5h')), T0).from)),
     );

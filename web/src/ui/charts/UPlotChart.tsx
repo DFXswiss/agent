@@ -1,19 +1,21 @@
 // A uPlot time-series chart (06-web.md sections 2.1 and 9.1), loaded lazily with its own chunk. uPlot draws on a
 // canvas and sets sizes through the CSSOM (allowed by the CSP of 03-api.md section 1); its stylesheet is a static file
-// of this chunk (section 10.2, no runtime `<style>`). The legend is uPlot's (live values under the cursor); the tooltip
+// of this chunk (section 10.2, no runtime `<style>`). The legend is uPlot's, one entry per
+// series – its colour and its name, a click hides and shows it –, without values (`legendPlugin`); the tooltip
 // (an element of uPlot's cursor layer, so its position is the cursor's) follows the cursor with the bucket time and the
 // values; axis ticks use the active locale (24-hour times). The chart follows the width of its container and is built
 // again only when its labels, its top, its preview's presence or texts or the colours of the page's theme (`colors.ts`)
 // change (the formatters are read from the newest
 // props); new points – a new read, or a preview that moves with the page's clock – are set into it (`setData`), so the
 // tooltip, the series hidden in the legend and the canvas stay. With a preview
-// (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (named with the
-// preview's mark in the legend), the preview's area its background, caption and the line "now", and the time axis the
+// (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (hidden and
+// shown with its series), the preview's area its background, caption and the line "now", and the time axis the
 // preview's `span` when it has one ("now" in its middle, set again with the points). Every tick of the time axis gets
 // the room of its label (`tickSpace`), so labels never overlap; the value axis is as wide as its widest label
-// (`yAxisSize`), so its title never covers a label. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
-// bars from each point on up to the end of the last one, several series stacked (`stacked`; legend and tooltip name
-// each series' own value), its tooltip names the bar the cursor is in, and it takes the
+// (`yAxisSize`), so no label is cut. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
+// bars from each point on up to the end of the last one, several series stacked (`stacked`; the tooltip names
+// each series' own value), its tooltip names the bar the cursor is in, its time axis may be the one of the chart above it
+// (`ChartProps.axis`), and it takes the
 // focus: the arrow keys, Page Up and Page Down (a day), Home and End choose a bar, whose tooltip shows and is read out
 // (a live region); a click that focuses it leaves the cursor to the mouse.
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
@@ -21,8 +23,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { barIndex, barKey, barRange, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
-import { type ChartColors, seriesColor, useChartColors } from './colors';
-import type { ChartProps } from './types';
+import { type ChartAxis, colorOf, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from './types';
 
 export const HEIGHT = 200;
 
@@ -67,43 +68,89 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
 /** The font of the texts drawn on the canvas, in canvas pixels. */
 const font = (bold: boolean) => `${bold ? '600' : '400'} ${Math.round(12 * uPlot.pxRatio)}px system-ui, sans-serif`;
 
+/** The light background of a preview, from `from` to the right end of the chart. */
+function drawArea(plot: uPlot, from: number): void {
+  const { left, top, width, height } = plot.bbox;
+  const x = plot.valToPos(from, 'x', true);
+  plot.ctx.fillStyle = PREVIEW_FILL;
+  plot.ctx.fillRect(x, top, left + width - x, height);
+}
+
+/** The line "now" at `from` with its label. */
+function drawNow(plot: uPlot, { from, now }: { readonly from: number; readonly now: string }): void {
+  const { ctx } = plot;
+  const { left, top, width, height } = plot.bbox;
+  const ratio = uPlot.pxRatio;
+  const x = plot.valToPos(from, 'x', true);
+  ctx.strokeStyle = NOW_STROKE;
+  ctx.lineWidth = 1.5 * ratio;
+  ctx.beginPath();
+  ctx.moveTo(x, top);
+  ctx.lineTo(x, top + height);
+  ctx.stroke();
+  // a text starts right of the line "now" (uPlot leaves the alignment of the last axis it drew)
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = font(true);
+  ctx.fillStyle = NOW_STROKE;
+  const label = fitting([now], left + width - x - 12 * ratio, (text) => ctx.measureText(text).width);
+  ctx.fillText(label, x + 6 * ratio, top + 14 * ratio);
+}
+
+/** The preview of the chart above (`ChartAxis.ahead`): its background and its line "now", nothing while there is none. */
+function aheadPlugin(current: { readonly current: ChartProps }): uPlot.Plugin {
+  return {
+    hooks: {
+      drawClear: (plot) => {
+        const ahead = current.current.axis?.ahead;
+        if (ahead !== undefined) drawArea(plot, ahead.from);
+      },
+      draw: (plot) => {
+        const ahead = current.current.axis?.ahead;
+        if (ahead === undefined) return;
+        plot.ctx.save();
+        drawNow(plot, ahead);
+        plot.ctx.restore();
+      },
+    },
+  };
+}
+
+/** The legend of a chart with a preview names every series once: the entry of its foreseen part (every second one) is
+ *  taken out, and the part is hidden and shown with its series. */
+const legendPlugin: uPlot.Plugin = {
+  hooks: {
+    ready: (plot) => {
+      plot.root.querySelectorAll('.u-legend .u-series').forEach((entry, position) => {
+        if (position % 2 === 1) entry.remove();
+      });
+    },
+    setSeries: (plot, index, { show }) => {
+      if (index !== null && index % 2 === 1 && show !== undefined) plot.setSeries(index + 1, { show });
+    },
+  },
+};
+
 /**
  * The preview's area (`ChartPreview`): before the series its light background from now to the right end; after them
  * the line "now" with its label, the caption (its short form, or none, where the area is too narrow) and a dot where a
  * series first reaches the top of the axis.
  */
-function previewPlugin(current: { readonly current: ChartProps }, colors: ChartColors): uPlot.Plugin {
-  const edge = (plot: uPlot) => plot.valToPos(current.current.preview!.from, 'x', true);
+function previewPlugin(current: { readonly current: ChartProps }): uPlot.Plugin {
   return {
     hooks: {
-      drawClear: (plot) => {
-        const { left, top, width, height } = plot.bbox;
-        const x = edge(plot);
-        plot.ctx.fillStyle = colors.previewFill;
-        plot.ctx.fillRect(x, top, left + width - x, height);
-      },
+      drawClear: (plot) => drawArea(plot, current.current.preview!.from),
       draw: (plot) => {
         const { data } = current.current;
         const preview = current.current.preview!;
         const { ctx } = plot;
-        const { left, top, width, height } = plot.bbox;
+        const { left, top, width } = plot.bbox;
         const ratio = uPlot.pxRatio;
-        const x = edge(plot);
+        const x = plot.valToPos(preview.from, 'x', true);
         const room = left + width - x - 12 * ratio;
         const measure = (text: string) => ctx.measureText(text).width;
         ctx.save();
-        ctx.strokeStyle = colors.now;
-        ctx.lineWidth = 1.5 * ratio;
-        ctx.beginPath();
-        ctx.moveTo(x, top);
-        ctx.lineTo(x, top + height);
-        ctx.stroke();
-        // both texts start right of the line "now" (uPlot leaves the alignment of the last axis it drew)
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.font = font(true);
-        ctx.fillStyle = colors.now;
-        ctx.fillText(fitting([preview.now], room, measure), x + 6 * ratio, top + 14 * ratio);
+        drawNow(plot, preview);
         ctx.font = font(false);
         ctx.fillStyle = colors.previewText;
         ctx.fillText(fitting([preview.caption, preview.short], room, measure), x + 6 * ratio, top + 30 * ratio);
@@ -141,12 +188,11 @@ export const Y_AXIS_FONT = '12px system-ui, sans-serif';
 export const Y_AXIS_SIZE = 80;
 
 /** What the value axis needs beside its widest label, in CSS pixels: uPlot's tick (10) and gap (5) between the plot
- *  and a label, and 4 to the axis title. */
+ *  and a label, and 4 of room. */
 export const Y_AXIS_ROOM = 10 + 5 + 4;
 
 /** The width of the value axis, in CSS pixels: its widest label (`measure` in canvas pixels, `ratio` canvas pixels per
- *  CSS pixel) and `Y_AXIS_ROOM`, at least `Y_AXIS_SIZE` – so a label never reaches into the axis title beside it,
- *  however long the numbers are (billions with separators, any locale). uPlot asks before it has labels (`null`). */
+ *  CSS pixel) and `Y_AXIS_ROOM`, at least `Y_AXIS_SIZE` – so no label is cut, however long the numbers are (billions with separators, any locale). uPlot asks before it has labels (`null`). */
 export const yAxisSize = (
   labels: readonly (string | null)[] | null,
   measure: (text: string) => number,
@@ -156,26 +202,28 @@ export const yAxisSize = (
   return Math.max(Y_AXIS_SIZE, Math.ceil(widest / ratio) + Y_AXIS_ROOM);
 };
 
-/** The time axis: the preview's `span` when it has one (`ChartPreview`), in a bar chart up to the end of the last bar
+/** The time axis: the shared one (`ChartAxis`), the preview's `span` when it has one (`ChartPreview`), in a bar chart up to the end of the last bar
  *  (`barRange`), else the first to the last point. */
-export const xRange = (preview: ChartProps['preview'], min: number, max: number, bars?: number): [number, number] => {
-  if (preview?.span !== undefined) return [preview.span[0], preview.span[1]];
+export const xRange = (
+  preview: ChartProps['preview'],
+  min: number,
+  max: number,
+  bars?: number,
+  axis?: ChartAxis,
+): [number, number] => {
+  const span = axis?.span ?? preview?.span;
+  if (span !== undefined) return [span[0], span[1]];
   return bars === undefined ? [min, max] : barRange(min, max, bars);
 };
 
-/** The value of the series at `position` at the point `index` of `props` (null: none, or no point). */
-export const barValue = (props: ChartProps, position: number, index: number | null): number | null =>
-  index === null ? null : (props.data.series[position]?.values[index] ?? null);
-
-/** A series of a bar chart: filled bars from each point on (`ChartProps.bars`), in `color`. */
-const barSeries = (label: string, color: string, value: NonNullable<uPlot.Series['value']>): uPlot.Series => ({
+/** A series of a bar chart: filled bars from each point on (`ChartProps.bars`), in the colour of its position. */
+const barSeries = (label: string, index: number): uPlot.Series => ({
   label,
   stroke: color,
   fill: color,
   width: 1,
   paths: uPlot.paths.bars!({ size: [0.8, Infinity], align: 1 }),
   points: { show: false },
-  value,
 });
 
 /** The series of `props` as uPlot takes them: the times, then per series its values – with a preview its measured and
@@ -206,7 +254,6 @@ export default function UPlotChart(props: ChartProps) {
   });
   const { data, yMax, bars } = props;
   const labels = props.labels.join('\n');
-  const axisNames = props.axes === undefined ? null : `${props.axes.x}\n${props.axes.y}`;
   // the chart is built again when a preview comes or goes or one of its texts changes (a new language): the legend
   // names the foreseen part when it is built, the canvas draws the caption and "now"; its start (`from`) is new data
   const from = props.preview?.from ?? null;
@@ -215,28 +262,19 @@ export default function UPlotChart(props: ChartProps) {
   useEffect(() => {
     const element = host.current!;
     const names = labels.split('\n');
-    const [xName, yName] = axisNames === null ? [] : axisNames.split('\n');
     const tooltip = document.createElement('div');
     tooltip.hidden = true;
     tooltip.setAttribute('role', 'tooltip');
     tooltip.className =
       'pointer-events-none absolute z-10 whitespace-pre rounded bg-gray-900 px-2 py-1 text-xs text-white';
     tooltip.dataset.testid = 'monitoring.chart.tooltip';
-    const value = (_plot: uPlot, found: number | null) => (found === null ? '–' : latest.current.format(found));
-    // the legend of a bar chart names the value of the series itself, not the top of its stacked bar
-    const own = (_plot: uPlot, _top: number | null, seriesIndex: number, index: number | null) =>
-      value(_plot, barValue(latest.current, seriesIndex - 1, index));
-    // the labels of an axis, its grid and its ticks in the colours of the theme (in the light theme uPlot's own)
-    const axisColors = { stroke: colors.axis, grid: { stroke: colors.grid }, ticks: { stroke: colors.grid } };
     const options: uPlot.Options = {
       width: Math.max(element.clientWidth, 200),
       height: HEIGHT,
       series: [
-        { value: (_plot, seconds) => latest.current.formatTime(seconds) },
+        {},
         ...names.flatMap((label, index) => [
-          bars === undefined
-            ? { label, stroke: seriesColor(colors, index), width: 2, spanGaps: false, value }
-            : barSeries(label, seriesColor(colors, index), own),
+          bars === undefined ? { label, stroke: colorOf(index), width: 2, spanGaps: false } : barSeries(label, index),
           // the foreseen part: dashed, as steps (a value holds until the next point), named as the preview
           ...(!ahead
             ? []
@@ -249,19 +287,18 @@ export default function UPlotChart(props: ChartProps) {
                   paths: uPlot.paths.stepped!({ align: 1 }),
                   points: { show: false },
                   spanGaps: false,
-                  value,
                 },
               ]),
         ]),
       ],
-      // in the preview the cursor (and with it the legend's values) stands on the step it is in, not on the nearest point
+      // colour and name of every series, no values: without a cursor they were empty, and the tooltip names them
+      legend: { live: false, markers: { fill: (_plot, index) => colorOf(ahead ? (index - 1) >> 1 : index - 1) } },
+      // in the preview the cursor stands on the step it is in, not on the nearest point
       cursor: {
         dataIdx: (plot, _series, closest, seconds) => pointIndex(plot.data[0], seconds, latest.current, closest),
       },
       axes: [
         {
-          ...(xName !== undefined && { label: xName }),
-          ...axisColors,
           // as much room per tick as its widest label (the one of the end of the axis, in the format of the span)
           space: (plot, _axis, min, max) => {
             const { ctx } = plot;
@@ -278,9 +315,7 @@ export default function UPlotChart(props: ChartProps) {
           },
         },
         {
-          ...(yName !== undefined && { label: yName }),
-          ...axisColors,
-          // as wide as its widest label (`yAxisSize`), so the axis title beside it never covers a label
+          // as wide as its widest label (`yAxisSize`), so no label is cut
           font: Y_AXIS_FONT,
           size: (plot, labels) => {
             const { ctx } = plot;
@@ -291,18 +326,27 @@ export default function UPlotChart(props: ChartProps) {
             ctx.restore();
             return room;
           },
-          values: (_plot, values) => values.map((value) => latest.current.format(value)),
+          values: (_plot, values) => values.map((value) => (latest.current.formatAxis ?? latest.current.format)(value)),
         },
       ],
       scales: {
         // the time axis of the preview (`span`: "now" in its middle), of the bars up to the end of the last, else the
         // points'
-        x: { time: true, range: (_plot, min, max) => xRange(latest.current.preview, min, max, latest.current.bars) },
+        x: {
+          time: true,
+          range: (_plot, min, max) => {
+            const { preview, bars: width, axis } = latest.current;
+            return xRange(preview, min, max, width, axis);
+          },
+        },
         // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an
         // axis)
         y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] },
       },
-      plugins: [tooltipPlugin(latest, tooltip), ...(ahead ? [previewPlugin(latest, colors)] : [])],
+      plugins: [
+        tooltipPlugin(latest, tooltip),
+        ...(ahead ? [previewPlugin(latest), legendPlugin] : [aheadPlugin(latest)]),
+      ],
     };
     const plot = new uPlot(options, aligned(latest.current), element);
     built.current = plot;
@@ -316,13 +360,15 @@ export default function UPlotChart(props: ChartProps) {
       plot.destroy();
       built.current = null;
     };
-  }, [labels, yMax, ahead, texts, bars, axisNames, colors]);
+  }, [labels, yMax, ahead, texts, bars]);
   // new points, a new start or a new time axis of the preview: into the chart as it is (built just before when it was
   // built again); setting the data sets the time axis again (`xRange`)
   const span = props.preview?.span?.join(' ') ?? null;
+  const shared =
+    props.axis === undefined ? null : [...props.axis.span, props.axis.ahead?.from, props.axis.ahead?.now].join(' ');
   useEffect(() => {
     built.current!.setData(aligned(latest.current));
-  }, [data, from, span]);
+  }, [data, from, span, shared]);
   if (bars === undefined) {
     return (
       <div data-testid="monitoring.chart.canvas">

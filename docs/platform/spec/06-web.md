@@ -437,8 +437,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
   a check, as the line of a category counts them), the next release, and how many are only to look at. Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
-  (the visible label "Time range"), side by side on a wide screen (from `lg`; stacked, the page measured 1817 px at
-  1470 × 923, over C2) and one below the other on a phone, there with a sparkline per line, as before. The owner,
+  (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
+  width and on one time axis (owner, 2026-12-11, ADR-796 §8 point 6), on a phone with a sparkline per line, as before. The owner,
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende. Die müssen nach oben. Die will ich
   sehen. Und irgendwelche Listen, die kannst du verstecken." Below the charts, only when there are some, the
   subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
@@ -568,8 +568,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now. Read
   when shown, when
   the range changes and every minute; only the user reads it.
-  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): beside
-  the course of "net free" on a wide screen and directly below it on a phone, a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
+  below the course of "net free", on its time axis and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
   from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
   that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
   use an empty slot. Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
@@ -578,12 +578,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
   into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
   colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note above
-  the chart (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
+  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note behind
+  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
   hours are those of the viewer's clock (they begin at the minute of
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
-  form: named axes ("Hour (your time)", "Tokens per hour"), the tooltip with the hour (its start with the date, and its
+  form: short numbers on the value axis ("2B"), the tooltip with the hour (its start with the date, and its
   end) and the exact value of each line under the mouse, and on the keyboard – the chart takes the focus, the arrow
   keys, Page Up and Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a
   sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
@@ -613,7 +613,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
   sub-navigation (§12.1).
   **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
-  top of the page (ADR-091 §3c) has next to its range switch the switch "Preview" ("Vorschau", until 2026-12-07
+  top of the page (ADR-091 §3c) has beside the range switch, in the one row above both charts, the switch "Preview" ("Vorschau", until 2026-12-07
   "Preview as long as the range"), on by default. On, the time axis is exactly `[now − R, now + R]` for the chosen range
   R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
   more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
@@ -621,9 +621,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
-  figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
+  figure the list shows. One sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
-  written, "already now", "not within 7 days"). The tooltip, the legend and the data table mark the foreseen values
+  written, "already now", "not within 7 days"). The legend names every line once, without values; the tooltip and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
   "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
   Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days

@@ -5,7 +5,8 @@
 // - `/subscriptions` (`SubscriptionsScreen`), the landing page: the figures first – how many subscriptions, how many
 //   of "DFX Workspace" are usable now, its "net x % free", how many ask their owner to act, the next release and how
 //   many are only to look at –, then, open at the top (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
-//   müssen nach oben."; side by side on a wide screen), the course of "net x% free" over time (`FreeChart`, ADR-091
+//   müssen nach oben."; one below the other in the full width on one time axis, below one row with the range and the
+//   preview), the course of "net x% free" over time (`FreeChart`, ADR-091
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
 //   as bars over the range of its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
 //   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
@@ -63,7 +64,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
-import { FreeChart } from '../../subscriptions/FreeChart';
+import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
 import { HoursChart } from '../../subscriptions/HoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
@@ -364,8 +365,9 @@ function Rows({
 }
 
 /** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
- *  müssen nach oben."): "net free" per category and provider over time (ADR-091 section 3c) and, beside it on a wide
- *  screen and below it on a phone, the token use per hour over the same range (SUB-HOURS). */
+ *  müssen nach oben."): below one row with the range and the preview, "net free" per category and provider over time
+ *  (ADR-091 section 3c) and, below it on the same time axis, the token use per hour (SUB-HOURS), each in the full
+ *  width (owner, 2026-12-11, ADR-796 section 8). */
 function Charts({
   state,
   variant,
@@ -378,29 +380,28 @@ function Charts({
   readonly onRange: (id: string) => void;
 }) {
   const { t } = useTexts();
+  // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
+  const [foresee, setForesee] = useState(true);
+  const range = historyRange(rangeId);
+  const course = useCourse(variant, state.read.range === rangeId, foresee);
   return (
-    // each chart carries its own title (`Chart`): the section is named, not headed twice. Side by side on a wide
-    // screen, so both stand in the first screen and the page keeps the height of ADR-796 C2 (measured stacked: 1817
-    // px at 1470 × 923); one below the other on a phone, as before
+    // each chart carries its own title (`Chart`): the section is named, not headed twice
     <section
-      className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start"
+      className="flex min-w-0 flex-col gap-4"
       aria-label={t('subscriptions.charts')}
       data-testid="subscriptions.charts"
     >
-      <div className="min-w-0">
-        <FreeChart
-          variant={variant}
-          range={historyRange(rangeId)}
-          onRange={onRange}
-          ready={state.read.range === rangeId}
-          fable={state.fable}
-          now={state.now}
-        />
-      </div>
-      {/* the bars in the positions and colours of the course's lines (ADR-896), over the range of the switch beside */}
-      <div className="min-w-0">
-        <HoursChart range={historyRange(rangeId)} course={variant.history?.series.map((series) => series.metric)} />
-      </div>
+      <ChartControls range={range} onRange={onRange} foresee={foresee} onForesee={setForesee} />
+      <FreeChart
+        variant={variant}
+        course={course}
+        range={range}
+        foresee={foresee}
+        fable={state.fable}
+        now={state.now}
+      />
+      {/* the bars in the positions and colours of the course's lines (ADR-896) */}
+      <HoursChart range={range} course={variant.history?.series.map((series) => series.metric)} axis={course.axis} />
     </section>
   );
 }

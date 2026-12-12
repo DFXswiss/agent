@@ -1,8 +1,8 @@
 // U-WEB-ui-subscriptions (SUB-HOURS, ADR-896): the token use per hour on `/subscriptions` – below the course of "net
 // free", per hour of the range of its switch one bar per line of the course (and the user's own use of other
 // subscriptions) with the hub's sums, named as the course names its lines (uPlot replaced here, drawn in the browser
-// specs), the data table with every hour and one column per line with its exact value, the named axes, the empty
-// state, loading, failure and reload, the refresh, and answers that arrive after the page was left. The data come from
+// specs), the data table with every hour and one column per line with its exact value, the short
+// numbers of its value axis, the time axis it shares with the course, the empty state, loading, failure and reload, the refresh, and answers that arrive after the page was left. The data come from
 // the fake hub routes.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/Subscrip
 import { HoursChart } from '../../src/ui/subscriptions/HoursChart';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { account, answer, part, section, SUMMARY, variant } from '../core/subscriptions/answer';
+import { account, answer, part, preview, section, SUMMARY, variant } from '../core/subscriptions/answer';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
@@ -25,15 +25,18 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
     labels: readonly string[];
     data: { x: readonly number[]; series: readonly { values: readonly (number | null)[] }[] };
     bars?: number;
-    axes?: { x: string; y: string };
+    formatAxis?: (value: number) => string;
+    axis?: { span: readonly [number, number]; ahead?: { from: number; now: string } };
   }) => (
     <p
       data-testid="uplot"
       data-bars={props.bars}
+      data-span={props.axis?.span.join(' ')}
+      data-ahead={props.axis?.ahead === undefined ? undefined : `${props.axis.ahead.from} ${props.axis.ahead.now}`}
       data-points={props.data.x.length}
       data-values={props.data.series.map((series) => series.values.join(',')).join(';')}
     >
-      {`${props.title}: ${props.labels.join(', ')} | ${props.axes?.x ?? ''} | ${props.axes?.y ?? ''}`}
+      {`${props.title}: ${props.labels.join(', ')} | ${props.formatAxis?.(2e9) ?? ''}`}
     </p>
   ),
 }));
@@ -123,7 +126,8 @@ describe('the token use per hour', () => {
     const course = screen.getByTestId('subscriptions.history');
     expect(course.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section).toHaveAttribute('data-range', '24h');
-    expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
+    fireEvent.click(await within(section).findByTestId('subscriptions.hours.note'));
+    expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
       "Every bar is one hour of your clock in the range above, one part per line of the course: the tokens of everybody's use of the subscriptions listed here – your own and your workspace's – and of your own use of other people's.",
     );
     // the hub is asked for the hours of the viewer's zone from the hour that holds now minus 24 hours (the chart
@@ -132,7 +136,7 @@ describe('the token use per hour', () => {
     const chart = await within(section).findByTestId('uplot');
     // one series per line, named as the course names its lines, the user's use of other subscriptions last
     expect(chart).toHaveTextContent(
-      'Token use per hour: DFX Workspace · Claude, Other subscriptions (your use) · Claude | Hour (your time) | Tokens per hour',
+      'Token use per hour: DFX Workspace · Claude, Other subscriptions (your use) · Claude | 2B',
     );
     expect(chart).toHaveAttribute('data-bars', '3600');
     // 24 hours and the one that holds now: every hour, also those without use
@@ -173,6 +177,37 @@ describe('the token use per hour', () => {
     expect(within(section).getByTestId('monitoring.chart.table.cut')).toHaveTextContent(/360.*721/);
   });
 
+  it('stands on the time axis of the course above it, with its preview while the switch is on', async () => {
+    const t = await world();
+    const day = historyRange('24h');
+    const from = NOW - (day.seconds + day.step) * 1000;
+    const line = { category: 'workspace', provider: 'claude' };
+    const times = Array.from({ length: 289 }, (_, index) => from + index * day.step * 1000);
+    const to = NOW + day.seconds * 1000;
+    const figures = variant(NOW, [account(SUB)], {
+      sections: [section('workspace', [part(SUB, null, 'unmeasured')])],
+      ahead: preview(NOW, [{ ...line, values: [50, 50], milestones: null }], [NOW, to], day.seconds * 1000),
+      history: {
+        since: iso(from),
+        until: iso(NOW),
+        step: day.step,
+        x: times.map(iso),
+        lines: [{ ...line, values: times.map(() => 50) }],
+      },
+    });
+    t.client.on(SUMMARY, () => answer(NOW, figures));
+    t.client.on(HOURS, () => hours());
+    page(t);
+    const chart = await within(await screen.findByTestId('subscriptions.hours')).findByTestId('uplot');
+    const now = NOW / 1000;
+    await waitFor(() => expect(chart).toHaveAttribute('data-span', `${now - day.seconds} ${now + day.seconds}`));
+    expect(chart).toHaveAttribute('data-ahead', `${now} now`);
+    // off: the time of the course alone, from its first to its last step, without the preview's background
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
+    expect(chart).toHaveAttribute('data-span', `${times[1]! / 1000} ${times.at(-1)! / 1000}`);
+    expect(chart).not.toHaveAttribute('data-ahead');
+  });
+
   it('stands alone with its own range switch for a person without a subscription of their own', async () => {
     const t = await world();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
@@ -190,11 +225,14 @@ describe('the token use per hour', () => {
     const section = await screen.findByTestId('subscriptions.hours');
     expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
-    expect(within(section).getByTestId('subscriptions.hours.note')).toHaveTextContent(
+    fireEvent.click(await within(section).findByTestId('subscriptions.hours.note'));
+    expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
       "Every bar is one hour of your clock in the chosen range: the tokens of your own use of other people's subscriptions.",
     );
     const chart = await within(section).findByTestId('uplot');
     expect(chart).toHaveAttribute('data-points', '25');
+    // no course above it: the time axis of its own bars
+    expect(chart).not.toHaveAttribute('data-span');
     expect(chart).toHaveTextContent('Token use per hour: Other subscriptions (your use) · Claude |');
     fireEvent.click(within(section).getByTestId('subscriptions.hours.range.5h'));
     await waitFor(() => expect(section).toHaveAttribute('data-range', '5h'));
@@ -289,7 +327,7 @@ describe('the token use per hour', () => {
     mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions', 'de');
     const section = await screen.findByTestId('subscriptions.hours');
     expect(await within(section).findByTestId('uplot')).toHaveTextContent(
-      'Tokenverbrauch pro Stunde: DFX Workspace · Claude | Stunde (deine Zeit) | Tokens pro Stunde',
+      'Tokenverbrauch pro Stunde: DFX Workspace · Claude | 2 Mrd.',
     );
   });
 });

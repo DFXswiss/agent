@@ -19,8 +19,19 @@ export interface ChartProps {
   /** Bars instead of lines (`bars.ts`, SUB-HOURS): every point is a bar from its time for this many seconds, chosen
    *  with the keyboard as well as the mouse. Absent, lines. */
   readonly bars?: number | undefined;
-  /** The names of the axes (absent: none). */
-  readonly axes?: { readonly x: string; readonly y: string } | undefined;
+  /** Formats a label of the value axis; absent, `format` (a chart of large numbers names them short on its axis). */
+  readonly formatAxis?: ((value: number) => string) | undefined;
+  /** The time axis of another chart this one stands below (`ChartAxis`); absent, the axis of its own points. */
+  readonly axis?: ChartAxis | undefined;
+}
+
+/** The time axis a chart shares with the one above it (the token use per hour with the course of "net free", "My
+ *  subscriptions"): the same start and end, so one time stands at one place in both. */
+export interface ChartAxis {
+  /** Unix seconds, start and end. */
+  readonly span: readonly [number, number];
+  /** Where the preview of the chart above starts, on the same background and with its line "now"; absent without one. */
+  readonly ahead?: { readonly from: number; readonly now: string } | undefined;
 }
 
 /**

@@ -10,10 +10,7 @@ import type { ChartData } from '../../src/core/monitoring/series';
 import { BAR_PAGE, barIndex, barKey, barRange, sparkBars, stacked } from '../../src/ui/charts/bars';
 import { Sparkline } from '../../src/ui/charts/Sparkline';
 import type { ChartProps } from '../../src/ui/charts/types';
-import UPlotChart, { aligned, barValue, pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
-
-/** The legend value of a series as uPlot asks for it: the plot, the raw value, the series and the point. */
-type LegendValue = (plot: unknown, raw: number | null, series: number, index: number | null) => string;
+import UPlotChart, { aligned, pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
 
 interface Series {
   label?: string;
@@ -87,7 +84,6 @@ const props = (overrides: Partial<ChartProps> = {}): ChartProps => ({
   formatTime: (seconds) => `hour ${seconds}`,
   formatTick: (seconds) => String(seconds),
   bars: 3600,
-  axes: { x: 'Hour (your time)', y: 'Tokens per hour' },
   ...overrides,
 });
 
@@ -99,6 +95,8 @@ describe('the parts of a bar chart', () => {
     // a preview's span wins
     const preview = { from: 0, caption: '', short: '', now: '', mark: '', top: 100, span: [1, 2] as const };
     expect(xRange(preview, 0, 7200, 3600)).toEqual([1, 2]);
+    // the time axis shared with the chart above wins over the bars' own
+    expect(xRange(undefined, 0, 7200, 3600, { span: [5, 6] })).toEqual([5, 6]);
     // in the right half of a bar the nearest point is the next bar's: the bar it is in counts
     expect(barIndex(DATA.x, 3000, 1)).toBe(0);
     expect(barIndex(DATA.x, 3600, 0)).toBe(1);
@@ -168,7 +166,7 @@ describe('the bars of several series', () => {
   };
   const two = () => props({ data: TWO, labels: ['DFX Workspace · Claude', 'Other subscriptions (your use) · Claude'] });
 
-  it('are stacked in uPlot, the legend and the tooltip with the value of each series', () => {
+  it('are stacked in uPlot, the tooltip with the value of each series', () => {
     plots.length = 0;
     render(<UPlotChart {...two()} />);
     const [{ options, data, over, plot }] = plots as [(typeof plots)[number]];
@@ -181,12 +179,6 @@ describe('the bars of several series', () => {
     expect(aligned(two())).toEqual(data);
     // each in the colour of its position, as the course draws its lines
     expect(options.series.slice(1).map((series) => series.fill)).toEqual(['#1d4ed8', '#b45309']);
-    // the legend names the value of the series, not the top of its bar
-    const legend = options.series.slice(1).map((series) => (series as { value: LegendValue }).value);
-    expect(legend[0]!(plot, 1250, 1, 0)).toBe('1000 tokens');
-    expect(legend[1]!(plot, 250, 2, 0)).toBe('250 tokens');
-    expect(legend[0]!(plot, null, 1, null)).toBe('–');
-    expect(legend[1]!(plot, 5, 2, 99)).toBe('–');
     act(() => (plot as { setCursor: (cursor: object) => void }).setCursor({ left: 300, top: 50 }));
     const tooltip = over.querySelector('[role="tooltip"]') as HTMLDivElement;
     expect(tooltip.textContent).toBe(
@@ -194,8 +186,6 @@ describe('the bars of several series', () => {
     );
     // the values of a chart of lines are not stacked
     expect(aligned({ ...two(), bars: undefined })).toEqual([TWO.x, TWO.series[0]!.values, TWO.series[1]!.values]);
-    expect(barValue(two(), 1, 2)).toBe(7);
-    expect(barValue(two(), 2, 0)).toBeNull();
   });
 
   it('are stacked in the sparkline of a phone on the scale of the highest bar', () => {
@@ -214,7 +204,7 @@ describe('the bars of several series', () => {
 });
 
 describe('the uPlot chart as bars', () => {
-  it('draws filled bars with named axes, its tooltip names the bar under the cursor', () => {
+  it('draws filled bars, its tooltip names the bar under the cursor', () => {
     plots.length = 0;
     render(<UPlotChart {...props()} />);
     const [{ options, over, plot }] = plots as [(typeof plots)[number]];
@@ -224,7 +214,6 @@ describe('the uPlot chart as bars', () => {
       paths: { bars: { size: [0.8, Infinity], align: 1 } },
       points: { show: false },
     });
-    expect(options.axes.map((axis) => axis.label)).toEqual(['Hour (your time)', 'Tokens per hour']);
     expect(options.scales.x.range(null, 0, 7200)).toEqual([0, 10_800]);
     expect(options.cursor.dataIdx({ data: [DATA.x] }, 1, 1, 3000)).toBe(0);
     // the mouse in the right half of the first bar: its hour and its value
@@ -283,13 +272,12 @@ describe('the uPlot chart as bars', () => {
     act(() => chart.focus());
     expect(record.cursors.at(-1)).toEqual({ left: (7200 + 1800) / 10, top: 75 });
     // a chart of lines takes no focus
-    view.rerender(<UPlotChart {...props({ bars: undefined, axes: undefined })} />);
+    view.rerender(<UPlotChart {...props({ bars: undefined })} />);
     expect(screen.queryByRole('group')).toBeNull();
     expect(screen.queryByTestId('monitoring.chart.live')).toBeNull();
     const lines = plots.at(-1)!.options;
     expect(lines.series[1]).toMatchObject({ label: 'Tokens', width: 2 });
     expect(lines.series[1]!.fill).toBeUndefined();
-    expect(lines.axes.map((axis) => axis.label)).toEqual([undefined, undefined]);
   });
 });
 

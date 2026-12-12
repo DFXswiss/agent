@@ -11,6 +11,7 @@
 // `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
 // table named by the line, with the colour and the dashes of its line in the chart. The tables are closed behind the
 // line "When free again – without further use" (a `Disclosure`, owner 2026-12-11, ADR-796 section 8).
+import type { ReactNode } from 'react';
 import { logTime } from '../../core/calm/time';
 import { localTimeZone } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
@@ -31,6 +32,7 @@ export function ChartWithPreview({
   ahead,
   marks,
   now,
+  info,
 }: {
   readonly title: string;
   readonly data: ChartData;
@@ -42,6 +44,8 @@ export function ChartWithPreview({
   readonly marks: Preview | null;
   /** The page's clock (`PreviewMilestones`). */
   readonly now: number;
+  /** The (i) of the chart beside its title. */
+  readonly info: ReactNode;
 }) {
   const { t, locale, percent } = useTexts();
   const units = useUnits();
@@ -50,6 +54,7 @@ export function ChartWithPreview({
       <Chart
         id="subscriptions-free"
         title={title}
+        info={info}
         data={data}
         labels={labels}
         format={percent}
