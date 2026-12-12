@@ -28,7 +28,7 @@ export function formatCompact(value: number, locale: Locale): string {
 }
 
 /** A short form of a count with at most one decimal ("12.3K", "4.1M", German "2.500"), grouped like the chart axis. */
-export function formatCompactCount(value: number, locale: string): string {
+export function formatCompactCount(value: number, locale: Locale): string {
   return numberFormat(
     `${locale} compact count`,
     () => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1, useGrouping: 'always' }),
