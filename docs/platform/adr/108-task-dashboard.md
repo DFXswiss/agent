@@ -97,10 +97,14 @@ organization, workgroup, state, situation, status, urgency (Prio), person (Zust√
 GitHub organisation and repository, "My tasks", title search; they combine. "My tasks" is the switch "All tasks |
 My tasks" beside the workgroup filter: one click asks the hub for the tasks the reader created or is assigned to
 (`mine=1`), in every mode; while it is on, the counters per status and the order stand right below it instead of in
-the closed card, and the address keeps it (`?mine=1`). Sort: latest activity (default), newest,
+the closed card, and the address keeps it (`?mine=1`). (Amended by [ADR-796](796-calm-pages.md): "My tasks" is the
+filter "Whose tasks: My tasks" of the filter bar of the full list, the first one behind "More filters"; the counters
+per status that count under it are the status counters there, and the order is the shell's "Sort by".) Sort: latest activity (default), newest,
 most urgent. The counters load again when a filter changes, when a row of the shown workgroups appears or changes its
 state, status, urgency or person (a live row frame), and after a reconnect. "Capture task" stays (in the route's organization). Filters stay in the screen's state, not in the URL (a
 search text in the address would reach the hub) - but for "My tasks" and the situation, which name no content.
+(Amended by [ADR-796](796-calm-pages.md), C4: the filters with closed values or IDs and the order stand in the query
+of the address, the search text in its fragment, which a browser never sends.)
 
 ### 4. Agent tool: `task overview` and `task list`
 `agent-platform task overview` is the same dashboard: every readable workgroup of every organization of the user
