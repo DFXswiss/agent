@@ -1134,6 +1134,56 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
+**The laptop bridge** (ADR-904 section 4, stage S4a; only on your own computer, only if you want it)
+
+```sh
+agent-platform host release --wg <wg_id>        # release the bridge to a workgroup of your private organization
+agent-platform host on                          # switch it on and serve (a LaunchAgent keeps it running, below)
+agent-platform host status                      # the hub's view (on, last seen, releases) and this computer's gate
+agent-platform host off                         # stop at once: a running command or question is stopped too
+agent-platform host confirm on                  # ask before every operation (the default); `off` stops asking
+agent-platform host allow --task <task_id> --category shell --minutes 30   # no question for this task's commands
+agent-platform host revoke --task <task_id>     # end its standing permissions (no --task: all of them)
+```
+
+With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
+account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)
+and `host.file` reads or writes one file (`{action: "read"|"write", path, content?, encoding?}`, at most 128 KiB).
+The hub serves only your own tasks, in a workgroup you released the bridge to, of your private organization in which
+you are the only writer (decision 13), and - until the platform seals session content (ADR-538 package P7) - only
+tasks that run on an own device of that organization (decision 5): a platform device would see every command and
+output. The hub never sees them; it audits type, time, outcome and duration only.
+
+Before anything runs, this computer asks you (on macOS a dialog with the command and Allow/Deny, which denies after
+3 minutes without an answer; elsewhere the program named in `AGENT_PLATFORM_HOST_CONFIRMER`, which gets the question
+on standard input and allows with exit code 0 - without one every operation is denied). A standing permission per task
+and category (`shell`, `files`) for at most 8 hours skips the question. These settings live only on this computer, on
+purpose: nobody else - not the hub, not the platform - can open your computer. There is no keychain and no hardware-key
+category. The bridge refuses the credential tools it knows (the GitHub CLI, `git push`, the model CLIs, `ssh`,
+`security`, the password manager CLI, this tool) and their stores below your home directory - a best-effort list: a
+shell can always find another way to a credential your account holds. Sessions use GitHub, model access and SSH only
+through the platform's operations, never through the bridge.
+
+When the computer is off, asleep or logged out, or the bridge is off, an operation answers `host_offline` at once with
+the time the bridge was last seen; with `wait_seconds` (at most 300) it waits that long for the computer. A command is
+never queued for later. One-time setup on a Mac: a LaunchAgent in your login session (AppleScript, Chrome and your
+files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
+`agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. Switching the
+bridge off - `host off` here, or at the hub from another computer or the web - stops a running command or question
+and leaves the off marker on this computer: at once for `host off` here, within seconds for a switch at the hub once
+the hub answers (it is asked in the background, so a hub that is slow or out of reach never delays `host off` here or
+the command's own timeout; while it does not answer, the command runs to its own timeout unless you run `host off`
+here); while the marker is there, every start with `--respect-off` ends at once and switches nothing on. Only your own `host on` (without `--respect-off`) switches it on again.
+
+What the question shows is what runs: the whole command and directory, the size and the first 2000 characters of
+standard input or of a file's new content, with every newline, tab, control, invisible or direction-changing character
+written out (for example `\n` or `\u{202E}`), blank letters such as the Hangul fillers too, and four or more spaces in a
+row as `\u{20}*<count>`. An operation is run at most once (this computer keeps the IDs of verified requests for 20 minutes),
+and one whose request the session's device signed more than 15 minutes earlier is refused. A command gets your
+environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
+directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
+them, like any file of your account - allow only what you would type yourself.
+
 **Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
 messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once
 at my.telegram.org (it gives `api_id` and `api_hash`), then sign in once on your computer - the tool asks for `api_id`,
