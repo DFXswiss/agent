@@ -64,7 +64,8 @@ def test_an_id_of_another_organization_and_unknown_objects(desk: Desk) -> None:
     assert refusal(taken)[1] == "id_conflict"
     assert refusal(desk.scene.reader.browser.get(f"/v1/orgs/{org}/topics/{new_id()}/types"))[:2] == (404, "not_found")
     # a task the hub does not have takes no lock and is not found
-    assert refusal(fields(desk, new_id(), {"urgency": "high"}))[:2] == (404, "not_found")
+    for body in ({"urgency": "high"}, {"issue_type": "bug"}):
+        assert refusal(fields(desk, new_id(), body))[:2] == (404, "not_found")
 
 
 def test_a_list_that_changes_one_entry_keeps_the_other_as_it_is(desk: Desk) -> None:
