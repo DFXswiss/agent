@@ -159,8 +159,9 @@ async function world({ named = true, betaWg = 'Ops' }: { named?: boolean; betaWg
 }
 
 function mount(t: TaskWorld) {
-  const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
-    initialEntries: [`/o/${t.org}/tasks`],
+  // the full list, with "More filters" (the organization, the workgroup, the counters) opened by the address
+  const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
+    initialEntries: [`/o/${t.org}/tasks/all?filters=1`],
   });
   const app = { store: t.store, tasks: t.context } as never;
   render(
@@ -238,8 +239,8 @@ describe('task dashboard', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: t.org } });
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
-    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'nothing' } });
-    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
+    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'nothing' } });
+    fireEvent.click(await screen.findByTestId('tasks.bar.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
   });

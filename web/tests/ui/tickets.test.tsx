@@ -258,15 +258,20 @@ describe('ticket filters and rows', () => {
 
   it('offers capture on the overview with the writable workgroups and filters there too', async () => {
     const { t, research, listed } = await world();
-    mount(t, `/o/${t.org}/tasks`, [{ path: '/o/:org/tasks', element: <OverviewScreen /> }]);
+    // the full list, with "More filters" opened by the address
+    mount(t, `/o/${t.org}/tasks/all?filters=1`, [{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }]);
     fireEvent.click(await screen.findByTestId('tickets.capture.open'));
     const options = within(screen.getByTestId('tickets.capture.wg')).getAllByRole('option');
     expect(options.map((node) => node.getAttribute('value'))).toEqual([t.wg, research]);
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'low' } });
     await waitFor(() => expect(listed.some((target) => target.includes('urgency=low'))).toBe(true));
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    // the urgency stands behind "More filters": it is a chip, and the chips line offers the reset
+    expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'urgency');
+    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Urgency: Low');
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
   });
 });
 

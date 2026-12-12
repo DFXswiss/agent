@@ -168,8 +168,8 @@ async function world(more = false, hold?: Promise<void>) {
 }
 
 function mount(t: TaskWorld) {
-  const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
-    initialEntries: [`/o/${t.org}/tasks`],
+  const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
+    initialEntries: [`/o/${t.org}/tasks/all?filters=1`],
   });
   const app = { store: t.store, tasks: t.context } as never;
   render(
@@ -388,7 +388,7 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     await waitFor(() => expect(titles()).toHaveLength(4));
     // the saved view: a table grouped by status with "Completed" collapsed
     fireEvent.click(screen.getAllByTestId('views.option').find((node) => node.getAttribute('data-view') === VIEW)!);
-    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+    expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
     expect(screen.getByTestId('tasks.group.by')).toHaveValue('status');
     await waitFor(() =>
       expect(screen.getAllByTestId('table.group').map((item) => item.getAttribute('data-group'))).toEqual([

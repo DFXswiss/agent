@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../src/core/crypto/event';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
-import { createI18n } from '../../src/core/i18n';
+import { exactTime } from '../../src/core/calm/time';
+import { createI18n, localTimeZone } from '../../src/core/i18n';
 import { epochKey, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -354,9 +355,19 @@ describe('the table view', () => {
     expect(value(A, 'github_repo')).toBe('acme/vault');
     expect(value(A, 'labels')).toBe('Backend, Legacy, Label');
     expect(value(A, 'workgroup')).toBe('Default');
-    // the local time of 12:01 UTC (a zone may shift the minutes as well, e.g. +05:30)
-    const created = new Date(at(1));
-    expect(value(A, 'created')).toContain(`:${String(created.getMinutes()).padStart(2, '0')}:00`);
+    // a time for people: a relative label without a clock time, the exact local time of 12:01 UTC on request
+    const created = within(cell(A, 'created'));
+    expect(created.getByTestId('table.value')).toHaveAttribute('data-variant', 'relative');
+    expect(cell(A, 'created').querySelector('time')).toHaveAttribute('datetime', at(1));
+    expect(cell(A, 'created').querySelector('time')!.textContent).not.toMatch(/\d:\d\d/);
+    expect(created.getByTestId('table.value.exact')).toBeEmptyDOMElement();
+    fireEvent.click(created.getByTestId('table.value.toggle'));
+    expect(created.getByTestId('table.value.exact').textContent).toBe(
+      exactTime(Date.parse(at(1)), { locale: 'en', timeZone: localTimeZone() }),
+    );
+    expect(created.getByTestId('table.value.exact').textContent).not.toMatch(/:\d\d:\d\d/);
+    expect(within(cell(A, 'activity')).getByTestId('table.value')).toHaveAttribute('data-variant', 'relative');
+    expect(cell(A, 'activity').querySelector('time')!.textContent).not.toMatch(/\d:\d\d/);
     expect(value(A, fieldColumn(F.active))).toBe('Yes');
     expect(value(B, fieldColumn(F.active))).toBe('No');
     expect(value(A, fieldColumn(F.phase))).toBe('Old');

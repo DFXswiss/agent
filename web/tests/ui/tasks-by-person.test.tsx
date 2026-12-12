@@ -144,9 +144,10 @@ function withMe(people: unknown, me: string): unknown {
   return { ...found, items: found.items.map((item) => (item.person_id === '' ? { ...item, person_id: me } : item)) };
 }
 
+/** The full list with "More filters" ("Only open tasks") opened by the address; `search` as `?group=person`. */
 function mount(t: TaskWorld, search = '') {
-  const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
-    initialEntries: [`/o/${t.org}/tasks${search}`],
+  const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
+    initialEntries: [`/o/${t.org}/tasks/all${search === '' ? '?filters=1' : `${search}&filters=1`}`],
   });
   const app = { store: t.store, tasks: t.context } as never;
   render(
@@ -157,6 +158,10 @@ function mount(t: TaskWorld, search = '') {
     </AppEnvProvider>,
   );
 }
+
+/** The select "My tasks" of the calm filter bar ('1': only the reader's own tasks). */
+const mineSelect = () =>
+  document.querySelector<HTMLSelectElement>('[data-testid="tasks.bar.select"][data-key="mine"]')!;
 
 const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
 const header = (group: string) =>
@@ -221,8 +226,14 @@ describe('the dashboard by responsible person', () => {
         ),
       ).toBe(true),
     );
-    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    // "Only open tasks" stands behind "More filters": it is a chip, and the chips line offers the reset
+    expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'open');
+    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Ticket status: Only open tasks');
+    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
+    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     await waitFor(() => expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked());
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
     // the table groups the same way, with the same figures
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
@@ -278,7 +289,7 @@ describe('the dashboard by responsible person', () => {
     mount(t, '?group=person');
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
     expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    fireEvent.change(mineSelect(), { target: { value: '1' } });
     // the third person has no row of Ada's: no group; the other person's task Ada opened stays
     await waitFor(() =>
       expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
@@ -289,9 +300,9 @@ describe('the dashboard by responsible person', () => {
       'The figures per person count the open tasks under the hub\'s filters; "Only my tasks", the search, labels and the table\'s filters narrow only the rows below them.',
     );
     // the search narrows alike; without a browser filter the person is a group again
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    fireEvent.change(mineSelect(), { target: { value: '' } });
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
-    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'rotate' } });
+    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'rotate' } });
     await waitFor(() =>
       expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
     );
@@ -499,7 +510,8 @@ describe('the start page link', () => {
   it('opens the dashboard by responsible person with one click', async () => {
     const t = await home(true);
     const link = screen.getByTestId('home.dashboard.people');
-    expect(link).toHaveAttribute('href', `/o/${t.org}/tasks?group=person`);
+    // the grouping by responsible person is a view of the full list
+    expect(link).toHaveAttribute('href', `/o/${t.org}/tasks/all?group=person`);
     expect(link).toHaveTextContent('Open tasks by responsible person');
     expect(screen.getByTestId('home.dashboard')).toHaveAttribute('href', `/o/${t.org}/tasks`);
   });

@@ -10,7 +10,7 @@ import { refreshShown, skips } from '../../src/core/store/focus';
 import { type EventEntry, MAX_EVENTS, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
-import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
+import { TaskItem, type TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
 import { tab } from '../../src/ui/task-tabs/consumption';
 import { ConsumptionTab, type Item, newestFirst } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
 import { consumptionBody, SHOWN, TOTAL_EQUIVALENT } from '../core/consumption/world';
@@ -631,10 +631,10 @@ describe('an overview task list row', () => {
 });
 
 describe('a task list row ordered by consumption', () => {
-  it('shows the six figures, and nothing without them', async () => {
+  it('shows the figure of the order, the six figures on request, and nothing without them', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
-    const item = (consumption?: unknown, ordered = true) => ({
+    const item = (consumption?: unknown, order: TaskItemData['figures'] = 'tokens'): TaskItemData => ({
       org: t.org,
       row: { ...row, consumption },
       title: { status: 'missing' as const },
@@ -642,7 +642,7 @@ describe('a task list row ordered by consumption', () => {
       workgroup: null,
       now: Date.parse('2026-11-21T12:00:00.000Z'),
       attention: undefined,
-      figures: ordered,
+      figures: order,
     });
     const figures = {
       tokens: 6500,
@@ -652,31 +652,55 @@ describe('a task list row ordered by consumption', () => {
       runtime: 4_800_000,
       equivalent: 2_558_083,
     };
+    // one figure per row: the one the list is ordered by, in every order
+    const ordered = [
+      ['tokens', 'Tokens: 6,500'],
+      ['value', 'Comparison value $2.50'],
+      ['core_time', 'CPU 1 min 30 s core time'],
+      ['memory_peak', 'Memory peak 4.0 KiB'],
+      ['runtime', 'Runtime 1 h 20 min'],
+      ['equivalent', 'USD equivalent $2.56'],
+    ] as const;
+    for (const [order, text] of ordered) {
+      mount(t, [{ path: '/', element: <TaskItem item={item(figures, order)} /> }], '/');
+      await waitFor(() => expect(screen.getByTestId('tasks.row.consumption')).toHaveAttribute('data-order', order));
+      expect(screen.getByTestId('tasks.row.figure').textContent).toBe(text);
+      // the other figures are closed until they are asked for
+      expect(screen.getByTestId('tasks.row.figures.toggle')).toHaveTextContent('All figures');
+      expect(screen.getByTestId('tasks.row.figures.toggle')).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByTestId('tasks.row.figures.panel')).toBeEmptyDOMElement();
+      // the figures stand below the row's link, never inside it
+      expect(screen.getByTestId('tasks.row.consumption').closest('a')).toBeNull();
+      cleanup();
+    }
     mount(t, [{ path: '/', element: <TaskItem item={item(figures)} /> }], '/');
-    await waitFor(() =>
-      expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        'USD equivalent $2.56 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
-          ' KiB · runtime 1 h 20 min',
-      ),
+    fireEvent.click(await screen.findByTestId('tasks.row.figures.toggle'));
+    expect(screen.getByTestId('tasks.row.figures.toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tasks.row.figures.panel').textContent).toBe(
+      'USD equivalent $2.56 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
+        ' KiB · runtime 1 h 20 min',
     );
+    fireEvent.click(screen.getByTestId('tasks.row.figures.toggle'));
+    expect(screen.getByTestId('tasks.row.figures.panel')).toBeEmptyDOMElement();
     cleanup();
     // a CPU and memory never measured say so, never 0
-    mount(
-      t,
-      [{ path: '/', element: <TaskItem item={item({ ...figures, core_time: null, memory_peak: null })} /> }],
-      '/',
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        'CPU not measured · memory peak not measured · runtime 1 h 20 min',
-      ),
+    const unmeasured = { ...figures, core_time: null, memory_peak: null };
+    mount(t, [{ path: '/', element: <TaskItem item={item(unmeasured, 'core_time')} /> }], '/');
+    expect((await screen.findByTestId('tasks.row.figure')).textContent).toBe('CPU not measured');
+    fireEvent.click(screen.getByTestId('tasks.row.figures.toggle'));
+    expect(screen.getByTestId('tasks.row.figures.panel')).toHaveTextContent(
+      'CPU not measured · memory peak not measured · runtime 1 h 20 min',
     );
     cleanup();
+    mount(t, [{ path: '/', element: <TaskItem item={item(unmeasured, 'memory_peak')} /> }], '/');
+    expect((await screen.findByTestId('tasks.row.figure')).textContent).toBe('Memory peak not measured');
+    cleanup();
     mount(t, [{ path: '/', element: <TaskItem item={item()} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
     expect(screen.queryByTestId('tasks.row.consumption')).toBeNull();
     cleanup();
     // a row the store kept the figures of shows none in a list of another order (they are not refreshed there)
-    mount(t, [{ path: '/', element: <TaskItem item={item(figures, false)} /> }], '/');
+    mount(t, [{ path: '/', element: <TaskItem item={item(figures, null)} /> }], '/');
     await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
     expect(screen.queryByTestId('tasks.row.consumption')).toBeNull();
   });
