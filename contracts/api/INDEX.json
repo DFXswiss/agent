@@ -2076,6 +2076,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/auto-merge-attempts",
+      "name": "device-auto-merge-attempts-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-auto-merge-attempts-post.request.json",
+      "response": "api/device-auto-merge-attempts-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-695"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",
       "section": "6.1",
@@ -4104,6 +4121,44 @@
       "request_kind": "body",
       "request": "api/device-mailbox-put.request.json",
       "response": "api/device-mailbox-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/mailboxes/{id}/write",
+      "name": "mailbox-write-put",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/mailbox-write-put.request.json",
+      "response": "api/mailbox-write-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/mailboxes/{id}/write-use",
+      "name": "device-mailbox-write-use",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-mailbox-write-use.request.json",
+      "response": "api/device-mailbox-write-use.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-904"
