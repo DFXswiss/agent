@@ -47,6 +47,7 @@
   "filter.wg": "Workgroup",
   "filter.wg.all": "Alle Workgroups",
   "filter.mine": "Nur meine Tasks",
+  "filter.open": "Nur offene Tasks",
   "filter.reset": "Filter zurücksetzen",
   "search.scanned": "Die {scanned} neuesten Tasks durchsucht.",
   "search.scanned-of": "{scanned} von {total} Tasks durchsucht.",

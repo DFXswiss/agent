@@ -5831,6 +5831,9 @@
         },
         "groups": {
           "$ref": "#/$defs/task_count_groups"
+        },
+        "people": {
+          "$ref": "#/$defs/task_count_people"
         }
       },
       "required": [
@@ -5888,6 +5891,45 @@
       "required": [
         "field",
         "values",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "task_count_people": {
+      "type": "object",
+      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "person_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "active": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "person_id",
+              "open",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
         "complete"
       ],
       "additionalProperties": false

@@ -322,6 +322,11 @@ the ones a saved view chose in one or several organizations or, beyond 100 organ
 (each readable by the caller in an organization of its active memberships, an unreadable one `404`): the dashboard's
 counters over the organizations or workgroups a client lists, counted once by the hub instead of added up by a
 client.
+Both routes take `people=1` (only while the feature `work_management` is on; any other value `400 request_invalid`
+`/people`): the answer then also holds `people {items:[{person_id, open, active}], complete}`, the open tasks (status
+`todo` or `inProgress`) per responsible person - the task's person, else its owner, an ID of an agent read as its user
+(`agent_hub.tasks.people`) - over the same workgroups and filters, `active` those of them in state `starting` or
+`working`; the most open tasks first, at most 200 people (`complete` false beyond; contracts/changes/TASKS-BY-PERSON.md).
 
 **The query language (ADR-906 §6, work package WM-10; only while the feature `work_management` is on).**
 `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` take `query`, the hub
