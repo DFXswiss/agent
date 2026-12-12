@@ -333,6 +333,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
+        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row (its
+        # last poll `seen_at` is no change worth a row), a release overwrites enabled and set_at (hostbridge/service.py)
+        "host_bridge": (Kept(_user(), ("user_id",), watched=("agent_id", "enabled", "switched_at")),),
+        "host_release": (Kept(WG, ("user_id", "wg_id")),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
         # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
@@ -492,6 +496,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; outcome, entries and finished_at are set once when the query ends, the attempt is also"
             " in the audit (loki.read; 0106_production_logs, loki/service.py)",
+        ),
+        "host_request": (
+            "kept",
+            "never deleted; a request moves forward once per state (waiting, taken, answered or failed): taken_at,"
+            " agent_id, outcome, sealed and finished_at are set once each, every step is also in the audit"
+            " (host.use; 20261212012623_host_bridge, hostbridge/service.py)",
         ),
         "access_decision": (
             "kept",

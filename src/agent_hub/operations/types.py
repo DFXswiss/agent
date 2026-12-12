@@ -67,6 +67,8 @@ OPERATION_TYPES = frozenset(
         "cloudflare.pages_rollback",
         "loki.query",
         "web.request",
+        "host.exec",
+        "host.file",
         "telegram.find",
         "telegram.send",
     }
