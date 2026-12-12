@@ -6,6 +6,8 @@ names and computes the effective profile of every session; the runner only reads
 
 - `allows(profile, op_type)`: may the session request the type (or use the right);
 - `within(child, parent)`: a child's profile allows nothing its parent does not;
+- `ceiling_at_hub(profile)`: the profile is the built-in `task_orchestrator` (ADR-1012 section 2), whose children are
+  bound by the task's ceiling without it: the hub decides a child profile it names, never `within`;
 - `tool_type(tool)`: the operation type or right a platform MCP tool stands for (`contracts/ops/classes.json` `tools`:
   the browser tools that act in a page -> the right `browser.input`, every other `browser_*` -> `browser.open`,
   `workvm_*` -> `workvm.request`, `dfx_debug` -> `dfx.debug`), None for a read tool;
@@ -42,6 +44,9 @@ TOOL_NAMES: Mapping[str, str] = dict.fromkeys(
 """The tools that stand for the right `browser.input` (`contracts/ops/classes.json` `tools`, ADR-912; a test
 compares)."""
 TOOL_PREFIXES: Mapping[str, str] = {"workvm_": "workvm.request", "browser_": "browser.open", "dfx_debug": "dfx.debug"}
+TASK_ORCHESTRATOR = "task_orchestrator"
+"""The profile the hub computes for the main session of a task handled by an orchestrator session (ADR-1012 section 2):
+it is never inherited, so its children may do more than it does."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +85,10 @@ def within(child: Profile, parent: Profile | None) -> bool:
     if parent is None:
         return True
     return child.operations <= parent.operations and REACHES.index(child.reads) <= REACHES.index(parent.reads)
+
+
+def ceiling_at_hub(profile: Profile | None) -> bool:
+    return profile is not None and profile.name == TASK_ORCHESTRATOR
 
 
 def tool_type(tool: str) -> str | None:

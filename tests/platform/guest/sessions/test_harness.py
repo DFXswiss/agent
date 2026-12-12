@@ -136,6 +136,34 @@ def test_the_main_session_of_the_hosted_orchestrator_is_told_to_orchestrate_only
     assert harness.fact_lines(facts(profile_name="orchestrator"), CONTEXT) == harness.fact_lines(facts(), CONTEXT)
 
 
+def test_the_main_session_of_a_task_orchestrator_is_told_to_coordinate() -> None:
+    """ADR-1012 section 2: the main session of the profile ``task_orchestrator`` gets the brief that names the section
+    "Orchestrator session" of the rules (before a restart notice); its subagents and every other profile get none, and
+    it is no fact line."""
+    text = harness.render(RULES, facts(profile_name="task_orchestrator", restarted=True), CONTEXT)
+    block = text.split("## Platform tools\n\n", 1)[1].split("\n\n## Orchestrator session\n\n", 1)[1]
+    assert block.startswith(harness.TASK_ORCHESTRATOR_BRIEF + "\n\n## Restarted session\n\n")
+    assert "## Hosted orchestrator" not in text
+    assert 'the section "Orchestrator session" of the rules' in harness.TASK_ORCHESTRATOR_BRIEF
+    assert "write no code yourself" in harness.TASK_ORCHESTRATOR_BRIEF
+    assert "one executing subagent per piece of work (`profile` `development`)" in harness.TASK_ORCHESTRATOR_BRIEF
+    assert "reviewed by review subagents" in harness.TASK_ORCHESTRATOR_BRIEF
+    assert "merge only under the repository's merge rule" in harness.TASK_ORCHESTRATOR_BRIEF
+    for changes in (
+        {"profile_name": "task_orchestrator", "parent_session_id": PARENT, "depth": 1},
+        {"profile_name": "orchestrator"},
+        {"profile_name": "development"},
+        {},
+    ):
+        assert "## Orchestrator session" not in harness.render(RULES, facts(**changes), CONTEXT)
+    assert harness.fact_lines(facts(profile_name="task_orchestrator"), CONTEXT) == harness.fact_lines(facts(), CONTEXT)
+
+
+def test_the_rules_of_the_image_have_the_section_of_the_task_orchestrator(repo_root: Path) -> None:
+    rules = harness.load_rules(str(repo_root / "images" / "harness" / "RULES.md"))
+    assert "\n## Orchestrator session\n" in rules.text
+
+
 @pytest.mark.parametrize("context", ["", "  \n ", "a\x00b", "x" * (harness.MAX_CONTEXT_CHARS + 1)])
 def test_unusable_context_is_refused(context: str) -> None:
     with pytest.raises(harness.HarnessError):

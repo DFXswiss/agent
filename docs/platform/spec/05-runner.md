@@ -3992,7 +3992,11 @@ list yet has its parent's profile. It enforces the effective profile three times
 - **Operations:** right after the formal checks of every request (`profiles.check.operation`): a type outside the
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
-  workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
+  workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`. A
+  session whose effective profile is the built-in `task_orchestrator` (the main session of a task handled by an
+  orchestrator session, [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a
+  known name: the hub checks the child's profile against the ceiling without the computed profile and answers the
+  child's own effective profile as `child_profile`, which the runner keeps for the child instead of its parent's.
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -4003,7 +4007,9 @@ list yet has its parent's profile. It enforces the effective profile three times
 
 Every session start carries the profile in `POST /v1/sessions` (`profile`, guests 0.4.0 and later: the guest does
 not offer the excluded tools and records an excluded operation as locally rejected) and one harness line naming the
-profile. Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
+profile. The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
+`orchestrator` or `task_orchestrator`, and gives the main session of `task_orchestrator` the brief "Orchestrator
+session" of the rules (ADR-1012 §2). Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
 duties are §12.1 and 03-api.md §9.
 
 **Process analysis** (KOR-53, [ADR-097](../adr/097-process-analysis.md)): the read tools `get_usage`, `list_audit`,

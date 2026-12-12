@@ -139,6 +139,79 @@ def test_the_orchestrator_is_offered_the_reads_of_tasks_and_its_read_only_lookup
     assert not profiles.writes_files(orchestrator)
 
 
+TASK_ORCHESTRATOR_OPERATIONS = [
+    "browser.close",
+    "browser.open",
+    "dfx.debug",
+    "github.checkout",
+    "github.comment",
+    "github.create_issue",
+    "github.get_pull_request",
+    "github.merge",
+    "github.rerun",
+    "github.update_issue",
+    "github.update_pull_request",
+    "human.approval",
+    "human.question",
+    "review.verdict",
+    "subagent.instruct",
+    "subagent.request",
+    "subagent.stop",
+    "task.mode",
+    "task.set_title",
+]
+"""A part of the built-in snapshot (`agent_hub.profiles.model.TASK_ORCHESTRATOR_OPERATIONS`, ADR-1012 section 2): the
+classes read, delegate, ask, review and merge and the coordinating types of write and run; no work VM, no commit."""
+TASK_ORCHESTRATOR = {"name": "task_orchestrator", "operations": TASK_ORCHESTRATOR_OPERATIONS, "reads": "all"}
+
+
+def test_the_task_orchestrator_writes_no_file_and_keeps_every_platform_tool() -> None:
+    """ADR-1012 section 2: the file tools that write are withheld; unlike the hosted orchestrator it keeps the file
+    reads, `AskUserQuestion`, web search and every platform tool its profile allows (the typed ones by its types)."""
+    hidden = set(profiles.disallowed_tools(TASK_ORCHESTRATOR))
+    assert not profiles.writes_files(TASK_ORCHESTRATOR)
+    assert not profiles.hosted(TASK_ORCHESTRATOR)
+    assert {"Edit", "NotebookEdit", "Write"} <= hidden
+    assert not {"Read", "Glob", "Grep", "AskUserQuestion", "WebSearch"} & hidden
+    offered = {tool for tool in PLATFORM_TOOLS if f"mcp__platform__{tool}" not in hidden}
+    untyped = {tool for tool in PLATFORM_TOOLS if tool_type(tool) is None}
+    assert offered == untyped | BROWSER_READS | {"dfx_debug"}
+    assert {"get_subagent_result", "list_operations", "get_whiteboard", "list_members", "get_usage"} <= offered
+    # exactly the file tools that write and the tools of types it lacks: work VM and browser input
+    workvm = {f"mcp__platform__{tool}" for tool in PLATFORM_TOOLS if tool.startswith("workvm_")}
+    browser_input = {f"mcp__platform__{tool}" for tool in BROWSER_INPUT}
+    assert hidden == {"Edit", "NotebookEdit", "Write"} | workvm | browser_input
+    # without a write tool everything else equals any profile with the same types (the name withholds only the files)
+    assert hidden - {"Edit", "NotebookEdit", "Write"} == set(
+        profiles.disallowed_tools({**TASK_ORCHESTRATOR, "name": "development"})
+    )
+    for op_type in ("github.commit", "github.push", "test.run", "workvm.request", "github.create_pull_request"):
+        refused = profiles.refusal(TASK_ORCHESTRATOR, op_type)
+        assert refused is not None
+        assert "rights profile task_orchestrator" in refused["message"]
+    assert all(profiles.refusal(TASK_ORCHESTRATOR, op_type) is None for op_type in TASK_ORCHESTRATOR_OPERATIONS)
+
+
+def test_only_the_hosted_orchestrator_is_hosted() -> None:
+    assert profiles.hosted({"name": "orchestrator", "operations": []})
+    assert not profiles.hosted(None)
+    assert not profiles.hosted(READ_ONLY)
+    assert {"orchestrator", "task_orchestrator"} == profiles.NO_FILE_WRITES
+    assert profiles.TASK_ORCHESTRATOR == runner_profiles.TASK_ORCHESTRATOR
+
+
+def test_the_hosted_orchestrator_is_offered_what_it_was_before() -> None:
+    """The withheld tools of the profile ``orchestrator`` are unchanged by ADR-1012: its own tools, every file tool
+    that writes, the question tool and every untyped platform tool but its reads and lookups."""
+    orchestrator = {"name": "orchestrator", "operations": LOOKUPS, "reads": "all"}
+    untyped = {tool for tool in PLATFORM_TOOLS if tool_type(tool) is None}
+    expected = {"AskUserQuestion", "Edit", "NotebookEdit", "Write"}
+    expected |= {f"mcp__platform__{tool}" for tool in untyped - profiles.ORCHESTRATOR_TOOLS}
+    expected |= {f"mcp__platform__{tool}" for tool in PLATFORM_TOOLS if tool.startswith("workvm_")}
+    expected |= {f"mcp__platform__{tool}" for tool in (*BROWSER_INPUT, "dfx_debug")}
+    assert profiles.disallowed_tools(orchestrator) == tuple(sorted(expected))
+
+
 def test_the_guest_and_the_runner_map_the_same_tools_to_browser_input() -> None:
     """The guest withholds and the runner refuses the same tools without the right (ADR-912 section 2)."""
     exact = {tool: need for tool, need in profiles.TOOL_TYPES.items() if need == profiles.BROWSER_INPUT}
