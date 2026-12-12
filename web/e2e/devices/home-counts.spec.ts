@@ -2,13 +2,15 @@
 // the real hub and the device double, on the desktop and on the phones (`MOBILE_DEVICE_SPECS`): right after the sign-in
 // it is the first thing of the page and the only set of tiles on it; one tile per situation (HOT-53: "Waiting for an
 // answer", "Stuck", "Result ready", "Running", …) counts every open task exactly once (the hub reads them from the
-// attention records) and they add up to the open tasks; "Finished today" (the tasks closed today) stands beside them;
-// a tile shows exactly its tasks in the list right below; then the composer and
-// the subscriptions; the tiles and the list follow the live channel without a reload. What the page says is checked as
+// attention records) and they add up to the open tasks; "Finished today" (the tasks closed today) stands beside them.
+// As a calm page (ADR-796) the summary shows six situations as figures and the others behind "More situations"; the
+// link to the subscriptions is in its head, "New task" (the composer) right below it; a tile shows exactly its tasks in
+// the list below; the tiles and the list follow the live channel without a reload. What the page says is checked as
 // text only, never with a screenshot (E-46).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { openDetail, openMoreTiles, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { operation } from '../helpers/operations.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -24,13 +26,21 @@ async function working(task: string): Promise<string> {
 
 const tile = (page: Page, name: string) => page.getByTestId(`overview.count.${name}`);
 
-/** The numbers of the tiles that hold tasks here (the others are 0) and "Finished today"; and their open sum. */
+/** The summary figure of a situation: its name above its number (the six situations that need a person). */
+const figure = (page: Page, name: string) => page.getByTestId(`overview.open.figure.${name}`);
+
+/**
+ * The numbers of the tiles that hold tasks here (the others are 0) and "Finished today"; and their open sum. Six
+ * situations are figures of the summary, the others ("Paused", "No agent started", "Running", "Finished today") stand
+ * behind "More situations", which the step opens.
+ */
 async function counts(
   page: Page,
   numbers: { answer: number; stuck: number; result: number; working: number },
   today: number,
 ): Promise<void> {
   const wait = { timeout: 20_000 };
+  await openMoreTiles(page);
   for (const [name, count] of Object.entries(numbers))
     await expect(tile(page, name)).toHaveAttribute('data-count', String(count), wait);
   for (const name of ['person', 'merge', 'decision', 'paused', 'todo'])
@@ -79,46 +89,71 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(page.getByTestId('overview')).toBeVisible();
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
   await expect(page.getByTestId('attention.counters')).toHaveCount(0);
-  // what needs a decision is shown first, right below the tiles; then the composer and the link to the subscriptions
+  // the summary holds exactly the six situations that need a person, the four others stand behind "More situations"
+  await expect(page.getByTestId('overview.open.figures').locator('button[data-count]')).toHaveCount(6);
+  await expect(page.getByTestId('overview.more.panel').locator('button[data-count]')).toHaveCount(4);
+  // the summary with the link to the subscriptions in its head, then "New task" (closed: the organization has
+  // tasks), then what waits for an answer, shown first
   await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
   await expect(titles(page, 'situation:answer')).toHaveText(['Ask about the release']);
   const order = (await sections(page)).filter((id) =>
-    ['overview', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions'].includes(id),
+    ['overview', 'home.new', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions'].includes(
+      id,
+    ),
   );
-  expect(order).toEqual(['overview', 'attention.group.situation:answer', 'attention.compose', 'home.subscriptions']);
+  expect(order).toEqual(['overview', 'home.new', 'attention.group.situation:answer']);
+  await expect(page.getByTestId('overview').getByTestId('home.subscriptions')).toBeVisible();
+  await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+  await expect(page.getByTestId('attention.compose')).toHaveCount(0);
+  // "New task" opens the composer in place, between the summary and the list
+  await page.getByTestId('home.new.toggle').click();
+  await expect(page.getByTestId('home.new').getByTestId('attention.compose')).toBeVisible();
+  await expect(page.getByTestId('composer.prompt')).toBeVisible();
+  await page.getByTestId('home.new.toggle').click();
+  await expect(page.getByTestId('attention.compose')).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   expect(await layoutProblems(page)).toEqual([]);
-  // what the page says at this point, as text (no screenshot, E-46): each tile its number, its name and its one hint
-  await expect(tile(page, 'answer')).toContainText('Waiting for an answer');
-  await expect(tile(page, 'answer')).toContainText('A question or an approval of the agent');
-  await expect(tile(page, 'stuck')).toContainText('Stuck');
-  await expect(tile(page, 'stuck')).toContainText('Failed – somebody has to give it a push');
-  await expect(tile(page, 'result')).toContainText('Result ready');
-  await expect(tile(page, 'working')).toContainText('Running');
-  await expect(tile(page, 'done')).toContainText('Since midnight – not among the open ones');
+  // what the page says at this point, as text (no screenshot, E-46): a figure of the summary its name and its number
+  // (the number's accessible name says both), the hint of the shown situation below the heading of its list, and a
+  // situation behind "More situations" its number, its name and its hint in one line
+  await expect(figure(page, 'answer')).toContainText('Waiting for an answer');
+  await expect(tile(page, 'answer')).toHaveAttribute('aria-label', 'Waiting for an answer: 1');
+  await expect(page.getByTestId('attention.group.scope')).toHaveText('A question or an approval of the agent');
+  await expect(figure(page, 'stuck')).toContainText('Stuck');
+  await expect(tile(page, 'stuck')).toHaveAttribute('aria-label', 'Stuck: 1');
+  await expect(figure(page, 'result')).toContainText('Result ready');
+  const more = page.getByTestId('overview.more.panel').getByRole('listitem');
+  await expect(more.filter({ has: tile(page, 'working') })).toContainText('Running');
+  await expect(more.filter({ has: tile(page, 'working') })).toContainText('An agent is starting or working');
+  await expect(more.filter({ has: tile(page, 'done') })).toContainText('Finished today');
+  await expect(more.filter({ has: tile(page, 'done') })).toContainText('Since midnight – not among the open ones');
   await expect(page.getByTestId('overview.total')).toContainText('4 open – across all your organizations');
 
   // a tile shows exactly its tasks
-  await tile(page, 'stuck').click();
+  await showTile(page, 'stuck');
   await expect(page).toHaveURL(/\?show=stuck$/);
   await expect(titles(page, 'situation:stuck')).toHaveText(['Crash on start']);
+  await expect(page.getByTestId('attention.group.scope')).toHaveText('Failed – somebody has to give it a push');
   await expect(page.getByTestId('attention.group.situation:answer')).toHaveCount(0);
   expect(await layoutProblems(page)).toEqual([]);
-  await tile(page, 'result').click();
+  await showTile(page, 'result');
   await expect(titles(page, 'situation:result')).toHaveText(['Rest after the work']);
-  await tile(page, 'working').click();
+  await showTile(page, 'working');
   await expect(titles(page, 'situation:working')).toHaveText(['Run the nightly build']);
-  await tile(page, 'done').click();
+  // a situation behind "More situations" is shown: that control stays open
+  await expect(page.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
+  await showTile(page, 'done');
   await expect(titles(page, 'closed')).toHaveText(['Close the finished task']);
 
   // live: the running task ends its turn and lies idle – it moves from "Running" to "Result ready" without a reload
-  await tile(page, 'working').click();
+  await showTile(page, 'working');
   await walk(running, ['idle']);
   await counts(page, { answer: 1, stuck: 1, result: 2, working: 0 }, 1);
   await expect(titles(page, 'situation:working')).toHaveCount(0);
-  await tile(page, 'result').click();
+  await showTile(page, 'result');
   await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build', 'Rest after the work']);
   // back to the first tile: the address names none
-  await tile(page, 'answer').click();
+  await showTile(page, 'answer');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await expect(titles(page, 'situation:answer')).toHaveText(['Ask about the release']);
 });
@@ -133,6 +168,9 @@ async function oneState(page: Page, list: string, title: string, state: string, 
   await expect(entry.getByTestId('attention.item.state')).toHaveCount(1);
   await expect(entry.getByTestId('attention.item.state')).toHaveAttribute('data-state', state, { timeout: 20_000 });
   await expect(entry.getByTestId('attention.item.state')).toHaveText(text);
+  // also the entry's detail (the other columns of the task row) names no second state
+  await openDetail(entry);
+  await expect(entry.getByTestId('tasks.row.owner')).toBeVisible();
   for (const other of ['tasks.row.status', 'tasks.row.state', 'attention.item.agent'])
     await expect(entry.getByTestId(other)).toHaveCount(0);
 }
@@ -159,31 +197,33 @@ test('every card of the start page shows exactly one state in plain words, "Agen
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 0);
-  // one organization: the tile and its list count the same, nothing to explain
-  await expect(page.getByTestId('attention.group.scope')).toHaveCount(0);
+  // one organization: the tile and its list count the same, nothing to explain – below the heading of the list stands
+  // only what the situation means, without a split over organizations
+  await expect(page.getByTestId('attention.group.scope')).toHaveText('A question or an approval of the agent');
+  await expect(page.getByTestId('overview.elsewhere')).toHaveCount(0);
   await oneState(page, 'situation:answer', 'Ask about the release', 'question', 'Question for you');
 
-  await tile(page, 'result').click();
+  await showTile(page, 'result');
   await oneState(page, 'situation:result', 'Rest after the work', 'result', 'Result ready – waiting for you');
-  await tile(page, 'stuck').click();
+  await showTile(page, 'stuck');
   await oneState(page, 'situation:stuck', 'Crash on start', 'failed', 'Failed · The agent stopped with an error');
   // nothing under "Stuck" reads as if an agent worked on it
   const list = page.getByTestId('attention.group.situation:stuck');
   for (const word of ['In progress', 'Begun', 'Agent is working', 'Idle', 'Main agent'])
     await expect(list.getByText(word)).toHaveCount(0);
 
-  await tile(page, 'working').click();
+  await showTile(page, 'working');
   await oneState(page, 'situation:working', 'Run the nightly build', 'working', 'Agent is working');
 
   // live: the agent ends its turn – its card leaves "Running" and reads "Result ready" under "Result ready"
   await walk(running, ['idle']);
   await counts(page, { answer: 1, stuck: 1, result: 2, working: 0 }, 0);
-  await tile(page, 'result').click();
+  await showTile(page, 'result');
   await oneState(page, 'situation:result', 'Run the nightly build', 'result', 'Result ready – waiting for you');
 
   // a new task whose agent is still starting reads "Starting", not "Agent is working"
   const starting = await mainSession(await task('Start the deployment'));
   await walk(starting.session_id, START_STEPS);
-  await tile(page, 'working').click();
+  await showTile(page, 'working');
   await oneState(page, 'situation:working', 'Start the deployment', 'starting', 'Starting');
 });

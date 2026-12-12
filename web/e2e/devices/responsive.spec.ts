@@ -66,7 +66,16 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
   await childSession(session);
   const routes: [string, string][] = [
     [`/o/${user.org}`, 'home.screen'],
+    // the calm pages of the tasks (ADR-796): the start page with "New task" opened and with a situation behind "More
+    // situations" shown, the sub-page of a situation, the landing pages of the tasks and their full lists
+    [`/o/${user.org}?new=1`, 'composer.prompt'],
+    [`/o/${user.org}?show=working`, 'attention.item'],
+    [`/o/${user.org}/situation?show=working`, 'attention.item'],
+    [`/o/${user.org}/tasks`, 'tasks.landing'],
+    [`/o/${user.org}/tasks/all`, 'tasks.overview'],
     [`/o/${user.org}/w/${wg}`, 'tasks.screen'],
+    [`/o/${user.org}/w/${wg}?new=1`, 'composer.prompt'],
+    [`/o/${user.org}/w/${wg}/all`, 'tasks.all'],
     // the plain link opens the task itself, its tab "Details" (ADR-105 addendum of 2026-12-02); then "Claude Code"
     // (KONZEPT E-43, E-46: the text protocol) and the chat
     [`/o/${user.org}/t/${task}`, 'task.details.summary'],
