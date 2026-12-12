@@ -293,7 +293,16 @@ def test_a_credential_operation_goes_to_the_central_executor(desk: Desk, two: tu
     assert route(desk, session_device) is None  # the executor's runner takes no operations yet
     features(desk, executor, "central.operations")
     assert route(desk, session_device) == UUID(executor.id)
-    for credential in ("github.checkout", "mail.find", "dfx.debug", "web.request"):  # web.request: ADR-904 S1b
+    # web.request: ADR-904 S1b; mail.draft, mail.send, mail.label: ADR-904 S2a
+    for credential in (
+        "github.checkout",
+        "mail.find",
+        "dfx.debug",
+        "web.request",
+        "mail.draft",
+        "mail.send",
+        "mail.label",
+    ):
         assert route(desk, session_device, credential) == UUID(executor.id)
     # an operation that needs no credential stays with the session's device
     for local in ("workvm.request", "test.run", "task.complete", "subagent.request"):

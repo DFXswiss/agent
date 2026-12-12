@@ -10,6 +10,7 @@
   "recent": "Recent tasks in {wg}",
   "all-tasks": "All tasks",
   "dashboard": "Dashboard of all tasks – filter by person, priority, status and more",
+  "dashboard.people": "Open tasks by responsible person",
   "chips.label": "Suggestions",
   "chip.research": "Research",
   "chip.research.text": "Summarize the current state of ",

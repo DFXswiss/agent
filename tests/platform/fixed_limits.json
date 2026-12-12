@@ -1787,7 +1787,6 @@
    "NUMBER_MAX": "integer"
   },
   "src/agent_hub/vault/telegram.py": {
-   "MAX_CONFIRMATIONS": "answer",
    "MAX_SENDS_PER_MINUTE": "rate"
   },
   "src/agent_runner/vaultuse/telegram.py": {
@@ -1795,7 +1794,6 @@
   },
   "src/agent_runner/vaultuse/telegramform.py": {
    "DEFAULT_LIMIT": "page",
-   "MAX_ASK_AGAIN": "time",
    "MAX_LIMIT": "page",
    "MAX_QUERY": "size",
    "MAX_TEXT": "external"
@@ -1820,6 +1818,15 @@
   },
   "src/agent_runner/metrics/tasks.py": {
    "ROUND_LIMIT_S": "time"
+  },
+  "src/agent_hub/vault/hold.py": {
+   "MAX_CONFIRMATIONS": "answer"
+  },
+  "src/agent_runner/mail/rules.py": {
+   "MAX_RECIPIENTS": "answer"
+  },
+  "src/agent_runner/operations/hold.py": {
+   "MAX_ASK_AGAIN": "time"
   }
  },
  "slices": {
@@ -2765,7 +2772,8 @@
   },
   "contracts/credentials/mailbox.json": {
    "/$defs/imap_port/maximum": "integer",
-   "/$defs/use/properties/wgs/maxItems": "answer"
+   "/$defs/use/properties/wgs/maxItems": "answer",
+   "/$defs/smtp_port/maximum": "integer"
   },
   "contracts/credentials/telegram_bot.json": {
    "/properties/accounts/maxItems": "open"
@@ -3064,7 +3072,12 @@
    "/$defs/result_telegram_find/properties/messages/maxItems": "page",
    "/$defs/result_telegram_send/properties/message_id/maximum": "external",
    "/$defs/telegram_message/properties/id/maximum": "external",
-   "/$defs/telegram_message/properties/reply_to/anyOf/0/maximum": "external"
+   "/$defs/telegram_message/properties/reply_to/anyOf/0/maximum": "external",
+   "/$defs/mail_flags/maxItems": "answer",
+   "/$defs/mail_recipients/maxItems": "answer",
+   "/$defs/params_mail_send/properties/to/maxItems": "answer",
+   "/$defs/result_mail_send/properties/recipients/maximum": "answer",
+   "/$defs/result_mail_send/properties/refused/maximum": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -3102,7 +3115,8 @@
    "/$defs/vm_queue/properties/entries/maxItems": "answer",
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer",
-   "/$defs/body_audit/oneOf/39/properties/detail/properties/count/maximum": "answer"
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/count/maximum": "answer",
+   "/$defs/body_audit/oneOf/40/properties/detail/properties/recipients/maximum": "answer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
@@ -3280,6 +3294,12 @@
    "/properties/quiet_minutes/maximum": "setting",
    "/properties/checks/maximum": "setting",
    "/properties/github_approvals/maximum": "setting"
+  },
+  "contracts/audit/mail.write.json": {
+   "/properties/recipients/maximum": "answer"
+  },
+  "contracts/api/device-mailbox-write-use.response.json": {
+   "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   }
  }
 }
