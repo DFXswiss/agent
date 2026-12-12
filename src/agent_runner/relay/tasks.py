@@ -5,12 +5,13 @@ Runs only on a central executor (`executor_named`): an installation with `RELAY_
 4.15a) - never the hub's word alone and never a setting of its own (the role is the root's signature). With step P2
 (#1028) this check becomes the role of `agent_runner.central.role` (`acting`, `current`: the certificate checked
 against the device's own verified platform log and its own keys); this module then asks only that. A plain runner
-with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never issues a DFX key. Once named, the task starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S`
-seconds and whenever the desired state changed it reads the operator's secrets sealed to this executor
-(`secrets.refresh`), writes the pool's tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`)
-and runs the loop's pass (`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S`
-seconds. While no certificate names it (any more) the relay serves nothing. A failing step is logged and the loop goes
-on; the server stops with the daemon.
+with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never issues a DFX key. Once
+named, the task starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S` seconds and whenever the
+desired state changed it reads the operator's secrets sealed to this executor (`secrets.refresh`), writes the pool's
+tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`) and runs the loop's pass
+(`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S` seconds. While no
+certificate names it (any more) the relay serves nothing. A failing step is logged and the loop goes on; the server
+stops with the daemon.
 
 `central_secrets(context)` is the executor's `secrets.CentralSecrets` (None on every other installation and while no
 certificate names the device): the relay, the DFX key issuer (`dfxkeys.issuer`) and the spend of the platform key

@@ -26,6 +26,7 @@ logged. A log line names the session, the status and the reason.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import ssl
 import threading
@@ -281,10 +282,8 @@ class BoundedServer(ThreadingHTTPServer):
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self.slots.acquire(blocking=False):
             self.refused += 1
-            try:
+            with contextlib.suppress(OSError):  # the client went away: nothing to answer
                 request.sendall(BUSY)
-            except OSError:
-                pass  # the client went away: nothing to answer
             self.shutdown_request(request)
             return
         try:

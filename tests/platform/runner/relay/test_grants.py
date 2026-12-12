@@ -28,7 +28,7 @@ NOW = datetime(2026, 12, 12, 12, 0, 0, 123000, tzinfo=UTC)
 RELAY = "https://relay.example/relay/v1"
 
 
-def Boot() -> bootkey.BootKey:  # noqa: N802 - reads like the class it makes
+def Boot() -> bootkey.BootKey:
     """The guest's own boot key (`agent_guest.bootkey.BootKey`, ADR-538 step P3 part 1) with the library of the test
     environment instead of the pinned directory of a golden."""
     return bootkey.BootKey(hpke, X25519PrivateKey.generate(), InvalidTag)

@@ -18,9 +18,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hpke
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_guest import bootkey
+from agent_guest import bootkey, gateway_credentials, relay_grant
 from agent_guest import gateway as guest_gateway
-from agent_guest import gateway_credentials, relay_grant
 from agent_guest.control import ControlContext
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, server
@@ -34,7 +33,7 @@ OWNER = "01a269d0-0000-7000-8000-000000000006"
 SESSION_GRANT = "01a269d0-0000-7000-8000-000000000005"
 
 
-def Boot() -> bootkey.BootKey:  # noqa: N802 - reads like the class it makes
+def Boot() -> bootkey.BootKey:
     """A boot key of the guest's own class (`agent_guest.bootkey.BootKey`, step P3 part 1), with the library of the
     test environment: the boot key of this start (`ControlContext.boot_key`) is replaced by one the test knows, or
     stands for the key of an earlier start."""

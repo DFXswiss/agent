@@ -254,7 +254,8 @@ def test_dfx_access_carries_the_budget_and_never_the_platform_key(store_dsn: str
         keyless, budget_found = await access_module.platform_body(found.kit.session_env, ORG, None)
         assert set(keyless) == {"access", "models_allowed", "provider_allowlist", "budget"}
         assert keyless["budget"] == budget_found
-        assert budget_found is not None and budget_found["usd_per_day"] == 5.0
+        assert budget_found is not None
+        assert budget_found["usd_per_day"] == 5.0
         # the renewal of DFX access carries the budget of the day with the hub's newest grant
         await found.state(sid, "idle")
         session = await found.stored(sid)
@@ -509,10 +510,14 @@ def test_a_subagent_keeps_its_model_on_the_relay_path(
             owner_id="",
             vm_id=None,
             model_id="other-model",
-            boot_key=KEY,
         )
         wanted = SimpleNamespace(depth=1, session_id=session_id())
         monkeypatch.setattr(ordered, "model_of", lambda *_args: SimpleNamespace(model_id="claude-opus-5-5"))
+
+        async def stored_key(_env: Any, session_id: str) -> str | None:
+            return KEY  # the key the child's start kept in `runner.session.boot_key`
+
+        monkeypatch.setattr(relay, "current_key", stored_key)
 
         async def as_is(_env: Any, desired: Any) -> Any:
             return desired

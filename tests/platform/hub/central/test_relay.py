@@ -304,22 +304,22 @@ def test_the_relay_serves_only_the_sessions_of_its_grants(desk: Desk, two: tuple
         with desk.hub.pool.connection() as connection:
             return relay.relayed(connection, root_public(), wanted)
 
-    assert not served(executor) and not relayed()
+    assert (served(executor), relayed()) == (False, False)
     report_key(desk, runner, session, KEY)
-    assert not served(executor) and not relayed()  # listed, but no grant yet
+    assert (served(executor), relayed()) == (False, False)  # listed, but no grant yet
     store(desk, executor, [item(session)])
-    assert served(executor) and relayed()
+    assert (served(executor), relayed()) == (True, True)
     assert not served(runner)
-    assert not served(executor, "not-a-uuid") and not relayed("not-a-uuid")
+    assert (served(executor, "not-a-uuid"), relayed("not-a-uuid")) == (False, False)
     assert not served(executor, uuid7())
     # a new key of the session: its grant is for the old one
     report_key(desk, runner, session, NEW_KEY, later=1)
-    assert not served(executor) and not relayed()
+    assert (served(executor), relayed()) == (False, False)
     # the executor stops announcing the relay: it serves nothing, the session is no longer relayed
     store(desk, executor, [item(session, NEW_KEY)])
     assert served(executor)
     features(desk, executor)
-    assert not served(executor) and not relayed()
+    assert (served(executor), relayed()) == (False, False)
     # a key reported by another device than the session's
     report_key(desk, executor, session, KEY, later=2)
     assert not relayed()

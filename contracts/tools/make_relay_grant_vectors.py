@@ -47,7 +47,9 @@ def build() -> dict[str, object]:
     changed = bytearray(base64.urlsafe_b64decode(sealed + "=="))
     changed[40] ^= 1
     return {
-        "description": "04-crypto.md section 4.15c: the session grant of the central model relay, sealed to the guest's boot key",
+        "description": (
+            "04-crypto.md section 4.15c: the session grant of the central model relay, sealed to the guest's boot key"
+        ),
         "boot_private": b64u(boot.private_bytes_raw()),
         "boot_public": boot_public,
         "ephemeral_private": b64u(ephemeral.private_bytes_raw()),
@@ -87,7 +89,9 @@ def build_secret() -> dict[str, object]:
     body = {"secret": "test-pool-token-not-real", "owner": "01a269d0-0000-7000-8000-000000000006"}
     item = secretformat.seal(root, fields, executor.public_key().public_bytes_raw(), body, ephemeral)
     return {
-        "description": "04-crypto.md section 4.15d: a central secret sealed to a central executor and signed by the root",
+        "description": (
+            "04-crypto.md section 4.15d: a central secret sealed to a central executor and signed by the root"
+        ),
         "root_public": b64u(root.public_key().public_bytes_raw()),
         "executor_private": b64u(executor.private_bytes_raw()),
         "ephemeral_private": b64u(ephemeral.private_bytes_raw()),

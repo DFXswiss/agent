@@ -258,9 +258,8 @@ async def relay_target(
     stamp = Stamp(
         access=kind, owner_id=session.owner_id or "", budget=access.budget_stamp(budget), grant=str(grant["grant_id"])
     )
-    if provisions(env.context).stamps.get(session.id) == stamp:
-        return stamp, None
-    return stamp, relay.form(relay.placeholder(kind, policy), grant)
+    held = provisions(env.context).stamps.get(session.id) == stamp
+    return stamp, None if held else relay.form(relay.placeholder(kind, policy), grant)
 
 
 async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:

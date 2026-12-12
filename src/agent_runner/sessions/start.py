@@ -633,7 +633,8 @@ class Starter:
             except relay.NoGrant:
                 raise StartFailed(access.UNAVAILABLE) from None
         try:
-            answer = await guest.put_credential(session_id, credential)        except GuestUnreachable:
+            answer = await guest.put_credential(session_id, credential)
+        except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
             raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
