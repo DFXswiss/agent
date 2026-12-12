@@ -12,7 +12,8 @@ each tie-break level of each key, so a later change of the scene cannot make a c
 - the tasks of the overview: `tasks_sort` x {computed, real, number} x {asc, desc};
 - a person's tasks: `sort` x {computed, real, number} x {asc, desc}, whole and in pages of one and two tasks;
 - the models of the overview and of a person: `models_sort` x {computed, real, tokens} x {asc, desc};
-- the rates: market prices by start (newest first), then resource; token bases and price list versions ascending.
+- the rates: market prices by start (newest first), then resource; token bases and price list versions ascending, also
+  when PostgreSQL removes their duplicates by hashing.
 """
 
 from __future__ import annotations
@@ -21,10 +22,11 @@ import itertools
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.costs import read, record
+from agent_hub.costs import periods, read, record
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
@@ -251,23 +253,51 @@ def test_every_order_of_the_models(costs: Costs) -> None:
     assert failures == []
 
 
-def test_the_rates_in_their_order(costs: Costs) -> None:
-    """`rates`: the market prices newest start first, equal starts by resource (the start runs against the resource);
-    the token bases and the price list versions ascending, each written in the reverse order."""
-    start = datetime(2026, 11, 21, 9, tzinfo=UTC)
-    vcpu = costs.price("vcpu", "0.036", start - timedelta(hours=2))
-    egress = costs.price("egress", "0.12", start - timedelta(hours=2))
-    memory = costs.price("memory", "0.0036", start - timedelta(hours=1))
+START = datetime(2026, 11, 21, 9, tzinfo=UTC)
+BASES = ["subscription_equivalent", "provider", "list_price"]
+VERSIONS = [7, 3, 11, 1, 9, 5, 12, 2, 8, 4, 10, 6]
+
+
+def _rates_scene(costs: Costs) -> list[int]:
+    """Market prices from before `START` (the IDs of memory, egress and vcpu), a task whose sessions report the token
+    bases `BASES` and whose charges carry the price list versions `VERSIONS`, each written in a reverse or shuffled
+    order."""
+    vcpu = costs.price("vcpu", "0.036", START - timedelta(hours=2))
+    egress = costs.price("egress", "0.12", START - timedelta(hours=2))
+    memory = costs.price("memory", "0.0036", START - timedelta(hours=1))
     task, first = costs.session()
     sessions = [first, *(costs.session(task)[1] for _ in range(2))]
-    bases = ["subscription_equivalent", "provider", "list_price"]
-    for session, basis in zip(sessions, bases, strict=True):
+    for session, basis in zip(sessions, BASES, strict=True):
         assert costs.bill.usage(session, tokens=_delta(5), cost_basis=basis) == ("ok", None)
-    versions = [7, 3, 11, 1, 9, 5, 12, 2, 8, 4, 10, 6]
-    for version in versions:
+    for version in VERSIONS:
         costs.charge_tokens(first, 7, version=version)
     costs.hub.clock.advance(1)
-    rates: dict[str, Any] = costs.overview(period="range", **{"from": format_time(start)})["rates"]
-    assert [entry["price_id"] for entry in rates["market_prices"]] == [memory, egress, vcpu]
-    assert rates["token_bases"] == sorted(bases)
-    assert rates["price_list_versions"] == sorted(versions)
+    return [memory, egress, vcpu]
+
+
+def test_the_rates_in_their_order(costs: Costs) -> None:
+    """`rates`: the market prices newest start first, equal starts by resource (the start runs against the resource);
+    the token bases and the price list versions ascending."""
+    expected = _rates_scene(costs)
+    rates: dict[str, Any] = costs.overview(period="range", **{"from": format_time(START)})["rates"]
+    assert [entry["price_id"] for entry in rates["market_prices"]] == expected
+    assert rates["token_bases"] == sorted(BASES)
+    assert rates["price_list_versions"] == sorted(VERSIONS)
+
+
+def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> None:
+    """Review 1 at ff3c8b5: `SELECT DISTINCT` promises no order. With sorting switched off, PostgreSQL removes the
+    duplicates of the token bases and of the price list versions in a hash aggregate, whose order is that of the
+    hashes; only the statements' own `ORDER BY` puts them in order. The plan is checked, so the test cannot pass by a
+    plan that happens to sort."""
+    _rates_scene(costs)
+    span = periods.span(period="range", start=format_time(START), end=None, bucket=None, tz=None, now=costs.now())
+    base, params = read._base(False), read._params(UUID(costs.org), span, None)
+    with costs.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_sort = off")
+        for statement in (read._BASES, read._VERSIONS):
+            plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + base + statement, params))
+            assert "HashAggregate" in plan, plan
+        rates = read._rates(connection, base, params)
+    assert rates["token_bases"] == sorted(BASES)
+    assert rates["price_list_versions"] == sorted(VERSIONS)
