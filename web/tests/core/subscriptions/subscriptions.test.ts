@@ -4,7 +4,7 @@
 // out, the alphabetical order of the page; the row of a token file from its entry in the hub's summary
 // (`operatorRow`), the provider names, the colour levels and the time parts. Every figure is the hub's
 // (`summary.ts`, tests/core/subscriptions/summary.test.ts): nothing here computes one.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { operatorSubscription } from '../../../src/core/credentials/orgQuotas';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
@@ -20,13 +20,18 @@ import {
   isFable,
   KIND,
   listedItems,
+  listedRows,
+  listSubscriptions,
   loadSubscriptions,
   openedBody,
+  opening,
+  openSubscriptions,
   OPERATOR_ROLE,
   operatorOrgs,
   operatorRow,
   providerName,
   reading,
+  RECORD_READS,
   sharedGroups,
   sharedOrg,
   sharedRows,
@@ -501,6 +506,48 @@ describe('loadSubscriptions', () => {
     // the next load reads them again
     await loadSubscriptions(t.context);
     expect(t.context.refreshLog).toHaveBeenCalledTimes(4);
+  });
+
+  it('names what the list says at once and reads the records, the keys and the logs side by side (owner rule 2026-12-12)', async () => {
+    const t = await credWorld();
+    const need = { cause: 'token_expired', blocker: 'human_check', since: AT };
+    const records = Array.from({ length: RECORD_READS + 3 }, (_, index) => index + 1);
+    const pool = { via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null };
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: records.map((n) => item(n, n === 1 ? { primary: true, need } : {})),
+      shared: [{ ...pool, id: id(70) }],
+    }));
+    const answers = new Map<number, (value: unknown) => void>();
+    for (const n of records) {
+      const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: `Name ${n}` }, { id: id(n) });
+      serve(t, n, () => new Promise((resolve) => answers.set(n, () => resolve({ owner_id: t.me.id, record }))));
+    }
+    let releaseLogs!: () => void;
+    const logs = new Promise<boolean>((resolve) => (releaseLogs = () => resolve(true)));
+    t.context.refreshLog.mockImplementation(() => logs);
+    const list = await listSubscriptions(t.context);
+    // the rows of the list: the hub's reading and need, nothing only the owner can read, still opening
+    const listed = listedRows(list);
+    expect(listed.map((row) => [row.key, row.name, row.status, row.use, opening(row)])).toEqual([
+      [id(1), null, 'check_needed', 'own', true],
+      ...records.slice(1).map((n) => [id(n), null, 'measured', null, true]),
+      [id(70), null, 'measured', { pool: true, orgs: [] }, false],
+    ]);
+    const loading = openSubscriptions(t.context, list);
+    // the records are asked for while the logs load, at most `RECORD_READS` at once
+    await vi.waitFor(() => expect(answers.size).toBe(RECORD_READS));
+    expect(t.context.refreshLog).toHaveBeenCalledWith(t.org);
+    for (const n of records) answers.get(n)?.({});
+    await vi.waitFor(() => expect(answers.size).toBe(records.length));
+    for (const n of records) answers.get(n)!({});
+    releaseLogs();
+    const rows = await loading;
+    expect(rows.map((row) => [row.key, row.name, opening(row)])).toEqual([
+      [id(1), 'Name 1', false],
+      ...records.slice(1).map((n) => [id(n), `Name ${n}`, false]),
+      [id(70), null, false],
+    ]);
+    expect(rows.every((row) => !('opening' in row))).toBe(true);
   });
 });
 

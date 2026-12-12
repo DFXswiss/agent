@@ -2,13 +2,16 @@
 // `agent_platform/subscriptions.py` `subscriptions list`), measured centrally – nothing runs on the user's computer:
 //
 // - `GET /v1/me/subscriptions`: every `claude_subscription` record of the user with its newest reading (windows,
-//   reading device, `unreadable`). Each record is fetched at every load (`GET /v1/subscriptions/{id}`; nothing of an
-//   earlier load is kept, owner rule 2026-12-10) and opened here like every own
-//   record (owner, ID and kind of the header, author the user, any active agent of the user or a device the verified logs
-//   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
-//   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
-//   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need, never a
-//   login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the database.
+//   reading device, `unreadable`). The page shows what the list names at once (`listedRows`: the hub's reading and
+//   need, no name yet, owner rule 2026-12-12: everything within 100 ms) and the opened rows of the same load once they
+//   are there. Each record is fetched at every load (`GET /v1/subscriptions/{id}`, side by side with the logs and the
+//   own keys, `openSubscriptions`; nothing of an earlier load is kept, owner rule 2026-12-10) and opened here like
+//   every own record (owner, ID and kind of the header, author the user, any active agent of the user or a device the
+//   verified logs entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may
+//   read: name, note, address, whether it holds a token ("not logged in" without one) and its use. A record that does
+//   not open still shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no
+//   need, never a login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the
+//   database.
 // - The token files of the holder of the platform role `operator` (KOR-50, ADR-081 section 6) and every figure – the
 //   one figure of each subscription, the totals per category and provider ("usable now: X of N", the next release, the
 //   ONE count of the subscriptions on the platform, ADR-091 section 3b), the preview and the course – are the hub's
@@ -141,6 +144,9 @@ export interface SubscriptionRow {
   readonly mailbox: boolean;
   /** A subscription of another owner (`source` `shared`): what only it carries; absent for every other row. */
   readonly shared?: SharedUse;
+  /** An own record of the list the load is still opening (`listedRow`): no name, no use, no login yet; absent for
+   *  every other row. */
+  readonly opening?: true;
 }
 
 const time = (value: unknown): number | null => {
@@ -493,67 +499,142 @@ export function operatorOrgs(context: RequestsContext): string[] {
 const recordAnswer = (context: RequestsContext, item: Listed): Promise<unknown> =>
   context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
 
-/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
- *  other owners the user's sessions may use (`sharedRows`, ADR-703). Every load reads the list, each record and the
- *  logs of the organizations it needs from the hub again: nothing of an earlier load is reused. */
-export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
+/** The most records read from the hub at once by one load (the rest wait for a free place): a load of many records
+ *  does not crowd out the other reads of the page. */
+export const RECORD_READS = 6;
+
+/** `work` for every item, at most `limit` at once, the results in the order of `items`. */
+async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array<R>(items.length);
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await work(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return results;
+}
+
+/** The list of the user's subscriptions as the hub answers it now (`GET /v1/me/subscriptions`): the own records and
+ *  the subscriptions of other owners. */
+export interface SubscriptionList {
+  readonly listed: readonly Listed[];
+  readonly body: unknown;
+}
+
+/** Reads the list (one request): everything the hub names of the subscriptions, before a record is opened. */
+export async function listSubscriptions(context: RequestsContext): Promise<SubscriptionList> {
   const body = await context.client.request('GET', '/v1/me/subscriptions');
-  const listed = listedItems(body);
+  return { listed: listedItems(body), body };
+}
+
+/** A record of the list while its load is still opening it (`openSubscriptions`): what the hub names of it - its
+ *  reading, its need, primary or not - and nothing only the owner can read (no name, no use, `opening`). It is no
+ *  verdict on the record and no answer of an earlier load: the next rows of the same load replace it. */
+function listedRow(item: Listed): SubscriptionRow {
+  return {
+    key: item.id,
+    provider: 'claude',
+    source: 'record',
+    primary: item.primary,
+    name: null,
+    note: null,
+    email: null,
+    status: item.need !== null ? needStatus(item.need) : 'measured',
+    code: null,
+    use: item.primary ? 'own' : null,
+    state: null,
+    reading: item.reading,
+    changedAt: item.updatedAt,
+    need: item.need,
+    mailbox: false,
+    opening: true,
+  };
+}
+
+/** A row whose record the load is still opening (`listedRow`). */
+export const opening = (row: SubscriptionRow): boolean => row.opening === true;
+
+/** The rows the list names at once (`listedRow` for every own record, `sharedRows`), in the order of the loaded rows:
+ *  what the page shows while the records are opened. */
+export function listedRows(list: SubscriptionList): SubscriptionRow[] {
+  return [...list.listed.map(listedRow).sort(byName), ...sharedRows(list.body)];
+}
+
+/** Opens the records of `list` (module comment): the logs of the user's organizations, the own keys and every record
+ *  are read side by side (the records at most `RECORD_READS` at once), then each record is verified and opened.
+ *  Every load reads each record and the logs it needs from the hub again: nothing of an earlier load is reused. */
+export async function openSubscriptions(context: LoadContext, list: SubscriptionList): Promise<SubscriptionRow[]> {
+  const { listed, body } = list;
   const { userId, identity, profile } = context.store.getState().me;
-  const rows: SubscriptionRow[] = [];
-  if (listed.length > 0) {
-    // the devices that log a subscription in write its record: their keys come from the verified logs, read again with
-    // the data (a log loaded earlier may name a device no longer entitled, or miss a new one)
-    for (const org of meOrgs(profile).map((item) => item.org_id)) await context.refreshLog(org).catch(() => false);
-    // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
-    // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
-    // otherwise no verdict now
-    const logsMissing = logsIncomplete(
-      context.store.getState().orgs,
-      meOrgs(profile).map((item) => item.org_id),
-    );
-    // without the own keys (or a session) no record can be opened now: each keeps the hub's view, never nothing
-    let keysLoaded = true;
-    const keys =
-      userId === null || identity === null
-        ? []
-        : await listOwnKeys(context, userId, identity).then(
-            (found) => found.opening,
-            () => {
-              keysLoaded = false;
-              return [];
-            },
-          );
-    for (const item of listed) {
-      let answer: unknown;
-      try {
-        answer = await recordAnswer(context, item);
-      } catch (error) {
-        if (error instanceof HubError && error.code === 'not_found') continue;
-        rows.push(unloadedRow(item, requestErrorCode(error)));
-        continue;
+  const own = meOrgs(profile).map((item) => item.org_id);
+  const shared = sharedRows(body);
+  // the page names the organization and the owner of a shared one from that organization's verified log and names
+  // (ADR-754): its log is read like the logs of the own records' organizations (each once per load)
+  const orgs = new Set([...(listed.length > 0 ? own : []), ...shared.flatMap((row) => sharedOrg(row) ?? [])]);
+  // the devices that log a subscription in write its record: their keys come from the verified logs, read again with
+  // the data (a log loaded earlier may name a device no longer entitled, or miss a new one); every log has its own
+  // queue (`core/jobs`), so they are read side by side
+  const logs = Promise.all([...orgs].map((org) => context.refreshLog(org).catch(() => false)));
+  if (listed.length === 0) {
+    await logs;
+    return shared;
+  }
+  // without the own keys (or a session) no record can be opened now: each keeps the hub's view, never nothing
+  let keysLoaded = true;
+  const keys: Promise<readonly OwnKey[]> =
+    userId === null || identity === null
+      ? Promise.resolve([])
+      : listOwnKeys(context, userId, identity).then(
+          (found) => found.opening,
+          () => {
+            keysLoaded = false;
+            return [];
+          },
+        );
+  // the records are read while the logs and the keys load; a record is verified once both are there
+  const answers = inTurn(listed, RECORD_READS, (item) =>
+    recordAnswer(context, item).then(
+      (answer) => ({ answer, error: null }),
+      (error: unknown) => ({ answer: null, error }),
+    ),
+  );
+  const [read, opened] = await Promise.all([answers, keys, logs]);
+  // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
+  // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
+  // otherwise no verdict now
+  const logsMissing = logsIncomplete(context.store.getState().orgs, own);
+  const rows = await Promise.all(
+    listed.map(async (item, index): Promise<SubscriptionRow | null> => {
+      const { answer, error } = read[index]!;
+      if (error !== null) {
+        if (error instanceof HubError && error.code === 'not_found') return null;
+        return unloadedRow(item, requestErrorCode(error));
       }
       try {
-        rows.push(recordRow(item, await openSubscription(context, item.id, answer, keys), null));
-      } catch (error) {
-        const code = requestErrorCode(error);
+        return recordRow(item, await openSubscription(context, item.id, answer, opened), null);
+      } catch (failure) {
+        const code = requestErrorCode(failure);
         // the record itself does not verify - unless only the session, the own keys or the logs were missing
         const missing =
           code === 'unauthorized' ||
           (code === 'epoch_stale' && !keysLoaded) ||
           (code === 'author_not_writer' && logsMissing);
-        rows.push(missing ? unloadedRow(item, code) : recordRow(item, null, code));
+        return missing ? unloadedRow(item, code) : recordRow(item, null, code);
       }
-    }
-  }
-  const shared = sharedRows(body);
-  // the page names the organization and the owner of a shared one from that organization's verified log and names
-  // (ADR-754): its log is read like the logs of the own records' organizations above
-  // (each once per load: one already read above is not read twice)
-  const read = new Set(listed.length > 0 ? meOrgs(profile).map((item) => item.org_id) : []);
-  const orgs = new Set(shared.flatMap((row) => sharedOrg(row) ?? []));
-  for (const org of orgs) if (!read.has(org)) await context.refreshLog(org).catch(() => false);
-  return [...rows.sort(byName), ...shared];
+    }),
+  );
+  return [...rows.filter((row) => row !== null).sort(byName), ...shared];
+}
+
+/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
+ *  other owners the user's sessions may use (`sharedRows`, ADR-703): the list, then its records opened
+ *  (`openSubscriptions`). */
+export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
+  return openSubscriptions(context, await listSubscriptions(context));
 }
 
 /** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting

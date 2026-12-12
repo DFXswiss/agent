@@ -27,7 +27,9 @@
 // On both: every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`,
 // ADR-091 sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir,
 // dass du das nachguckst."); the rows of the list (`loadSubscriptions`) add what only the owner can read – name,
-// status, use – and are joined with the figures by key. "Fable" (off by default, `?fable=1`; on, every figure is the
+// status, use – and are joined with the figures by key. Both are read side by side, and the page stands as soon as
+// the figures and the list are there (owner rule 2026-12-12: within 100 ms): the names follow once the records are
+// opened (`opening`, the hidden mark of `SubscriptionsLoadState`), a login only then. "Fable" (off by default, `?fable=1`; on, every figure is the
 // one of what is left for Fable – the variant `fable` of the summary –, off no Fable information anywhere: ADR-091
 // section 3a); the links between the two pages keep it. Only the user reads the pages (the data are the user's own
 // and, apart, those of other owners the user's sessions may use, grouped by organization, one shared with an
@@ -45,7 +47,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
 import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
-import { asksOwner, LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
+import { asksOwner, LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
   entries,
@@ -133,7 +135,9 @@ function useSubscriptionsPage(rangeId: string | null) {
     next.delete(LOGIN_PARAM);
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
-  const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary) ?? null;
+  // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
+  const login =
+    rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary && !opening(row)) ?? null;
   // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
   // ID) goes there
   const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
