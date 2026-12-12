@@ -2392,6 +2392,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
+    "read.platform.github_budgets": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},

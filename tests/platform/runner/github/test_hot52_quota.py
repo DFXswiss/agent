@@ -76,8 +76,8 @@ def test_a_budget_is_low_below_the_reserve_or_while_used_up() -> None:
     assert not quota.Budget().low(100.0)  # GitHub named nothing yet
     assert quota.Budget(blocked_until=200.0).low(100.0)
     assert not quota.Budget(blocked_until=50.0, limit=5000, remaining=4000).low(100.0)
-    assert quota.Budget(limit=5000, remaining=1499, reset=200.0).low(100.0)  # the reserve is 30 % (ADR-798)
-    assert not quota.Budget(limit=5000, remaining=1500, reset=200.0).low(100.0)
+    assert quota.Budget(limit=5000, remaining=1999, reset=200.0).low(100.0)  # the reserve is 40 % (ADR-1051)
+    assert not quota.Budget(limit=5000, remaining=2000, reset=200.0).low(100.0)
     assert not quota.Budget(limit=5000, remaining=10, reset=99.0).low(100.0)  # the window has ended
     assert quota.Budget(limit=5000, remaining=10).low(100.0)
     assert not quota.Budget(limit=0, remaining=0).low(100.0)
@@ -218,8 +218,8 @@ def test_each_resource_has_its_own_gate_and_a_refusal_is_noted(github: GitHub) -
         try:
             async with client:
                 assert (await client.request("GET", f"/repos/{REPO}")).status == 200  # core is open
-                with pytest.raises(GitHubError) as refused:
-                    await client.graphql("query { viewer { login } }", {})
+                with pytest.raises(GitHubError) as refused:  # a read; a write is sent once (ADR-1051)
+                    await client.graphql_read("query { viewer { login } }", {})
         finally:
             quota.NOTE.reset(token)
         assert refused.value.kind == "rate_limited"

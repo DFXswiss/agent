@@ -940,6 +940,37 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
+    # 20261212160512_github_budgets)
+    "github_budget_word": [
+        ("device_id", U),
+        ("identity", T),
+        ("resource", T),
+        ("rate_limit", INT),
+        ("remaining", INT),
+        ("reset_at", TS),
+        ("seen_at", TS),
+        ("received_at", TS),
+    ],
+    "github_budget_count": [
+        ("identity", T),
+        ("resource", T),
+        ("minute", TS),
+        ("rate_limit", INT),
+        ("remaining_min", INT),
+        ("counted_write", INT),
+        ("counted_read", INT),
+        ("counted_background", INT),
+        ("held_write", INT),
+        ("held_read", INT),
+        ("held_background", INT),
+        ("longest_write", INT),
+        ("longest_read", INT),
+        ("longest_background", INT),
+    ],
+    "github_budget_window": [("identity", T), ("resource", T), ("reset_at", TS), ("sessions", A)],
+    "github_app_word": [("device_id", U), ("slug", T), ("events", A), ("received_at", TS)],
+    "github_owner_word": [("device_id", U), ("owner", T), ("open_changes", INT), ("received_at", TS)],
     # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
     # bodies only sealed under the workgroup key, states beside an opaque tag
     "repo_watch": [
@@ -1900,6 +1931,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "host_release": ("user_id", "wg_id"),  # ADR-904 stage S4a
     "host_request": ("operation_id", "attempt"),  # ADR-904 stage S4a
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
+    # one row per budget and executor, per budget and minute, per budget and window, per App and executor, per owner and
+    # executor; the reports upsert on these keys (ADR-1051, 20261212160512_github_budgets)
+    "github_budget_word": ("identity", "resource", "device_id"),
+    "github_budget_count": ("identity", "resource", "minute"),
+    "github_budget_window": ("identity", "resource", "reset_at"),
+    "github_app_word": ("slug", "device_id"),
+    "github_owner_word": ("owner", "device_id"),
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211141501_monitor
@@ -2544,6 +2582,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "host_bridge",
             "host_release",
             "host_request",
+            "github_budget_word",
+            "github_budget_count",
+            "github_budget_window",
+            "github_app_word",
+            "github_owner_word",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
@@ -2551,7 +2594,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
             # change (ADR-695; a link's rows go with the link), and the laptop bridge's switch, releases and requests
-            # (ADR-904 stage S4a): never removed
+            # (ADR-904 stage S4a), and the GitHub budgets and webhook words the executors report, replaced by the next
+            # report or only added up (ADR-1051, 20261212160512_github_budgets): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
