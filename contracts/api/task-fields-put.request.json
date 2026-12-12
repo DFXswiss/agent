@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-fields-put.request.json",
   "title": "PUT /v1/tasks/{task}/fields request",
-  "description": "Body of PUT /v1/tasks/{task}/fields: the ticket fields to change, at least one (03-api.md section 4.6, ADR-107 section 5). status completed closes the task, todo or inProgress reopens a closed task without an agent; null clears the person or the topic.",
+  "description": "Body of PUT /v1/tasks/{task}/fields: the ticket fields to change, at least one (03-api.md section 4.6, ADR-107 section 5). status completed closes the task, todo or inProgress reopens a closed task without an agent; null clears the person or the topic. With work management on (ADR-906 section 1): status means the default status of that category, status_id an own status of the workflow of the task's topic; under an own workflow a status change needs a live transition whose conditions hold (409 conflict with detail.reason transition or condition).",
   "type": "object",
   "properties": {
     "status": {
@@ -30,6 +30,28 @@
           "type": "null"
         }
       ]
+    },
+    "status_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "a live status of the workflow of the task's topic (ADR-906 section 1; the category follows it), null: the default status of the category; only while the hub serves work management"
+    },
+    "resolution_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "a resolution of the organization for a task that is completed once the request is applied (ADR-906 section 1), null: the built-in resolution; only while the hub serves work management"
     }
   },
   "minProperties": 1,

@@ -1025,6 +1025,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4)
   - Command: `task link --task --to --kind`, `task unlink --task --link`, `task links --task`
   - State: done
+- Action: workflows
+  - Screen: – (agent only until the configuration pages of work package WM-19: the workflows of an organization with their statuses, transitions and conditions, its resolutions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1)
+  - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
+    `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
+  - State: done
+- Action: task-status
+  - Screen: – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1)
+  - Command: `task transitions --task`, `task move --task --to --resolution`
+  - State: done
 - Action: tasks-table
   - Screen: screens/tasks (the view switch "List | Table | Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5)
   - Command: `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit)

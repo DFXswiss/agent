@@ -144,7 +144,7 @@ Line numbers refer to 35e617f.
 
 ### EB-01  The approval gate judges every open pull request of a served repository by a policy file shipped with the device release
 - where: `src/agent_runner/github/approval_gate.py` `evaluate` (179), `waived` (294), `current_pull` (321), `reviews_sync` (345), `assess_sync` (410), `read_facts` (504), `publish` (691), `withdraw` (714), `withdraw_repo` (728), `release` (743), `judge` (781), `rule_of` (817), `apps` (844), `app_for` (867);
-  `src/agent_runner/github/approval_policy.py` `Rule.head_allowed` (87), `Policy.serves` (129), `load` (228), `override` (252); `src/agent_runner/github/approval-policy.json`;
+  `src/agent_runner/github/approval_policy.py` `Rule.head_allowed` (88), `Policy.serves` (133), `load` (235), `override` (259); `src/agent_runner/github/approval-policy.json`;
   the A38 guard's assessment it calls: `src/agent_cli/a38_guard.py` `assess_pull`, `collect_comments`, `fetch_pull`, `resolve_trusted_guard_config`, `select_gate_report` (3441), `choose_author_report` (684), `check_workflows_against_policy` (2146), `load_base_policy` (2995), `_active_policy` (3422); `src/agent_cli/a38.py` `load_policy` (296), `verify_report`, `MAX_TIMEOUT_S` (77);
   `src/agent_cli/pr_guard_config.py` `one_review_for`
 - names: `agent_runner.github.approval_gate:evaluate`, `agent_runner.github.approval_gate:waived`, `agent_runner.github.approval_gate:current_pull`, `agent_runner.github.approval_gate:judge`, `agent_runner.github.approval_gate:release`, `agent_runner.github.approval_gate:withdraw`, `agent_runner.github.approval_gate:withdraw_repo`, `agent_runner.github.approval_gate:rule_of`,
@@ -162,7 +162,7 @@ Line numbers refer to 35e617f.
 - risk: high
 
 ### EB-02  Where the approval gate runs: the operator's setting on a platform device, and the environment taken from the hub URL
-- where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (285), `Policy.enabled` (125); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
+- where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (292), `Policy.enabled` (129); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
 - names: `agent_runner.github.approval_gate:placed`, `agent_runner.github.approval_gate:run`, `agent_runner.github.approval_policy:environment_of`, `agent_runner.github.approval_policy:Policy.enabled`, setting `APPROVAL_GATE`
 - kind: elect, local-state, choose
 - decides: that this device runs the gate when its operator set `APPROVAL_GATE=on` on a platform device (refused on an organization's device); that the environment is `dev` or `stg` by a `dev-` or `stg-` prefix of the hub host's first label and `prd` otherwise, an IP or `localhost` hub never running it; and that the policy's switch for that environment turns the gate on or off.

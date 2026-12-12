@@ -206,8 +206,10 @@ implementations check them.
     Audit `agent.pairing` (actor the device)
 - Endpoint: `GET /v1/device/sessions/{id}/orchestrator`
   - Auth / right: device of the session (`device:session`)
-  - Request → Response: → `{session_id,user_id,requested_at,requested,pairing}`; `user_id` = the task owner; `requested`: asked after the newest pairing of the session was registered and still allowed (draw and register keys); `pairing` = null or `{pairing_id,state,expires_at,handover:null|{ct,sig}}`; read resource `device.orchestrator`.
-    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked",pairing_id}]` (the reconcile of a missed hint; `revoked`: the newest pairing of the running session was revoked – replaced, disconnected, suspended or unfit – and the guest ends it and deletes its keys; every revocation of a session orchestrator also hints its device)
+  - Request → Response: → `{session_id,user_id,requested_at,requested,pairing}`; `user_id` = the task owner; `requested`: asked after the newest pairing of the session was registered and still allowed (draw and register keys); `pairing` = null or `{pairing_id,state,expires_at,handover:null|{ct,sig},claim}`;
+    `claim`: the hub's stored measurement of the claim in the session's VM (`hub.agent.vm_claim`: `claimed`, `missing` - the hub orders the restore - or null while the device reported nothing; ADR-320 §4), which the Telegram channel needs before it answers a text "reconnecting" (ADR-706); read resource `device.orchestrator`.
+    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: the newest pairing of the running session was revoked – replaced, disconnected, suspended or unfit – and the guest ends it and deletes its keys;
+    `restore`: the device measured the active orchestrator's claim `missing` in the session's VM and keeps its state, which it puts into the VM, ADR-320 §4; every revocation of a session orchestrator also hints its device)
 - Endpoint: `POST /v1/agent-pairings/{id}/orchestrator-handover`
   - Auth / right: browser session of the task owner (`owner`); an agent `403 forbidden`
   - Request → Response: `{ct,sig}` → `{pairing_id,session_id}`: `ct` the handover of §3 sealed to the session's key, `sig` the owner's signature over it (§11) checked under the registered identity (`401 signature_invalid`); only for a `confirmed` session pairing of the user before its claim deadline (`404 pairing_unknown`) while the session is allowed (`409 orchestrator_unavailable`);
@@ -1312,6 +1314,12 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
    `paused`; never while `prompt_waiting`); a pause that cannot go on now, one still paused a minute after that prompt
    and any state that lasts longer than a start are shown with their reason, since when and until when, followed live,
    and "Jetzt fortsetzen" stands where a resume is possible.
+   While the status is `connecting` with the reason
+   `claim_missing` (the agent is active and the session's device measured its claim missing in the session's VM after
+   a move to another VM; the hub orders the restore, ADR-320 §4) the page **starts no pairing**: it follows the status
+   until it is `running`, `connecting` without that reason (the hub revoked the agent - its claim was lost, or the
+   restore passed the hub's bound - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
+   followed live).
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
    the signed handover.
@@ -1319,6 +1327,11 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
    of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-320 §2); every
    other check of §11 stays.
    An expired sign-in is the normal sign-in (the route needs the unlocked identity).
+   **One
+   start at a time** across the tabs of the browser: the start holds a Web Lock of the user (`navigator.locks`); a tab
+   that opens the page while another one starts waits for it and then starts itself, which finds the orchestrator
+   running and opens it - one pairing, never two (a browser without Web Locks starts in each tab on its own; the hub
+   still takes a confirmation or handover of the same pairing again only with the same values).
 5. The page opens the task (`/o/{org}/t/{task}`, the Claude Code view).
 6. **Closing** its task (the task page, or another orchestrator of the person: `POST /v1/tasks/{task}/close`) ends its
    session and revokes its agent (`session_ended`, §11.5); the orchestrator stays the same one: its row and its fixed

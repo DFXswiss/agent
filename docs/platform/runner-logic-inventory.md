@@ -324,7 +324,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, admit, choose
   - Where: `src/agent_runner/github/approval_gate.py` `evaluate` (179), `waived` (294), `current_pull` (321), `reviews_sync` (345), `assess_sync` (410), `read_facts` (504), `publish` (691), `withdraw` (714), `withdraw_repo` (728), `release` (743), `judge` (781), `rule_of` (817), `apps` (844), `app_for` (867);
-    `src/agent_runner/github/approval_policy.py` `Rule.head_allowed` (87), `Policy.serves` (129), `load` (228), `override` (252); `src/agent_runner/github/approval-policy.json`;
+    `src/agent_runner/github/approval_policy.py` `Rule.head_allowed` (88), `Policy.serves` (133), `load` (235), `override` (259); `src/agent_runner/github/approval-policy.json`;
     the A38 guard's assessment it calls: `src/agent_cli/a38_guard.py` `assess_pull`, `collect_comments`, `fetch_pull`, `resolve_trusted_guard_config`, `select_gate_report` (3441), `choose_author_report` (684), `check_workflows_against_policy` (2146), `load_base_policy` (2995), `_active_policy` (3422); `src/agent_cli/a38.py` `load_policy` (296), `verify_report`, `MAX_TIMEOUT_S` (77);
     `src/agent_cli/pr_guard_config.py` `one_review_for`
   - Decides: whether a pull request gets the `agent/approval` check run `success` (open, no draft, a policy base, a head the release rule allows, no change under `.github/workflows/` or `.github/actions/`, no shared head, `mergeable` true, every required check present and green, the A38 review rule passed or waived by the owner's line;
@@ -334,7 +334,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: elect, local-state, choose
-  - Where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (285), `Policy.enabled` (125); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
+  - Where: `src/agent_runner/github/approval_gate.py` `placed` (1004), `run` (1011); `src/agent_runner/github/approval_policy.py` `environment_of` (292), `Policy.enabled` (129); `src/agent_runner/config.py` `APPROVAL_GATE` (78, 302, 444-448, 626); `src/agent_runner/github/tasks.py` `TaskSpec("github_approval_gate")` (49)
   - Decides: that this device runs the gate when its operator set `APPROVAL_GATE=on` on a platform device (refused on an organization's device); that the environment is `dev` or `stg` by a `dev-` or `stg-` prefix of the hub host's first label and `prd` otherwise, an IP or `localhost` hub never running it; and that the policy's switch for that environment turns the gate on or off.
   - Package: WP-29
 - ID: EB-06
@@ -645,8 +645,9 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: local-state, choose, measure-decide
-  - Where: `src/agent_runner/orchestrator/moves.py` `step` (168), `save` (114), `restore` (139), `_newest_cred` (62), `vouches` (194); `src/agent_runner/orchestrator/vm_retire.py` `flush` (24), `checkpoints` (48)
-  - Decides: When the claimed orchestrator's keys are read from a guest and kept, under which credential key epoch (the newest the device holds), when they are put into another VM, and that a paused orchestrator session without a checkpoint may still be moved by the golden switch because its state is kept here.
+  - Where: `src/agent_runner/orchestrator/moves.py` `step` (268), `save` (177), `restore` (190), `measure` (243), `restore_ordered` (280), `_newest_cred` (97), `vouches` (304); `src/agent_runner/orchestrator/vm_retire.py` `flush` (41), `pause` (60), `checkpoints` (70)
+  - Decides: When the claimed orchestrator's keys are read from a guest and kept, under which credential key epoch (the newest the device holds), what the claim in the session's VM measures and when it is reported, that a session with a handed-over orchestrator whose state is not kept is never moved (a binding hold),
+    and that a paused orchestrator session without a checkpoint may still be moved by the golden switch because its state is kept here; the moment of the restore into another VM is the hub's order.
   - Package: WP-13
 - ID: MI-30
   - Risk: high

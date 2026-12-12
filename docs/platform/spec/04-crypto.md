@@ -393,6 +393,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org member
+- Kind: `workflow.profile` / `resolution.profile` (`ref` = the workflow or resolution ID, a UUIDv7; `wg`, `task` empty; the names of a workflow with its statuses and transitions and of a resolution of the organization, ADR-906 §1; taken by the hub only while the feature `work_management` is on)
+  - Scope: org
+  - Author: user
+  - Right required at `lh` and at receipt: org admin
 - Kind: `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry)
   - Scope: org
   - Author: user
@@ -1845,6 +1849,11 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The query language (ADR-906 §6): with a request of the task list or the counters the hub part of a query – a tree of field names, operators, IDs, codes, numbers, days and function names – and the reader's time zone (`UTC` or the name of a zone of a region of the zone database); the hub keeps of them what it keeps of the other filters of a request.
   The text of a query, every name in it, the part over sealed values and a saved filter with its name and text stay sealed (`filter.profile`)
   - Purpose: filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history; the order of "Who started whom" in every browser of the person
+- Data: Workflows and statuses (ADR-906 §1): the structure of a workflow of an organization (`hub.workflow`, `hub.workflow_status`, `hub.workflow_transition`:
+  IDs, the category of a status, positions, which status is the default of its category, the two ends of a transition and its condition codes, versions, who created or archived it and when), the resolutions of an organization (`hub.resolution`:
+  IDs, positions, times), which workflow a topic uses (`hub.topic_workflow`), a task's own status and resolution (IDs) and the time of its last status change, and the audit rows of each change.
+  The names of workflows, statuses, transitions and resolutions are sealed events (`workflow.profile`, `resolution.profile`) and never reach the hub in clear
+  - Purpose: enforcing transitions and conditions, the moves a task may take, moving the tasks of a status that goes, filters and reports
 - Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
   - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).

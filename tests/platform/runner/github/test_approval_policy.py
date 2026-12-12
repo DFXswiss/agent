@@ -25,6 +25,7 @@ def shipped() -> dict[str, Any]:
 def test_the_shipped_policy_is_on_in_dev_only_and_serves_dfx() -> None:
     found = policy.load()
     assert found.check_name == "agent/approval"
+    assert found.check_app_id == 6080269  # "DFX Agent", the rulesets' integration_id (ADR-871 section 2)
     assert [found.enabled(name) for name in ("dev", "stg", "prd")] == [True, False, False]
     assert found.enabled(None) is False
     assert found.serves("DFXswiss/agent")
@@ -82,6 +83,12 @@ def change(path: list[Any], value: Any) -> dict[str, Any]:
         (["check_name"], DELETE, "misses keys"),
         (["check_name"], "bad\nname", "check_name"),
         (["check_name"], "gate ({base})", "check_name"),
+        (["check_app_id"], DELETE, "misses keys"),
+        (["check_app_id"], 0, "check_app_id"),
+        (["check_app_id"], -1, "check_app_id"),
+        (["check_app_id"], "6080269", "check_app_id"),
+        (["check_app_id"], True, "check_app_id"),
+        (["check_app_id"], 6080269.0, "check_app_id"),
         (["environments", "dev"], "yes", "environments.dev"),
         (["environments", "qa"], True, "unknown keys"),
         (["repositories"], "DFXswiss/*", "repositories"),
@@ -116,7 +123,9 @@ def test_every_form_error_fails_closed(path: list[Any], value: Any, message: str
 
 
 def test_the_a38_switch_over_goes_repository_by_repository_and_never_leaves_one_unjudged() -> None:
-    assert policy.load().a38_for("DFXswiss/app") == (False, False)  # shipped: the guards still judge everywhere
+    assert policy.load().a38_for("DFXswiss/app") == (False, False)  # shipped: the guards still judge the adopters
+    # shipped: this repository is in phase 3 (ADR-871 section 7): the gate judges A38 alone, no guard status required
+    assert policy.load().a38_for("DFXswiss/agent") == (True, True)
     accounts = ["github-actions[bot]"]
     data = change(
         ["a38"], {"inline": ["DFXswiss/app", "DFXswiss/agent"], "guard_removed": ["DFXswiss/app"], "accounts": accounts}

@@ -622,7 +622,8 @@ New audit actions: `auth.method_add`,
   - Request → Response: `{status?,urgency?,assignee_id?:uuid|null,topic_id?:uuid|null}` (at least one) → `{task}`: the ticket fields of ADR-107 §5; `completed` closes the task as `POST /v1/tasks/{task}/close` (audit `task.close`), `todo`/`inProgress` on a closed task reopen it without an agent (state `idle`);
     a value outside its list, a user that is no active member of the organization or a topic without a `topic.profile` in its org scope is `400 request_invalid` with the pointer; audit `task.fields` with the changed values.
     The fields are an extension point of the hub (`agent_hub/<area>/task_fields.py:FIELDS`, ADR-906): an area registers the fields of its columns, each with its form check, its check against the stored data, its audit value, whether a change notifies the watchers, what a move to another topic does to it and the feature it belongs to; the four fields here are the entries of the tasks area.
-    A name the hub does not take is refused at the body (pointer `""`), a value of another JSON type than its field's and a field whose feature is off (§4.1) at the field
+    A name the hub does not take is refused at the body (pointer `""`), a value of another JSON type than its field's and a field whose feature is off (§4.1) at the field.
+    With work management on (§4.6.7) the route also takes `status_id` and `resolution_id`, `status` is the category of a status ("the default status of that category"), and a status change under an own workflow needs a transition whose conditions hold (`409 conflict`, `detail.reason` `transition` or `condition`)
 - Endpoint: `POST /v1/tasks/{task}/links` **(new, ADR-455)**
   - Right: task:read on both tasks and task:write on either (INDEX rights `task:read`, `task:write`)
   - Request → Response: `{link_id,to_task_id,kind,direction?}` (`kind` `relates`, `blocks` or `duplicates`; `direction` `out`, the default, stores the link from `task` to `to_task_id`, `in` from `to_task_id` to `task`, e.g. "task is blocked by X" written from the task's side) → `{link}` (`task_link`, seen from `task`):
@@ -1564,6 +1565,153 @@ stays.
   state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
   the prompt at once, without the wait.
 
+#### 4.6.7 Workflows, statuses and resolutions (WM-02, ADR-906 §1)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off in the hub's
+environment the route does not exist (`404 not_found`), the two task fields below are `400 request_invalid` at their
+pointer, the two event kinds are `400 kind_not_allowed`, and a task row carries none of the three new fields.
+The hub
+holds IDs, codes, positions and times; the names are the sealed events `workflow.profile` and `resolution.profile`
+(§10).
+Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2).
+
+- Endpoint: `GET /v1/orgs/{org}/workflows`
+  - Right: org:member
+  - Body / response: `?archived=true` → `{workflows:[workflow_summary]}`: the live workflows, with `archived` the archived ones as well, newest first (`workflow_id` descending); at most 200, the stored bound, so the answer is whole.
+    `workflow_summary {workflow_id, version, created_by, created_at, archived_at, live_statuses, live_transitions, topics}`: the three numbers are the hub's
+- Endpoint: `GET /v1/orgs/{org}/workflows/{workflow}`
+  - Right: org:member
+  - Body / response: → `{workflow}`: the summary with `statuses:[{status_id, category, category_default, archived_at}]` and `transitions:[{transition_id, from_status_id|null, to_status_id, conditions:[code], archived_at}]`, every stored one in its order (the place in the list is the position), archived ones with `archived_at`
+- Endpoint: `PUT /v1/orgs/{org}/workflows/{workflow}`
+  - Right: org:admin
+  - Body / response: `{expected_version, statuses:[{status_id, category, category_default?, archived?, move_to?}], transitions:[{transition_id, from_status_id?:uuid|null, to_status_id, conditions?, archived?}]}` → `{workflow}`: the whole workflow, with client-chosen UUIDv7 IDs.
+    `expected_version` 0 creates it, otherwise it is the stored version (`409 version_conflict` with `detail.expected`, the stored version).
+    Rules and refusals below
+- Endpoint: `POST /v1/orgs/{org}/workflows/{workflow}/archive`, `…/unarchive`
+  - Right: org:admin
+  - Body / response: `{}` → `{workflow}`: a workflow a topic still uses is not archived (`409 conflict`, `detail.reason` `in_use`); a repetition changes nothing
+- Endpoint: `GET /v1/orgs/{org}/resolutions`
+  - Right: org:member
+  - Body / response: `?archived=true` → `{resolutions:[{resolution_id, position, created_by, created_at, archived_at}]}` by position, then ID; at most 100, the stored bound.
+    The built-in resolution has no row
+- Endpoint: `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  - Right: org:admin
+  - Body / response: `{position}` (0-9999) → `{resolution}`: a new resolution under the client-chosen UUIDv7, or the new position of a stored one
+- Endpoint: `POST /v1/orgs/{org}/resolutions/{resolution}/archive`, `…/unarchive`
+  - Right: org:admin
+  - Body / response: `{}` → `{resolution}`: an archived resolution stays on the tasks that hold it and is offered no more
+- Endpoint: `GET /v1/orgs/{org}/topics/work`
+  - Right: org:member
+  - Body / response: `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects.
+    A topic the list does not name uses the built-in default workflow
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
+  - Right: org:member
+  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null}`, what the hub holds about a topic (`404` for an unknown topic)
+- Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/workflow`
+  - Right: org:admin
+  - Body / response: `{workflow_id:uuid|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow.
+    A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise)
+- Endpoint: `GET /v1/tasks/{task}/transitions`
+  - Right: task:read
+  - Body / response: → `{task_id, workflow_id|null, category, status_id|null, transitions:[{transition_id|null, to_status_id|null, category, blocked_by:[{condition, field|null}]}]}`: the moves the task may take now, from its final status (`status_id`; a task whose move waits for the job is answered in the status the move takes it to)
+
+**The status of a task.**
+`task_row.status` keeps its three codes and is the category of the task's status;
+`status_id` is an own status of the workflow of the task's topic, null the default status of the category - its one
+stored form, also under the built-in default workflow, in which every task without a topic and every task of a topic
+without an own workflow stands.
+`resolution_id` null on a completed task is the built-in resolution, on any other task
+none.
+`status_at` is the time of the last status change.
+A trigger of `hub.task` keeps the row valid for every writer
+(02-data-model.md §2.4.6).
+
+**A status change** is part of `PUT /v1/tasks/{task}/fields`, which takes two more fields: `status_id` (a live status
+of the workflow of the task's topic, `400` at `/status_id` otherwise; the category follows it, and a `status` of the
+same request that names another category is `400` at `/status`; null: the default status of the category) and
+`resolution_id` (a live resolution of the organization, or the one the task holds, for a task that is completed once
+the request is applied, `400` at `/resolution_id` otherwise; null: the built-in one).
+`status` alone means "the default
+status of that category".
+Under an own workflow the change needs a live transition from the task's status, or from
+every status, to the target whose conditions all hold for the task as the request leaves it: otherwise `409 conflict`
+with `detail.reason` `transition` (no transition leads there) or `condition` with `detail.conditions`, the codes that
+fail.
+Under the built-in default workflow every change is allowed, as before.
+A move to another topic keeps the
+category: a status that is a live status of the target topic's workflow in that category stays, any other becomes the
+default status there; no transition is checked for the move.
+While a change of the workflow or of the topic's workflow
+holds the workflow's row the request is `503 unavailable` with `Retry-After`.
+The hub's own status changes - the first
+prompt of a captured task, `POST /v1/tasks/{task}/close`, a reopening, a task booked as completed - pass no transition
+and no condition and leave the task in the default status of the target category (ADR-906, open decision D-906-10).
+
+**Conditions** are codes of a closed catalog the hub judges (`contracts/common.json`, `workflow_condition`):
+`assignee_required` (the task has a person) and `resolution_required` (the move names a resolution; the built-in one
+does not meet it).
+`blocked_by` of the transitions read names each failing condition with `field`, the field of the
+fields route whose value in the same request can satisfy it, so no client judges a transition.
+A transition carries
+at most 8.
+
+**A workflow written whole.**
+Exactly one status per category is `category_default`, named when the workflow is
+created; it is never archived.
+Set once: a status's `category` and `category_default`, a transition's two ends.
+A
+stored status or transition the body leaves out is refused; `archived: true` archives one, `archived: false` takes
+that back.
+Two live transitions between the same two statuses are `409 conflict` with `detail.reason` `exists`; a
+request for an archived workflow is `409 conflict` with `archived`; an ID stored under another workflow or
+organization is `409 id_conflict`.
+Everything else out of form is `400 request_invalid` with its pointer.
+
+**A status that goes** (ADR-906 §1; §12, invariant 1, the container rule).
+A request that archives a status may name
+`move_to`, a live status of the same category; else the default status of the category takes over.
+The hub stores
+who takes over with the archived status, archives the live transitions from and to it in the same transaction and
+moves the tasks that hold it - also the tasks the admin cannot read or write.
+A topic given another workflow hands
+its tasks over the same way: `mapping`, stored with the topic, names the status that takes over, a status it does not
+name is taken over by the default status of its category.
+**A move is bounded:** one transaction moves at most 2000
+tasks.
+The request moves its share; the hub job `workflows.moves` (every 5 s, at most five steps of 2000 tasks per
+pass, each step its own transaction) moves the rest from what the rows store, also after a restart and whatever the
+feature switch says.
+Until its step a task still names the status that went - an archived status, or a status of the
+topic's former workflow -, which takes no new task.
+**Where a waiting task goes is fixed by the stored configuration
+alone** and is where a move of every change in one go had taken it, also when further changes come before the job
+(ADR-906 §1, "The invariant of a move that waits"): a status that goes takes over every stored successor and every
+`mapping` value of a topic of its workflow that named it; a topic's new `mapping` is stored carried forward for every
+status its tasks still hold; an archive moves only the tasks of topics that use the workflow, the others go by their
+topic's `mapping`.
+A status change of a waiting task and the transitions read start from that final status.
+Two
+changes wait for the job and are `409 conflict` with `detail.reason` `moving` meanwhile: taking back the archive of a
+status whose tasks still wait, and giving a topic back a workflow some of its tasks still wait to leave.
+A status that
+stays archived may be sent back with its stored `move_to` (the body is the whole workflow); another `move_to` is
+`400`.
+Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
+`status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame.
+The answer
+names no task and no number of tasks.
+A task's category never changes by configuration.
+
+**Bounds.** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization
+(`413 quota_exceeded`, `detail.quota` scope `org`); 30 live statuses and 200 live transitions per workflow
+(`413 quota_exceeded`, scope `workflow`, with the pointer of the list); 100 stored statuses and 400 stored transitions
+per workflow, the bounds of the request's lists.
+The stored bounds keep the sealed `workflow.profile` below the event
+size limit (§12).
+
+**Audit:** `workflow.put`, `workflow.archive`, `workflow.unarchive`, `resolution.put`, `resolution.archive`,
+`resolution.unarchive`, `topic.workflow` on the organization, target the workflow, resolution or topic.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -1613,7 +1761,8 @@ a repeat of the stored record with another `app` `400 request_invalid` (`/app`);
 | `PUT /v1/github-identities/{id}/workgroups` | user | `{wg_ids}` → `{}`: the complete list of workgroups of its organization a company record is enabled for (ADR-113 §2; only there may a task choose it, a workgroup make it its default and the organization's default act); active admins of the owning organization (`403 forbidden`);
 a personal record or a private organization `403 identity_forbidden`; an unknown record `404`, a workgroup of another organization or an archived one `404`; a workgroup twice `400 request_invalid`; a workgroup taken off the list loses its default naming the record; a non-empty list `409 peer_outdated` while a device of the organization has not announced `github.enablement`;
 audit `github.enablement {workgroups,added,removed}`; hint `reconcile` to the organization's devices |
-| `GET /v1/me/subscriptions` | user | → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
+| `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
+another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
 `since` since when – or `null`; kept in `subscription_need` from the measuring device's `quota.need` until a reading without one; SUB-NEED, 05-runner.md §10.6a) (`duplicate`: the primary record's account is already a subscription of one of the caller's organizations, the selection skips it;
 HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest change first) with its newest reading `{fetched_at,device_id,unreadable,windows:[{window,used_percent,resets_at,severity}]}` or `null` (the primary record's from the owner's quota windows of the newest measuring device, a further one's from `subscription_quota`;
@@ -2749,6 +2898,13 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples}` (the memory and CPU timeline of one ended job of a work VM;
     its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample, or the device is the one the hub handed a `test.run` or CI check of that session to, open or ended, `handover.runs.handled_for`)
   - Effect: `job_memory` (the first report of a job counts)
+- `item_kind`: `orchestrator_claim` **(ADR-320 §4)**
+  - Body: `{session_id,pairing_id,claim:"claimed"|"missing",kept,outcome,at}` (`outcome`: an error code of the last restore the hub ordered, or null)
+  - Effect: the claim of the session's active orchestrator in the session's VM as the device measured it (`device:session`: an unknown session `404 not_found`, one of another device `403 forbidden`;
+    a pairing that is not the session's active orchestrator, or a report older than the stored one, changes nothing): stored as `hub.agent.vm_claim` - `claimed`, `missing` (kept:
+    the hub lists `orchestrators` step `restore`, hints the device `session.orchestrator` when the report makes it list one, and the hosted orchestrator's status is `connecting`) or `lost` (missing with nothing kept, or still `missing` after `RESTORE_BOUND_SECONDS` = 1800 s of ordered restore,
+    counted only while the session is `working` or `idle` from the later of the hub's time of the first `missing` report and the session's last resume, `vm_claim_missing_since`; a paused session is never revoked by the bound: the agent is revoked `session_ended`, its streams closed, the device hinted `session.orchestrator`; without a further report the hub's job `agents.restore_bound` does it);
+    the device view `GET /v1/device/sessions/{id}/orchestrator` names the stored claim as `pairing.claim` (`11-agent-access.md` §11)
 - `item_kind`: `audit`
   - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered;
     the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
@@ -3848,6 +4004,11 @@ A result without `dedupe_tag` (written by a runner before this rule) is no origi
     org scope like `topic.profile`, `ref` = the filter ID; the newest event of the author of a `ref`'s first event wins; not delivered to devices; the hub takes the kind only while the feature `work_management` is on (`kind_not_allowed` otherwise, and no read names it), stored events stay.
     While the feature `work_management` is off the kind is no kind of the hub (ADR-906 §11): an event of it is refused by rule E3 like one of a kind the hub never had (`400 kind_not_allowed`), and a read that names it in `kinds` is `400 request_invalid`, byte for byte the answer for a kind the hub never had (the hub refuses an unknown kind in `kinds`, it does not ignore it).
     A client therefore names the kind in a read only while `features` of `GET /v1/config` says the feature is on: the web client leaves it out of the kinds of its pull after `resync` otherwise (`web/src/core/work/kinds.ts`, `contracts/vectors/features/kinds.json`), so that pull is answered as before
+- Kind: `workflow.profile`
+  - Body: `{name,statuses,transitions?}` (the names of a workflow, ADR-906 §1: `name` and every status and transition name 1–60 characters on one line; `statuses` status ID → name, at most 100, `transitions` transition ID → name, at most 400 - the stored statuses and transitions, archived ones included; `contracts/events/objects.json#/$defs/body_workflow_profile`);
+    org scope, header `wg=""`, `task=""`, `ref` = the workflow ID; written by an admin (right `org_admin`); the newest event of a `ref` wins; not delivered to devices; the hub takes the kind only while the feature `work_management` is on (`kind_not_allowed` otherwise, and no read names it), stored events stay
+- Kind: `resolution.profile`
+  - Body: `{name}` (the name of a resolution, 1–60 characters on one line, ADR-906 §1; the built-in resolution has none); like `workflow.profile`, `ref` = the resolution ID
 - Kind: `task.meta`
   - Body: `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""`
 - Kind: `task.fields`

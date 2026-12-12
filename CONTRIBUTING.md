@@ -54,7 +54,7 @@ The review does not change files.
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
   Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
 - Push the branch to this repository or to a fork of it.
-  GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+  A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
 - Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication").
   A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)).
@@ -78,7 +78,8 @@ The review does not change files.
 - **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
   Reviews run at once; they do not depend on the tests.
   **CI start rule: no CI before Review 1** ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the owner's rule, superseding the start parts of [ADR-889](docs/platform/adr/889-one-ci-start-rule.md);
-  also for the platform checks `agent/<name>` of agent.dfx.swiss): (1) on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists - no light check, no signal (`a38 pr event`), no guard job, no review bot, no platform check.
+  also for the platform checks `agent/<name>` of agent.dfx.swiss): Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository has no guard workflow and no `a38 pr event`:
+  the platform's approval gate judges A38, and every statement of this rule about the guard's job and the signal applies to the repositories of the rule that still install them. (1) on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists - no light check, no signal (`a38 pr event`), no guard job, no review bot, no platform check.
   Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the pull request through the API, check out no code of it and build or test nothing.
   Two limits hold for every claim of this rule.
   First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
@@ -302,13 +303,25 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
 [docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
-report for the current head and a review record as separate comments, and the
-guard workflow owns leaving draft.
+report for the current head and a review record as separate comments.
+The
+approval gate of agent.dfx.swiss judges these rules itself: this repository
+runs no A38 guard workflow any more, and its check run `agent/approval` turns
+green only when every A38 rule holds on the current head
+([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
+section 7, phase 3).
+Draft and Ready are the author's: no guard leaves draft
+here.
 The configuration is
 [`.github/a38.json`](.github/a38.json) and
-[`.github/pr-guard.json`](.github/pr-guard.json).
-Bootstrap of this policy
-follows the approval path in the standard.
+[`.github/pr-guard.json`](.github/pr-guard.json); the gate reads both from the
+tip of the base branch.
+A change of either file is a policy migration that a
+person decides.
+The guard guide [docs/a38-guard.md](docs/a38-guard.md) and the
+statements of the CI start rule above about the guard's job and `a38 pr event`
+describe their installation in the other repositories of the rule
+([examples/](examples/)).
 
 ## Ready for review
 
@@ -371,9 +384,9 @@ This public repository uses GitHub Actions.
 `skipped` and `cancelled` are not green unless the workflow documents that skip.
 The light checks (`platform-static`, `platform-pr-check`) of an ordinary pull request run only once a Review 1 comment names its current head ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md)): before that the head has no run of them, which is not green, and a head pushed after Review 1 needs a new Review 1 comment.
 A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run.
-When the author has write, or a write collaborator (a GitHub `User` with `write`, `maintain` or `admin`) marked it ready, the guard holds Ready through red or missing CI (`write_ready_reason` "author has write" / "ready by write collaborator", `src/agent_cli/pr_lifecycle.py`, ADR-889): a pull request held Ready without a green run of its light checks on its head must not be merged.
-The release pull requests (drafts of `auto-release-pr.yaml`) run their light checks on their own pull request events from this repository's branch, without a label and without Review 1; the guard does not act on them (`.github/pr-guard.json` excludes `staging` and `main`).
-The heavy suites run only by hand and are no check of the pull request.
+No workflow of this repository moves a pull request between Draft and Ready any more (ADR-871 phase 3): a pull request marked Ready without a green run of its light checks on its head must not be merged.
+The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`).
+The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1. The heavy suites run only by hand and are no check of the pull request.
 A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
 The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
 7. Stay draft until both review runs are valid for this head and CI above is green on this head.

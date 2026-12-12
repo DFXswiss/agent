@@ -84,7 +84,10 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `agent`
   - Columns: delegated agent access of a user (`11-agent-access.md` §2, migration 0010): `id` PK, `user_id` NULL, `kem_pub`, `sig_pub`, `state`, `bundle_ct`, `label_ct`, `claim_hash`, `claim_misses`, `source`, `created_at`, `expires_at`, `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`;
     hub migration 0026 (ADR-082): `own_identity` bool, `held_identity` bool (default true), `gen` int NULL, `cert` bytea(64) NULL, `user_ct` bytea NULL (sealed user anchor, in `bundle_ct`'s place), `session_id` uuid NULL, `revoked_reason` NULL CHECK in (`revoked`,`replaced`,`unclaimed`,`session_ended`);
-    KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row)
+    KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row);
+    migration `20261212103500_orchestrator_vm_claim` (ADR-320 §4): `vm_claim` NULL CHECK in (`claimed`,`missing`,`lost`), `vm_claim_at` timestamptz NULL (exactly with `vm_claim`), `vm_claim_outcome` text NULL (an error code), `vm_claim_missing_since` timestamptz NULL (the hub's time of the first `missing` report without a `claimed` one between,
+    restarted when the session comes back into `working` or `idle` from a pause; set whenever `vm_claim` is `missing`, kept when it becomes `lost`, cleared by `claimed`): the claim in the session's VM as its device last reported it (outbox item `orchestrator_claim`);
+    a claim still `missing` 1800 s after `vm_claim_missing_since` while its session is `working` or `idle` becomes `lost` and revokes the agent (`orchestrator.RESTORE_BOUND_SECONDS`); a paused session's agent is never revoked by the bound
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
 - Table: `request_nonce`
   - Columns: (`key_id`,`nonce`) PK, `seen_at`
@@ -533,6 +536,54 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
   - Columns: (`object_id` → `attachment_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.14), `sha256` bytea
   - Notes: ciphertext only; inside the transactional backup
 
+#### 2.4.6 Workflows, statuses and resolutions (WM-02, ADR-906 §1)
+
+Migration `20261211180655_workflows`.
+IDs, codes, positions and times only; every name is a sealed event of the
+organization (`workflow.profile`, `resolution.profile`).
+An organization, user or topic ID has no foreign key (an
+organization and a user as on `task`; a topic is the `ref` of an event).
+Nothing is deleted: the writer role has
+`SELECT`, `INSERT`, `UPDATE` on the five tables, and every overwritten value is kept (§2.10).
+
+- Table: `workflow`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `version` integer NOT NULL DEFAULT 1 CHECK ≥ 1, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL, `archived_by` uuid NULL; CHECK `workflow_archived` (both archive columns set or both NULL); index `workflow_org` (`org_id`, `id` DESC)
+  - Notes: a workflow of an organization; `version` rises with every change and is the `expected_version` of the next write; at most 50 live and 200 stored per organization
+- Table: `workflow_status`
+  - Columns: `id` uuid PK, `workflow_id` uuid NOT NULL FK `workflow`, `org_id` uuid NOT NULL, `category` text NOT NULL CHECK in (`todo`,`inProgress`,`completed`), `position` integer NOT NULL CHECK ≥ 0, `category_default` boolean NOT NULL DEFAULT false, `archived_at` timestamptz NULL, `archived_by` uuid NULL (who archived it),
+    `move_to` uuid NULL FK `workflow_status` (the status that takes over its tasks; NULL: the default status of its category; both cleared when the archive is taken back); CHECK `workflow_status_default_live` (a default status is not archived); unique index `workflow_status_default` (`workflow_id`, `category`) WHERE `category_default`;
+    index `workflow_status_workflow` (`workflow_id`, `position`, `id`)
+  - Notes: a status of a workflow; `category` and `category_default` are set once; exactly one default status per category; at most 30 live and 100 stored per workflow
+- Table: `workflow_transition`
+  - Columns: `id` uuid PK, `workflow_id` uuid NOT NULL FK `workflow`, `org_id` uuid NOT NULL, `from_status_id` uuid NULL FK `workflow_status` (NULL: from every status), `to_status_id` uuid NOT NULL FK `workflow_status`, `conditions` jsonb NOT NULL DEFAULT `'[]'` CHECK array (condition codes), `position` integer NOT NULL CHECK ≥ 0, `archived_at` timestamptz NULL;
+    unique index `workflow_transition_pair` (`workflow_id`, COALESCE(`from_status_id`, the nil UUID), `to_status_id`) WHERE `archived_at` IS NULL; index `workflow_transition_workflow` (`workflow_id`, `position`, `id`)
+  - Notes: a transition of a workflow; its two ends are set once; one live transition per pair; at most 200 live and 400 stored per workflow
+- Table: `resolution`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `position` integer NOT NULL CHECK ≥ 0, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `resolution_org` (`org_id`, `position`, `id`)
+  - Notes: a resolution of an organization; the built-in resolution has no row; at most 20 live and 100 stored per organization
+- Table: `topic_workflow`
+  - Columns: `topic_id` uuid PK, `org_id` uuid NOT NULL, `workflow_id` uuid NULL FK `workflow`, `mapping` jsonb NOT NULL DEFAULT `'{}'` CHECK object (the mapping of the last change: status of the former workflow → status of the new one or null, by which the job `workflows.moves` finishes the move), `updated_by` uuid NOT NULL, `updated_at` timestamptz NOT NULL;
+    index `topic_workflow_use` (`org_id`, `workflow_id`, `topic_id` DESC)
+  - Notes: the workflow a topic uses; a topic without a row, or with `workflow_id` NULL, uses the built-in default workflow, which has no rows
+
+`task` gains three columns: `status_id` uuid NULL FK `workflow_status` - the own status of the task in the workflow
+of its topic, NULL the default status of the category `status`, its one stored form (index `task_status_id`
+(`status_id`) WHERE `status_id` IS NOT NULL) -, `resolution_id` uuid NULL FK `resolution` - NULL on a completed task
+is the built-in resolution, on any other task none - and `status_at` timestamptz NOT NULL, the time of the last
+status change.
+The migration fills `status_at` of the existing rows with the time of the task's newest audit row of a
+status change (`task.close`, or `task.fields` with a status), else `closed_at`, else `created_at`; no other value of
+an existing row changes, so every existing task is in the default status of its category.
+
+The trigger `task_workflow_status` (BEFORE INSERT OR UPDATE on `task`, function `hub.task_workflow_status()`) keeps
+the row valid for every writer - this release, the previous hub code and whatever the feature switch says (ADR-906
+§12, invariants 6 and 10) - and only repairs the row as it would be stored: on an insert and whenever the category,
+`status_id` or `topic_id` differs from the old row, a `status_id` that is not a live, non-default status of the
+task's category in the workflow of its topic becomes NULL; `resolution_id` becomes NULL when the task is not
+completed; `status_at` is `created_at` on an insert that names none, and on a change of the category or of
+`status_id` that the statement did not time itself the `state_at` of a statement that changes the state, else the
+time of the transaction.
+
 ### 2.5 Operations
 
 - Table: `operation`
@@ -934,6 +985,9 @@ transition clears), `session_access` (every replaced access order of a session, 
 `20261211124936_auto_merge`), `host_bridge` (w `enabled`, `switched_at`: the bridge's last poll, `seen_at` and the
 polling `agent_id`, is no change; since `20261212134333_host_bridge_history_polls`) and `host_release` (ADR-904 stage
 S4a, `20261212012623_host_bridge`),
+`workflow`, `workflow_status`, `workflow_transition`, `resolution`, `topic_workflow` (ADR-906 §1: archived or
+overwritten by their next change, `20261211180655_workflows`), `task` again (trigger `task_history_workflow`,
+w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
 `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 

@@ -37,7 +37,11 @@ AUTHOR = {"id": 1001, "login": "author", "type": "User"}
 GUARD_BOT = "github-actions[bot]"
 CHECK = "agent/approval"
 A38_STATUS = "A38 / report (develop)"
-POLICY = approval_policy.load()
+SHIPPED = approval_policy.load()
+POLICY = replace(SHIPPED, a38_guard_removed=())
+"""The shipped policy in phase 2 for this repository (ADR-871 section 7): the gate's own assessment and the guard's
+status both required. The shipped file is in phase 3 (`PHASE_3`, `test_the_shipped_policy_...`); phase 2 stays proved
+because it is the state every adopter passes through and the way back of section 9."""
 RULE = POLICY.rule
 PATTERNS = json.dumps(
     {
@@ -432,9 +436,22 @@ def judged(world: World, policy: approval_policy.Policy = POLICY) -> tuple[str, 
 # -- the tests ---------------------------------------------------------------------------------------------------------
 
 
-def test_the_shipped_policy_judges_a38_inline_for_this_repository() -> None:
-    assert POLICY.a38_for(REPO) == (True, False)
-    assert POLICY.a38_for("DFXswiss/app") == (False, False)  # the other adopters stay on the guard (phase 1)
+def test_the_shipped_policy_judges_a38_inline_for_this_repository_without_the_guard() -> None:
+    assert SHIPPED.a38_for(REPO) == (True, True)  # phase 3: the gate judges A38 alone
+    assert SHIPPED == PHASE_3
+    assert SHIPPED.a38_for("DFXswiss/app") == (False, False)  # the other adopters stay on the guard (phase 1)
+
+
+def test_the_shipped_policy_approves_without_any_guard_status_and_refuses_an_unmet_rule() -> None:
+    """Phase 3 as shipped: no guard posts `A38 / report` any more; the head is approved on the gate's own judgment
+    alone, and an A38 rule that does not hold keeps it red."""
+    world = meeting_a38()
+    world.statuses = []
+    assert judged(world, SHIPPED) == ("success", f"{APPROVED}\n{FOOTER}")
+    world.comments = [comment for comment in world.comments if comment["id"] != 300]  # no author report
+    conclusion, summary = judged(world, SHIPPED)
+    assert conclusion == "failure"
+    assert summary.splitlines() == ["- A38: no author local-CI report comment on this pull request", FOOTER]
 
 
 APPROVED = "Every condition of the approval policy holds for this head."
