@@ -1981,7 +1981,12 @@ Names and bodies are opened with the workgroup key; a row without its key reads 
   for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
   `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
   ended shows its outcome at once) and never reads the
-  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
+  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). A link past the bound of ADR-608
+  shows the hub's `untold` on its line: why its conflict was not told to the agent, or why nobody read it, in the
+  catalog's words, and since when (the first report of the conflict, the last read, or the link's creation, as the
+  hub's `basis` says) - the reason the attention text of `blocked/conflict_untold` points to; the frame `pr_watch`
+  sets or clears it live. An entry whose record is `blocked/conflict_untold` loads its task's list also without a
+  link of its own: the list then holds the closed task's link the task works on (`watching_task_id`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A
   person's link can be removed ("Unlink"); a device's link stays.
