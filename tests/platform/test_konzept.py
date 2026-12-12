@@ -32,7 +32,9 @@ LAST_SHORT_VERSION_ADR = 56
 # part A is deliberate only: the new digest is set here in the same commit, and the commit says why.
 # 2026-12-11: the client had the private server repository in §7 point 3 and §14 point 3 reworded neutrally (part D,
 # "Kürzungen").
-PART_A_SHA256 = "668c0917225a600d5ef8dd50a0aa880b34e692620a17455d7bddad7841847aca"
+# 2026-12-12 (ADR-1040): the digest covers the wording without the line breaks (every run of whitespace one space), so
+# that part A could be reflowed to one sentence per line; the wording is the one of the digest before, unchanged.
+PART_A_SHA256 = "37104f3cb44543b95be933efa5341180301f9a6a5357ed427d7989152fe3e916"
 # Rule numbers given out before their entry in part B exists: the number is taken (implementation and requirement row
 # carry it), the entry waits for the owner's word. Such a number counts for the gapless numbering, must not appear as
 # a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove
@@ -197,11 +199,11 @@ def adr_problems(adrs: Path, offered: set[str]) -> list[str]:
 
 
 def part_a_digest(text: str) -> str:
-    """Digest of part A (from its heading up to part B) with the anchors removed and line ends normalised."""
+    """Digest of the wording of part A (from its heading up to part B): anchors removed, every run of whitespace one
+    space, so that line breaks (one sentence per line, ADR-1040) do not count."""
     part = text.split("\n## Teil A", 1)[1].split("\n## Teil B", 1)[0]
     part = ANCHOR_SPAN_RE.sub("", part)
-    lines = [line.rstrip() for line in part.splitlines()]
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    return hashlib.sha256(" ".join(part.split()).encode("utf-8")).hexdigest()
 
 
 def part_a_problems(offered: set[str]) -> list[str]:
@@ -390,3 +392,11 @@ def test_part_a_digest_ignores_anchors_only() -> None:
     plain = "y\n## Teil A\n- Satz.\n## Teil B\n"
     assert part_a_digest(text) == part_a_digest(plain)
     assert part_a_digest(text) != part_a_digest(plain.replace("Satz", "Satz geändert"))
+
+
+def test_part_a_digest_ignores_line_breaks() -> None:
+    """One sentence per line (ADR-1040) changes the line breaks of part A, not its wording."""
+    one_line = "x\n## Teil A\n- Erster Satz. Zweiter Satz.\n## Teil B\n"
+    two_lines = "x\n## Teil A\n- Erster Satz.\n  Zweiter Satz.\n## Teil B\n"
+    assert part_a_digest(one_line) == part_a_digest(two_lines)
+    assert part_a_digest(one_line) != part_a_digest(two_lines.replace("Zweiter", "Dritter"))

@@ -5098,7 +5098,8 @@ KONZEPT_SUPERSEDED = (
 def _adr_parts() -> dict[str, str]:
     """The summary, point 1 of section 1 and the consequences of ADR-902, each whitespace-normalised."""
     text = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
-    summary = next(line for line in text.splitlines() if line.startswith("- Summary:"))
+    # the summary entry with its continuation lines (one sentence per line, ADR-1040)
+    summary = text.split("\n- Summary:", 1)[1].split("\n\n", 1)[0]
     section = text.split("### 1. GitHub Actions of this repository", 1)[1]
     point_1 = section.split("\n1. **Light workflows**", 1)[1].split("\n2. **The gate**", 1)[0]
     return {
