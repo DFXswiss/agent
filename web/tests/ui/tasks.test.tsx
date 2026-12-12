@@ -910,7 +910,12 @@ describe('task list and home', () => {
         .map((node) => node.textContent);
     // until the hub answered, a figure is a dash: never a number of the browser's own
     expect(figures()).toEqual(['All tasks–', 'To do–', 'Begun–', 'Completed–']);
+    // … and the way to the full list is the plain link, without a number, while the counters are not read
     expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    const plain = screen.getByTestId('tasks.summary.remainder');
+    expect(plain).toHaveTextContent(/^Show all tasks$/);
+    expect(plain).toHaveAttribute('href', `${base}/all`);
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
     await waitFor(() => expect(answer).not.toBeNull());
     // the counters are this workgroup's
     expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)[0]!.target).toContain(`wg=${t.wg}`);
@@ -922,6 +927,10 @@ describe('task list and home', () => {
     const all = screen.getByTestId('tasks.summary.show-all');
     expect(all).toHaveTextContent(/^Show all 1,234$/);
     expect(all).toHaveAttribute('href', `${base}/all`);
+    expect(all).toHaveAttribute('data-total', '1234');
+    // one way to the full list: the plain link gave way to the one with the number
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     // the pages of the workgroup
     expect(screen.getByTestId('tasks.pulls')).toHaveAttribute('href', `${base}/pulls`);
@@ -953,6 +962,56 @@ describe('task list and home', () => {
     expect(
       analysis.compareDocumentPosition(screen.getByTestId('tasks.list')) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it('needs no way to the full list for ten tasks or fewer, and keeps one and says so when the counters fail', async () => {
+    const t = await taskWorld();
+    const base = `/o/${t.org}/w/${t.wg}`;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    let total: number | null = 10;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      if (total === null) throw new HubError('unavailable', 503);
+      return {
+        total,
+        by_status: { todo: total, inProgress: 0, completed: 0 },
+        by_urgency: { low: 0, normal: total, high: 0, urgent: 0 },
+        by_situation: none,
+      };
+    });
+    mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], base);
+    const total_ = () => screen.getByTestId('tasks.summary.figure.total');
+    const reread = () =>
+      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    // the hub counts ten tasks: the landing page shows them all, no link is needed
+    await waitFor(() => expect(total_()).toHaveTextContent(/^All tasks10$/));
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    // one more: the link with the number of the hub
+    total = 11;
+    reread();
+    await waitFor(() => expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent(/^Show all 11$/));
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    // the read of the counters fails: the page says so, the figures are dashes again (never the numbers of an earlier
+    // read) and the way to the full list stays, without a number
+    total = null;
+    reread();
+    const failed = await screen.findByTestId('tasks.summary.error');
+    expect(failed).toHaveAttribute('role', 'alert');
+    expect(failed).toHaveTextContent(/^The counts could not be loaded\.$/);
+    expect(total_()).toHaveTextContent(/^All tasks–$/);
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveTextContent(/^Show all tasks$/);
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `${base}/all`);
+    // the counters are read again: the failure is gone
+    total = 11;
+    reread();
+    await waitFor(() => expect(screen.queryByTestId('tasks.summary.error')).toBeNull());
+    expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent(/^Show all 11$/);
   });
 
   it('searches the titles on the sub-page of all tasks and clears the search with "Reset"', async () => {

@@ -35,6 +35,7 @@ import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
+import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { HomeScreen, HomeSituationScreen, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
@@ -1103,7 +1104,7 @@ describe('the one overview of all tasks', () => {
     // none is removed
     const more = screen.getByTestId('overview.more');
     expect(more).toHaveAttribute('data-open', 'false');
-    expect(within(more).getByTestId('overview.more.toggle')).toHaveTextContent(/^More situations4$/);
+    expect(within(more).getByTestId('overview.more.toggle')).toHaveTextContent(/^More situations$/);
     expect(within(more).getByTestId('overview.more.toggle')).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(within(more).getByTestId('overview.more.toggle'));
     expect(screen.getByTestId('overview.more')).toHaveAttribute('data-open', 'true');
@@ -1250,7 +1251,7 @@ describe('the one overview of all tasks', () => {
     // the other organizations are a detail of the summary (C6): behind a control that says how many they are
     const others = screen.getByTestId('overview.elsewhere');
     expect(others).toHaveAttribute('data-open', 'false');
-    expect(within(others).getByTestId('overview.elsewhere.toggle')).toHaveTextContent(/^In other organizations1$/);
+    expect(within(others).getByTestId('overview.elsewhere.toggle')).toHaveTextContent(/^In other organizations \(1\)$/);
     expect(screen.queryByTestId('overview.elsewhere.org')).toBeNull();
     fireEvent.click(within(others).getByTestId('overview.elsewhere.toggle'));
     expect(within(screen.getByTestId('overview.elsewhere.list')).getAllByTestId('overview.elsewhere.org')).toHaveLength(
@@ -1427,7 +1428,7 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     const t = await taskWorld();
     paged(t, ['c', 'a', 'b', 'y', 'x'], 50);
     serve(t, () => SUMMARY);
-    // "x" and "y" have no readable title: they match no search text and stand first by title, in the order of their IDs
+    // "x" and "y" have no readable title: they match no search text and stand last by title, in the order of their IDs
     putEvents(t.store, t.wg, [
       title(t, 1, 'c', 'Charlie reviews'),
       title(t, 2, 'a', 'alpha release'),
@@ -1444,7 +1445,7 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(sort).toHaveValue('hub');
     fireEvent.change(sort, { target: { value: 'title' } });
     expect(router.state.location.search).toBe('?show=answer&sort=title');
-    await waitFor(() => expect(shown()).toEqual(['x', 'y', 'a', 'b', 'c']));
+    await waitFor(() => expect(shown()).toEqual(['a', 'b', 'c', 'x', 'y']));
     // the search: over the titles of the loaded entries, without case, the text in the fragment of the address (it
     // never reaches the hub)
     const search = screen.getByTestId('calm.filter.search');
@@ -1481,19 +1482,68 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     await waitFor(() => expect(shown()).toEqual(ids(50)));
     expect(group()).toHaveAttribute('data-total', '50');
     expect(within(group()).getByTestId('attention.more')).toHaveTextContent('Load more');
-    // the loaded entries run out: the next page of the hub joins the list
+    // the loaded entries run out: the next page of the hub joins the list, and the window moves with this first click
     fireEvent.click(within(group()).getByTestId('attention.more'));
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
     expect(t.client.of(`GET /v1/orgs/${t.org}/attention`).map((call) => call.target)).toContainEqual(
       expect.stringContaining('before=50'),
     );
-    expect(shown()).toHaveLength(50);
-    fireEvent.click(await within(group()).findByTestId('attention.more'));
     await waitFor(() => expect(group()).toHaveAttribute('data-from', '10'));
     expect(shown()).toEqual(ids(60).slice(10));
     expect(within(group()).queryByTestId('attention.more')).toBeNull();
     fireEvent.click(within(group()).getByTestId('attention.earlier'));
     expect(group()).toHaveAttribute('data-from', '0');
+  });
+
+  it('moves the searched window with the first click, also past an entry whose task row is not known yet', async () => {
+    const t = await taskWorld();
+    paged(t, ids(60), 50);
+    serve(t, () => SUMMARY);
+    setActiveOrg(t.store, t.org);
+    // the row of the task a live frame names is never answered in this test: the entry stays without its row
+    t.client.on('GET /v1/tasks/zz', () => new Promise(() => {}));
+    putEvents(
+      t.store,
+      t.wg,
+      ids(60).map((task, index) => title(t, index + 1, task, index % 2 === 0 ? `Even ${task}` : `Odd ${task}`)),
+    );
+    mount(t, `/o/${t.org}/situation?sort=title`);
+    await waitFor(() => expect(shown()).toHaveLength(50));
+    // a live frame of a task that waits longest: it joins the loaded entries, its row is not in the store
+    act(() => {
+      queueAttention(t.store, record('zz', { since: '2026-11-21T11:00:00.000Z', updated_at: at(9) }));
+      flushAttention(t.store);
+    });
+    expect(group()).toHaveAttribute('data-total', '51');
+    expect(t.store.getState().tasks.tasks.zz).toBeUndefined();
+    // by title: "Even …" before "Odd …", the entry without a readable title last
+    const even = ids(60).filter((_, index) => index % 2 === 0);
+    const odd = ids(60).filter((_, index) => index % 2 === 1);
+    await waitFor(() => expect(shown()).toEqual([...even.slice(0, 25), ...odd.slice(0, 25), 'zz'].slice(0, 50)));
+    fireEvent.click(within(group()).getByTestId('attention.more'));
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '61'));
+    // one click: the page is loaded and the window stands at its end, arranged with the entries just loaded
+    await waitFor(() => expect(group()).toHaveAttribute('data-from', '11'));
+    expect(shown()).toEqual([...even, ...odd, 'zz'].slice(11));
+    expect(entry('zz')).toHaveAttribute('data-loading', 'true');
+    expect(within(group()).queryByTestId('attention.more')).toBeNull();
+  });
+
+  it('arranges the loaded entries: the search, the order of the hub or by title with unreadable titles last', () => {
+    const texts: Readonly<Record<string, string>> = { a: 'beta', b: 'Alpha', c: '', d: 'alpha', e: '', f: 'Gamma' };
+    const text = (id: string) => texts[id]!;
+    const all = ['f', 'e', 'd', 'c', 'b', 'a'];
+    // the order of the hub: untouched, a search leaves the titles that contain it (without case, trimmed)
+    expect(arrange(all, text, '', false, 'en')).toEqual(all);
+    expect(arrange(all, text, ' ALPHA ', false, 'en')).toEqual(['d', 'b']);
+    expect(arrange(all, text, 'nothing', false, 'en')).toEqual([]);
+    // by title: by the rules of the locale, equal titles by ID, entries without a readable title last by ID
+    expect(arrange(all, text, '', true, 'en')).toEqual(['d', 'b', 'a', 'f', 'c', 'e']);
+    expect(arrange(all, text, 'a', true, 'en')).toEqual(['d', 'b', 'a', 'f']);
+    expect(arrange(['e', 'c'], text, '', true, 'en')).toEqual(['c', 'e']);
+    expect(arrange(['z', 'y', 'a'], (id) => (id === 'a' ? 'beta' : 'Same'), '', true, 'en')).toEqual(['a', 'y', 'z']);
+    // the given list is not changed
+    expect(all).toEqual(['f', 'e', 'd', 'c', 'b', 'a']);
   });
 
   it('waits on the sub-page for the verified log and the signed-in user, and opens the first tile for an unknown one', async () => {
