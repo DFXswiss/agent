@@ -320,6 +320,35 @@ def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: Hub
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
     assert [line["held"] for line in found["preview"]["lines"]] == [held, []]
+    # an older hub names no `held`: none, in `summary` and in `history --preview`
+    for name in ("general", "fable"):
+        for line in answer[name]["preview"]["lines"]:
+            del line["held"]
+    state_of(hub).summary = answer
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert [category["not_recovering"] for category in found["categories"]] == [[], []]
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    assert [line["held"] for line in found["preview"]["lines"]] == [[], []]
+
+
+def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
+    """A reason of a newer hub without a text of the tool is printed as the hub names it, never dropped."""
+    section: Json = {
+        "category": "workspace",
+        "subscriptions": [],
+        "counted": 0,
+        "usable": 0,
+        "headline": None,
+        "next_release": None,
+        "unverifiable": 0,
+    }
+    held = [{"reason": "blocked", "count": 1}, {"reason": "some_new_reason", "count": 2}]
+    assert subsummary._sentence(section, [], held) == (
+        "DFX Workspace: 0 subscriptions, no figure, not recovering without an action (left out of the preview):"
+        " 1 refused by the provider (a new login), 2 some_new_reason"
+    )
 
 
 def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:

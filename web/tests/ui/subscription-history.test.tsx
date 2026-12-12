@@ -439,7 +439,7 @@ describe('the course of "net free"', () => {
   it('names those of the 7 days while the hub gives no preview of the chart', async () => {
     const section_ = await heldPage(null, [{ reason: 'unknown_release', count: 2 }]);
     expect(within(section_).getByTestId('subscriptions.preview.held')).toHaveTextContent(
-      /: 2 blocked without a known end\.$/,
+      /: 2 not usable without a known end\.$/,
     );
   });
 
@@ -453,7 +453,7 @@ describe('the course of "net free"', () => {
     expect(note).toBeVisible();
     expect(note).toHaveTextContent(
       'DFX Workspace · Claude – not recovering without an action, so not in the preview after “now”: 3 refused by the provider (log in again),' +
-        ' 1 blocked without a known end.',
+        ' 1 not usable without a known end.',
     );
     // switched off, the chart is the course alone and names nothing of the preview
     fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));

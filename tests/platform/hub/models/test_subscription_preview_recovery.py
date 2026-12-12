@@ -306,6 +306,44 @@ def test_a_window_without_a_reset_whose_latest_reset_passed_is_free_again_just_a
     assert _course(row) == ([NOW, NOW + summary.SETTLE_MS, NOW + summary.PREVIEW_MS], [50.0, 100.0, 100.0])
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        file_entry("seat-ignored", "ignored", 30, NOW + 2 * H),
+        file_entry("seat-deferred-open", "deferred", 30, NOW + 2 * H),
+    ],
+    ids=["ignored", "deferred-without-end"],
+)
+def test_a_token_file_in_another_state_without_an_end_is_held_without_a_known_end(entry: dict[str, Any]) -> None:
+    """A readable token file whose state is neither usable nor used up (`ignored`, or `deferred` without an end): the
+    page counts it 0 %, and nothing foreseeable ends that state - held (`unknown_release`), never refused (`blocked`)
+    and never recovering by its window's reset."""
+    row = summary.file_row(entry)
+    assert row.usage is not None
+    assert (row.usage.state, row.blocked, row.deferred_until) == ("other", False, None)
+    assert summary.outlook(row, NOW) == summary.Outlook(
+        summary.HELD_UNKNOWN, None, (Window(summary.FULLEST, 30, NOW + 2 * H),)
+    )
+    line = summary.preview([row], LINES[:1], NOW)["lines"][0]
+    assert line["held"] == [{"reason": "unknown_release", "count": 1}]
+    assert _course(row) == ([NOW, NOW + 1, NOW + summary.PREVIEW_MS], [0.0, None, None])
+
+
+def test_a_used_up_week_per_model_holds_nothing_of_the_whole_subscription() -> None:
+    """Used up without a release, its only window at 100 % a week per model (no counted window, ADR-081 section 2):
+    that week limits its model only, so it does not end what holds the subscription - held (`unknown_release`), not
+    released at the week's reset."""
+    row = record("w0", (Window("seven_day", 30, NOW + D), Window("weekly:opus", 100, NOW + 2 * D)), state="exhausted")
+    found = summary.outlook(row, NOW)
+    assert found is not None
+    assert (found.held, found.release, found.windows) == (
+        summary.HELD_UNKNOWN,
+        None,
+        (Window("seven_day", 30, NOW + D),),
+    )
+    assert summary.preview([row], LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "unknown_release", "count": 1}]
+
+
 def test_the_moments_of_a_subscription_lie_in_now_exclusive_to_the_end_inclusive() -> None:
     """`outlook_moments` names the moments in `(now, now + length]`: a reset exactly at now is no moment (the point at
     now is the page's figure, which already counts it free), a reset exactly at the end is one."""

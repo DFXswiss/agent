@@ -61,7 +61,7 @@
   "preview.never": "nicht innerhalb von 7 Tagen",
   "preview.held": "ohne Handlung nicht erholbar, darum nach „jetzt“ nicht in der Vorschau: {reasons}.",
   "preview.held.blocked": "{n} vom Anbieter abgewiesen (neu anmelden)",
-  "preview.held.unknown_release": "{n} gesperrt ohne bekanntes Ende",
+  "preview.held.unknown_release": "{n} nicht nutzbar ohne bekanntes Ende",
   "state.usable": "nutzbar",
   "state.unusable": "nicht nutzbar",
   "again": "wieder nutzbar {at} ({in})",

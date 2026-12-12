@@ -633,7 +633,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   recover without an action – refused by the provider (a new login), or not usable without any known end – counts at
   "now" as in the list and is left out of the line after it; one sentence below the chart, never folded, names per line
   how many and why ("… – not recovering without an action, so not in the preview after “now”: 3 refused by the
-  provider (log in again), 1 blocked without a known end."), so the line never ends below 100 % unexplained. One
+  provider (log in again), 1 not usable without a known end." – German "nicht nutzbar ohne bekanntes Ende", the page's
+  word for a state that is not usable), so the line never ends below 100 % unexplained. One
   sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
   written, "already now", "not within 7 days"). The legend names every line once, without values; the tooltip and the data table mark the foreseen values

@@ -61,7 +61,7 @@
   "preview.never": "not within 7 days",
   "preview.held": "not recovering without an action, so not in the preview after “now”: {reasons}.",
   "preview.held.blocked": "{n} refused by the provider (log in again)",
-  "preview.held.unknown_release": "{n} blocked without a known end",
+  "preview.held.unknown_release": "{n} not usable without a known end",
   "state.usable": "usable",
   "state.unusable": "not usable",
   "again": "usable again {at} ({in})",

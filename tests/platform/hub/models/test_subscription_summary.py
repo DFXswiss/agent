@@ -311,7 +311,9 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
             clock,
         )
 
-    # a limit of another kind (used up for 3 hours) ends: the pool's further record is not held
+    # limits of other kinds end: deferred for minutes, then used up for 3 hours - the pool's further record is not held
+    limit(POOL, "deferred", clock + timedelta(minutes=5))
+    assert preview()["held"] == []
     limit(POOL, "exhausted", clock + timedelta(hours=3))
     assert preview()["held"] == []
     # refused: the pool's further record (not the primary one) by its own record ID
