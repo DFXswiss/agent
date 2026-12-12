@@ -344,6 +344,23 @@ def test_a_used_up_week_per_model_holds_nothing_of_the_whole_subscription() -> N
     assert summary.preview([row], LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "unknown_release", "count": 1}]
 
 
+@pytest.mark.parametrize("days", [30, 90])
+def test_a_chart_preview_longer_than_7_days_keeps_its_steps_after_day_7(days: int) -> None:
+    """The chart's preview of 30 or 90 days (`ahead`) counts every moment up to its end, not only the 7 days of the
+    milestones: a reset after 10 days and a release after 12 days are its steps."""
+    usable = record("l10", (Window("seven_day", 50, NOW + 10 * D),))
+    used_up = record("l12", (Window("seven_day", 100, NOW + 12 * D),), state="exhausted", release=NOW + 12 * D)
+    length = days * D
+    found = summary.preview([usable, used_up], LINES[:1], NOW, length)
+    assert [summary.ms_text(at) for at in found["x"]] == [NOW, NOW + 10 * D, NOW + 12 * D, NOW + length]
+    assert found["lines"][0]["values"] == [25.0, 50.0, 100.0, 100.0]
+    # the caller of the chart's preview passes the chart's range (`variant`'s `ahead`); the milestones keep 7 days
+    shown = summary.variant([usable, used_up], False, NOW, None, length)
+    assert shown["ahead"] == found
+    assert shown["preview"]["x"] == [summary.when(NOW), summary.when(NOW + summary.PREVIEW_MS)]
+    assert shown["preview"]["lines"][0]["values"] == [25.0, 25.0]
+
+
 def test_the_moments_of_a_subscription_lie_in_now_exclusive_to_the_end_inclusive() -> None:
     """`outlook_moments` names the moments in `(now, now + length]`: a reset exactly at now is no moment (the point at
     now is the page's figure, which already counts it free), a reset exactly at the end is one."""

@@ -384,6 +384,10 @@ def test_a_line_without_a_figure_or_a_time_it_is_free_again() -> None:
     )
     variant: Json = {"preview": {"lines": [{"category": "workspace", "held": held}, {"category": "view"}]}}
     assert (subsummary._held(variant, "workspace"), subsummary._held(variant, "view")) == (held, [])
+    # a variant without a preview, or a preview without lines: no milestones and none held, never an error
+    bares: list[Json] = [{}, {"preview": {}}]
+    for bare in bares:
+        assert (subsummary._held(bare, "workspace"), subsummary._milestones(bare, "workspace")) == ([], [])
 
 
 def test_the_entries_without_a_name_or_with_their_address() -> None:
