@@ -60,7 +60,9 @@ def _situation_when(code: str) -> str:
 _CLOSED = f"WHEN a.category = {_text(DONE)} AND a.reason = {_text(CLOSED)} THEN NULL"
 ATTENTION = (
     "att",
-    f"SELECT CASE {_CLOSED} {' '.join(_situation_when(code) for code in SITUATIONS)} END AS situation,"
+    # the reasons of a situation leave `done/closed` out already (`situation_reasons`); the categories of an
+    # overview do not, so the closed record is named first there
+    f"SELECT CASE {' '.join(_situation_when(code) for code in SITUATIONS)} END AS situation,"
     f" CASE {_CLOSED} "
     + " ".join(f"WHEN a.category IN ({_texts(categories)}) THEN {_text(code)}" for code, categories in OVERVIEW.items())
     + " END AS overview FROM hub.task_attention a WHERE a.task_id = t.id",

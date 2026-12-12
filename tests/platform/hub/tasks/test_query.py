@@ -1520,6 +1520,9 @@ def test_the_time_of_a_statement_is_set_for_a_request_with_a_query_only(desk: De
         assert refused.value.code == "quota_exceeded"
         assert cast(dict[str, Any], refused.value.detail)["quota"]["scope"] == "query"
     with desk.hub.pool.connection() as connection:
+        with connection.transaction(), query.bounded(connection, asked=True):
+            assert connection.execute("SHOW statement_timeout").fetchone() != ("0",)
+        # local to the transaction: gone with it, before the pool resets anything of the session
         assert connection.execute("SHOW statement_timeout").fetchone() == ("0",)
     schema = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
     assert '"query"' in json.dumps(schema)  # the scope is one of the contract's (`detail.quota.scope`)
