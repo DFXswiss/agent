@@ -1,9 +1,9 @@
 """Routes of the laptop bridge (ADR-904 section 4, stage S4a; 03-api.md sections 4.1, 4.5 and 6.1; `service`).
 
 - `POST /v1/device/host/request` (`device:session`): the runner asks the hub to carry out one attempt of a host
-  operation (`service.TYPES`) of a session on the device; its first ask carries the sealed parameters, which the hub holds only in
-  memory (`relay`). The hub admits it (`service.admit`) and then holds the
-  request up to `HOLD` seconds for the bridge's answer: `{outcome: "ok", answer}` (the bridge's sealed envelope, which
+  operation (`service.TYPES`) of a session on the device; its first ask carries the sealed parameters, which the hub
+  holds only in memory (`relay`). The hub admits it (`service.admit`) and then holds the request up to `HOLD` seconds
+  for the bridge's answer: `{outcome: "ok", answer}` (the bridge's sealed envelope, which
   the device verifies and opens), `{outcome: "failed", code, message}`, or `{outcome: "pending"}` - the device asks
   again with the same body (the hub, not the device, decides how long the request lives: `service.TAKE`,
   `service.ANSWER` and the session's `wait_seconds`).

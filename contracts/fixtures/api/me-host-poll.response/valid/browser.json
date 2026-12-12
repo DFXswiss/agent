@@ -1,14 +1,37 @@
 {
   "enabled": true,
   "request": {
-    "operation_id": "0193002d-0000-7000-8000-0000000000d3",
+    "operation_id": "0193002d-0000-7000-8000-0000000000e3",
     "attempt": 1,
     "type": "host.browser.navigate",
-    "org_id": "01930001-0000-7000-8000-000000000001",
-    "wg_id": "01930002-0000-7000-8000-000000000002",
-    "task_id": "01930003-0000-7000-8000-000000000003",
-    "session_id": "01930004-0000-7000-8000-000000000004",
-    "device_id": "01930005-0000-7000-8000-000000000005",
-    "created_at": "2026-12-12T15:00:00.000Z"
+    "org_id": "0193002d-0000-7000-8000-0000000000d5",
+    "wg_id": "0193002d-0000-7000-8000-0000000000d4",
+    "task_id": "0193002d-0000-7000-8000-0000000000d6",
+    "session_id": "0193002d-0000-7000-8000-0000000000d3",
+    "device_id": "0193002d-0000-7000-8000-0000000000d7",
+    "created_at": "2026-12-12T15:00:00.000Z",
+    "params": {
+      "header": {
+        "v": 1,
+        "alg": "A256GCM-HKDF",
+        "id": "0193002d-0000-7000-8000-0000000000e8",
+        "org": "0193002d-0000-7000-8000-0000000000d5",
+        "scope": "wg",
+        "scope_id": "0193002d-0000-7000-8000-0000000000d4",
+        "epoch": 1,
+        "wg": "0193002d-0000-7000-8000-0000000000d4",
+        "task": "0193002d-0000-7000-8000-0000000000d6",
+        "session": "0193002d-0000-7000-8000-0000000000d3",
+        "author": "0193002d-0000-7000-8000-0000000000d9",
+        "kind": "host.params",
+        "ref": "0193002d-0000-7000-8000-0000000000e3",
+        "ts": "2026-12-12T15:00:00.000Z",
+        "lh": 3,
+        "salt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "nonce": "AAAAAAAAAAAAAAAA"
+      },
+      "ct": "c2VhbGVkLWFuc3dlci1vZi10aGUtYnJpZGdl",
+      "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
   }
 }
