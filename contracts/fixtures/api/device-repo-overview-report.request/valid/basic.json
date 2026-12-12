@@ -1,0 +1,34 @@
+{
+  "read_at": "2026-12-12T12:00:00.000Z",
+  "snapshot": {
+    "private": false,
+    "open_issues": 2,
+    "branches": {
+      "develop": "success",
+      "staging": null,
+      "main": "pending"
+    }
+  },
+  "pulls": [
+    {
+      "tag": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBQ",
+      "state": "open",
+      "class": "draft",
+      "draft": true,
+      "release": false,
+      "counted": true,
+      "ci": "pending",
+      "mergeable": "unknown",
+      "review": "none",
+      "epoch": 1,
+      "sealed": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      "fp": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBQ",
+      "links": [
+        {
+          "epoch": 1,
+          "tag": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBQ"
+        }
+      ]
+    }
+  ]
+}

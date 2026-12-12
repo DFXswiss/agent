@@ -945,6 +945,9 @@ covers that.
 | `src/agent_runner/catchup/__init__.py` | none - empty |
 | `src/agent_runner/catchup/plan.py` | SE-61 |
 | `src/agent_runner/catchup/reconcile.py` | SE-61 |
+| `src/agent_runner/central/__init__.py` | none - docstring only |
+| `src/agent_runner/central/renewals.py` | none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen |
+| `src/agent_runner/central/role.py` | none - reads the hub's flag and the root-signed central certificates, which it checks against the verified platform log and the device's own keys (a cryptographic check, ADR-820 section 3 item 3); whether this installation is a central executor follows from that check alone, with no setting of its own |
 | `src/agent_runner/cfpages/__init__.py` | none - docstring only |
 | `src/agent_runner/cfpages/access.py` | CR-43 |
 | `src/agent_runner/cfpages/blake3.py` | none - hash function only |
@@ -1008,7 +1011,7 @@ covers that.
 | `src/agent_runner/crypto/attachment.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/browserframe.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/bundle.py` | none - format only |
-| `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check (ADR-538 P1), no caller on the device |
+| `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py |
 | `src/agent_runner/crypto/context.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/contexts/__init__.py` | none - empty package marker |
 | `src/agent_runner/crypto/contexts/vectors.py` | none - test vectors only |
@@ -1043,6 +1046,7 @@ covers that.
 | `src/agent_runner/crypto/platformkey.py` | CR-52, CR-53 |
 | `src/agent_runner/crypto/prnotice.py` | none - sealed notice format |
 | `src/agent_runner/crypto/recovery.py` | none - code and proof format |
+| `src/agent_runner/crypto/repos.py` | none - sealed format of the repository overview (ADR-1035) |
 | `src/agent_runner/crypto/request.py` | none - envelope format |
 | `src/agent_runner/crypto/runlog.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/signed.py` | none - sealed object shape |
@@ -1101,7 +1105,7 @@ covers that.
 | `src/agent_runner/github/gitobj.py` | none - hashing and parsing |
 | `src/agent_runner/github/gitwire.py` | none - wire parsing only |
 | `src/agent_runner/github/heavy.py` | none - docstring only, removed |
-| `src/agent_runner/github/hints.py` | none - routes the content-free hint `github_events` to the feed task |
+| `src/agent_runner/github/hints.py` | none - routes the content-free hints `github_events` and `repo_overview` to their tasks |
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
@@ -1121,6 +1125,7 @@ covers that.
 | `src/agent_runner/github/operator.py` | GB-09, GB-10, GB-11 |
 | `src/agent_runner/github/operator_audit.py` | GB-12 |
 | `src/agent_runner/github/ops.py` | GB-13, GB-14, GB-15, GB-16 |
+| `src/agent_runner/github/overview.py` | none - reads the entries the hub assigns at the timing the hub sends and applies the hub's class rule of ADR-1035 section 6; which of the hub's two intervals applies follows the webhook liveness of DW-02 |
 | `src/agent_runner/github/pages.py` | GB-17 |
 | `src/agent_runner/github/people.py` | GB-18 |
 | `src/agent_runner/github/precheck.py` | GB-19, GB-20 |

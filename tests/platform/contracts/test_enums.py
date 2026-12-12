@@ -256,8 +256,9 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
-# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
-ADR538_AUDIT = "platform_central.put"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
+ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
@@ -507,6 +508,8 @@ DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
+"""ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

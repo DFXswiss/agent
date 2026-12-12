@@ -198,12 +198,13 @@ def test_a_decertified_executor_loses_the_role(desk: Desk, two: tuple[Actor, Act
     view = desk.hub.root.get("/v1/platform/central").json()
     assert (len(view["certificates"]), view["valid"]) == (1, [])  # the row stays (E-66), the role is gone
     assert central_state(desk, second) == {
-        "api": 1,
+        "api": 2,
         "functions": [],
         "executor": False,
         "certificates": [],
         "operations": [],
         "routed": [],
+        "renewals": [],
     }
 
 
@@ -212,7 +213,15 @@ def test_a_decertified_executor_loses_the_role(desk: Desk, two: tuple[Actor, Act
 
 def test_nothing_changes_without_a_central_executor(desk: Desk, two: tuple[Actor, Actor]) -> None:
     first, _second = two
-    empty = {"api": 1, "functions": [], "executor": False, "certificates": [], "operations": [], "routed": []}
+    empty = {
+        "api": 2,
+        "functions": [],
+        "executor": False,
+        "certificates": [],
+        "operations": [],
+        "routed": [],
+        "renewals": [],
+    }
     assert central_state(desk, first) == empty
     assert central_state(desk, desk.scene.device) == empty
     # a certificate alone names no function: the executor's runner has announced none
@@ -224,9 +233,9 @@ def test_nothing_changes_without_a_central_executor(desk: Desk, two: tuple[Actor
 def test_the_flag_names_what_runs_centrally(desk: Desk, two: tuple[Actor, Actor]) -> None:
     first, second = two
     post(desk, certificate(desk, first))
-    features(desk, first, "central.requests", "central.operations", "central.pull_outcomes")
+    features(desk, first, "central.requests", "central.operations", "central.pull_outcomes", "central.measurement")
     seen = central_state(desk, second)
-    assert seen["functions"] == ["operations", "pull_outcomes", "requests"]
+    assert seen["functions"] == ["measurement", "operations", "pull_outcomes", "requests"]
     assert seen["executor"] is False
     assert [item["cert"]["device"] for item in seen["certificates"]] == [first.id]
     # a device of an organization is the recorded exception until D-538-1: nothing is central for it

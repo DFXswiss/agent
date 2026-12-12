@@ -90,6 +90,7 @@ FEATURES = (
     "telegram",
     "model.access_order",
     "orchestrator.lookups",
+    "central.repo_overview",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -123,7 +124,9 @@ link only to such a device and names an older one (`409 peer_outdated`) instead 
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
 the hosted orchestrator by the profile name the hub sends and maps the browser tools that act in a page to the right
-`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device."""
+`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device;
+`central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
+assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -138,6 +141,12 @@ def _ci_area(home: Any) -> bool:
     return found is not None and found.spool is not None
 
 
+CENTRAL_FEATURES = ("central.requests", "central.measurement")
+"""What a central executor of this release takes (ADR-538 step P2; the hub's `agent_hub.central.store.FEATURES`): the
+device requests that need a credential (`claude.login`, `credential.check`, `mailbox.check`), and the measurement and
+renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
+functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
+alone makes no device a central executor (ADR-820 section 3)."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -176,7 +185,8 @@ def features(context: Any) -> tuple[str, ...]:
     of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed."""
+    program was installed. `CENTRAL_FEATURES` close the list on every device: the hub gives a device those functions
+    only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
@@ -191,6 +201,7 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
+    found.extend(CENTRAL_FEATURES)
     return tuple(found)
 
 
