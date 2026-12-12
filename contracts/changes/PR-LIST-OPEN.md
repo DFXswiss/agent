@@ -64,8 +64,10 @@ Owner addition of 2026-12-12: enter a pull request, get the responsible task (nu
   Fixtures: `valid/responsible.json`, `invalid/opened-too-many.json`, `invalid/assignee-not-uuid.json`. The hub reads
   them with one extra indexed query (`agent_hub.contexts.who._OPENED`, the index `event (task_id, scope_seq)`).
 - The rule, the same in `agent-platform pr responsible` (`prwho.pr_responsible`, `involvement.responsible`) and the web
-  client (`core/pulls/responsible.ts`): the responsible task is the one whose session created or adopted the pull
-  request, else the task of a device's link, else of a person's link; the others follow. The responsible person is the
+  client (`core/pulls/responsible.ts`, shown first by "Who worked on a pull request?" from the same one read): the
+  responsible task is the one whose session created or adopted the pull request first, else the task of a device's
+  link, else of a person's link - among several links the oldest; the others follow. Both read every place: the web
+  client names at most 200 per request and reads on, as the tool does. The responsible person is the
   task's assignee, else the first signed author of `opened` that is a person or an agent account (a device's title is
   skipped), an agent account resolved to its person through the verified log, as "only mine" does. When none resolves
   the answer names why (`older_hub`, `assignee_unresolved`, `opener_unresolved`, `task_unread`) and asks to report it;

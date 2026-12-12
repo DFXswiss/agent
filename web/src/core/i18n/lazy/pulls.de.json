@@ -146,12 +146,15 @@
   "auto-merge.invalid.quietMinutes": "Gib eine ganze Zahl von 0 bis 1440 ein.",
   "auto-merge.save": "Speichern",
   "auto-merge.saved": "Gespeichert.",
-  "responsible.lookup": "Wer ist für einen Pull Request zuständig?",
-  "responsible.submit": "Zuständige anzeigen",
-  "responsible.loading": "Suche die zuständige Aufgabe …",
   "responsible.none": "Mit diesem Pull Request ist keine Aufgabe der Workgroups verknüpft, die du lesen kannst.",
-  "responsible.others": "Weitere beteiligte Aufgaben",
+  "responsible.others": "Beteiligte Aufgaben anderer Workgroups",
   "responsible.person.assignee": "Zuständig: {name} (zugewiesen)",
   "responsible.person.opener": "Zuständig: {name} (hat die Aufgabe eröffnet)",
-  "responsible.unresolved": "Die zuständige Person konnte nicht ermittelt werden ({code}). Bitte melde das."
+  "responsible.title": "Zuständig",
+  "responsible.member": "ein Mitglied der Organisation",
+  "responsible.copy-id": "ID der Person kopieren",
+  "responsible.unresolved.older_hub": "Die Plattform nennt die zuständige Person noch nicht (eine ältere Version). Bitte melde das.",
+  "responsible.unresolved.assignee_unresolved": "Die der Aufgabe zugewiesene Person ist kein Mitglied der Organisation. Bitte melde das.",
+  "responsible.unresolved.opener_unresolved": "Wer die Aufgabe eröffnet hat, konnte nicht ermittelt werden. Bitte melde das.",
+  "responsible.unresolved.task_unread": "Die Angaben der Aufgabe waren nicht Teil der Antwort. Bitte melde das."
 }

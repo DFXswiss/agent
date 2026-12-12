@@ -64,6 +64,7 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
@@ -422,7 +423,10 @@ def _titled(
             known.pop(key, None)
             known[key], learned = title, True
     if learned:
-        account.home.save_titles(known)
+        # a cache: a write that fails (a full disk, a directory another process changes) costs only the next
+        # verification and never fails the read command
+        with contextlib.suppress(OSError):
+            account.home.save_titles(known)
     for item in items:
         item["title"] = names[str(item["task_id"])]
 

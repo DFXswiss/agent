@@ -2,9 +2,12 @@
 // owner enters a pull request and gets the responsible task and person at once, from the hub's index in one read –
 // never a device, never GitHub.
 //
-// - `readResponsible`: the pull request's tag under every epoch the browser holds of every workgroup of the
-//   organization the user reads (the verified log), all named in one `GET /v1/me/pr-involvement?at=…` (ADR-930). A
-//   workgroup the user does not read is never named, so no task of it can be answered. Every link and row of an answer
+// - `readPull`: the pull request's tag under every epoch the browser holds of every workgroup of the organization
+//   the user reads (the verified log), named in `GET /v1/me/pr-involvement?at=…` (ADR-930), `PLACES_MAX` per request
+//   (as `involvement._one_read` of the tool), so no place is left out. A workgroup the user does not read is never
+//   named, so no task of it can be answered. `lookupPull` serves "Who worked on a pull request?" from that one read:
+//   the responsible task and person first, then who worked on it in the view's workgroup (`readInvolvement` with the
+//   answers read already). Every link and row of an answer
 //   is opened and bound to its place (`openLink`, `openEntry`); one that does not verify is counted and left out.
 // - The responsible task: the one whose session created (or adopted) the pull request, else the task of a device's
 //   link, else of a person's link; every other task that took part follows. A pull request without such a task says so
@@ -15,7 +18,6 @@
 //   When none resolves, `personError` names why – never an unknown person: `older_hub` (no `assignee_id`/`opened`),
 //   `assignee_unresolved`, `opener_unresolved`, `task_unread` (the answer named no row of the task in its workgroup).
 // - The title is the task's newest `task.meta` the hub sent (`title`), opened with the workgroup key.
-import { CryptoError } from '../crypto/errors';
 import { openEvent } from '../crypto/event';
 import { b64uDecode } from '../encoding/b64u';
 import { fromUtf8 } from '../encoding/bytes';
@@ -28,7 +30,7 @@ import { orgEntry } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { prLinkKey, prLinkTag } from '../crypto/context';
 import { type PullRef, pullKey } from './address';
-import { type Entry, openEntry, type Place } from './involvement';
+import { type Entry, type Involvement, openEntry, type Place, placeKey, readInvolvement } from './involvement';
 import { heldEpochs, isLinkRow, openLink } from './links';
 
 /** The tags one request names at most (`PLACES_MAX` of `agent_hub.contexts.who`). */
@@ -142,9 +144,9 @@ async function titleOf(context: TasksContext, org: string, task: string, item: u
     if (key === undefined) return null;
     const body = JSON.parse(fromUtf8(await openEvent(key, item.event, b64uDecode(checked.authorSig)))) as unknown;
     return isRecord(body) && typeof body.title === 'string' ? body.title : null;
-  } catch (error) {
-    if (error instanceof CryptoError || error instanceof SyntaxError) return null;
-    throw error;
+  } catch {
+    // an event that does not verify or open, or a body that is no JSON: the task is named without a title
+    return null;
   }
 }
 
@@ -165,7 +167,53 @@ async function placesOf(context: TasksContext, org: string, ref: PullRef): Promi
       found.push({ wg, epoch, key, tag: await prLinkTag(await prLinkKey(key), ref.repo, ref.number) });
     }
   }
-  return found.slice(0, PLACES_MAX);
+  return found;
+}
+
+/** The one read of a pull request over every readable workgroup (module comment). */
+export interface PullRead {
+  /** Every place asked for. */
+  readonly places: readonly Place[];
+  /** The answer of each place a link or a row names (`placeKey`); a place nothing names has none. */
+  readonly answers: ReadonlyMap<string, Record<string, unknown>>;
+  /** The task rows of the answers by task ID. */
+  readonly rows: ReadonlyMap<string, Record<string, unknown>>;
+}
+
+/**
+ * `GET /v1/me/pr-involvement` for every place of `ref` (module comment), `batch` places per request (the hub's
+ * `PLACES_MAX`), so a pull request linked under any place is found - none is left out; null from a hub without the
+ * route (`404`).
+ */
+export async function readPull(
+  context: TasksContext,
+  org: string,
+  ref: PullRef,
+  batch: number = PLACES_MAX,
+): Promise<PullRead | null> {
+  const places = await placesOf(context, org, ref);
+  const asked = new Map(places.map((place) => [placeKey(place.wg, place.epoch, place.tag), place]));
+  const answers = new Map<string, Record<string, unknown>>();
+  const rows = new Map<string, Record<string, unknown>>();
+  for (let start = 0; start < places.length; start += batch) {
+    const named = places.slice(start, start + batch).map((place) => ['at', `${place.wg}.${place.epoch}.${place.tag}`]);
+    let body: unknown;
+    try {
+      body = await context.client.request('GET', `/v1/me/pr-involvement?${new URLSearchParams(named).toString()}`);
+    } catch (error) {
+      if (error instanceof HubError && error.code === 'not_found') return null;
+      throw error;
+    }
+    if (!isRecord(body) || !Array.isArray(body.places) || !Array.isArray(body.tasks)) {
+      throw new HubError('unavailable', 200);
+    }
+    for (const item of body.places.filter(isRecord)) {
+      const key = placeKey(String(item.wg_id), Number(item.epoch), String(item.tag));
+      if (asked.has(key) && isRecord(item.answer)) answers.set(key, item.answer);
+    }
+    for (const row of body.tasks.filter(isRecord)) if (isUuid7(row.task_id)) rows.set(row.task_id, row);
+  }
+  return { places, answers, rows };
 }
 
 interface Lead {
@@ -175,16 +223,48 @@ interface Lead {
   readonly at: string;
 }
 
-/** Reads who is responsible for `ref` in `org` (module comment). */
+/** What the lookup of a pull request shows: who is responsible (null from a hub without the one read) and who
+ *  worked on it in the workgroup of the view. */
+export interface PullLookup {
+  readonly responsible: Responsible | null;
+  readonly involvement: Involvement;
+}
+
+/**
+ * The lookup of "Who worked on a pull request?" (`ui/pulls/Involved.tsx`): one read (`readPull`) answers both the
+ * responsible task and person over every readable workgroup and who worked on it in `wg`; a hub without the one read
+ * gives the workgroup's answers tag by tag and no responsible part.
+ */
+export async function lookupPull(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  ref: PullRef,
+  batch: number = PLACES_MAX,
+): Promise<PullLookup> {
+  const read = await readPull(context, org, ref, batch);
+  if (read === null) return { responsible: null, involvement: await readInvolvement(context, org, wg, { ref }) };
+  return {
+    responsible: await responsibleOf(context, org, ref, read),
+    involvement: await readInvolvement(context, org, wg, { ref }, read.answers),
+  };
+}
+
+/** Reads who is responsible for `ref` in `org` (module comment); a hub without the route answers nobody linked. */
 export async function readResponsible(context: TasksContext, org: string, ref: PullRef): Promise<Responsible> {
-  const places = await placesOf(context, org, ref);
-  if (places.length === 0) return { linked: false, task: null, others: [], unverified: 0 };
-  const query = new URLSearchParams(places.map((place) => ['at', `${place.wg}.${place.epoch}.${place.tag}`]));
-  const body = await context.client.request('GET', `/v1/me/pr-involvement?${query.toString()}`);
-  if (!isRecord(body) || !Array.isArray(body.places) || !Array.isArray(body.tasks)) {
-    throw new HubError('unavailable', 200);
-  }
-  const asked = new Map(places.map((place) => [`${place.wg} ${place.epoch} ${place.tag}`, place]));
+  const read = await readPull(context, org, ref);
+  return read === null
+    ? { linked: false, task: null, others: [], unverified: 0 }
+    : responsibleOf(context, org, ref, read);
+}
+
+/** The responsible task and person of the read (module comment). */
+export async function responsibleOf(
+  context: TasksContext,
+  org: string,
+  ref: PullRef,
+  read: PullRead,
+): Promise<Responsible> {
   const order: { task: string; wg: string }[] = [];
   let unverified = 0;
   let lead: Lead | null = null;
@@ -193,10 +273,9 @@ export async function readResponsible(context: TasksContext, org: string, ref: P
       lead = candidate;
     }
   };
-  for (const item of body.places.filter(isRecord)) {
-    const place = asked.get(`${String(item.wg_id)} ${String(item.epoch)} ${String(item.tag)}`);
-    const answer = item.answer;
-    if (place === undefined || !isRecord(answer)) continue;
+  for (const place of read.places) {
+    const answer = read.answers.get(placeKey(place.wg, place.epoch, place.tag));
+    if (answer === undefined) continue;
     const link: unknown = answer.link;
     if (isRecord(link)) {
       const opened = isLinkRow(link)
@@ -220,9 +299,7 @@ export async function readResponsible(context: TasksContext, org: string, ref: P
       }
     }
   }
-  const rows = new Map(
-    body.tasks.filter(isRecord).flatMap((row) => (isUuid7(row.task_id) ? [[row.task_id, row] as const] : [])),
-  );
+  const rows = read.rows;
   const describe = async (task: string, wg: string): Promise<ResponsibleTask> => {
     const row = rows.get(task);
     const { person, error } = await responsiblePerson(context, org, wg, task, row);

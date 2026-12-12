@@ -38,6 +38,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -216,10 +217,20 @@ class Home:
         return {key: value for key, value in found.items() if isinstance(key, str) and isinstance(value, str)}
 
     def save_titles(self, titles: Mapping[str, str]) -> None:
-        """Keep the newest `TITLES_MAX` verified titles (`0600`, written whole like `state.json`)."""
+        """Keep the newest `TITLES_MAX` verified titles (`0600`, written whole). Through a temporary file of its own
+        name (not `_write`'s fixed one), so two `pr list` running at once never remove each other's file; the last
+        one to finish wins, and a write that fails raises `OSError` for the caller, for whom it is only a cache loss."""
         kept = dict(list(titles.items())[-TITLES_MAX:])
         self.ensure_dir()
-        self._write(self.titles_file, json.dumps({"v": 1, "titles": kept}, sort_keys=True) + "\n")
+        fd, temporary = tempfile.mkstemp(prefix=f".{TITLES_FILE}.", suffix=".tmp", dir=self.path)  # mode 0600
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"v": 1, "titles": kept}, sort_keys=True) + "\n")
+            os.replace(temporary, self.titles_file)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary)
+            raise
 
     # --- private keys ---
 

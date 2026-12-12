@@ -116,8 +116,8 @@ def test_the_responsible_task_is_the_creating_one_then_a_devices_link_then_a_per
     """A pull request has one link per workgroup; across workgroups the creating session's task leads, else a
     device's link (the creating task, ADR-084 section 1), else a person's link."""
     made_entry = {"role": "created", "session_id": uuid7(), "task_id": "made"}
-    person_link = {"origin": "person", "task_id": "linked"}
-    device = {"origin": "device", "task_id": "device"}
+    person_link = {"origin": "person", "task_id": "linked", "created_at": "2026-12-12T08:00:00.000Z"}
+    device = {"origin": "device", "task_id": "device", "created_at": "2026-12-12T10:00:00.000Z"}
     pick = prwho._responsible_task
     assert (
         pick(
@@ -130,6 +130,16 @@ def test_the_responsible_task_is_the_creating_one_then_a_devices_link_then_a_per
     )
     assert pick({"entries": [{**made_entry, "session_id": None}], "links": [person_link, device]}) == "device"
     assert pick({"entries": [], "links": [person_link]}) == "linked"
+    # two device links (two workgroups or epochs): the oldest, whatever the order of the places - as the web client
+    newer = {"origin": "device", "task_id": "newer", "created_at": "2026-12-12T11:00:00.000Z"}
+    older = {"origin": "device", "task_id": "older", "created_at": "2026-12-12T09:00:00.000Z"}
+    assert pick({"entries": [], "links": [newer, older]}) == "older"
+    assert pick({"entries": [], "links": [older, newer]}) == "older"
+    # and two persons' links likewise; a device's link still comes before an older person's
+    early_person = {"origin": "person", "task_id": "early", "created_at": "2026-12-12T08:00:00.000Z"}
+    late_person = {"origin": "person", "task_id": "late", "created_at": "2026-12-12T12:00:00.000Z"}
+    assert pick({"entries": [], "links": [late_person, early_person]}) == "early"
+    assert pick({"entries": [], "links": [early_person, newer]}) == "newer"
     assert pick({"entries": [{"role": "pushed", "session_id": uuid7(), "task_id": "p"}], "links": []}) is None
 
 

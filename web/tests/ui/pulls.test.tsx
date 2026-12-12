@@ -960,46 +960,159 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     };
     t.client.on('GET /v1/me/pr-involvement', () => answer);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    const input = await screen.findByTestId('pulls.responsible.input');
+    // one form on the page: "Who worked on a pull request?" answers who is responsible first (calm pages C2)
+    expect(await screen.findAllByTestId('pulls.involved.lookup')).toHaveLength(1);
+    expect(screen.queryByTestId('pulls.responsible.input')).toBeNull();
+    const input = screen.getByTestId('pulls.involved.lookup.input');
+    const submit = () => fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
     fireEvent.change(input, { target: { value: 'not an address' } });
-    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
-    expect(await screen.findByTestId('pulls.responsible.invalid')).toBeInTheDocument();
+    submit();
+    expect(await screen.findByTestId('pulls.involved.lookup.invalid')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/7' } });
-    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    submit();
     const task = await screen.findByTestId('pulls.responsible.task');
     expect(task).toHaveAttribute('data-task', TASK);
     expect(within(task).getByTestId('pulls.responsible.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
     expect(within(task).getByTestId('pulls.responsible.link')).toHaveTextContent('#41');
     const person = within(task).getByTestId('pulls.responsible.person');
     expect([person.dataset.user, person.dataset.rule]).toEqual([t.me.id, 'assignee']);
-    expect(person).toHaveTextContent('(assignee)');
-    const [other] = screen.getAllByTestId('pulls.responsible.other');
-    expect(other).toHaveAttribute('data-task', OTHER);
-    expect(within(other!).getByTestId('pulls.responsible.link')).toHaveTextContent('#42');
-    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0); // no device is asked
-    // a person that cannot be resolved is flagged, never shown as unknown
-    answer = { ...(answer as object), tasks: [row({ assignee_id: null })] };
-    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
-    const flagged = await within(await screen.findByTestId('pulls.responsible.task')).findByTestId(
-      'pulls.responsible.unresolved',
+    // a person the directory names no name for: the catalog word, the ID only behind the copy control (C9)
+    expect(person).toHaveTextContent('Responsible: a member of the organization (assignee)');
+    expect(person).not.toHaveTextContent(t.me.id);
+    expect(within(person).getByTestId('pulls.responsible.copy-id')).toHaveAttribute(
+      'aria-label',
+      "Copy the person's ID",
     );
-    expect(flagged).toHaveAttribute('data-code', 'opener_unresolved');
-    expect(flagged).toHaveTextContent('Please report this');
-    // the other task, whose row the answer no longer holds, is flagged as well
+    // the responsible part comes first; the other task of this workgroup stands once, in the list of who worked on it
+    const lookup = screen.getByTestId('pulls.involved.lookup');
+    const order = [...lookup.querySelectorAll('[data-testid="pulls.responsible"], [data-testid="pulls.involved"]')];
+    expect(order.map((node) => node.getAttribute('data-testid'))).toEqual(['pulls.responsible', 'pulls.involved']);
+    expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
     expect(
-      within(screen.getByTestId('pulls.responsible.other')).getByTestId('pulls.responsible.unresolved'),
-    ).toHaveAttribute('data-code', 'task_unread');
+      screen
+        .getAllByTestId('pulls.involved.task')
+        .map((node) => node.dataset.task)
+        .sort(),
+    ).toEqual([TASK, OTHER].sort());
+    // one read for both answers: no read per tag of the workgroup, no device
+    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(0);
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
+    for (const [extra, code, words] of [
+      [{ assignee_id: null }, 'opener_unresolved', 'Who opened the task could not be determined. Please report this.'],
+      [
+        { assignee_id: '0190f000-0000-7000-8000-0000000000ff' },
+        'assignee_unresolved',
+        "The task's assignee is not a member of the organization. Please report this.",
+      ],
+      [{ assignee_id: undefined, opened: undefined }, 'older_hub', 'an older version'],
+    ] as const) {
+      const shaped = row(extra);
+      for (const key of Object.keys(extra))
+        if ((extra as Record<string, unknown>)[key] === undefined) delete (shaped as Record<string, unknown>)[key];
+      answer = { ...(answer as object), tasks: [shaped] };
+      submit();
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('pulls.responsible.task')).getByTestId('pulls.responsible.unresolved'),
+        ).toHaveAttribute('data-code', code),
+      );
+      const flagged = within(screen.getByTestId('pulls.responsible.task')).getByTestId('pulls.responsible.unresolved');
+      expect(flagged).toHaveTextContent(words);
+      expect(flagged).not.toHaveTextContent(code);
+    }
     // no linked task
     answer = { places: [], tasks: [], unread: [] };
-    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    submit();
     expect(await screen.findByTestId('pulls.responsible.none')).toHaveTextContent('No task of the workgroups you read');
     // a failed read
     t.client.on('GET /v1/me/pr-involvement', () => {
       throw new HubError('unavailable', 503);
     });
-    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
-    expect(await screen.findByTestId('pulls.responsible.error')).toHaveAttribute('data-code', 'unavailable');
+    submit();
+    expect(await screen.findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('names a person with a name by that name, and the tasks of another workgroup below the responsible one', async () => {
+    const t = await taskWorld({ member: true });
+    const other = await idOf('other wg');
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: other, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: other, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const here = await sealedRow(t, { task: TASK, ref: A });
+    const there = await sealedRow(t, { task: OTHER, ref: A, wg: other, linkedBy: t.ada.id });
+    const row = (task: string, wg: string) => ({
+      task_id: task,
+      org_id: t.org,
+      wg_id: wg,
+      number: 41,
+      state: 'working',
+      owner_id: t.ada.id,
+      owner_kind: 'user',
+      person_id: t.ada.id,
+      title: null,
+      opened: [],
+      assignee_id: t.ada.id,
+    });
+    const place = (wg: string, link: Record<string, unknown>) => ({
+      wg_id: wg,
+      org_id: t.org,
+      epoch: 1,
+      tag: link.tag,
+      answer: { link, involved: [], truncated: false, tasks: [] },
+    });
+    t.client.on('GET /v1/me/pr-involvement', () => ({
+      places: [place(t.wg, here), place(other, there)],
+      tasks: [row(TASK, t.wg), row(OTHER, other)],
+      unread: [],
+    }));
+    act(() => names(t as never, { [t.ada.id]: 'Ada' }, {}));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
+    fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    const lead = await screen.findByTestId('pulls.responsible.task');
+    expect(lead).toHaveAttribute('data-task', TASK); // a device's link before a person's
+    expect(within(lead).getByTestId('pulls.responsible.person')).toHaveTextContent('Responsible: Ada (assignee)');
+    expect(within(lead).queryByTestId('pulls.responsible.copy-id')).toBeNull();
+    expect(screen.getAllByTestId('pulls.responsible.other').map((node) => node.dataset.task)).toEqual([OTHER]);
+    // a task without number and title is named by the catalog's untitled word; a row that does not verify is counted
+    t.client.on('GET /v1/me/pr-involvement', () => ({
+      places: [
+        {
+          ...place(t.wg, here),
+          answer: {
+            link: here,
+            involved: [
+              {
+                id: '0190f000-0000-7000-8000-0000000000e9',
+                task_id: TASK,
+                session_id: TASK,
+                user_id: null,
+                role: 'pushed',
+                sealed: 'AAAA',
+                at: '2026-12-12T10:00:00.000Z',
+              },
+            ],
+            truncated: false,
+            tasks: [],
+          },
+        },
+      ],
+      tasks: [{ ...row(TASK, t.wg), number: null }],
+      unread: [],
+    }));
+    fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.responsible.unverified')).not.toBeNull());
+    expect(
+      within(screen.getByTestId('pulls.responsible.task')).getByTestId('pulls.responsible.link'),
+    ).toHaveTextContent(/^Untitled task$/);
+    expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
   });
 });
 

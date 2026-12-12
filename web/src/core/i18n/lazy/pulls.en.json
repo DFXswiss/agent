@@ -146,12 +146,15 @@
   "auto-merge.invalid.quietMinutes": "Enter a whole number from 0 to 1440.",
   "auto-merge.save": "Save",
   "auto-merge.saved": "Saved.",
-  "responsible.lookup": "Who is responsible for a pull request?",
-  "responsible.submit": "Show who is responsible",
-  "responsible.loading": "Looking up the responsible task…",
   "responsible.none": "No task of the workgroups you read is linked to this pull request.",
-  "responsible.others": "Other tasks that took part",
+  "responsible.others": "Tasks of other workgroups that took part",
   "responsible.person.assignee": "Responsible: {name} (assignee)",
   "responsible.person.opener": "Responsible: {name} (opened the task)",
-  "responsible.unresolved": "The responsible person could not be resolved ({code}). Please report this."
+  "responsible.title": "Responsible",
+  "responsible.member": "a member of the organization",
+  "responsible.copy-id": "Copy the person's ID",
+  "responsible.unresolved.older_hub": "The platform does not name the responsible person yet (an older version). Please report this.",
+  "responsible.unresolved.assignee_unresolved": "The task's assignee is not a member of the organization. Please report this.",
+  "responsible.unresolved.opener_unresolved": "Who opened the task could not be determined. Please report this.",
+  "responsible.unresolved.task_unread": "The task's details were not part of the answer. Please report this."
 }

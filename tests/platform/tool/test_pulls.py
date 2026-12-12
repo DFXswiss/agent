@@ -16,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import devicereq, pulls, pullstate
+from agent_platform import state as tool_state
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
@@ -600,6 +601,46 @@ def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
     cache.chmod(0o600)
     cache.write_text(json.dumps({"titles": ["x"]}))
     assert tool.run("pr", "list", "--wg", wg)[0] == 0
+
+
+def test_a_cache_that_cannot_be_written_never_fails_the_list(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1: the title cache is written through a temporary file of its own name, so two `pr list` at once never
+    remove each other's file, and a write that fails (`OSError`) costs only the next verification."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    device_link(hub, account, task, "Octo/Repo", 5)
+
+    def broken(self: Any, titles: Any) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tool_state.Home, "save_titles", broken)
+        code, listed = tool.run("pr", "list", "--wg", wg)
+        assert (code, listed["links"][0]["title"]) == (0, "Fix the login bug")
+    home = tool_state.Home(Path(tool.env["AGENT_PLATFORM_HOME"]), "", keychain=False)
+    assert not home.titles_file.exists()
+    # the write itself: a temporary file of its own name each time, removed when the replace fails, never left behind
+    home.save_titles({"a": "one"})
+    home.save_titles({"a": "one", "b": "two"})
+    assert home.load_titles() == {"a": "one", "b": "two"}
+    names: list[str] = []
+    real = tool_state.os.replace
+
+    def failing(source: str, target: Any) -> None:
+        names.append(Path(source).name)
+        raise OSError("busy")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(tool_state.os, "replace", failing)
+        for _ in range(2):
+            with pytest.raises(OSError, match="busy"):
+                home.save_titles({"c": "three"})
+    assert len(set(names)) == 2  # never the same temporary name twice
+    assert all(name.startswith(".titles.json.") and name.endswith(".tmp") for name in names)
+    assert sorted(path.name for path in home.path.iterdir() if path.name.startswith(".titles")) == []
+    assert home.load_titles() == {"a": "one", "b": "two"}
+    assert real is tool_state.os.replace
 
 
 def test_a_failed_batch_names_only_its_own_links(tool: Tool, hub: HubFake, account: User) -> None:

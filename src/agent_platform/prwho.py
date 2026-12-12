@@ -190,12 +190,15 @@ NO_TASK = "No task of the workgroups you read is linked to this pull request"
 
 
 def _responsible_task(found: dict[str, Any]) -> str | None:
-    """The task responsible for the pull request: the one whose session created (or adopted) it, else the task of a
-    device's link, else of a person's link; None when no task is linked (others may only have touched it)."""
+    """The task responsible for the pull request: the one whose session created (or adopted) it first, else the task of
+    a device's link, else of a person's link - among several links the oldest; None when no task is linked (others may
+    only have touched it)."""
     made = _creation(found["entries"])
     if made is not None:
         return str(made["task_id"])
-    links = sorted(found["links"], key=lambda link: link["origin"] != "device")
+    # one link per workgroup and epoch: among several, a device's before a person's, then the oldest - the order of the
+    # web client (`core/pulls/responsible.ts`), so both name the same task
+    links = sorted(found["links"], key=lambda link: (link["origin"] != "device", str(link["created_at"])))
     return str(links[0]["task_id"]) if links else None
 
 

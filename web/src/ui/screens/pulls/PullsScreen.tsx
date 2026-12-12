@@ -3,9 +3,9 @@
 // first (`PullRow`: state, conflict state, link to GitHub, the task, "Fix conflicts" for writers), "Load more" while
 // the hub has further pages, and for users who may write in the workgroup "Paste a pull-request address" with the
 // choice of the task; for every reader "Who worked on a pull request?" (ADR-650, `InvolvedLookup`) for any pasted
-// address, also of a pull request without a link; for every reader "Who is responsible for a pull request?"
-// (PR-LIST-OPEN, `ResponsibleLookup`): the responsible task and person across every workgroup the user reads. The states are read by one device request for the rows on the
-// screen. A workgroup the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
+// address, also of a pull request without a link, which answers first who is responsible - the task and the person
+// across every workgroup the user reads (PR-LIST-OPEN) - from the same one read. The states are read by one device
+// request for the rows on the screen. A workgroup the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
 import { Link, useParams } from 'react-router-dom';
 import { WG } from '../../../core/log/state';
 import { levelCurrent } from '../../../core/pulls/view';
@@ -13,7 +13,6 @@ import { useI18n } from '../../i18n';
 import { InvolvedLookup } from '../../pulls/Involved';
 import { LinkForm } from '../../pulls/LinkForm';
 import { LinkList } from '../../pulls/LinkList';
-import { ResponsibleLookup } from '../../pulls/Responsible';
 import { Unlocking } from '../../unlock/Unlocking';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 
@@ -70,7 +69,6 @@ export function PullsScreen() {
       )}
       <Unlocking org={org} wg={wg}>
         <div className="flex flex-col gap-4">
-          <ResponsibleLookup org={org} />
           {writer && <LinkForm org={org} wg={wg} />}
           <InvolvedLookup org={org} wg={wg} />
           <LinkList org={org} wg={wg} task={null} writer={writer} />
