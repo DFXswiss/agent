@@ -35,11 +35,13 @@ CODE = (
     "mac.release",
     "security.report",
     "web.request",
+    "host.exec",
+    "host.file",
     "cloudflare.pages_deploy",
     "cloudflare.pages_rollback",
 )
 """The types that write or run code, and the deploys (ADR-1012 section 2): every one is denied to an orchestrator
-session."""
+session, also the laptop bridge's commands and files (`host.exec`, `host.file`, ADR-904 stage S4a)."""
 COORDINATION = (
     SUBAGENT,
     "subagent.instruct",

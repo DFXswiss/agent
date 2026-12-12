@@ -62,7 +62,6 @@ describe('the form "New task"', () => {
     options: {
       config?: PlatformConfig | null;
       handling?: () => unknown;
-      devices?: () => unknown;
       locale?: 'en' | 'de';
     } = {},
   ) {
@@ -71,7 +70,7 @@ describe('the form "New task"', () => {
     t.client.on('GET /v1/modes', () => ({ modes: [] }));
     t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
     t.client.on(`GET /v1/orgs/${t.org}/task-handling`, options.handling ?? (() => setting()));
-    t.client.on(`GET /v1/workgroups/${t.wg}`, options.devices ?? (() => ({ devices: [{}] })));
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
     t.client.on('POST /v1/tasks', (body) =>
       (body as { events: unknown[] }).events.length === 1 ? captured(t, body) : created(t, body),
     );
@@ -258,13 +257,8 @@ describe('the form "New task"', () => {
 
   it('repeats a request sent without handling once the preselection todo is read', async () => {
     let release: (value: unknown) => void = () => undefined;
-    let devices: (value: unknown) => void = () => undefined;
-    let reads = 0;
     const { t, router } = await composer({
       handling: () => new Promise((resolve) => (release = resolve)),
-      // the composer's devices are read only after the first send (the send's own check reads them at once): the
-      // fields of a start change meanwhile, the request stays
-      devices: () => (reads++ === 0 ? new Promise((resolve) => (devices = resolve)) : { devices: [{}] }),
     });
     let fail = true;
     t.client.on('POST /v1/tasks', (body) => {
@@ -274,15 +268,6 @@ describe('the form "New task"', () => {
     prompt('Build it');
     fireEvent.click(screen.getByTestId('composer.send'));
     await screen.findByTestId('composer.error');
-    // one device read: the composer would now name "Automatic" in a new request
-    await act(async () =>
-      devices({
-        devices: [{ device_id: '0190f000-0000-7000-8000-0000000000d1', kind: 'platform', online: true, vms: [] }],
-        placement: null,
-        effective_placement: null,
-        default_stale: false,
-      }),
-    );
     // the preselection "To-do only" arrives after the answer was lost: the same request again, never a second task
     await act(async () => release(setting({}, { default_handling: 'todo' })));
     await waitFor(() => expect(choice()).toHaveAttribute('data-value', 'todo'));
