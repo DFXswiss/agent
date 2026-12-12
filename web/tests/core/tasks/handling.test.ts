@@ -274,8 +274,8 @@ describe('a new task', () => {
       prompt: 'Fix the login\n\nIt fails.',
       title: 'Fix the login',
       attachments: [],
-      placement: null,
     });
+    expect(prepared).not.toHaveProperty('placement');
     expect(prepared.body).toMatchObject({
       task_id: prepared.taskId,
       wg_id: t.wg,

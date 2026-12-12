@@ -232,7 +232,6 @@ export async function prepareStarted(
     prompt: text,
     attachments: [],
     title: meta.title,
-    placement: null,
     body: {
       task_id: taskId,
       wg_id: input.wg,
