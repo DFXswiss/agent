@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
@@ -39,6 +39,9 @@ from agent_hub.device.access import DeviceView, device_view
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
+
+if TYPE_CHECKING:
+    from agent_hub.http.readlog import ReadLog
 
 Connection = psycopg.Connection[Any]
 
@@ -61,6 +64,12 @@ class PushContext:
     rooms: dict[tuple[str, str], Any] = field(default_factory=dict)
     """ADR-631 section 1: the rooms the push's session transitions need, computed before the push takes the audit lock
     (`agent_hub.outbox.handlers_session.prepare`), by kind and session."""
+    read_log: ReadLog | None = None
+    """The hub's read log (`agent_hub.http.readlog`): the read rows of `audit` items go through its windows
+    (`agent_hub.outbox.handlers_audit`); without it (a push processed outside the route) every read is appended."""
+    reads: set[tuple[Any, ...]] = field(default_factory=set)
+    """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
+    in the same push is counted in that row's window after the commit, not appended again."""
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""

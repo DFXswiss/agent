@@ -33,6 +33,7 @@ from agent_guest.journal import Journal
 from agent_guest.schema import SchemaSet
 from agent_guest.server import ApiHttpServer, create_server
 from agent_guest.state import Session
+from tests.platform.guest import cryptolib
 
 CONTROL_TOKEN = "Y29udHJvbC10b2tlbi1mb3ItdGVzdHMtb25seS0xMjM0"
 BOOT_ID = "0b6f7f2c-8d1e-4f3a-9c5b-7a6e5d4c3b2a"
@@ -141,7 +142,7 @@ def own_group() -> str:
 
 
 @pytest.fixture
-def guest_env(short_tmp: Path, tmp_path: Path, contracts_dir: Path, own_group: str) -> dict[str, str]:
+def guest_env(short_tmp: Path, tmp_path: Path, contracts_dir: Path, own_group: str, crypto_lib: str) -> dict[str, str]:
     """``AGENT_GUEST_*`` of a guest that runs as the test user in temporary directories."""
     token = tmp_path / "control-token"
     token.write_text(CONTROL_TOKEN + "\n", encoding="ascii")
@@ -166,7 +167,15 @@ def guest_env(short_tmp: Path, tmp_path: Path, contracts_dir: Path, own_group: s
         "AGENT_GUEST_ORCH_SOCKET": str(short_tmp / "orch.sock"),
         "AGENT_GUEST_ORCH_GROUP": own_group,
         "AGENT_GUEST_ORCH_MCP_SOCKET": str(short_tmp / "orch-mcp.sock"),
+        "AGENT_GUEST_CRYPTO_LIB": crypto_lib,
     }
+
+
+@pytest.fixture(scope="session")
+def crypto_lib(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The library directory of the control processes of this run (``cryptolib.library``); one for the whole run,
+    because a control process puts it on the import path of the test process."""
+    return cryptolib.library(tmp_path_factory.mktemp("crypto"))
 
 
 @pytest.fixture

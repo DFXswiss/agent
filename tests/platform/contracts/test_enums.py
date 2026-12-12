@@ -93,6 +93,7 @@ SPEC_OPERATION_ERRORS = (
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
+    " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
