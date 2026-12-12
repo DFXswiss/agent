@@ -11,6 +11,8 @@ tasks it creates or prompts (`--attach`); `--file` stays refused in a session.
 §3 and the "Change of 2026-12-04" amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (2026-12-10, the owner's decision): the
 orchestrator may look up code and web pages itself, read only (GitHub reads, `github.checkout` with `Read`, `Grep`,
 `Glob`, the platform browser's read tools, web search); every write and every browser input stays refused.
+§3a point 2 amended by [ADR-989](989-orchestrator-decides-obvious-choices-itself.md) (2026-12-11, the owner's directive):
+obvious and professional choices are decided, recorded and reported; only real business decisions are asked.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -256,6 +258,11 @@ the harness brief), not of [KONZEPT.md](../KONZEPT.md):
    zuständig nicht ich"
 
 Both stay inside section 3: the orchestrator implements by capturing and instructing tasks, never by doing the work.
+
+Point 2 is amended by [ADR-989](989-orchestrator-decides-obvious-choices-itself.md) (the owner's directive of
+2026-12-11): an obvious or professional choice, or one that follows from the owner's instructions, is decided and acted
+on at once, recorded and reported, never asked; only a real business decision with materially different consequences
+is asked, one question at a time with a recommendation.
 
 ### 4. Hosted and lasting: a pause and a VM switch keep it
 "No context checkpoint" (ADR-082 §6.6) concerns the **workgroup key**: a checkpoint sealed under `WK` would show the

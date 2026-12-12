@@ -1,11 +1,13 @@
 # ADR-657: No vendor or model names of AI in what the platform writes to GitHub
 
 Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
-[ADR-382](382-comment-gate.md) (the review title names the review session)
+[ADR-382](382-comment-gate.md) (the review title names the review session); point 5 amended by
+[KONZEPT E-80](../KONZEPT.md#e-80) (2026-12-11: the review record names the model its review session ran with, the
+rule's one checked exception)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Every GitHub write path of the platform refuses a text that names a vendor or a model of AI, carries a "Generated with" footer or a co-author trailer of AI - in the pre-checks of the operations that send a text (`params_invalid` with the field, line and column) and once more in the GitHub client for every write request with a text; A38 review comments name the review session (`Review session <ID>`) instead of a model; session and work VMs write no attribution
+- Summary: Every GitHub write path of the platform refuses a text that names a vendor or a model of AI, carries a "Generated with" footer or a co-author trailer of AI - in the pre-checks of the operations that send a text (`params_invalid` with the field, line and column) and once more in the GitHub client for every write request with a text; A38 review comments name the review session (`Review session <ID>`) instead of a model (amended by [KONZEPT E-80](../KONZEPT.md#e-80) on 2026-12-11: they name the model their review session ran with, checked by the platform); session and work VMs write no attribution
 
 ## Context
 
@@ -63,7 +65,13 @@ Status: Accepted (2026-12-04, the owner's rule of 2026-12-04); amends
    from GitHub. The rule has no exception list and rewrites nothing: a text that cannot leave out such a word (a
    path, a branch name) is refused, and the owner decides about the case. The one rewrite is that of the legacy
    `agent_cli`, which knows no such rule: it writes `[driver]` for the operator's driver ids (point 5).
-5. **The review format.** A review comment names the review session, never a model: the titles read `First review
+5. **The review format.** *Amended on 2026-12-11 by [KONZEPT E-80](../KONZEPT.md#e-80), the owner's decision: a
+   review record names the model its review session actually ran with, never a session ID - `Provider`, `Model` (the
+   catalog label) and `Model number` (the model ID) of a subagent session of the task, as the hub records it
+   (`agent_runner.github.a38_models`). These three checked texts, only in the record's title, lane and machine-block
+   lines, are the one exception of the rule (`vendor_names.masked`, in the pre-check and in the client's backstop);
+   every other name, also in the same comment, stays refused. The text below is the state of 2026-12-04.*
+   A review comment names the review session, never a model: the titles read `First review
    with Review session <ID>` / `Erster Review mit Review session <ID>` (`Second review` / `Zweiter Review` for the
    second run), and every pass lane records `Provider: agent`, `Model: Review session <ID>`, `Model number: <ID>`,
    `<ID>` the session that ran the review (the coordinator of `agent_cli`: a stable ID per task and run,

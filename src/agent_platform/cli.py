@@ -46,6 +46,7 @@ from agent_platform import (
     tickets,
     trust,
     upkeep,
+    work,
 )
 from agent_platform.account import Account
 from agent_platform.commands import (
@@ -307,6 +308,12 @@ def cmd_setup_token(account: Account, args: argparse.Namespace, context: Context
 
 
 def cmd_settings_set(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`settings set`: `PUT /v1/me/settings` with the given options over the stored settings. `--theme` is the
+    theme of the web client (ADR-906 section 10, work package WM-04): it belongs to work management, so the hub is
+    asked for the switch first and the command ends with `work_management_off` before it writes anything; without the
+    option the body names no theme and the hub keeps the stored one."""
+    if args.theme is not None:
+        work.require(account)
     current = account.me().get("settings")
     settings = dict(current) if isinstance(current, dict) else {}
     body: dict[str, Any] = {
@@ -317,6 +324,8 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
     fallback = modelaccess.fallback_body(settings, args.fallback, args.fallback_platform)
     if fallback is not None:
         body["fallback"] = fallback
+    if args.theme is not None:
+        body["theme"] = args.theme
     return {"settings": account.call("PUT", "/v1/me/settings", body)}
 
 
@@ -697,8 +706,14 @@ def _account_commands(tree: Tree) -> None:
         example="agent-platform settings set --model-access subscription",
         words=(
             "einstellungen modell sprache abo ausweichen erschöpft dfx-zugang immer so preferences model language "
-            "locale configure fallback exhausted"
+            "locale configure fallback exhausted darstellung design hell dunkel dunkelmodus theme appearance light "
+            "dark mode"
         ),
+    )
+    sub.add_argument(
+        "--theme",
+        choices=["system", "light", "dark"],
+        help="the theme of the web client: light, dark, or system (follow the device; needs work management on)",
     )
     sub.add_argument("--model-access", choices=["auto", "subscription", "api_key", "platform"])
     sub.add_argument("--model", help="model ID ('' clears it)")

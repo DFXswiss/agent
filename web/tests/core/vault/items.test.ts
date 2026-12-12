@@ -36,6 +36,7 @@ import {
   updateItem,
   validBody,
   validFields,
+  FORM_KINDS,
   writerKey,
 } from '../../../src/core/vault/items';
 import { selfWrap } from '../credentials/world';
@@ -67,6 +68,14 @@ describe('bodies', () => {
     expect(validFields('totp', { seed: 's', digits: 9 })).toBe(false);
     expect(validFields('totp', { seed: 's', digits: '6' })).toBe(false);
     expect(validFields('secure_note', { text: 'x'.repeat(16385) })).toBe(false);
+    // a Telegram account: the patterns of its contract (ADR-904 stage S2b), as the agent tool checks them
+    const account = { api_id: '123456', api_hash: '0123456789abcdef0123456789abcdef', session: `1${'A'.repeat(351)}=` };
+    expect(validFields('telegram_account', account)).toBe(true);
+    expect(validFields('telegram_account', { ...account, api_hash: '0123456789ABCDEF0123456789ABCDEF' })).toBe(false);
+    expect(validFields('telegram_account', { ...account, api_id: '0' })).toBe(false);
+    expect(validFields('telegram_account', { ...account, session: 'x' })).toBe(false);
+    expect(validFields('telegram_account', { ...account, session: 1 })).toBe(false);
+    expect(FORM_KINDS).not.toContain('telegram_account');
   });
 
   it('takes number fields as numbers and keeps every other text as typed', () => {

@@ -1,0 +1,11 @@
+{
+  "summary": "The operations telegram.find and telegram.send with the owner's Telegram account from the agent vault: their parameters and results (ADR-904 stage S2b); a guest before this change refuses them locally with unknown_type.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_telegram_find",
+    "contracts/ops/objects.json#/$defs/result_telegram_send",
+    "contracts/ops/objects.json#/$defs/telegram_chat",
+    "contracts/ops/objects.json#/$defs/telegram_chat_ref",
+    "contracts/ops/objects.json#/$defs/telegram_message"
+  ]
+}

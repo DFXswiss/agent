@@ -27,8 +27,15 @@ writes for the people who instructed a task (`github.commit` `co_authors`) stay 
 login itself reads as such a name: the rule has no exception list, so that trailer is refused with its cause
 (`commit.trailers`), and the owner decides about the case.
 
+**The one exception** (KONZEPT E-80, the owner's decision of 2026-12-11): an A38 review record names the model its
+review session ran with. `github.a38_models` verifies that model against the platform's record of the session and
+hands on its three texts (provider, label, model ID); only those, and only in the record's title, lane and
+machine-block lines, are let through (`masked`: in the pre-check through `text_gate`, in the backstop through
+`PERMITTED`, which `comments.comment` sets for its one request). Any other name, also in the same comment, is refused.
+
 **What is not judged**: the content of files (blobs and trees of a commit), names of branches and refs, and every
-text that is read from GitHub. Nothing is rewritten and there is no exception list: a text that must name such a word
+text that is read from GitHub. Nothing is rewritten and there is no exception list besides the verified model of an
+A38 review record (above): a text that must name such a word
 (a path, a branch) is refused, and the owner decides about the case.
 """
 
@@ -37,8 +44,12 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
+
+from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END
 
 CODES = ("ai_name", "generated_footer", "ai_co_author")
 """Every reason of a refusal, in the order a refusal names them."""
@@ -205,8 +216,71 @@ def _names(text: str) -> Iterator[Finding]:
         yield Finding("ai_name", line, column, text[first:last])
 
 
-def findings(text: str) -> list[Finding]:
-    """Every place of `text` that breaks the rule, in the order of the text (module docstring)."""
+PERMITTED: ContextVar[frozenset[str]] = ContextVar("vendor_names_permitted", default=frozenset())
+"""The verified model texts of the A38 review record the running block posts (`github.a38_models`, KONZEPT E-80): the
+only exception of the rule, read by `outgoing` for the backstop of the GitHub client."""
+
+
+@contextmanager
+def permitting(names: frozenset[str]) -> Iterator[None]:
+    """`PERMITTED` set to `names` for the block, and reset after it, also when it raises."""
+    token = PERMITTED.set(names)
+    try:
+        yield
+    finally:
+        PERMITTED.reset(token)
+
+
+RECORD_PREFIXES = (
+    "First review with ",
+    "Second review with ",
+    "Erster Review mit ",
+    "Zweiter Review mit ",
+    "Provider: ",
+    "Model: ",
+    "Model number: ",
+)
+"""The lines of an A38 review record that name its model: a title or a lane's `Provider:`, `Model:`, `Model number:`
+line, each exactly the prefix and one verified text (`masked`)."""
+_RECORD_FIELD = re.compile(r'"(?:provider|model|model_number)"\s*:\s*"([^"\\]*)"')
+"""A model field of the record's machine block; its whole value must be one verified text."""
+
+
+def masked(text: str, permitted: frozenset[str]) -> str:
+    """`text` with each `permitted` text blanked by spaces (same length, so lines and columns stay) only where an A38
+    review record names its model (KONZEPT E-80): a line that is exactly a record line (`RECORD_PREFIXES` and one
+    verified text, nothing before or after it but blanks), and a model field of the machine block whose whole value is
+    one verified text (`_RECORD_FIELD`, between the guard's markers). A name glued to a verified text, a record-like
+    line with more text, and every other place keep the rule unchanged."""
+    if not permitted:
+        return text
+    exact = {prefix + name: prefix for prefix in RECORD_PREFIXES for name in permitted}
+
+    def blank(match: re.Match[str]) -> str:
+        value = match.group(1)
+        return match.group(0).replace(value, " " * len(value)) if value in permitted else match.group(0)
+
+    out: list[str] = []
+    inside = False
+    for line in text.split("\n"):
+        inside = inside or REVIEW_BEGIN in line
+        kept = line
+        stripped = line.strip()
+        if inside:
+            kept = _RECORD_FIELD.sub(blank, line)
+        elif stripped in exact:
+            start = line.index(stripped) + len(exact[stripped])
+            size = len(stripped) - len(exact[stripped])
+            kept = line[:start] + " " * size + line[start + size :]
+        inside = inside and REVIEW_END not in line
+        out.append(kept)
+    return "\n".join(out)
+
+
+def findings(text: str, permitted: frozenset[str] = frozenset()) -> list[Finding]:
+    """Every place of `text` that breaks the rule, in the order of the text (module docstring); `permitted`: the
+    verified model texts of an A38 review record (`masked`)."""
+    text = masked(text, permitted)
     found = list(_names(text))
     for number, line in enumerate(text.split("\n"), 1):
         plain = normalised(line)[0]
@@ -244,8 +318,8 @@ def refusal(where: str, found: list[Finding]) -> str:
         + "; ".join(places)
         + more
         + ". The platform writes no name of a vendor or model of AI to GitHub, no generated-with footer and no"
-        " co-author trailer of AI (ADR-657); remove them from the text and send it again. A review comment names its"
-        " review session (Review session <ID>), never a model."
+        " co-author trailer of AI (ADR-657); remove them from the text and send it again. Only an A38 review record"
+        " names a model: the one its review session ran with, in its title and lane fields (KONZEPT E-80)."
     )
     text = _ascii(text)
     return text if len(text) <= LIMIT else text[: LIMIT - 3] + "..."
@@ -264,11 +338,12 @@ def strings(value: object, where: str) -> Iterator[tuple[str, str]]:
             yield from strings(item, f"{where}[{index}]")
 
 
-def first_refusal(fields: Mapping[str, Any]) -> tuple[str, str] | None:
-    """The first field of `fields` (name -> value) that breaks the rule, as `(name, refusal)`; None when none does."""
+def first_refusal(fields: Mapping[str, Any], permitted: frozenset[str] = frozenset()) -> tuple[str, str] | None:
+    """The first field of `fields` (name -> value) that breaks the rule, as `(name, refusal)`; None when none does;
+    `permitted` as for `findings`."""
     for name, value in fields.items():
         for where, text in strings(value, name):
-            found = findings(text)
+            found = findings(text, permitted)
             if found:
                 return where.split(".", 1)[0].split("[", 1)[0], refusal(where, found)
     return None
@@ -347,5 +422,5 @@ def outgoing(method: str, path: str, body: Mapping[str, object] | None) -> tuple
             sent = {name: body[name] for name in fields if name in body}
             if "variables" in sent:
                 sent["variables"] = texts_of(sent["variables"])
-            return first_refusal(sent)
+            return first_refusal(sent, PERMITTED.get())
     return None

@@ -33,7 +33,10 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 DSN), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID` (`[a-z0-9-]{1,64}`), `PLATFORM_ROOT_KEY`, `HOST`, `PORT` (8788),
 `STATIC_DIR`, `DEVICE_ONLINE_SECONDS` (30), `PLATFORM_BUDGET_USD_PER_ORG_DAY` (empty = unlimited), `MODEL_CATALOG`,
 `TRUSTED_PROXIES`, `FORWARDED_HEADER` (§4), `DOWNLOADS_DIR` (optional; the runner downloads of an own device,
-ADR-074 §7).
+ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from; set in the image from its build
+argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
+never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
+the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
 `OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process. Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
 
@@ -71,9 +74,10 @@ host of `PUBLIC_URL`).
    `agent-hub migrate --plan --list` (same variables, read-only) prints `plan <applied> <pending>` and the pending
    versions, a late one marked `late`; the release checks that every applied version is in the image and that the
    image's versions are the applied plus the pending ones (sets, not counts; ADR-504 §9).
-3. `agent-hub serve` (or `python -m agent_hub`). Health: `GET /v1/health`. The web client is served from
-   `STATIC_DIR` (`index.html` no-cache, hashed assets immutable).
-4. After a release, compare the build hash on `/security` with the published one.
+3. `agent-hub serve` (or `python -m agent_hub`). Health: `GET /v1/health` (`{"ok":true,"version":…,"commit":…}`).
+   The web client is served from `STATIC_DIR` (`index.html` no-cache, hashed assets immutable).
+4. After a release, check that `commit` of `GET /v1/health` is the release commit ([platform-release.md
+   §0.1](platform-release.md#01-which-commit-runs)), and compare the build hash on `/security` with the published one.
 
 ## 4. Rate limits and many users behind one address
 

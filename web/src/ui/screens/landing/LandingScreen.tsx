@@ -10,6 +10,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { DfxLogo } from '../../shell/DfxLogo';
+import { OwnLook } from '../../theme/ownLook';
 import { startTarget } from '../login/StartRedirect';
 import { FeatureIcon, HeroArt, ICON_NAMES } from './art';
 import { LandingFooter, supportUrl } from './LandingFooter';
@@ -286,6 +287,8 @@ function CallToAction() {
 export function LandingScreen() {
   return (
     <div className="landing-page flex min-h-screen flex-col bg-dfx-navy text-gray-50" data-testid="landing.page">
+      {/* the page keeps the look of dfx.swiss: no theme is applied to the document while it is shown (section 12.3a) */}
+      <OwnLook />
       <SkipLink />
       <Header />
       <main id={CONTENT_ID} tabIndex={-1} className="flex-1 focus:outline-none">
