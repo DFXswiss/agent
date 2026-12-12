@@ -866,7 +866,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
