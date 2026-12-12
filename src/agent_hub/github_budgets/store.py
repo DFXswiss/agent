@@ -116,8 +116,8 @@ def record_owners(connection: Any, device: UUID, owners: Sequence[tuple[str, int
         if owner not in hooked:
             continue
         connection.execute(
-            "INSERT INTO hub.github_owner_word (device_id, owner, open_pulls, received_at) VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (owner, device_id) DO UPDATE SET open_pulls = EXCLUDED.open_pulls,"
+            "INSERT INTO hub.github_owner_word (device_id, owner, open_changes, received_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (owner, device_id) DO UPDATE SET open_changes = EXCLUDED.open_changes,"
             " received_at = EXCLUDED.received_at",
             (device, owner, count, now),
         )
@@ -141,7 +141,7 @@ def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -
     count from the newest of each active hook's last delivery (its creation while it has none), read through the index
     of the deliveries per hook, one row each. Only `names` when named."""
     rows = connection.execute(
-        "SELECT w.owner, max(w.open_pulls),"
+        "SELECT w.owner, max(w.open_changes),"
         " (SELECT max(coalesce(last.received_at, h.created_at)) FROM hub.github_hook h"
         "  LEFT JOIN LATERAL (SELECT d.received_at FROM hub.github_delivery d WHERE d.hook_id = h.id"
         "   ORDER BY d.seq DESC LIMIT 1) last ON true"

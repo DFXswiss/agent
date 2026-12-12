@@ -64,7 +64,7 @@ CREATE TABLE hub.github_app_word (
 CREATE TABLE hub.github_owner_word (
   device_id    uuid        NOT NULL REFERENCES hub.device (id),
   owner        text        NOT NULL CHECK (owner ~ '^[a-z0-9][a-z0-9-]{{0,38}}$'),
-  open_pulls   integer     NOT NULL CHECK (open_pulls >= 0),
+  open_changes integer     NOT NULL CHECK (open_changes >= 0),
   received_at  timestamptz NOT NULL,
   PRIMARY KEY (owner, device_id)
 );

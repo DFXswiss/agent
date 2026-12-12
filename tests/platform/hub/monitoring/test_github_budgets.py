@@ -177,11 +177,11 @@ def test_an_app_without_every_routed_event_is_named_with_what_it_lacks(watch: Wa
         assert store.apps(connection, watch.now()) == []  # an executor that stopped naming it
 
 
-def test_a_hook_silent_for_30_minutes_while_its_owner_has_open_pulls_is_named(watch: Watch, tmp_path: Path) -> None:
+def test_a_hook_silent_for_30_minutes_while_its_owner_has_open_changes_is_named(watch: Watch, tmp_path: Path) -> None:
     hook = create(admin(watch), "DFX-Org", watch)
     owners = [{"owner": "dfx-org", "open": 3}, {"owner": "no-hook", "open": 5}, {"owner": "dfx-org", "open": 1}]
     assert alarms(watch, [], owners)["owners"] == [{"owner": "dfx-org", "silent_s": 0, "silent": False}]
-    assert watch.desk.rows("SELECT owner, open_pulls FROM hub.github_owner_word") == [("dfx-org", 1)]  # no-hook: none
+    assert watch.desk.rows("SELECT owner, open_changes FROM hub.github_owner_word") == [("dfx-org", 1)]  # no-hook: none
     watch.hub.clock.advance(view.HOOK_SILENT_S + 1)
     silent = alarms(watch, [], [{"owner": "dfx-org", "open": 3}])["owners"]
     assert silent == [{"owner": "dfx-org", "silent_s": int(view.HOOK_SILENT_S) + 1, "silent": True}]
