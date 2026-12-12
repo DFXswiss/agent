@@ -139,6 +139,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'platform_central.put',
   'platform_key.put',
   'platform_key.wraps',
+  'pr.auto_merge',
+  'pr.auto_merge_setting',
   'pr.conflict',
   'pr.involved',
   'pr.linked',
@@ -218,6 +220,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.audit.verify',
   'read.org.billing',
   'read.org.catch_up',
+  'read.org.costs',
+  'read.org.costs.person',
   'read.org.devices',
   'read.org.invites',
   'read.org.log',
@@ -282,6 +286,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.workgroup',
   'read.workgroup.agent_profiles',
   'read.workgroup.attachment.chunk',
+  'read.workgroup.auto_merge',
   'read.workgroup.charges',
   'read.workgroup.device_candidates',
   'read.workgroup.logs',
@@ -370,6 +375,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'vnc.connect',
   'wg.placement',
   'whiteboard.notify',
+  'workgroup.auto_merge',
   'wrap.put',
 ];
 

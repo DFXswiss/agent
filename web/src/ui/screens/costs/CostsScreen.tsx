@@ -99,7 +99,7 @@ export function CostsScreen() {
                 </p>
               ) : (
                 <Overview
-                  total={answer.totals.tasks!}
+                  total={answer.totals.tasks}
                   limit={OVERVIEW_ROWS}
                   allTo={`${base}/tasks${state.search}`}
                   testId="costs.tasks.overview"

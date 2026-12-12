@@ -108,8 +108,8 @@ export function shared(real = 12_340_000, computed = 56_780_000, overview = true
       held_ms: 7_200_000,
       tokens: 4_500_000,
       unpriced: ['egress'],
+      tasks: 12,
       ...(overview && {
-        tasks: 12,
         people: 7,
         without_task: { real_micro_usd: 340_000, charges: 3 },
       }),

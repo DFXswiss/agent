@@ -39,8 +39,9 @@ export interface CostTotals {
   readonly tokens: number;
   /** The computed types with a quantity for which no market price was in force. */
   readonly unpriced: readonly string[];
-  /** How many tasks and people have any cost in the span (the overview only; null for one person). */
-  readonly tasks: number | null;
+  /** How many tasks (of the organization, or of the one person) have any cost in the span. */
+  readonly tasks: number;
+  /** How many people have any cost in the span (the overview only; null for one person). */
   readonly people: number | null;
   /** The charges without a task (the overview only; null for one person). */
   readonly withoutTask: { readonly realMicroUsd: number; readonly charges: number } | null;
@@ -202,17 +203,17 @@ function totals(value: unknown, overview: boolean): CostTotals | null {
   const computed = split(value.computed, COMPUTED_TYPES, '_micro_usd');
   const spread = isRecord(value.computed) ? amount(value.computed.spread_micro_usd) : null;
   const sums = [amount(value.real_micro_usd), amount(value.computed_micro_usd), amount(value.held_ms)];
-  const tokens = amount(value.tokens);
-  if (real === null || computed === null || spread === null || tokens === null) return null;
+  const [tokens, tasks] = [amount(value.tokens), amount(value.tasks)];
+  if (real === null || computed === null || spread === null || tokens === null || tasks === null) return null;
   if (sums.includes(null)) return null;
   const unpriced = Array.isArray(value.unpriced) ? value.unpriced.filter((item) => typeof item === 'string') : [];
-  let counts: Pick<CostTotals, 'tasks' | 'people' | 'withoutTask'> = { tasks: null, people: null, withoutTask: null };
+  let counts: Pick<CostTotals, 'people' | 'withoutTask'> = { people: null, withoutTask: null };
   if (overview) {
     const without = isRecord(value.without_task) ? value.without_task : {};
-    const [tasks, people] = [amount(value.tasks), amount(value.people)];
+    const people = amount(value.people);
     const [withoutReal, charges] = [amount(without.real_micro_usd), amount(without.charges)];
-    if (tasks === null || people === null || withoutReal === null || charges === null) return null;
-    counts = { tasks, people, withoutTask: { realMicroUsd: withoutReal, charges } };
+    if (people === null || withoutReal === null || charges === null) return null;
+    counts = { people, withoutTask: { realMicroUsd: withoutReal, charges } };
   }
   return {
     realMicroUsd: sums[0]!,
@@ -223,6 +224,7 @@ function totals(value: unknown, overview: boolean): CostTotals | null {
     heldMs: sums[2]!,
     tokens,
     unpriced,
+    tasks,
     ...counts,
   };
 }

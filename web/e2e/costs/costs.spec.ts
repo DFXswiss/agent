@@ -1,0 +1,163 @@
+// The cost monitoring of an organization against the real hub (ADR-1010, 06-web.md section 9.3): a task of the user
+// runs on a platform device of the device double, which writes the task's computed costs per hour and its charges of
+// the last three days (`POST /devices/<id>/costs`, scripts/hub_test_metrics.py). The overview of 7 days, reached through
+// the navigation entry "Costs" below "Monitoring", shows the hub's real and computed totals apart, the person and the
+// task; the drill-down leads person -> the person's tasks (every row rendered) -> the task's tab "Consumption".
+// With `COSTS_SCREENS` set the spec also writes screenshots of the overview (desktop and phone) and of the person's
+// page into that directory.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page, Response } from '@playwright/test';
+import { directorOrigin } from '../fixtures/env.ts';
+import { expect, test } from '../fixtures/test.ts';
+import { mainSession, walk } from '../helpers/director.ts';
+import { navigateInApp } from '../helpers/onboard.ts';
+import { openPage } from '../helpers/nav.ts';
+import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+
+const MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+const HOUR_MS = 3_600_000;
+const SCREENS = process.env.COSTS_SCREENS;
+
+async function seedCosts(device: string, session: string): Promise<void> {
+  const hours = Array.from({ length: 72 }, (_, age) => age + 1).flatMap((age) => [
+    { age_h: age, source: 'tokens', model_id: MODEL, quantity: 20_000 + 500 * (age % 9), value_micro_usd: 90_000 + 4_000 * (age % 7) },
+    { age_h: age, source: 'held', quantity: HOUR_MS },
+    { age_h: age, source: 'vcpu', quantity: 4 * HOUR_MS },
+    { age_h: age, source: 'memory', quantity: 8192 * HOUR_MS },
+    { age_h: age, source: 'disk', quantity: 100 * HOUR_MS },
+    ...(age % 12 === 0 ? [{ age_h: age, source: 'egress', quantity: 2 ** 30 }] : []),
+  ]); // prettier-ignore
+  const charges = Array.from({ length: 24 }, (_, index) => index * 3 + 1).flatMap((age) => [
+    { age_h: age, kind: 'tokens', amount_micro_usd: 210_000, quantity: { model: MODEL, input_tokens: 40_000, output_tokens: 8_000 } },
+    { age_h: age, kind: 'runtime', amount_micro_usd: 45_000, quantity: { runtime_ms: 3 * HOUR_MS, size: 'standard' } },
+  ]); // prettier-ignore
+  const response = await fetch(`${directorOrigin()}/devices/${device}/costs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ session_id: session, hours, charges }),
+  });
+  if (!response.ok) throw new Error(`director POST costs: ${await response.text()}`);
+}
+
+/** US dollars of micro-dollars as the page writes them (`formatUsd` of `core/billing/billing.ts`, English). */
+const usd = (micro: number): string =>
+  new Intl.NumberFormat('en', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(micro / 1e6);
+
+/** The JSON of the next answer of the hub whose path contains `part`. */
+const answer = (page: Page, part: string): Promise<Record<string, unknown>> =>
+  page
+    .waitForResponse((response: Response) => response.url().includes(part) && response.status() === 200)
+    .then((response) => response.json() as Promise<Record<string, unknown>>);
+
+async function shoot(page: Page, name: string): Promise<void> {
+  if (SCREENS === undefined) return;
+  mkdirSync(SCREENS, { recursive: true });
+  await page.screenshot({ path: join(SCREENS, `${name}.png`), fullPage: true });
+}
+
+test('the cost overview of 7 days and the drill-down person -> tasks -> consumption @ADR-1010', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(240_000);
+  const user = await freshUser(page, baseURL!);
+  // three tasks of the person, the first one the most expensive (its costs three times, then twice, then once)
+  const started: string[] = [];
+  for (const [index, prompt] of ['Watch the costs', 'Count the tokens', 'Price the VMs'].entries()) {
+    if (index > 0) await navigateInApp(page, `/o/${user.org}`);
+    const task = await sendPrompt(page, prompt);
+    const main = await mainSession(task);
+    await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
+    for (let round = index; round < 3; round += 1) await seedCosts(user.device, main.session_id);
+    started.push(task);
+  }
+  const task = started[0]!;
+
+  // the entry "Costs" stands below "Monitoring"; the overview opens on today, then the person chooses 7 days
+  await openPage(page, 'monitoring');
+  await page.getByTestId('shell.subnav.costs').click();
+  await expect(page.getByTestId('costs.title')).toHaveText('Costs');
+  const week = answer(page, '/costs?period=7d');
+  await page.getByTestId('costs.period.7d').click();
+  const overview = await week;
+  await expect(page).toHaveURL(/\/costs\?period=7d$/);
+  const totals = overview.totals as Record<string, number>;
+  expect(totals.real_micro_usd).toBeGreaterThan(0);
+  expect(totals.computed_micro_usd).toBeGreaterThan(0);
+  // the hub's two figures, apart and labeled
+  await expect(page.getByTestId('costs.real.label')).toHaveText('Real costs (charged)');
+  await expect(page.getByTestId('costs.real.value')).toHaveText(usd(totals.real_micro_usd!));
+  await expect(page.getByTestId('costs.computed.label')).toHaveText('Computed costs (equivalent at market prices)');
+  await expect(page.getByTestId('costs.computed.value')).toHaveText(usd(totals.computed_micro_usd!));
+  // by type: the hub's computed types, with tokens, vCPU and memory among them
+  const types = page.getByTestId('costs.types.computed').getByTestId('costs.type');
+  await expect(types.first()).toBeVisible();
+  const shown = await types.evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset.type));
+  expect(shown).toEqual(expect.arrayContaining(['tokens', 'vcpu', 'memory']));
+  // the course of the 7 days, and the person with the task
+  await expect(page.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
+  const person = page.getByTestId('costs.people.list').getByTestId('costs.person.link');
+  await expect(person).toHaveText(['Ada Lovelace']);
+  // the hub's order: the most expensive task first
+  const top = page.getByTestId('costs.tasks.list').locator('[data-calm-item]');
+  await expect(top).toHaveCount(3);
+  expect(await top.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task))).toEqual(started);
+  await shoot(page, 'costs-overview-7d-desktop');
+  if (SCREENS !== undefined) {
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('costs.headline')).toBeVisible();
+    await shoot(page, 'costs-overview-7d-phone');
+    await page.setViewportSize(size);
+  }
+
+  // the drill-down: the person's page with the period kept and every task of it
+  const tasks = answer(page, '/costs/people/');
+  await person.click();
+  const own = await tasks;
+  await expect(page).toHaveURL(/\/costs\/people\/[0-9a-f-]{36}\?period=7d$/);
+  await expect(page.getByTestId('costs.person.page.title')).toHaveText('Costs of Ada Lovelace');
+  const listed = (own.tasks as unknown[]).length;
+  expect(listed).toBeGreaterThan(0);
+  const rows = page.getByTestId('costs.task.row');
+  await expect(rows).toHaveCount(listed);
+  expect(listed).toBe(3);
+  const order = page.getByTestId('costs.person.page.rows').locator('[data-task]');
+  expect(await order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task))).toEqual(started);
+  for (const row of await rows.all()) {
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeVisible();
+  }
+  await page.getByTestId('costs.headline').scrollIntoViewIfNeeded();
+  await shoot(page, 'costs-person-desktop');
+  // in view, every row is rendered, not skipped (`content-visibility: auto` skips only rows off screen)
+  await page.getByTestId('costs.person.page.rows').scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      rows.evaluateAll(
+        (items) =>
+          items.filter((item) => item.checkVisibility({ contentVisibilityAuto: true } as CheckVisibilityOptions))
+            .length,
+      ),
+    )
+    .toBe(listed);
+  if (SCREENS !== undefined) await page.screenshot({ path: join(SCREENS, 'costs-person-desktop-tasks-in-view.png') });
+
+  // -> the task's consumption
+  await page.getByTestId('costs.task.link').first().click();
+  await expect(page).toHaveURL(new RegExp(`/t/${task}\\?tab=consumption$`));
+  await expect(page.getByTestId('consumption.reload')).toBeVisible();
+});
+
+test('the overview keeps the period in its address and the person page its way back', async ({ page, baseURL }) => {
+  const user = await freshUser(page, baseURL!);
+  await expect(page).toHaveURL(/\/o\/[0-9a-f-]{36}$/);
+  await navigateInApp(page, `/o/${user.org}/costs?period=30d`);
+  await expect(page.getByTestId('costs.period.30d')).toHaveAttribute('aria-checked', 'true');
+  // a new organization without costs: the figures at 0, nobody listed
+  await expect(page.getByTestId('costs.empty')).toHaveText('No costs in this period.');
+  await expect(page.getByTestId('costs.real.value')).toHaveText('$0.00');
+  await navigateInApp(page, `/o/${user.org}/costs/people/${'0'.repeat(8)}-0000-7000-8000-000000000000?period=30d`);
+  await expect(page.getByTestId('costs.person.page.back')).toHaveAttribute('href', `/o/${user.org}/costs?period=30d`);
+});

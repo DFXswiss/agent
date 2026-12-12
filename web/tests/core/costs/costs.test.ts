@@ -294,8 +294,8 @@ describe("one person's tasks", () => {
     expect(found.next).toBe('c2');
     // the page names no rates: they are the overview's
     expect(found.rates).toBeNull();
-    // without the counts of the overview
-    expect([found.totals.tasks, found.totals.people, found.totals.withoutTask]).toEqual([null, null, null]);
+    // the person's own count of tasks, without the people and the charges without a task of the overview
+    expect([found.totals.tasks, found.totals.people, found.totals.withoutTask]).toEqual([12, null, null]);
     expect(found.totals.realMicroUsd).toBe(1_000_000);
     expect(found.tasks[0]).toEqual({
       taskId: TASK_A,
@@ -337,8 +337,10 @@ describe("one person's tasks", () => {
   it('refuses an answer without the person or without its totals as unavailable', () => {
     unavailable(changed(personAnswer(ADA, []), 'user_id', undefined), parsePerson);
     unavailable(changed(personAnswer(ADA, []), 'totals', undefined), parsePerson);
-    // the person's totals carry no counts of the overview: an overview's totals are accepted as well
-    expect(parsePerson({ ...shared(), user_id: ADA, tasks: [], next: null }).totals.tasks).toBeNull();
+    // the person's totals must count the person's tasks
+    unavailable(changed(personAnswer(ADA, []), 'totals.tasks', undefined), parsePerson);
+    // the people and the charges without a task of the overview are not read for one person
+    expect(parsePerson({ ...shared(), user_id: ADA, tasks: [], next: null }).totals.people).toBeNull();
   });
 });
 
