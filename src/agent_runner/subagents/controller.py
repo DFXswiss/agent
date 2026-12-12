@@ -18,7 +18,10 @@
   of the registration answer: the task's model as a required model, the model of the binding it takes over from its
   parent, ADR-791, or the owner's default) - when nothing of the answer is remembered any more, the model its entry
   of the device state names (`listed_model`) -, and only without either the model its parent runs on; a child whose
-  order names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). The
+  order names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). When the
+  hub named the model of such a child as the one of the task owner's setting for subagents (`child_model.source`,
+  ADR-1032 section 3), its `subagent.request` fails with a sentence that names the model, the setting and the two
+  ways on (`orders.setting_failure`), instead of answering the ID of a session that failed. The
   request amender
   (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID =
   operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent
@@ -390,6 +393,14 @@ class Subagents:
             await self.forget_started(child)
         self.line(f"started child_session_id={child} parent_session_id={parent.id} operation_id={op.id}")
         self.wake()
+        async with store_session(self.env.db) as conn:
+            started = await records.get(conn, child)
+        unserved = orders.setting_failure(decided, order, None if started is None else started.state)
+        if unserved is not None:
+            # the hub named the model as the one of the owner's setting for subagents and ordered no access for it:
+            # the parent learns where the model came from and what to do (ADR-1032 section 3)
+            self.line(f"setting_model_unserved child_session_id={child} operation_id={op.id}")
+            raise OperationFailed("upstream_error", message=unserved)
         return {"session_id": child}
 
     async def forget_started(self, child: str) -> None:

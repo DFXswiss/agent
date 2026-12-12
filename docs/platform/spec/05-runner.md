@@ -2569,7 +2569,14 @@ what the runner does: it carries the order out and reports facts.
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
-  runs on, as a preference.
+  runs on, as a preference. The hub may name the model of such a subagent as the one of its task owner's setting for
+  subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
+  task's, which the runner starts the child on in the same way. It decides nothing about it: when the hub ordered
+  no access for that model, the child fails at its start with the order's reason, and the runner fails the
+  `subagent.request` with a sentence that names the model, the setting, that reason and the two ways on
+  (`model.orders.setting_failure`, the operation's `upstream_error` with that message). The setting is no part of
+  the session environment of §10.3: `CLAUDE_CODE_SUBAGENT_MODEL` and the other model slots stay as they are, and the
+  agent's own helper tools stay disallowed (ADR-1032 §7).
 - **Exhaustion and limits.** The runner keeps none. A gateway `usage` record with status `401`, `403`, `429` or
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
