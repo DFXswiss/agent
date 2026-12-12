@@ -294,7 +294,8 @@
         "mode_not_instructed",
         "mode_needs",
         "device_short",
-        "host_offline"
+        "host_offline",
+        "label_forbidden"
       ],
       "description": "enums/operation-error-codes.json"
     },

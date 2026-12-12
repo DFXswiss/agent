@@ -318,6 +318,8 @@ describe('the answer', () => {
           ],
         ],
       ]),
+      // an answer without `held` (an older hub) names none
+      held: new Map([['workspace:claude', []]]),
     });
     // the course as chart data: x the start of each step in Unix seconds
     expect(general.history).toEqual({
@@ -392,6 +394,24 @@ describe('the answer', () => {
     expect([...found.preview.lines.keys()]).toEqual(['workspace:openai']);
     expect(found.preview.milestones.get('workspace:openai')).toBeNull();
     expect(found.history!.series.map((series) => series.metric)).toEqual(['workspace:openai']);
+  });
+
+  it('reads the subscriptions of a line that do not recover, leaving a malformed part out', () => {
+    const body = copy();
+    body.general.preview.lines[0].held = [
+      { reason: 'blocked', count: 3 },
+      { reason: 'unknown_release', count: 1 },
+      { reason: 'tired', count: 2 },
+      { reason: 'blocked', count: 0 },
+      { reason: 'blocked', count: 1.5 },
+      'x',
+    ];
+    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([
+      { reason: 'blocked', count: 3 },
+      { reason: 'unknown_release', count: 1 },
+    ]);
+    body.general.preview.lines[0].held = 'x';
+    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([]);
   });
 
   it('leaves a malformed subscription out', () => {
@@ -650,6 +670,7 @@ describe('what the page shows', () => {
       x: [NOW, NOW + DAY],
       lines: new Map([['workspace:claude', [40, 100]]]),
       milestones: new Map(),
+      held: new Map(),
     };
     expect(withPreview(chart, ahead)).toEqual({
       x: [(NOW - 600_000) / 1000, (NOW - 300_000) / 1000, NOW / 1000, (NOW + DAY) / 1000],
@@ -674,6 +695,7 @@ describe('what the page shows', () => {
       x: [NOW, NOW + 10 * minute],
       lines: new Map([['workspace:claude', [5, 6]]]),
       milestones: new Map(),
+      held: new Map(),
     };
     expect(centred(ahead)).toEqual([(NOW - 10 * minute) / 1000, (NOW + 10 * minute) / 1000]);
     // the step at -12 holds the left end (-10); the one before it is left out

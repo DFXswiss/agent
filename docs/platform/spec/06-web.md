@@ -627,14 +627,25 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
-  figure the list shows. One sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
+  figure the list shows. After "now" every subscription counts with what it will have then (2026-12-12, owner: "Die
+  Berechnung der Vorschau, blaue Linie, ist fehlerhaft." – the line stopped at about 92 %): every window free again at
+  its reset (one without a reset at the latest one period after its reading: 5 hours, a week), a used-up one 0 % until
+  its release (a release that has passed, a deferral that ends, or – without a known release – the latest reset of its
+  used-up windows), so without further use the line reaches 100 % within at most 7 days. A subscription that does not
+  recover without an action – refused by the provider (a new login), or not usable without any known end – counts at
+  "now" as in the list and is left out of the line after it; one sentence below the chart, never folded, names per line
+  how many and why ("… – not recovering without an action, so not in the preview after “now”: 3 refused by the
+  provider (log in again), 1 not usable without a known end." – German "nicht nutzbar ohne bekanntes Ende", the page's
+  word for a state that is not usable), so the line never ends below 100 % unexplained. One
+  sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
   written, "already now", "not within 7 days"). The legend names every line once, without values; the tooltip and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
   "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
   Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
-  – of `GET /v1/me/subscriptions/summary`, ADR-091 §3e); the agent tool's `subscriptions history --preview` and
-  `subscriptions summary` give the same rule over the 7 days of the milestones.
+  – of `GET /v1/me/subscriptions/summary` with each line's `held`, ADR-091 §3e); the agent tool's `subscriptions
+  history --preview` and `subscriptions summary` give the same rule over the 7 days of the milestones, with the
+  subscriptions that do not recover.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md); a calm page since
   [ADR-796](../adr/796-calm-pages.md), §12.3c): the page `/subscriptions/usage` of the category "AI subscriptions"
   (2026-12-02: the section below the categories made the page `/subscriptions` too long), one name everywhere – the
@@ -1828,7 +1839,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   repository (a fork) says that "Fix conflicts" is not available. A link the hub knows as merged or closed (its
   `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
-  "Check again" still reads it.
+  "Check again" still reads it. Every other row shows the merge state the platform keeps (`watch` of the row,
+  ADR-608) at once, before any device answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for a
+  device. A row reads by itself only a link whose kept state the hub does not call current ("Updating…" beside it),
+  one without a kept state and a kept conflict ("Fix conflicts" needs the pull request itself, a fork is not fixable;
+  `readsByItself`); the read runs in the background and its answer replaces the kept state in the row as it arrives,
+  while a failed read leaves the kept state with the failure's reason. When the platform's own watch reads a pull
+  request (the device of the task's session, ADR-608) and its state changes, the hub sends the live frame `pr_watch`
+  to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`),
+  also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
+  over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
@@ -1868,6 +1888,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
   commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
+  which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
+  task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
+  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from one
+  `GET /v1/me/pr-involvement` over every workgroup of the organization the user reads (200 places per request, none
+  left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
+  else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
+  as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
+  then the tasks of other workgroups that took part; then who worked on it in this workgroup from the same read. A
+  person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
+  as unknown or as a code; no linked task is said so,
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only

@@ -44,6 +44,10 @@ registration runs in one transaction:
      `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
+   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected`
+     (`label_forbidden`) when its registration names no `label_ci` (fail closed: the hub never sees the parameters)
+     or when its facts say the labels would add `ci` while the target does not carry it and no defect-free Review 1
+     names the pull request's current head - before anything is forwarded to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -117,7 +121,7 @@ from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.handover import runs
 from agent_hub.models import access
-from agent_hub.operations import children, dedupe, limits, remote
+from agent_hub.operations import children, dedupe, labels, limits, remote
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import MAIN_ONLY, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
@@ -181,12 +185,17 @@ class RegistrationRequest(Strict):
     for it as a required model."""
     person_request: requests.PersonRequest | None = None
     workspace_copy: WorkspaceCopy | None = None
+    label_ci: labels.LabelFacts | None = None
+    """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
 
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); a workspace copy
-        only with a `test.run` that passed (`agent_hub.handover.runs`)."""
+        only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` only with `local_check: "passed"`
+        (the contract's `oneOf`)."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
+        if self.label_ci is not None and self.local_check != "passed":
+            raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
         runs.check_form(self.type, self.local_check, self.workspace_copy is not None)
 
 
@@ -453,6 +462,15 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     )
 
 
+def _type_refusal(request: RegistrationRequest) -> str | None:
+    """H3 and H3a (module docstring): `unknown_type`, `label_forbidden`, None when both pass."""
+    if request.type not in OPERATION_TYPES:
+        return "unknown_type"
+    if labels.refused(request.type, request.label_ci):
+        return labels.CODE
+    return None
+
+
 def _refusal(
     connection: Connection,
     request: RegistrationRequest,
@@ -472,8 +490,9 @@ def _refusal(
         return "denied", "rights_denied"
     if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
-    if request.type not in OPERATION_TYPES:
-        return "rejected", "unknown_type"
+    refused_type = _type_refusal(request)
+    if refused_type is not None:
+        return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
     return None if exceeded is None else ("denied", exceeded)
 
