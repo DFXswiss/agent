@@ -198,7 +198,7 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   await page.getByTestId('milestone.items.section.toggle').click();
   await page.getByTestId('milestone.add-item.input').fill(ITEM);
   await page.getByTestId('milestone.add-item.submit').click();
-  const item = page.getByTestId('milestone.item');
+  const item = page.getByTestId('milestone.checklist-item');
   await expect(item).toHaveCount(1, { timeout: 30_000 });
   await expect(item.getByTestId('milestone.item.text')).toHaveText(ITEM);
   await item.getByTestId('milestone.item.done').check();
@@ -217,7 +217,9 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   await page.getByTestId('chat.composer.prompt').fill(MERGE);
   await page.getByTestId('chat.composer.send').click();
   await expectAnswerInChat(page, MERGED);
-  expect((await githubRepo(orchestrator, REPO)).pulls.map((pull) => [pull.number, pull.state])).toEqual([[1, 'closed']]);
+  expect((await githubRepo(orchestrator, REPO)).pulls.map((pull) => [pull.number, pull.state])).toEqual([
+    [1, 'closed'],
+  ]);
   expect((await hubOperations(orchestrator, task)).map((op) => [op.type, op.state]).at(-1)).toEqual([
     'github.merge',
     'succeeded',

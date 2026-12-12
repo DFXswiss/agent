@@ -70,14 +70,24 @@ interface FormProps {
 function Form(props: FormProps) {
   const { org, directory, initial, scopes, candidates, textOnly, testId } = props;
   const { t } = useI18n();
-  const ids = { title: useId(), goal: useId(), scope: useId(), day: useId(), time: useId(), zone: useId(), person: useId() };
+  const ids = {
+    title: useId(),
+    goal: useId(),
+    scope: useId(),
+    day: useId(),
+    time: useId(),
+    zone: useId(),
+    person: useId(),
+  };
   const { values, set, valid } = useFields(initial);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
   const zoneList = useMemo(() => zones(values.zone), [values.zone]);
   const people = candidates(values.scope);
   const ready =
-    valid.title && valid.goal && (textOnly || (valid.day && valid.time && valid.responsible && people.includes(values.responsible)));
+    valid.title &&
+    valid.goal &&
+    (textOnly || (valid.day && valid.time && valid.responsible && people.includes(values.responsible)));
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -286,7 +296,9 @@ export function EditMilestoneScreen() {
   const directory = useDirectory(org, state !== null);
   const read = useMilestoneDetail(org, id);
   const detail = read.value;
-  const back = <BackLink to={milestonePath(org, id)} label={name(detail?.profile ?? null)} testId="milestone.edit.back" />;
+  const back = (
+    <BackLink to={milestonePath(org, id)} label={name(detail?.profile ?? null)} testId="milestone.edit.back" />
+  );
   if (detail === null || state === null || userId === null) {
     return (
       <main className={MAIN} data-testid="milestone.edit">

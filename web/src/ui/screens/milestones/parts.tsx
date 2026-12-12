@@ -137,7 +137,7 @@ export interface Read<T> {
 
 /** Reads `load` when the page opens, when `key` changes, after a reconnect and on `reload`; a failed read shows its
  *  failure instead of an older answer (the older answer is no longer what the database holds). */
-export function useHubRead<T>(key: string, load: () => Promise<T>, enabled = true): Read<T> {
+export function useHubRead<T>(key: string, load: () => Promise<T>): Read<T> {
   const { app } = useAppEnv();
   const [round, setRound] = useState(0);
   const [read, setRead] = useState<{ readonly key: string; readonly value: T | null; readonly code: string | null }>({
@@ -153,7 +153,6 @@ export function useHubRead<T>(key: string, load: () => Promise<T>, enabled = tru
     latest.current = load;
   });
   useEffect(() => {
-    if (!enabled) return;
     let live = true;
     latest.current().then(
       (value) => live && setRead({ key, value, code: null }),
@@ -162,16 +161,16 @@ export function useHubRead<T>(key: string, load: () => Promise<T>, enabled = tru
     return () => {
       live = false;
     };
-  }, [key, round, enabled]);
+  }, [key, round]);
   const current = read.key === key ? read : { value: null, code: null };
   return { value: current.value, code: current.code, reload };
 }
 
 /** The list of `org` for `query`. */
-export function useMilestoneList(org: string, query: ListQuery, enabled = true): Read<MilestonePage> {
+export function useMilestoneList(org: string, query: ListQuery): Read<MilestonePage> {
   const { app } = useAppEnv();
   const key = JSON.stringify([org, query]);
-  return useHubRead(key, () => listMilestones(app.tasks, org, query), enabled);
+  return useHubRead(key, () => listMilestones(app.tasks, org, query));
 }
 
 /** One milestone with its scope. */
@@ -181,7 +180,15 @@ export function useMilestoneDetail(org: string, milestone: string): Read<Detail>
 }
 
 /** The way back to a page above. */
-export function BackLink({ to, label, testId }: { readonly to: string; readonly label: string; readonly testId: string }) {
+export function BackLink({
+  to,
+  label,
+  testId,
+}: {
+  readonly to: string;
+  readonly label: string;
+  readonly testId: string;
+}) {
   return (
     <Link
       className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"

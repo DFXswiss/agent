@@ -164,12 +164,25 @@ describe('opening', () => {
     expect(await openProfile(t.store, t.org, textScope(t.org, t.wg), M1, event)).toBeNull();
     expect(await openProfile(t.store, t.org, { scope: ORG, id: M2 }, M1, event)).toBeNull();
     // bodies without a title, without a goal, without a text, or no object
-    expect(await openProfile(t.store, t.org, org, M1, await sealed(t, 'milestone.profile', M1, { title: 'T' }))).toBeNull();
-    expect(await openProfile(t.store, t.org, org, M1, await sealed(t, 'milestone.profile', M1, { goal: 'G' }))).toBeNull();
-    expect(await openItem(t.store, t.org, org, ITEM1, await sealed(t, 'milestone.item', ITEM1, { text: 5 }))).toBeNull();
+    expect(
+      await openProfile(t.store, t.org, org, M1, await sealed(t, 'milestone.profile', M1, { title: 'T' })),
+    ).toBeNull();
+    expect(
+      await openProfile(t.store, t.org, org, M1, await sealed(t, 'milestone.profile', M1, { goal: 'G' })),
+    ).toBeNull();
+    expect(
+      await openItem(t.store, t.org, org, ITEM1, await sealed(t, 'milestone.item', ITEM1, { text: 5 })),
+    ).toBeNull();
     expect(await openItem(t.store, t.org, org, ITEM1, await sealed(t, 'milestone.item', ITEM1, ['text']))).toBeNull();
     // what does not verify
     expect(await openProfile(t.store, t.org, org, M1, { header: {}, ct: '', sig: '' })).toBeNull();
+  });
+
+  it('opens without a verified platform log where the org has no platform device', async () => {
+    const t = await taskWorld({ noPlatform: true });
+    const org = textScope(t.org, null);
+    const event = await sealProfile(t.context, t.org, org, M1, PROFILE);
+    expect(await openProfile(t.store, t.org, org, M1, event)).toEqual(PROFILE);
   });
 
   it('is null without the key of the epoch, without a log or in a blocked org', async () => {

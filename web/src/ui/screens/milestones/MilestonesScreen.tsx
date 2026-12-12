@@ -191,20 +191,22 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string) {
     };
   }, [app, org, key, query, round]);
   const more = () => {
-    if (read.next === null || read.loading) return;
-    const cursor = read.next;
+    // offered only while the hub names a further page and no page is being read (`hasMore`, `loading`)
+    const cursor = read.next!;
     setRead((before) => ({ ...before, loading: true }));
+    // a page that arrives after the filters changed belongs to a list that is no longer shown
+    const apply = (change: (before: typeof read) => typeof read) =>
+      setRead((before) => (before.key === key ? change(before) : before));
     listMilestones(app.tasks, org, { ...query, cursor }).then(
       (page) =>
-        setRead((before) =>
-          before.key === key
-            ? { key, items: [...before.items, ...page.items], next: page.nextCursor, loading: false, code: null }
-            : before,
-        ),
-      (failure: unknown) =>
-        setRead((before) =>
-          before.key === key ? { ...before, loading: false, code: milestoneErrorCode(failure) } : before,
-        ),
+        apply((before) => ({
+          key,
+          items: [...before.items, ...page.items],
+          next: page.nextCursor,
+          loading: false,
+          code: null,
+        })),
+      (failure: unknown) => apply((before) => ({ ...before, loading: false, code: milestoneErrorCode(failure) })),
     );
   };
   const current = read.key === key ? read : { key, items: [], next: null, loading: true, code: null };
@@ -280,8 +282,7 @@ export function MilestonesAllScreen() {
       loading={all.loading}
       onLoadMore={all.more}
       // a further page that could not be read: the rows read so far stay, the failure stands above them
-      {...(all.ready &&
-        all.code !== null && { intro: <Failure code={all.code} testId="milestones.all.more-error" /> })}
+      {...(all.ready && all.code !== null && { intro: <Failure code={all.code} testId="milestones.all.more-error" /> })}
       empty={
         all.code !== null ? (
           <Failure code={all.code} onRetry={all.reload} testId="milestones.all.error" />

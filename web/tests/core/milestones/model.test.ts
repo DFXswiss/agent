@@ -10,6 +10,7 @@ import {
   isMilestoneItem,
   isMilestonePr,
   isMilestoneTask,
+  isMissing,
   PR_STATES,
   REASONS,
   STATES,
@@ -55,7 +56,6 @@ describe('a milestone of the hub', () => {
       target: { day: '2026-12-20', time: '14:00', zone: 'Europe/Zurich' },
       state: 'cancelled',
       reasons: [],
-      figures: { ...base.figures, missing: { prs: [PR1], items: [ITEM1] } },
       cancelled_at: AT,
       cancelled_by: ME,
       reached_at: null,
@@ -82,9 +82,6 @@ describe('a milestone of the hub', () => {
       { figures: { ...base.figures, prs: { total: 1 } } },
       { figures: { ...base.figures, items: { total: -1, done: 0 } } },
       { figures: { ...base.figures, tasks: { total: 1.5 } } },
-      { figures: { ...base.figures, missing: null } },
-      { figures: { ...base.figures, missing: { prs: ['x'], items: [] } } },
-      { figures: { ...base.figures, missing: { prs: [], items: 'x' } } },
       { reached_at: 5 },
       { cancelled_at: '' },
       { cancelled_by: 'x' },
@@ -155,6 +152,14 @@ describe('the rows of a milestone', () => {
     ];
     for (const change of wrong) expect(isMilestoneItem({ ...item, ...change }), JSON.stringify(change)).toBe(false);
     expect(isMilestoneItem(undefined)).toBe(false);
+  });
+
+  it('checks what is missing', () => {
+    expect(isMissing({ prs: [PR1], items: [ITEM1] })).toBe(true);
+    expect(isMissing({ prs: [], items: [] })).toBe(true);
+    expect(isMissing({ prs: ['x'], items: [] })).toBe(false);
+    expect(isMissing({ prs: [], items: 'x' })).toBe(false);
+    expect(isMissing(null)).toBe(false);
   });
 
   it('checks the counts', () => {

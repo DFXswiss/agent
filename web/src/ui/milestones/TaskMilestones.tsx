@@ -29,7 +29,11 @@ function Links({ org, task }: { readonly org: string; readonly task: string }) {
       <h2 className="text-sm text-gray-600">{t('milestone.task-details.heading')}</h2>
       <ul className="flex min-w-0 flex-col gap-1">
         {items.map(({ milestone, profile }) => (
-          <li key={milestone.id} className="flex min-w-0 flex-wrap items-center gap-x-3" data-testid="task.details.milestone">
+          <li
+            key={milestone.id}
+            className="flex min-w-0 flex-wrap items-center gap-x-3"
+            data-testid="task.details.milestone"
+          >
             <Link
               className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
               to={milestonePath(org, milestone.id)}

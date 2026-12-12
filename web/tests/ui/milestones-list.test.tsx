@@ -76,7 +76,11 @@ describe('the overview', () => {
 
   it('offers no "Create" before the person and the log are known', async () => {
     const t = await milestoneWorld();
-    t.client.on(`GET ${listPath(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null }));
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: null,
+    }));
     act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
     open(t, `/o/${t.org}/milestones`);
     expect(await screen.findByTestId('milestones.empty')).toBeInTheDocument();
@@ -103,7 +107,11 @@ describe('every milestone', () => {
 
   it('reads the ended ones and one workgroup from the hub when the filters ask for them', async () => {
     const t = await milestoneWorld();
-    t.client.on(`GET ${listPath(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null }));
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: null,
+    }));
     open(t, `/o/${t.org}/milestones/all?state=ended&wg=${t.wg}`);
     expect(await screen.findByTestId('milestones.all.empty')).toHaveTextContent('No milestone is reached or cancelled');
     expect(lastList(t)).toBe(`${listPath(t)}?state=ended&wg=${t.wg}&limit=50`);
@@ -114,7 +122,7 @@ describe('every milestone', () => {
     expect(lastList(t)).toBe(`${listPath(t)}?state=open&wg=${t.wg}&limit=50`);
   });
 
-  it('adds the hub\'s next page on request and keeps the rows when a further page fails', async () => {
+  it("adds the hub's next page on request and keeps the rows when a further page fails", async () => {
     const t = await milestoneWorld();
     const first = await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' });
     const second = await listAnswer(t, [milestoneRow(t, { id: M2 })], { next_cursor: 'c2' });

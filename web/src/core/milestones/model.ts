@@ -37,8 +37,13 @@ export interface Figures {
   };
   readonly items: { readonly total: number; readonly done: number };
   readonly tasks: { readonly total: number };
-  /** What is missing, by ID in the hub's order (section 3); absent when the hub sends none. */
-  readonly missing?: { readonly prs: readonly string[]; readonly items: readonly string[] };
+}
+
+/** What is missing of a milestone (the detail's `missing`, section 3): the IDs of its pull-request rows that are not
+ *  merged and of its items not done, in the hub's order. */
+export interface Missing {
+  readonly prs: readonly string[];
+  readonly items: readonly string[];
 }
 
 export interface Milestone {
@@ -116,10 +121,11 @@ function isFigures(value: unknown): value is Figures {
     isRecord(value) &&
     counts(value.prs, ['total', 'merged', 'open', 'closed', 'missing']) &&
     counts(value.items, ['total', 'done']) &&
-    counts(value.tasks, ['total']) &&
-    (value.missing === undefined || (isRecord(value.missing) && ids(value.missing.prs) && ids(value.missing.items)))
+    counts(value.tasks, ['total'])
   );
 }
+
+export const isMissing = (value: unknown): value is Missing => isRecord(value) && ids(value.prs) && ids(value.items);
 
 export function isMilestone(value: unknown): value is Milestone {
   return (

@@ -27,7 +27,11 @@ export function creatableScopes(state: OrgState, user: string): (string | null)[
 }
 
 /** Whether `user` manages the milestone (edit, cancel). */
-export function canManage(state: OrgState, user: string, milestone: Scope & Pick<Milestone, 'responsible_id'>): boolean {
+export function canManage(
+  state: OrgState,
+  user: string,
+  milestone: Scope & Pick<Milestone, 'responsible_id'>,
+): boolean {
   if (milestone.wg_id !== null) return state.canWriteWg(user, milestone.wg_id);
   return state.isAdmin(user) || (state.member(user) !== null && state.acting(user) === milestone.responsible_id);
 }

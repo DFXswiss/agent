@@ -31,7 +31,6 @@ export function milestoneRow(t: Pick<TaskWorld, 'org' | 'me'>, overrides: Record
       prs: { total: 2, merged: 1, open: 1, closed: 0, missing: 0 },
       items: { total: 2, done: 1 },
       tasks: { total: 1 },
-      missing: { prs: [PR2], items: [ITEM2] },
     },
     reached_at: null,
     cancelled_at: null,
@@ -98,6 +97,7 @@ export async function showAnswer(t: TaskWorld, overrides: Record<string, unknown
     tasks: [taskLink(t)],
     items: [itemRow(t, ITEM1, 1, true), itemRow(t, ITEM2, 2, false)],
     hidden: { prs: 0, tasks: 0 },
+    missing: { prs: [PR2], items: [ITEM2] },
     profiles: { [milestone.id]: await profileEvent(t, milestone.id, 'Staff login', 'Hardware keys only') },
     item_texts: {
       [ITEM1]: await itemEvent(t, ITEM1, 'Rotate the keys'),

@@ -103,8 +103,13 @@ async function seal(context: TasksContext, org: string, scope: TextScope, kind: 
 }
 
 /** The sealed `milestone.profile` of a milestone. */
-export const sealProfile = (context: TasksContext, org: string, scope: TextScope, milestone: string, profile: Profile) =>
-  seal(context, org, scope, MILESTONE_PROFILE, milestone, { title: profile.title, goal: profile.goal });
+export const sealProfile = (
+  context: TasksContext,
+  org: string,
+  scope: TextScope,
+  milestone: string,
+  profile: Profile,
+) => seal(context, org, scope, MILESTONE_PROFILE, milestone, { title: profile.title, goal: profile.goal });
 
 /** The sealed `milestone.item` of a checklist item. */
 export const sealItem = (context: TasksContext, org: string, scope: TextScope, item: string, value: string) =>

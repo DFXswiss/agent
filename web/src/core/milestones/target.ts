@@ -30,7 +30,7 @@ export const timeOfTarget = (target: Pick<Target, 'time'>): string => target.tim
 /** The zones to choose from: `UTC` and the regions the browser knows, with `current` among them. */
 export function zones(current: string): string[] {
   const known = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
-  return [...new Set(['UTC', current, ...known])].sort((a, b) => (a === 'UTC' ? -1 : b === 'UTC' ? 1 : a < b ? -1 : 1));
+  return ['UTC', ...[...new Set([current, ...known])].filter((zone) => zone !== 'UTC').sort()];
 }
 
 /** The target of the form's fields. */

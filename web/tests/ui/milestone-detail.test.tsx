@@ -50,7 +50,8 @@ async function page(t: TaskWorld, answer: unknown, path = `/o/${t.org}/milestone
   await screen.findAllByTestId(ready);
 }
 
-const reads = (t: TaskWorld) => t.client.calls.filter((call) => call.method === 'GET' && call.target === onePath(t, M1)).length;
+const reads = (t: TaskWorld) =>
+  t.client.calls.filter((call) => call.method === 'GET' && call.target === onePath(t, M1)).length;
 
 /** Chooses `action` in the action menu of `row`. */
 function act_(row: HTMLElement, menu: string, action: string) {
@@ -96,7 +97,10 @@ describe('the page of a milestone', () => {
       ['Org/App#8', 'open'],
       ['Org/App#7', 'merged'],
     ]);
-    expect(within(prs[0]!).getByTestId('milestone.pr.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/8');
+    expect(within(prs[0]!).getByTestId('milestone.pr.github')).toHaveAttribute(
+      'href',
+      'https://github.com/Org/App/pull/8',
+    );
     expect(within(prs[1]!).getByTestId('milestone.pr.state')).toHaveTextContent('Merged');
     expect(within(prs[0]!).getByTestId('milestone.pr.task')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
     expect(screen.getByTestId('milestone.tasks.section')).toHaveAttribute('data-open', 'false');
@@ -107,7 +111,7 @@ describe('the page of a milestone', () => {
       expect.stringContaining('Task'),
       expect.stringContaining('Task'),
     ]);
-    const items = screen.getAllByTestId('milestone.item');
+    const items = screen.getAllByTestId('milestone.checklist-item');
     expect(items.map((row) => row.dataset.done)).toEqual(['true', 'false']);
     expect(within(items[0]!).getByTestId('milestone.item.text')).toHaveTextContent('Rotate the keys');
     expect(within(items[0]!).getByTestId('milestone.item.ticked')).toHaveTextContent('Done by a person');
@@ -129,7 +133,7 @@ describe('the page of a milestone', () => {
     });
     await page(t, answer);
     const before = reads(t);
-    fireEvent.click(within(screen.getAllByTestId('milestone.item')[1]!).getByTestId('milestone.item.done'));
+    fireEvent.click(within(screen.getAllByTestId('milestone.checklist-item')[1]!).getByTestId('milestone.item.done'));
     await waitFor(() => expect(reads(t)).toBe(before + 1));
     expect(t.client.calls.find((call) => call.method === 'PUT')!.body).toEqual({ done: true });
     act_(screen.getAllByTestId('milestone.pr')[0]!, 'milestone.pr.actions', 'milestone.pr.unlink');
@@ -137,7 +141,7 @@ describe('the page of a milestone', () => {
     fireEvent.click(screen.getByTestId('milestone.tasks.section.toggle'));
     act_(screen.getByTestId('milestone.task'), 'milestone.task.actions', 'milestone.task.unlink');
     await waitFor(() => expect(reads(t)).toBe(before + 3));
-    act_(screen.getAllByTestId('milestone.item')[0]!, 'milestone.item.actions', 'milestone.item.remove');
+    act_(screen.getAllByTestId('milestone.checklist-item')[0]!, 'milestone.item.actions', 'milestone.item.remove');
     const error = await screen.findByTestId('milestone.item.error');
     expect(error).toHaveAttribute('data-code', 'milestone_ended');
     expect(error).toHaveTextContent('The milestone is reached or cancelled');
@@ -253,7 +257,9 @@ describe('the page of a milestone', () => {
     fireEvent.change(itemInput, { target: { value: 'Tell the team' } });
     fireEvent.submit(itemForm);
     await waitFor(() => expect(itemInput).toHaveValue(''));
-    expect(t.client.calls.find((call) => call.target.endsWith('/items'))!.body).toMatchObject({ id: expect.any(String) });
+    expect(t.client.calls.find((call) => call.target.endsWith('/items'))!.body).toMatchObject({
+      id: expect.any(String),
+    });
     refuse = true;
     fireEvent.change(taskInput, { target: { value: TASK3 } });
     fireEvent.submit(taskForm);
@@ -261,7 +267,10 @@ describe('the page of a milestone', () => {
     expect(taskInput).toHaveValue(TASK3);
     fireEvent.change(itemInput, { target: { value: 'Another' } });
     fireEvent.submit(itemForm);
-    expect(await within(itemForm).findByTestId('milestone.add-item.error')).toHaveAttribute('data-code', 'quota_exceeded');
+    expect(await within(itemForm).findByTestId('milestone.add-item.error')).toHaveAttribute(
+      'data-code',
+      'quota_exceeded',
+    );
     expect(itemInput).toHaveValue('Another');
   });
 
@@ -328,16 +337,16 @@ describe('what a milestone shows besides', () => {
   it('names what is missing beyond ten with the ways to the full lists, and the unreadable texts', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
-    const ids = Array.from({ length: 11 }, (_, index) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`);
-    const milestone = {
-      ...answer.milestone,
-      // a pull request the answer does not list is named by nothing
-      figures: { ...answer.milestone.figures, missing: { prs: [PR2, '0190f000-0000-7000-8000-0000000000f9'], items: ids } },
-    };
+    const ids = Array.from(
+      { length: 11 },
+      (_, index) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+    );
+    // a pull request the answer does not list is named by nothing
+    const missing = { prs: [PR2, '0190f000-0000-7000-8000-0000000000f9'], items: ids };
     const legacy = { ...answer.prs[0]!, link: { ...answer.prs[0]!.link, sealed: null } };
     await page(t, {
       ...answer,
-      milestone,
+      missing,
       prs: [legacy],
       items: ids.map((id, index) => itemRow(t, id, index + 1, false)),
       item_texts: {},
@@ -351,11 +360,10 @@ describe('what a milestone shows besides', () => {
     expect(screen.getByTestId('milestone.items.show-all')).toHaveAttribute('data-total', '11');
   });
 
-  it('shows nothing of "What is missing" for a hub that names none or nothing found', async () => {
+  it('shows nothing of "What is missing" while the hub names nothing missing', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
-    const { missing: _missing, ...figures } = answer.milestone.figures;
-    await page(t, { ...answer, milestone: { ...answer.milestone, figures } });
+    await page(t, { ...answer, missing: { prs: [], items: [] } });
     expect(screen.queryByTestId('milestone.missing')).toBeNull();
     expect(screen.getByTestId('milestone.prs.section')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('milestone.items.section')).toHaveAttribute('data-open', 'false');
@@ -422,11 +430,23 @@ describe('the full lists of a milestone', () => {
 
   it('lists the checklist with its search and the form to add an item', async () => {
     const t = await milestoneWorld();
-    await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/items`, 'milestone.item');
-    expect(screen.getAllByTestId('milestone.item')).toHaveLength(2);
+    await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/items`, 'milestone.checklist-item');
+    expect(screen.getAllByTestId('milestone.checklist-item')).toHaveLength(2);
     expect(screen.getByTestId('milestone.add-item')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'team' } });
-    expect(screen.getAllByTestId('milestone.item').map((row) => row.dataset.item)).toEqual([ITEM2]);
+    expect(screen.getAllByTestId('milestone.checklist-item').map((row) => row.dataset.item)).toEqual([ITEM2]);
+  });
+
+  it('finds no item by a text this browser cannot open', async () => {
+    const t = await milestoneWorld();
+    await page(
+      t,
+      { ...(await showAnswer(t)), item_texts: {} },
+      `/o/${t.org}/milestones/${M1}/items`,
+      'milestone.checklist-item',
+    );
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'team' } });
+    expect(screen.queryAllByTestId('milestone.checklist-item')).toEqual([]);
   });
 
   it('says when a list is empty and while it is read', async () => {

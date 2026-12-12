@@ -58,7 +58,7 @@ async function create(volume: VolumeUser, page: Page): Promise<string> {
   await page.getByTestId('milestone.task').first().waitFor({ timeout: 60_000 });
   await page.getByTestId('milestone.add-item.input').fill('A step without a pull request');
   await page.getByTestId('milestone.add-item.submit').click();
-  await page.getByTestId('milestone.item').first().waitFor({ timeout: 60_000 });
+  await page.getByTestId('milestone.checklist-item').first().waitFor({ timeout: 60_000 });
   return path;
 }
 
@@ -118,7 +118,7 @@ test('route:/o/:org/milestones/:milestone', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/milestones/:milestone/items',
     path: `${path}/items`,
-    ready: (page) => page.getByTestId('milestone.item').first(),
+    ready: (page) => page.getByTestId('milestone.checklist-item').first(),
     primary: (page) => page.getByTestId('calm.filter.search'),
     also: ['list:milestone.items'],
   });

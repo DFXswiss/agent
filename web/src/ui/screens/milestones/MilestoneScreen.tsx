@@ -152,7 +152,13 @@ function PrLine({ item }: RowProps<PrItem>) {
           {t(row.pr.state === 'missing' ? 'milestone.pr.missing-link' : 'milestone.pr.unavailable')}
         </span>
       ) : (
-        <a className={`${LINK} font-mono`} href={pullUrl(pull)} target="_blank" rel="noreferrer" data-testid="milestone.pr.github">
+        <a
+          className={`${LINK} font-mono`}
+          href={pullUrl(pull)}
+          target="_blank"
+          rel="noreferrer"
+          data-testid="milestone.pr.github"
+        >
           {pullLabel(pull)}
         </a>
       )}
@@ -177,8 +183,7 @@ function PrLine({ item }: RowProps<PrItem>) {
               id: 'unlink',
               label: t('milestone.pr.unlink'),
               disabled: change.busy,
-              onSelect: () =>
-                void change.run(() => unlinkPr(app.tasks, context.org, context.milestone.id, row.pr.id)),
+              onSelect: () => void change.run(() => unlinkPr(app.tasks, context.org, context.milestone.id, row.pr.id)),
               testId: 'milestone.pr.unlink',
             },
           ]}
@@ -253,8 +258,7 @@ function TaskLine({ item }: RowProps<TaskItem>) {
               id: 'unlink',
               label: t('milestone.task.unlink'),
               disabled: change.busy,
-              onSelect: () =>
-                void change.run(() => unlinkTask(app.tasks, context.org, context.milestone.id, task.id)),
+              onSelect: () => void change.run(() => unlinkTask(app.tasks, context.org, context.milestone.id, task.id)),
               testId: 'milestone.task.unlink',
             },
           ]}
@@ -332,7 +336,8 @@ function ItemLine({ item }: RowProps<ChecklistItem>) {
 
 const itemKey = (item: ChecklistItem): string => item.row.item.id;
 const itemAttributes = (item: ChecklistItem) => ({
-  'data-testid': 'milestone.item',
+  // not the bare name of the event kind of an item's text: only the code of the kinds names it (`core/work/kinds.ts`)
+  'data-testid': 'milestone.checklist-item',
   'data-item': item.row.item.id,
   'data-done': String(item.row.item.done),
 });
@@ -353,11 +358,13 @@ function LinkPrForm({ context, workgroups }: { readonly context: Context; readon
   const change = useChange(context.reload);
   const [local, setLocal] = useState<string | null>(null);
   const add = (link: PullLink) =>
-    void change.run(() => linkPr(app.tasks, context.org, context.milestone.id, link)).then((done) => {
-      if (!done) return;
-      setAddress('');
-      setChoices([]);
-    });
+    void change
+      .run(() => linkPr(app.tasks, context.org, context.milestone.id, link))
+      .then((done) => {
+        if (!done) return;
+        setAddress('');
+        setChoices([]);
+      });
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setLocal(null);
@@ -377,7 +384,11 @@ function LinkPrForm({ context, workgroups }: { readonly context: Context; readon
     else setChoices(found);
   };
   return (
-    <form className="flex min-w-0 flex-col gap-2" onSubmit={(event) => void submit(event)} data-testid="milestone.link-pr">
+    <form
+      className="flex min-w-0 flex-col gap-2"
+      onSubmit={(event) => void submit(event)}
+      data-testid="milestone.link-pr"
+    >
       <label htmlFor={id} className="text-sm text-gray-700">
         {t('milestone.link-pr.label')}
       </label>
@@ -390,7 +401,12 @@ function LinkPrForm({ context, workgroups }: { readonly context: Context; readon
           onChange={(event) => setAddress(event.target.value)}
           data-testid="milestone.link-pr.input"
         />
-        <button type="submit" className={PRIMARY} disabled={change.busy || address.trim() === ''} data-testid="milestone.link-pr.submit">
+        <button
+          type="submit"
+          className={PRIMARY}
+          disabled={change.busy || address.trim() === ''}
+          data-testid="milestone.link-pr.submit"
+        >
           {t('milestone.link-pr.submit')}
         </button>
       </span>
@@ -437,9 +453,11 @@ function LinkTaskForm({ context }: { readonly context: Context }) {
     const task = taskOfText(value);
     setInvalid(task === null);
     if (task === null) return;
-    void change.run(() => linkTask(app.tasks, context.org, context.milestone.id, task)).then((done) => {
-      if (done) setValue('');
-    });
+    void change
+      .run(() => linkTask(app.tasks, context.org, context.milestone.id, task))
+      .then((done) => {
+        if (done) setValue('');
+      });
   };
   return (
     <form className="flex min-w-0 flex-col gap-2" onSubmit={submit} data-testid="milestone.link-task">
@@ -454,7 +472,12 @@ function LinkTaskForm({ context }: { readonly context: Context }) {
           onChange={(event) => setValue(event.target.value)}
           data-testid="milestone.link-task.input"
         />
-        <button type="submit" className={PRIMARY} disabled={change.busy || value.trim() === ''} data-testid="milestone.link-task.submit">
+        <button
+          type="submit"
+          className={PRIMARY}
+          disabled={change.busy || value.trim() === ''}
+          data-testid="milestone.link-task.submit"
+        >
           {t('milestone.link-task.submit')}
         </button>
       </span>
@@ -478,9 +501,11 @@ function AddItemForm({ context }: { readonly context: Context }) {
   const valid = itemValid(value);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void change.run(() => addItem(app.tasks, context.org, context.milestone, value)).then((done) => {
-      if (done) setValue('');
-    });
+    void change
+      .run(() => addItem(app.tasks, context.org, context.milestone, value))
+      .then((done) => {
+        if (done) setValue('');
+      });
   };
   return (
     <form className="flex min-w-0 flex-col gap-2" onSubmit={submit} data-testid="milestone.add-item">
@@ -496,7 +521,12 @@ function AddItemForm({ context }: { readonly context: Context }) {
           onChange={(event) => setValue(event.target.value)}
           data-testid="milestone.add-item.input"
         />
-        <button type="submit" className={PRIMARY} disabled={change.busy || !valid} data-testid="milestone.add-item.submit">
+        <button
+          type="submit"
+          className={PRIMARY}
+          disabled={change.busy || !valid}
+          data-testid="milestone.add-item.submit"
+        >
           {t('milestone.add-item.submit')}
         </button>
       </span>
@@ -581,8 +611,8 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
 /** "What is missing": the pull requests not merged and the items not done, as the hub names them (at most ten). */
 function Missing({ detail, context }: { readonly detail: Detail; readonly context: Context }) {
   const { t, locale } = useI18n();
-  const missing = detail.milestone.figures.missing;
-  if (missing === undefined || ended(detail.milestone)) return null;
+  const { missing } = detail;
+  if (ended(detail.milestone)) return null;
   const prs = missing.prs.flatMap((id) => detail.prs.filter((row) => row.pr.id === id));
   const items = missing.items.flatMap((id) => detail.items.filter((row) => row.item.id === id));
   const lines = [
@@ -596,7 +626,13 @@ function Missing({ detail, context }: { readonly detail: Detail; readonly contex
       <h2 className="font-semibold">{t('milestone.missing.heading')}</h2>
       <ul className="flex min-w-0 flex-col gap-1 text-sm" data-calm-list="" data-testid="milestone.missing.list">
         {lines.slice(0, OVERVIEW_LIMIT).map((line) => (
-          <li key={line.key} className="min-h-11 min-w-0" data-calm-item="" data-testid="milestone.missing.item" data-kind={line.kind}>
+          <li
+            key={line.key}
+            className="min-h-11 min-w-0"
+            data-calm-item=""
+            data-testid="milestone.missing.item"
+            data-kind={line.kind}
+          >
             {line.kind === 'pr'
               ? t(`milestone.missing.pr.${line.row.pr.state}`, {
                   pull: pullText(line.row) || t('milestone.pr.unavailable'),
@@ -607,10 +643,18 @@ function Missing({ detail, context }: { readonly detail: Detail; readonly contex
       </ul>
       {more > 0 && (
         <span className="flex min-w-0 flex-wrap gap-x-6" data-testid="milestone.missing.more">
-          <Link className={LINK} to={milestonePath(context.org, context.milestone.id, 'prs')} data-testid="milestone.missing.prs">
+          <Link
+            className={LINK}
+            to={milestonePath(context.org, context.milestone.id, 'prs')}
+            data-testid="milestone.missing.prs"
+          >
             {t('milestone.prs.all', { count: formatNumber(detail.prs.length, locale) })}
           </Link>
-          <Link className={LINK} to={milestonePath(context.org, context.milestone.id, 'items')} data-testid="milestone.missing.items">
+          <Link
+            className={LINK}
+            to={milestonePath(context.org, context.milestone.id, 'items')}
+            data-testid="milestone.missing.items"
+          >
             {t('milestone.items.all', { count: formatNumber(detail.items.length, locale) })}
           </Link>
         </span>
@@ -632,11 +676,22 @@ function Section(props: {
   const { t, locale } = useI18n();
   return (
     <section className="rounded-lg border border-gray-200 bg-white px-3" data-testid={`milestone.${props.id}`}>
-      <Disclosure summary={props.summary} hint={props.hint} defaultOpen={props.open} urlKey={props.id} testId={`milestone.${props.id}.section`}>
+      <Disclosure
+        summary={props.summary}
+        hint={props.hint}
+        defaultOpen={props.open}
+        urlKey={props.id}
+        testId={`milestone.${props.id}.section`}
+      >
         <div className="flex min-w-0 flex-col gap-3">
           {props.children}
           {props.total > OVERVIEW_LIMIT && (
-            <Link className={LINK} to={props.allTo} data-testid={`milestone.${props.id}.show-all`} data-total={props.total}>
+            <Link
+              className={LINK}
+              to={props.allTo}
+              data-testid={`milestone.${props.id}.show-all`}
+              data-total={props.total}
+            >
               {t(`milestone.${props.id}.all`, { count: formatNumber(props.total, locale) })}
             </Link>
           )}
@@ -654,7 +709,12 @@ function CancelSection({ context }: { readonly context: Context }) {
   return (
     <section className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4" data-testid="milestone.cancel">
       <p className="text-sm text-gray-700">{t('milestone.cancel.intro')}</p>
-      <button type="button" className={`${DANGER} self-start`} onClick={() => setOpen(true)} data-testid="milestone.cancel.open">
+      <button
+        type="button"
+        className={`${DANGER} self-start`}
+        onClick={() => setOpen(true)}
+        data-testid="milestone.cancel.open"
+      >
         {t('milestone.cancel.open')}
       </button>
       {open && (
@@ -685,12 +745,18 @@ export function MilestoneScreen() {
   const name = useMilestoneName();
   const workgroups = useLinkWorkgroups(page);
   const { org, id, read, detail, context } = page;
-  const prs = useMemo(() => (detail === null || context === null ? [] : detail.prs.map((row) => ({ context, row }))), [detail, context]);
+  const prs = useMemo(
+    () => (detail === null || context === null ? [] : detail.prs.map((row) => ({ context, row }))),
+    [detail, context],
+  );
   const tasks = useMemo(
     () => (detail === null || context === null ? [] : detail.tasks.map((task) => ({ context, task }))),
     [detail, context],
   );
-  const items = useMemo(() => (detail === null || context === null ? [] : detail.items.map((row) => ({ context, row }))), [detail, context]);
+  const items = useMemo(
+    () => (detail === null || context === null ? [] : detail.items.map((row) => ({ context, row }))),
+    [detail, context],
+  );
   const back = <BackLink to={milestonePath(org)} label={t('milestone.title')} testId="milestone.back" />;
   if (detail === null || context === null) {
     return (
@@ -704,8 +770,7 @@ export function MilestoneScreen() {
       </main>
     );
   }
-  const { milestone, profile } = detail;
-  const missing = milestone.figures.missing;
+  const { milestone, profile, missing } = detail;
   const number = (value: number) => formatNumber(value, locale);
   return (
     <main className={MAIN} data-testid="milestone.screen" data-milestone={id} data-state={milestone.state}>
@@ -733,7 +798,6 @@ export function MilestoneScreen() {
           </p>
         )}
       </header>
-      {read.code !== null && <Failure code={read.code} onRetry={read.reload} testId="milestone.error" />}
       <Summary detail={detail} directory={context.directory} />
       <Missing detail={detail} context={context} />
       <Section
@@ -743,12 +807,19 @@ export function MilestoneScreen() {
           merged: number(milestone.figures.prs.merged),
           total: number(milestone.figures.prs.total),
         })}
-        open={(missing?.prs.length ?? 0) > 0}
+        open={missing.prs.length > 0}
         total={prs.length}
         allTo={milestonePath(org, milestone.id, 'prs')}
       >
         {prs.length > 0 && (
-          <OverviewList items={prs} getKey={prKey} Row={PrLine} label={t('milestone.prs.heading')} rowAttributes={prAttributes} testId="milestone.prs.list" />
+          <OverviewList
+            items={prs}
+            getKey={prKey}
+            Row={PrLine}
+            label={t('milestone.prs.heading')}
+            rowAttributes={prAttributes}
+            testId="milestone.prs.list"
+          />
         )}
         {context.change && <LinkPrForm context={context} workgroups={workgroups} />}
       </Section>
@@ -761,7 +832,14 @@ export function MilestoneScreen() {
         allTo={milestonePath(org, milestone.id, 'tasks')}
       >
         {tasks.length > 0 && (
-          <OverviewList items={tasks} getKey={taskKey} Row={TaskLine} label={t('milestone.tasks.heading')} rowAttributes={taskAttributes} testId="milestone.tasks.list" />
+          <OverviewList
+            items={tasks}
+            getKey={taskKey}
+            Row={TaskLine}
+            label={t('milestone.tasks.heading')}
+            rowAttributes={taskAttributes}
+            testId="milestone.tasks.list"
+          />
         )}
         {context.change && <LinkTaskForm context={context} />}
       </Section>
@@ -772,12 +850,19 @@ export function MilestoneScreen() {
           done: number(milestone.figures.items.done),
           total: number(milestone.figures.items.total),
         })}
-        open={(missing?.items.length ?? 0) > 0}
+        open={missing.items.length > 0}
         total={items.length}
         allTo={milestonePath(org, milestone.id, 'items')}
       >
         {items.length > 0 && (
-          <OverviewList items={items} getKey={itemKey} Row={ItemLine} label={t('milestone.items.heading')} rowAttributes={itemAttributes} testId="milestone.items.list" />
+          <OverviewList
+            items={items}
+            getKey={itemKey}
+            Row={ItemLine}
+            label={t('milestone.items.heading')}
+            rowAttributes={itemAttributes}
+            testId="milestone.items.list"
+          />
         )}
         {context.change && <AddItemForm context={context} />}
       </Section>
@@ -810,7 +895,9 @@ function SectionPage({ part }: { readonly part: Part }) {
     ready: detail !== null,
     intro: (
       <>
-        {detail !== null && <MilestoneStateLabel milestone={detail.milestone} testId={`milestone.${part}.page.state`} />}
+        {detail !== null && (
+          <MilestoneStateLabel milestone={detail.milestone} testId={`milestone.${part}.page.state`} />
+        )}
         {context?.change === true && part === 'prs' && <LinkPrForm context={context} workgroups={workgroups} />}
         {context?.change === true && part === 'tasks' && <LinkTaskForm context={context} />}
         {context?.change === true && part === 'items' && <AddItemForm context={context} />}

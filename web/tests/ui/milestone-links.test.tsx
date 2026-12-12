@@ -33,7 +33,9 @@ describe('the registration', () => {
       '/o/:org/milestones/:milestone/items',
     ]);
     expect(routes.every((route) => (route.handle as { feature: string }).feature === MILESTONES)).toBe(true);
-    expect(nav).toMatchObject([{ id: 'milestones', order: 21, to: '/o/:org/milestones', category: 'work', nested: true }]);
+    expect(nav).toMatchObject([
+      { id: 'milestones', order: 21, to: '/o/:org/milestones', category: 'work', nested: true },
+    ]);
   });
 
   it('leaves the pages and the entry out while the hub has the feature off', async () => {
@@ -49,7 +51,7 @@ describe('the registration', () => {
 describe('the line on Home', () => {
   const home = (t: TaskWorld) => mount(t, [{ path: '/o/:org', element: <MilestoneLine org={t.org} /> }], `/o/${t.org}`);
 
-  it('names the hub\'s counts as one link to the milestones', async () => {
+  it("names the hub's counts as one link to the milestones", async () => {
     const t = await milestoneWorld();
     const answer = await listAnswer(t, [milestoneRow(t)]);
     t.client.on(`GET ${listPath(t)}`, () => ({ ...answer, counts: { open: 2, at_risk: 1, overdue: 0 } }));
@@ -62,7 +64,11 @@ describe('the line on Home', () => {
 
   it('is not there while no milestone is open, when the read fails or the feature is off', async () => {
     const t = await milestoneWorld();
-    t.client.on(`GET ${listPath(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null }));
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: null,
+    }));
     home(t);
     await waitFor(() => expect(reads(t)).toHaveLength(1));
     expect(screen.queryByTestId('home.milestones')).toBeNull();
@@ -83,16 +89,26 @@ describe('the line on Home', () => {
 
 describe('the milestones of a task', () => {
   const details = (t: TaskWorld) =>
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskMilestones org={t.org} task={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task', element: <TaskMilestones org={t.org} task={TASK} /> }],
+      `/o/${t.org}/t/${TASK}`,
+    );
 
   it('names the open and the ended milestones of the task as links', async () => {
     const t = await milestoneWorld();
     const open = await listAnswer(t, [milestoneRow(t)]);
-    const ended = await listAnswer(t, [milestoneRow(t, { id: M2, state: 'reached', reasons: [], reached_at: open.items[0]!.created_at })]);
+    const ended = await listAnswer(t, [
+      milestoneRow(t, { id: M2, state: 'reached', reasons: [], reached_at: open.items[0]!.created_at }),
+    ]);
     t.client.on(`GET ${listPath(t)}`, (_body, target) => (target.includes('state=ended') ? ended : open));
     details(t);
     await waitFor(() => expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(2));
-    expect(reads(t).map((call) => call.target).sort()).toEqual(
+    expect(
+      reads(t)
+        .map((call) => call.target)
+        .sort(),
+    ).toEqual(
       [`${listPath(t)}?state=open&task=${TASK}&limit=50`, `${listPath(t)}?state=ended&task=${TASK}&limit=50`].sort(),
     );
     const links = screen.getAllByTestId('task.details.milestone.link');
@@ -108,7 +124,11 @@ describe('the milestones of a task', () => {
 
   it('shows nothing for a task of no milestone and while the feature is off', async () => {
     const t = await milestoneWorld();
-    t.client.on(`GET ${listPath(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null }));
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: null,
+    }));
     details(t);
     await waitFor(() => expect(reads(t)).toHaveLength(2));
     expect(screen.queryByTestId('task.details.milestones')).toBeNull();

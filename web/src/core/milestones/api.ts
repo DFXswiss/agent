@@ -6,8 +6,10 @@
 //   order (open: by due time; ended: the newest change first), the hub's `counts` of the open ones and the newest
 //   `milestone.profile` of each, opened here (`sealed.ts`).
 // - `showMilestone`: `GET /v1/orgs/{org}/milestones/{milestone}` - one milestone with its pull requests (each link row
-//   opened like the "Pull requests" view opens it, `openLink`), tasks, checklist items with their texts, and the
-//   number of rows the reader may not see (`hidden`).
+//   opened like the "Pull requests" view opens it, `openLink`), tasks, checklist items with their texts, the number
+//   of rows the reader may not see (`hidden`) and what is missing (`missing`).
+// - an edit is `PUT …/{milestone}` with the parts that change; a target replaces the whole target (`time: null`: the
+//   end of the day).
 // - the writes of people: create (with the sealed profile), edit, cancel, link and unlink a pull request or a task, add,
 //   tick and remove a checklist item. Each answers the milestone as the hub evaluated it; the page reads again.
 // - `findPullLinks`: the link rows of a pasted pull request in the workgroups a milestone may hold (its own, or every
@@ -28,10 +30,12 @@ import {
   isMilestoneItem,
   isMilestonePr,
   isMilestoneTask,
+  isMissing,
   type Milestone,
   type MilestoneItem,
   type MilestonePr,
   type MilestoneTask,
+  type Missing,
   type Target,
 } from './model';
 import { openItem, openProfile, type Profile, sealItem, sealProfile, textScope } from './sealed';
@@ -79,6 +83,9 @@ export interface Detail {
   readonly items: readonly ItemRow[];
   /** The rows of workgroups the reader cannot read, by number only (section 5). */
   readonly hidden: { readonly prs: number; readonly tasks: number };
+  /** What is missing, as the hub names it in its order (section 3): the pull requests of this reader that are not
+   *  merged and the items not done, by the IDs of the milestone's rows. */
+  readonly missing: Missing;
 }
 
 /** What a new milestone is made of. */
@@ -104,7 +111,11 @@ const sealedMap = (value: unknown): Record<string, unknown> => (isRecord(value) 
 /** The milestone of a write's answer (`{milestone, …}`). */
 const answered = (answer: unknown): Milestone => checked(isRecord(answer) ? answer.milestone : null, isMilestone);
 
-export async function listMilestones(context: TasksContext, org: string, query: ListQuery = {}): Promise<MilestonePage> {
+export async function listMilestones(
+  context: TasksContext,
+  org: string,
+  query: ListQuery = {},
+): Promise<MilestonePage> {
   const params = new URLSearchParams();
   params.set('state', query.state ?? 'open');
   if (query.wg !== undefined) params.set('wg', query.wg);
@@ -158,7 +169,8 @@ export async function showMilestone(context: TasksContext, org: string, mileston
     !body.items.every(isMilestoneItem) ||
     !isRecord(body.hidden) ||
     !Number.isSafeInteger(body.hidden.prs) ||
-    !Number.isSafeInteger(body.hidden.tasks)
+    !Number.isSafeInteger(body.hidden.tasks) ||
+    !isMissing(body.missing)
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -182,6 +194,7 @@ export async function showMilestone(context: TasksContext, org: string, mileston
     tasks: body.tasks as MilestoneTask[],
     items,
     hidden: { prs: body.hidden.prs as number, tasks: body.hidden.tasks as number },
+    missing: body.missing,
   };
 }
 
@@ -220,7 +233,7 @@ export async function editMilestone(
     changes.profile === undefined
       ? undefined
       : await sealProfile(context, org, textScope(org, milestone.wg_id), milestone.id, changes.profile);
-  const answer = await context.client.request('PATCH', one(org, milestone.id), {
+  const answer = await context.client.request('PUT', one(org, milestone.id), {
     body: {
       ...(changes.target !== undefined && { target: targetBody(changes.target, true) }),
       ...(changes.responsibleId !== undefined && { responsible_id: changes.responsibleId }),
@@ -235,18 +248,33 @@ export async function cancelMilestone(context: TasksContext, org: string, milest
 }
 
 /** Adds the pull request of a link row (`200` for the same live link again, `201` for a new one). */
-export async function linkPr(context: TasksContext, org: string, milestone: string, link: PullLink): Promise<Milestone> {
+export async function linkPr(
+  context: TasksContext,
+  org: string,
+  milestone: string,
+  link: PullLink,
+): Promise<Milestone> {
   const body = { wg_id: link.wg, epoch: link.epoch, tag: link.tag };
   return answered(await context.client.request('POST', `${one(org, milestone)}/prs`, { body }));
 }
 
 /** Ends the milestone's link of a pull request (`link` is the milestone's row, not the link row). */
-export async function unlinkPr(context: TasksContext, org: string, milestone: string, link: string): Promise<Milestone> {
+export async function unlinkPr(
+  context: TasksContext,
+  org: string,
+  milestone: string,
+  link: string,
+): Promise<Milestone> {
   const path = `${one(org, milestone)}/prs/${encodeURIComponent(link)}/end`;
   return answered(await context.client.request('POST', path, { body: {} }));
 }
 
-export async function linkTask(context: TasksContext, org: string, milestone: string, task: string): Promise<Milestone> {
+export async function linkTask(
+  context: TasksContext,
+  org: string,
+  milestone: string,
+  task: string,
+): Promise<Milestone> {
   return answered(await context.client.request('POST', `${one(org, milestone)}/tasks`, { body: { task_id: task } }));
 }
 

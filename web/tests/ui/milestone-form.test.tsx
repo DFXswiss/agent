@@ -30,7 +30,9 @@ describe('a new milestone', () => {
     fill('zone', 'UTC');
     expect(field('submit')).toBeEnabled();
     fireEvent.click(field('submit'));
-    await waitFor(() => expect(router.state.location.pathname).toMatch(new RegExp(`^/o/${t.org}/milestones/[0-9a-f-]{36}$`)));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toMatch(new RegExp(`^/o/${t.org}/milestones/[0-9a-f-]{36}$`)),
+    );
     const body = posts(t)[0]!.body as Record<string, unknown>;
     expect(router.state.location.pathname).toBe(`/o/${t.org}/milestones/${body.id as string}`);
     expect(body).not.toHaveProperty('wg_id');
@@ -65,7 +67,8 @@ describe('a new milestone', () => {
     });
     open(t, `/o/${t.org}/milestones/new`);
     await screen.findByTestId('milestone.new.form');
-    fill('title', 'two\nlines');
+    // a title longer than one line may be (a line field drops line breaks itself)
+    fill('title', 'x'.repeat(121));
     expect(field('title')).toHaveAttribute('aria-invalid', 'true');
     fill('title', 'Staff login');
     fill('goal', 'x'.repeat(501));
@@ -100,7 +103,7 @@ describe('a new milestone', () => {
 describe('editing a milestone', () => {
   async function edit(t: TaskWorld, answer: unknown) {
     t.client.on(`GET ${onePath(t, M1)}`, () => answer);
-    t.client.on(`PATCH ${onePath(t, M1)}`, () => ({ milestone: milestoneRow(t) }));
+    t.client.on(`PUT ${onePath(t, M1)}`, () => ({ milestone: milestoneRow(t) }));
     const mounted = open(t, `/o/${t.org}/milestones/${M1}/edit`);
     await screen.findByTestId('milestone.edit.form');
     return mounted;
@@ -117,7 +120,7 @@ describe('editing a milestone', () => {
     fill('title', 'Staff login on prd', form);
     fireEvent.click(field('submit', form));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/milestones/${M1}`));
-    const body = posts(t, 'PATCH')[0]!.body as Record<string, unknown>;
+    const body = posts(t, 'PUT')[0]!.body as Record<string, unknown>;
     expect(Object.keys(body)).toEqual(['event']);
     expect(await openProfile(t.store, t.org, textScope(t.org, null), M1, body.event)).toEqual({
       title: 'Staff login on prd',
@@ -130,7 +133,7 @@ describe('editing a milestone', () => {
     const { router } = await edit(t, await showAnswer(t));
     fireEvent.click(field('submit', 'milestone.edit.form'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/milestones/${M1}`));
-    expect(posts(t, 'PATCH')).toEqual([]);
+    expect(posts(t, 'PUT')).toEqual([]);
   });
 
   it('lets an ended milestone take only a corrected title and goal', async () => {
@@ -139,6 +142,14 @@ describe('editing a milestone', () => {
     expect(screen.getByTestId('milestone.edit.ended')).toBeInTheDocument();
     expect(field('responsible', 'milestone.edit.form')).toBeDisabled();
     expect(field('day', 'milestone.edit.form').closest('fieldset')).toBeDisabled();
+  });
+
+  it('starts with empty title and goal where this browser cannot open them', async () => {
+    const t = await milestoneWorld();
+    await edit(t, { ...(await showAnswer(t)), profiles: {} });
+    expect(field('title', 'milestone.edit.form')).toHaveValue('');
+    expect(field('goal', 'milestone.edit.form')).toHaveValue('');
+    expect(field('submit', 'milestone.edit.form')).toBeDisabled();
   });
 
   it('refuses a person who does not manage it, and shows a failed read with its retry', async () => {
@@ -161,7 +172,7 @@ describe('editing a milestone', () => {
   it('shows a refusal of the change and keeps the form', async () => {
     const t = await milestoneWorld();
     await edit(t, await showAnswer(t));
-    t.client.on(`PATCH ${onePath(t, M1)}`, () => {
+    t.client.on(`PUT ${onePath(t, M1)}`, () => {
       throw new HubError('conflict', 409, { reason: 'milestone_ended' });
     });
     fill('day', '2026-12-21', 'milestone.edit.form');
@@ -181,7 +192,10 @@ describe('what an edit sends', () => {
     responsible: 'r',
     ...overrides,
   });
-  const milestone = { ...milestoneRow({ org: 'o', me: { id: 'r' } as never }), target: { day: '2026-12-20', time: null, zone: 'UTC' } } as never;
+  const milestone = {
+    ...milestoneRow({ org: 'o', me: { id: 'r' } as never }),
+    target: { day: '2026-12-20', time: null, zone: 'UTC' },
+  } as never;
   const profile = { title: 'T', goal: 'G' };
 
   it('names the target, the responsible person and the profile where they changed', () => {
@@ -192,7 +206,9 @@ describe('what an edit sends', () => {
     expect(changesOf(milestone, profile, values({ day: '2026-12-21' }), false)).toHaveProperty('target');
     expect(changesOf(milestone, profile, values({ zone: 'Europe/Zurich' }), false)).toHaveProperty('target');
     expect(changesOf(milestone, profile, values({ responsible: 'x' }), false)).toEqual({ responsibleId: 'x' });
-    expect(changesOf(milestone, profile, values({ goal: 'G2' }), false)).toEqual({ profile: { title: 'T', goal: 'G2' } });
+    expect(changesOf(milestone, profile, values({ goal: 'G2' }), false)).toEqual({
+      profile: { title: 'T', goal: 'G2' },
+    });
     // a profile this browser could not open is written anew
     expect(changesOf(milestone, null, values(), false)).toEqual({ profile: { title: 'T', goal: 'G' } });
     // an ended milestone: only title and goal

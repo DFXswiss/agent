@@ -11,7 +11,16 @@ describe('the target of a milestone', () => {
     expect(dayValid('2028-02-29')).toBe(true);
     expect(dayValid('1900-01-01')).toBe(true);
     expect(dayValid('2999-12-31')).toBe(true);
-    for (const day of ['', '2026-12-2', '20-12-2026', '2026-02-30', '2026-13-01', '2026-00-10', '1899-12-31', '3000-01-01'])
+    for (const day of [
+      '',
+      '2026-12-2',
+      '20-12-2026',
+      '2026-02-30',
+      '2026-13-01',
+      '2026-00-10',
+      '1899-12-31',
+      '3000-01-01',
+    ])
       expect(dayValid(day), day).toBe(false);
   });
 

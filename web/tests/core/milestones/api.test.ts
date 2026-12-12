@@ -57,8 +57,18 @@ describe('the list', () => {
 
   it('names the state, workgroup, task, size and cursor it is asked for', async () => {
     const t = await taskWorld();
-    t.client.on(`GET ${list(t)}`, () => ({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: 'c2' }));
-    const page = await listMilestones(t.context, t.org, { state: 'ended', wg: t.wg, task: TASK, limit: 1, cursor: 'c1' });
+    t.client.on(`GET ${list(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: 'c2',
+    }));
+    const page = await listMilestones(t.context, t.org, {
+      state: 'ended',
+      wg: t.wg,
+      task: TASK,
+      limit: 1,
+      cursor: 'c1',
+    });
     expect(t.client.calls[0]!.target).toBe(`${list(t)}?state=ended&wg=${t.wg}&task=${TASK}&limit=1&cursor=c1`);
     expect(page).toEqual({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, nextCursor: 'c2' });
     await listMilestones(t.context, t.org, { cursor: null });
@@ -99,6 +109,7 @@ describe('one milestone', () => {
       [ITEM2, 'Tell the team'],
     ]);
     expect(detail.hidden).toEqual({ prs: 0, tasks: 0 });
+    expect(detail.missing).toEqual({ prs: [PR2], items: [ITEM2] });
   });
 
   it('keeps a missing link row as such and leaves unread texts null', async () => {
@@ -128,6 +139,8 @@ describe('one milestone', () => {
       { ...good, hidden: null },
       { ...good, hidden: { prs: 'x', tasks: 0 } },
       { ...good, hidden: { prs: 0, tasks: null } },
+      { ...good, missing: undefined },
+      { ...good, missing: { prs: ['x'], items: [] } },
       { ...good, prs: [{ ...good.prs[0]!, link: { task_id: 'x' } }] },
     ];
     for (const answer of wrong) {
@@ -177,7 +190,7 @@ describe('the writes', () => {
   it('edits only what is named: a target without a time clears it, a profile is sealed anew', async () => {
     const t = await taskWorld();
     const row = milestoneRow(t);
-    t.client.on(`PATCH ${one(t)}`, () => ({ milestone: row }));
+    t.client.on(`PUT ${one(t)}`, () => ({ milestone: row }));
     expect(await editMilestone(t.context, t.org, row, {})).toEqual(row);
     expect(t.client.calls[0]!.body).toEqual({});
     await editMilestone(t.context, t.org, row, {

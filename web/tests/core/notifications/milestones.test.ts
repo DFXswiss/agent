@@ -47,9 +47,9 @@ describe('a notification of a milestone', () => {
     for (const kind of MILESTONE_KINDS) expect(NOTIFICATION_KINDS).toContain(kind);
     expect(isNotificationRow(row('milestone.reached'))).toBe(true);
     expect(isNotificationRow(row('milestone.reached', { target: { kind: 'milestone', org: ORG } }))).toBe(false);
-    expect(isNotificationRow(row('milestone.reached', { target: { kind: 'milestone', org: ORG, milestone: '' } }))).toBe(
-      false,
-    );
+    expect(
+      isNotificationRow(row('milestone.reached', { target: { kind: 'milestone', org: ORG, milestone: '' } })),
+    ).toBe(false);
   });
 
   it('says what happened with the sealed title, and without it while it is not read', () => {
@@ -127,7 +127,9 @@ describe('the pull of the title', () => {
     const w = await boardWorld({ member: true });
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
     setConfig(w.store, config(false));
-    await pullNames(w.context, [row('milestone.reached', { org_id: w.org, target: { kind: 'milestone', org: w.org, milestone: M1 } })]);
+    await pullNames(w.context, [
+      row('milestone.reached', { org_id: w.org, target: { kind: 'milestone', org: w.org, milestone: M1 } }),
+    ]);
     const kinds = w.client.calls.map((call) => new URL(call.target, 'https://h').searchParams.get('kinds'));
     expect(kinds).not.toContain('milestone.profile');
   });
