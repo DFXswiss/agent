@@ -15,7 +15,9 @@ section 4): the runner sees that from the answer and from nothing else.
   VM and a resume drop the former key before their request goes out. It is the key of that start of the guest's
   control process; a later start of the session replaces it.
 
-Nothing uses the key yet: the central model relay (ADR-538 section 3) reads it from the row when it is built.
+Nothing uses the key yet. The central model relay (ADR-538 section 3) runs in the central executor, which cannot read
+this runner's store: the runner hands the stored public key on, through the hub to the central executor, as the
+relay's part defines.
 """
 
 from __future__ import annotations

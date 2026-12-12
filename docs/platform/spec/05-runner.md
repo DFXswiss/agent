@@ -1648,7 +1648,9 @@ runner tells the two apart - from the answer and from nothing else. A `boot_key`
 bytes as b64u) is not the documented answer: the start fails `sandbox_failed` with the details `step`
 `create_session`, `guest_error` `guest_protocol`, as for every answer of that kind; the runner never treats it as
 "no key". The runner holds only the public key and opens nothing
-with it; nothing reads the column yet (the central model relay of ADR-538 §3 will).
+with it, and nothing uses the column yet. The central model relay of ADR-538 §3 runs in the central executor, which
+cannot read a runner's store: the runner hands the stored public key on, through the hub to the central executor, as
+the relay's part defines.
 
 ### 6.2 Prompt delivery (follow-up)
 
