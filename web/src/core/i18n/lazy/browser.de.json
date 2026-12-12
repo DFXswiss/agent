@@ -35,6 +35,7 @@
   "recorded.alt": "Die Seite nach der Aktion {action}",
   "picture.none": "Noch kein Bild. Es erscheint, sobald die Session ihren Browser verwendet.",
   "picture.loading": "Das Bild wird geladen…",
+  "picture.older": "Das letzte Bild liegt weiter hinten im Protokoll: zu älteren Einträgen blättern, um es zu sehen.",
   "kbps.label": "Bandbreite des Live-Bilds",
   "kbps.economical": "Sparsam (250 kbit/s)",
   "kbps.standard": "Standard (1000 kbit/s)",

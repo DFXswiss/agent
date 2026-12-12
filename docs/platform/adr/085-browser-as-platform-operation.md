@@ -4,7 +4,8 @@ Status: Accepted (2026-11-25)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is no longer read-only by rule, so "watch
 only" of the live picture no longer rests on it; it stays a decision of its own (below).
 Changed 2026-12-12 by the addendum at the end (task 01a2699c, hub database size): §4 - a call that only looks at the
-page keeps its picture only when the page changed; `image_omitted` `unchanged`.
+page keeps its picture only when the page changed; `image_omitted` `unchanged`; §7 - the record view labels such an
+entry and finds the newest recorded picture also behind a page of such entries.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a); §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
@@ -154,8 +155,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 ### 7. Agent access (E-04) and the web
 - Web: the chat card of `browser.state` ("Browser open – watch live", countdown while starting); a tab **Browser** in
   the session detail with the live picture (or the newest recorded one), the windowed action record (newest first,
-  each entry with time, action, target, URL, result and the picture after it) and the bandwidth choice; phones see
-  the same, picture scaled to the width.
+  each entry with time, action, target, URL, result and the picture after it, or for a look at an unchanged page the
+  label "unchanged": its page is the last picture kept before it) and the bandwidth choice; while the held entries have
+  no picture and older ones exist, the tab reads a few older pages for the newest recorded picture and otherwise
+  points to the older entries, never "no picture yet"; phones see the same, picture scaled to the width.
 - `agent-platform browser list|show|frames` (sessions of a task or session from `browser.state`, the record of one
   browser session from `browser.action`, the pictures as JPEG files); the agent watches live with the same stream
   parameter (`browser frames --follow`).

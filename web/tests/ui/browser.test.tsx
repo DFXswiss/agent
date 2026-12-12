@@ -12,7 +12,7 @@ import type { BrowserListener } from '../../src/core/browser/watchlist';
 import { CryptoError } from '../../src/core/crypto/errors';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
-import BrowserTab, { RECORD_ROWS } from '../../src/ui/browser/BrowserTab';
+import BrowserTab, { PICTURE_SEARCH_ENTRIES, RECORD_ROWS } from '../../src/ui/browser/BrowserTab';
 import { chatItem } from '../../src/ui/chat-items/browser.state';
 import { KNOWN_TYPES } from '../../src/ui/chat-items/operation/Card';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
@@ -237,6 +237,44 @@ describe('browser tab', () => {
     expect(screen.getByTestId('browser.record.range')).toHaveAttribute('aria-live', 'off');
     expect(screen.queryByTestId('browser.record.older')).toBeNull();
     expect(t.watch).toHaveBeenCalledWith(t.t.org, SESSION, expect.anything(), 1000);
+  });
+
+  it('reads older pages for the newest picture when the newest page holds only looks at an unchanged page', async () => {
+    const unchanged = (seq: number) =>
+      read(seq, {
+        body: action(seq, { tool: 'browser_snapshot', action: 'snapshot', image: null, image_omitted: 'unchanged' }),
+      });
+    const t = await tab([
+      ...Array.from({ length: 10 }, (_, index) => read(index + 1)),
+      ...Array.from({ length: RECORD_ROWS }, (_, index) => unchanged(index + 11)),
+    ]);
+    // the large picture is the newest kept one, from the older page
+    const picture = await screen.findByTestId('browser.live');
+    expect(picture).toHaveAttribute('data-source', 'record');
+    expect(picture).toHaveAttribute('data-seq', '10');
+    expect(screen.queryByTestId('browser.picture.none')).toBeNull();
+    expect(t.hub.requests).toHaveLength(2);
+    // the rows of the window are the newest looks, labelled as unchanged
+    expect(rows()).toHaveLength(RECORD_ROWS);
+    expect(rows()[0]).toHaveAttribute('data-seq', '30');
+    expect(within(rows()[0]!).getByTestId('browser.record.no-picture')).toHaveTextContent(
+      'Page unchanged: as in the last picture',
+    );
+  });
+
+  it('reads a bounded number of older pages for the newest picture and then points to the older entries', async () => {
+    const unchanged = (seq: number) =>
+      read(seq, {
+        body: action(seq, { tool: 'browser_snapshot', action: 'snapshot', image: null, image_omitted: 'unchanged' }),
+      });
+    const t = await tab([read(1), ...Array.from({ length: 400 }, (_, index) => unchanged(index + 2))]);
+    await waitFor(() =>
+      expect(screen.getByTestId('browser.picture.none')).toHaveTextContent(
+        'The last picture is further back in the record: page to older entries to see it.',
+      ),
+    );
+    expect(t.hub.requests).toHaveLength(PICTURE_SEARCH_ENTRIES / RECORD_ROWS);
+    expect(screen.queryByTestId('browser.live')).toBeNull();
   });
 
   it('shows live frames of the newest open browser session with "Live" and the age after 30 s', async () => {

@@ -2,7 +2,9 @@
 // session's platform browser is watched (`core/browser/watch.ts`):
 //
 // - the **picture**: the live frame of the session's newest open browser session, labelled "Live" (with its age once
-//   it is older than 30 s), else the newest recorded picture, labelled with its time; scaled to the width (phones
+//   it is older than 30 s), else the newest recorded picture, labelled with its time (when no held entry has one, up
+//   to `PICTURE_SEARCH_ENTRIES` older entries are read for it, else the text points to the older entries; never
+//   "no picture yet" while older entries exist); scaled to the width (phones
 //   included). Watch only: the picture has no input handler, nothing reaches the page;
 // - the **bandwidth choice** (Economical, Standard, Sharp), kept in this browser and sent as `browser_kbps`;
 // - the **action record**, newest first, in a window of `RECORD_ROWS` rows (never the whole record in the page):
@@ -19,7 +21,7 @@ import './texts';
 import { type ChangeEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type Bandwidth, BANDWIDTH_IDS, bandwidthOf, kbpsOf } from '../../core/browser/bandwidth';
 import { frameAge, showsAge } from '../../core/browser/live';
-import { type ActionRecord, rangeKey, type RecordEntry } from '../../core/browser/record';
+import { type ActionRecord, RECORD_PAGE, rangeKey, type RecordEntry } from '../../core/browser/record';
 import { newestOpen, selectBrowserStates } from '../../core/browser/sessions';
 import { BrowserWatch } from '../../core/browser/watch';
 import { formatRuntime } from '../../core/chat/workvm';
@@ -35,6 +37,12 @@ const ANNOUNCE = ['off', 'polite'] as const;
 
 /** Rows of the record in the page at a time. */
 export const RECORD_ROWS = 20;
+/**
+ * Entries the tab holds at most while it reads older pages by itself for the newest recorded picture: the newest page
+ * and up to five older ones. Looks at an unchanged page carry no picture (ADR-085, addendum of 2026-12-12), so the
+ * newest page can lack one while the record holds it further back.
+ */
+export const PICTURE_SEARCH_ENTRIES = RECORD_PAGE * 6;
 
 export interface BrowserTabProps {
   readonly org: string;
@@ -93,6 +101,13 @@ function Picture({ watch, current }: { readonly watch: BrowserWatch; readonly cu
     }
     return null;
   }, [entries]);
+  // no held entry has a picture but older ones exist: read older pages (bounded) until one with a picture is held
+  const { more, loading, error: failed } = view.record;
+  const older = frame === null && recorded === null && more;
+  const seek = older && !loading && failed === null && entries.length < PICTURE_SEARCH_ENTRIES;
+  useEffect(() => {
+    if (seek) void watch.record.older();
+  }, [watch, seek, entries.length]);
   const recordedBytes = usePicture(watch.record, frame === null ? recorded : null);
   const url = useJpegUrl(frame?.jpeg ?? recordedBytes ?? null);
   const age = frame === null ? 0 : frameAge(frame.ts, now);
@@ -142,7 +157,13 @@ function Picture({ watch, current }: { readonly watch: BrowserWatch; readonly cu
         />
       ) : (
         <p className="text-sm text-gray-600" data-testid="browser.picture.none">
-          {t(recorded !== null && recordedBytes === undefined ? 'browser.picture.loading' : 'browser.picture.none')}
+          {t(
+            (recorded !== null && recordedBytes === undefined) || (older && (loading || seek))
+              ? 'browser.picture.loading'
+              : older
+                ? 'browser.picture.older'
+                : 'browser.picture.none',
+          )}
         </p>
       )}
       {view.live.error !== null && (

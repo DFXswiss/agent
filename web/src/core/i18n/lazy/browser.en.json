@@ -35,6 +35,7 @@
   "recorded.alt": "The page after the action {action}",
   "picture.none": "No picture yet. It appears as soon as the session uses its browser.",
   "picture.loading": "Loading the picture…",
+  "picture.older": "The last picture is further back in the record: page to older entries to see it.",
   "kbps.label": "Bandwidth of the live picture",
   "kbps.economical": "Economical (250 kbit/s)",
   "kbps.standard": "Standard (1000 kbit/s)",
