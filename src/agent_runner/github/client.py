@@ -232,6 +232,16 @@ _NO_WAIT: ContextVar[bool] = ContextVar("github_no_wait", default=False)
 """A query with a REST fallback runs (`GitHubClient.graphql_try`): no request of it waits for a used-up budget."""
 
 
+def graphql_failure(items: list[dict[str, Any]], status: int | None = None) -> GitHubError:
+    """The failure of a GraphQL answer with `errors` (`GitHubClient.graphql`): an error of type `NOT_FOUND` is
+    `not_found`, `FORBIDDEN` `forbidden`, any other `unprocessable`; GitHub's messages kept for classification only.
+    Also for a caller of `graphql_read` that takes any error as the failure of the whole query (`github.overview`)."""
+    kinds = {item.get("type") for item in items}
+    kind = "not_found" if "NOT_FOUND" in kinds else "forbidden" if "FORBIDDEN" in kinds else "unprocessable"
+    message = "; ".join(str(item["message"]) for item in items if isinstance(item.get("message"), str))
+    return GitHubError(kind, status=status, message=message)
+
+
 def _held() -> bool:
     """Whether a refused request counts as a hold of its lane (`quota.Budget.waited`, the hub's held-step alarm,
     ADR-1051 section 5): not while a query with a REST fallback runs (`_NO_WAIT`) - it fails at once and its caller
@@ -795,10 +805,7 @@ class GitHubClient:
         errors = data.get("errors")
         if errors:
             items = [item for item in errors if isinstance(item, dict)] if isinstance(errors, list) else []
-            kinds = {item.get("type") for item in items}
-            kind = "not_found" if "NOT_FOUND" in kinds else "forbidden" if "FORBIDDEN" in kinds else "unprocessable"
-            message = "; ".join(str(item["message"]) for item in items if isinstance(item.get("message"), str))
-            raise GitHubError(kind, status=answer.status, message=message)
+            raise graphql_failure(items, answer.status)
         found = data.get("data")
         if not isinstance(found, dict):
             raise GitHubError("invalid_response", status=answer.status)

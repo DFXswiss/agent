@@ -103,7 +103,13 @@ view, as before this decision.
   foresee, such as the operations held to a reset. 15 % is the measured write rate's size: about 600 write methods in
   the busiest hour are 9 % of 6 750, and the margin covers them twice before the measured rate itself is added.
 - **Background** waits below the read floor plus what the reads need until the reset at their rate, and never below
-  `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over.
+  `view.BACKGROUND_SHARE` (40 %, 30 % since ADR-798): it only uses what the steps a person waits for leave over. Its
+  types of work (`quota.BACKGROUND_KINDS`): the branch keeper with the conflict watch and the moved-target check
+  (`keeper`), the outcome reads (`outcomes`), the CI controller's polls (`ci`) and the reads of the repository overview
+  of ADR-1035 (`overview`, `github.overview.KIND`). The overview's GraphQL queries are reads (`graphql_read`): sent as
+  `graphql`'s `POST` they would be in the write lane, never held below a floor, able to use up the write reserve, and
+  a refused one would count a write hold and raise `github_person_held` although nobody waits for it. A hold of
+  background work raises no alarm.
 - The rates are measured over a whole window (`view.RATE_S`): a burst of held operations at a reset is real demand and
   must not become the rate of the hour.
 - The fair share of ADR-798 stays: the limit without the write reserve, split between the sessions of every executor.
