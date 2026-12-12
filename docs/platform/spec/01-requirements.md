@@ -127,7 +127,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 | R-7.1 | [§7 b1](../KONZEPT.md#k-7-b1) | Full resource monitoring on the levels device → Lima VM → AI session. | | RUN, GST, HUB, MON | 08 | E2E-17 |
 | R-7.2 | [§7 b2](../KONZEPT.md#k-7-b2) | CPU, RAM, storage, network, runtime, reachability, state and free capacity are visible. | The device level on its one card on the page Devices, VM and session below it (ADR-760 §7). | RUN, HUB, WEB | 08, 02 §2.8 | E2E-17, E2E-47 |
 | R-7.3 | [§7 b2](../KONZEPT.md#k-7-b2) | … and historised. | Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack. | HUB, MON | 02 §2.8 | E2E-17 |
-| R-7.4 | [§7 b3](../KONZEPT.md#k-7-b3) | Reuse the monitoring stack of `DFXswiss/server`, in particular Grafana and proven components. | node_exporter textfile collector, Alloy push, Grafana provisioning files. ADR-018. | MON | 08 | E2E-17 |
+| R-7.4 | [§7 b3](../KONZEPT.md#k-7-b3) | Reuse the monitoring stack of the private server repository, in particular Grafana and proven components. | node_exporter textfile collector, Alloy push, Grafana provisioning files. ADR-018. | MON | 08 | E2E-17 |
 | R-7.5 | [§7 b4](../KONZEPT.md#k-7-b4) | Monitoring systems may run separately but must be technologically consistent. | Same exposition format, label and file conventions; patch for the infrastructure repo prepared, not pushed. | MON | 08 | E2E-17 |
 | R-7.6 | [§7 b5](../KONZEPT.md#k-7-b5) | Relevant metrics are shown in `agent.dfx.swiss`. | | WEB, HUB | 03 §4.11 | E2E-17 |
 | R-7.7 | [§7 b6](../KONZEPT.md#k-7-b6) (optional) | Bottleneck warnings. | **Decided, basic version in v1**: `capacity_low` flag + Grafana alert rule. ADR-018. | HUB, WEB, MON | 03 §4.6.2 | E2E-17 |
@@ -236,7 +236,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 |---|---|---|---|---|---|---|
 | R-15.1 | [§14](../KONZEPT.md#k-14) | `DFXswiss/agent-core` hosts hub, web, contracts and E2E. | Integration branch `ad5f2026-agent-platform`. ADR-001. | HUB, WEB, E2E | 00 §5.1, §6 | CON-04, E2E-32 |
 | R-15.2 | [§14](../KONZEPT.md#k-14) | `DFXswiss/agent` hosts runner, guest, doubles, images. | Same integration branch name. ADR-001. | RUN, GST, DBL | 00 §5.2 | CON-04, E2E-32 |
-| R-15.3 | [§14](../KONZEPT.md#k-14) | `DFXswiss/server` monitoring stack is reused; changes only as prepared patches. | ADR-018. | MON | 08 | E2E-17 |
+| R-15.3 | [§14](../KONZEPT.md#k-14) | The monitoring stack of the private server repository is reused; changes only as prepared patches. | ADR-018. | MON | 08 | E2E-17 |
 
 ## R-16 Ideas 27–47, changed sentences and §16 (status)
 

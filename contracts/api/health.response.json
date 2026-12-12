@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/health.response.json",
   "title": "GET /v1/health response",
-  "description": "Body of a successful response to GET /v1/health (03-api.md section 4.1).",
+  "description": "Body of a successful response to GET /v1/health (03-api.md section 4.1). `commit`: the full SHA of the commit the running hub image was built from (AGENT_HUB_COMMIT), or `unknown` when the image names none or a malformed one (contracts/changes/HEALTH-COMMIT.md).",
   "type": "object",
   "properties": {
     "ok": {
@@ -11,11 +11,16 @@
     },
     "version": {
       "$ref": "../common.json#/$defs/version_text"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|unknown)$"
     }
   },
   "required": [
     "ok",
-    "version"
+    "version",
+    "commit"
   ],
   "additionalProperties": false
 }
