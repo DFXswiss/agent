@@ -19,8 +19,9 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
 Strict `origin_seq` order and the receipts of the outbox make every delta count exactly once (a replay is `replayed`
 and runs no handler).
 
-`quota`: the windows of one owner. Only the device that polls the owner's quota now (`agent_hub.usage.polling`) may
-report them; any other report - another eligible device, an owner the device may not serve - is `403 forbidden`, which
+`quota`: the windows of one owner. Only the device that polls the owner's quota now (`agent_hub.usage.polling`; a
+central executor once one that takes the measurement is eligible for the owner, ADR-538 step P2) may report them; any
+other report - another eligible device, an owner the device may not serve - is `403 forbidden`, which
 the outbox acknowledges as `rejected` and audits as `outbox.rejected`. Each window keeps the newest fetch: an older
 report than the stored one (a late retry, a report of the previous polling device) leaves the row unchanged. A report
 `unavailable: true` (the usage endpoint refused the owner's token) drops the owner's windows fetched at or before it,
@@ -54,6 +55,7 @@ from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
+from agent_hub.central.store import measuring
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
@@ -159,7 +161,8 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
 
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
-    if not polls_for(item.connection, item.device, body.owner_id, item.now, binding.online_window()):
+    central = measuring(item.connection, binding.root_key())
+    if not polls_for(item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)

@@ -502,6 +502,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
         "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "repo_watch": (
+            "kept",
+            "never deleted; a removal sets removed_at, audited repo_watch.remove; read_* is the metadata of the newest"
+            " report (20261212121117_repo_overview)",
+        ),
+        "repo_snapshot": (
+            "kept",
+            "never deleted; a newer snapshot marks the older one superseded_at (20261212121117_repo_overview)",
+        ),
+        "repo_item": (
+            "kept",
+            "never deleted; a newer version of a pull request marks the older one superseded_at"
+            " (20261212121117_repo_overview)",
+        ),
+        "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
         "task_watcher": (
             "kept",
             "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
@@ -547,6 +562,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
             " (20261210111730_central_executor, central/store.py)",
+        ),
+        "renewal_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
+            " 20261211140635_renewal_handover, central/renewals.py)",
         ),
         "job_memory": (
             "kept",
