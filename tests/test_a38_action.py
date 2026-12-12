@@ -119,16 +119,32 @@ def test_repository_guard_workflow_matches_the_example_on_the_default_token() ->
     example = yaml.safe_load(
         (ROOT / "examples/a38-guard.yml").read_text(encoding="utf-8")
     )
+    # This repository's light checks of a release pull request are the push runs of its head (ADR-957), so its guard
+    # also takes a successful push run of develop or staging as a release head's run; the example keeps the signal's
+    # pull_request run alone. Apart from that one clause both are equal.
+    example_release_event = "(github.event.workflow_run.event == 'pull_request' &&"
+    release_event = (
+        "((github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push') &&"
+    )
+
+    def as_example(text: str) -> str:
+        assert text.count(release_event) == 1, text
+        return text.replace(release_event, example_release_event)
+
     # workflow-level concurrency, so waiting runs collapse before a job exists
     assert workflow["concurrency"] == {
-        "group": example["concurrency"]["group"],
+        "group": workflow["concurrency"]["group"],
         "cancel-in-progress": False,
     }
+    assert as_example(workflow["concurrency"]["group"]) == example["concurrency"]["group"]
 
     guard_job = workflow["jobs"]["guard"]
     example_guard_job = example["jobs"]["guard"]
-    assert guard_job["if"] == example_guard_job["if"]
+    assert as_example(guard_job["if"]) == example_guard_job["if"]
     assert "concurrency" not in guard_job
+    # no completed run of main starts this repository's guard: main is the head of no release pull request (ADR-957)
+    assert workflow[True]["workflow_run"]["branches-ignore"] == ["main"]
+    assert workflow[True]["workflow_run"]["types"] == example[True]["workflow_run"]["types"] == ["completed"]
 
     steps = workflow["jobs"]["guard"]["steps"]
 

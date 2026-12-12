@@ -338,6 +338,10 @@
       "group": "device"
     },
     {
+      "action": "device.retire",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -1206,6 +1210,10 @@
       "group": "task"
     },
     {
+      "action": "task.queue_wait",
+      "group": "task"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },
@@ -1483,6 +1491,22 @@
     },
     {
       "action": "read.vault.item",
+      "group": "read"
+    },
+    {
+      "action": "host.use",
+      "group": "operation"
+    },
+    {
+      "action": "host.switch",
+      "group": "settings"
+    },
+    {
+      "action": "host.release",
+      "group": "settings"
+    },
+    {
+      "action": "read.me.host",
       "group": "read"
     }
   ]

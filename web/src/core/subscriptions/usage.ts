@@ -24,6 +24,8 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { formatCompactCount } from '../i18n/format';
+import type { Locale } from '../i18n/locale';
 
 export const PERIODS = ['five_hour', 'week', 'range'] as const;
 export type UsagePeriod = (typeof PERIODS)[number];
@@ -347,7 +349,8 @@ export async function loadUsage(
   return parseUsage(await context.client.request('GET', usageTarget(period, span)));
 }
 
-/** A token count as a short number of the locale (`12.3k`, `4.1M`). */
-export function formatTokens(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+/** A token count as a short number of the locale (`12.3K`, `4.1M`), grouped like the chart axis (German "2.500"),
+ *  through the cached formats of `formatCompactCount` (ADR-086). */
+export function formatTokens(value: number, locale: Locale): string {
+  return formatCompactCount(value, locale);
 }

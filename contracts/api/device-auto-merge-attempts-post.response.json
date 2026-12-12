@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-auto-merge-attempts-post.response.json",
+  "title": "POST /v1/device/auto-merge-attempts response",
+  "description": "Body of a successful response to POST /v1/device/auto-merge-attempts (contracts/changes/ADR-695.md): of the IDs asked, in the order asked, those the hub no longer awaits (settled) - no pull-request link is merging with the attempt any more: the hub took its outcome, or the link waits for it no more. The answer is final; the device marks the rows of these IDs reported and keeps the others.",
+  "type": "object",
+  "properties": {
+    "settled": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    }
+  },
+  "required": [
+    "settled"
+  ],
+  "additionalProperties": false
+}

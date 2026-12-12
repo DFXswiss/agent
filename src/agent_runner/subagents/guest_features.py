@@ -144,12 +144,14 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
-    `MOVES`, `without_app_logins` before `APP_LOGINS`)."""
+    `MOVES`, `without_host_codes` without `HOSTS`, `without_app_logins` before `APP_LOGINS`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
     if not await current_guest(db_or_conn, vm_id, MOVES):
         out = without_move_codes(out)
+    if not await current_guest(db_or_conn, vm_id, HOSTS):
+        out = without_host_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
     if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
@@ -215,11 +217,35 @@ def without_move_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def code_for(code: Any, *, forks: bool, moves: bool) -> Any:
+HOSTS = Change("HOST-BRIDGE")
+"""The guest change that knows the operations of the owner's laptop bridge and the operation error code
+`host_offline` (ADR-904 stage S4a). A guest without it never requests a host operation (its contracts refuse the
+types), but it may read one of another session of its workgroup (`list_operations`, `list_workgroup_operations`)."""
+HOST_CODES = {"host_offline": "upstream_error"}
+"""Operation error codes of ADR-904 stage S4a -> the code a guest without `HOSTS` knows (the message stays)."""
+
+
+def host_code(code: Any) -> Any:
+    """The code a guest without `HOSTS` knows; any other value as it is."""
+    return HOST_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_host_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `HOSTS` accepts: `host_offline` named `upstream_error`, with
+    its message."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": host_code(error.get("code"))}
+    return out
+
+
+def code_for(code: Any, *, forks: bool, moves: bool, hosts: bool = True) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES` (`list_operations`, `list_workgroup_operations`)."""
+    `MOVES`, `host_code` without `HOSTS` (`list_operations`, `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
-    return found if moves else move_code(found)
+    found = found if moves else move_code(found)
+    return found if hosts else host_code(found)
 
 
 SHA256 = Change("SHA256-REPOS")

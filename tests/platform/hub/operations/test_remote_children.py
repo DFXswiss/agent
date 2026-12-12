@@ -370,13 +370,14 @@ def test_a_task_with_a_dedicated_mac_keeps_its_children_on_its_device(ops: Ops, 
     assert task == ops.scene.sessions[parent][0]
 
 
-def test_a_pinned_task_keeps_its_children_on_its_device(ops: Ops, moving: None) -> None:
+def test_a_device_chosen_for_the_task_binds_no_child(ops: Ops, moving: None) -> None:
+    """Rule E-78 point 6: a child of a task an operator placed by hand goes where there is room, like any child."""
     task, parent = ops.session()
     ops.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", ops.device.id, task)
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=3)
     answer = ops.decide(parent, SUBAGENT)[1]
-    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
 
 
 def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:

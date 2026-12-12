@@ -138,7 +138,8 @@ def test_the_path_filters_are_those_of_the_workflows() -> None:
     prefixes = gate_prefixes("platform-static.yml")
     assert prefixes is not None
     assert list(ci.STATIC_PATHS) == [prefix + "**" if prefix.endswith("/") else prefix for prefix in prefixes]
-    assert "paths" not in workflow("platform-static.yml")[True]["pull_request"]
+    # no trigger of platform-static.yml has a paths filter (no pull_request trigger at all since ADR-957)
+    assert all("paths" not in (spec or {}) for spec in workflow("platform-static.yml")[True].values())
     # platform-web.yml runs only by hand since ADR-889; the check `web` keeps the paths it had on pull requests
     assert workflow("platform-web.yml")[True] == {"workflow_dispatch": None}
     assert ci.WEB_PATHS == (

@@ -43,10 +43,10 @@
   pool entry). A stopped VM keeps its disk in its slot's Lima home and starts again in that slot when the slot is
   free; a new VM prefers the free slot with the fewest stopped VMs. The queue (`queue`, mirrored in
   `runner.workvm_wait`) is FIFO: a request goes when every request before it is a stopped VM whose own slot another VM
-  holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The accounts
-  only isolate: when every slot is held while the host has room, a ready pool entry or the least recently used idle VM
-  gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a slot an idle VM
-  holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
+  holds; a slot that becomes free wakes the waiting requests at once (`_wake`), not only at the next poll. The
+  accounts only isolate: when every slot is held while the host has room, a ready pool entry or the least recently
+  used idle VM gives its slot back at once (`_free_a_slot`, stopped `idle`, disk kept) - a request never waits for a
+  slot an idle VM holds (owner, 2026-12-03). A VM taken up after a restart keeps its real last use (`_adopt`).
 - **release** (`workvm.release` executor) and `delete`: `limactl delete -f`, row `deleted`. A subagent releases only
   its own session VM, and a subagent's release (or a main session's release of its own scope) cancels the start of
   that scope still in flight too. The task VM stays while another session holds it (`_held_by`): a job of another live
@@ -1635,6 +1635,11 @@ class WorkVms:
                             # only, not the clone and boot that follow
                             with contextlib.suppress(Exception):
                                 await records.wait_remove(self.deps.db, waiter.ticket)
+                            # every grant - a new VM, a pool entry, a stopped VM started again: the doctor reports the
+                            # time since as `granted_s` and the release preflight judges by it (ADR-953); a
+                            # measurement only, a failure is ignored
+                            with contextlib.suppress(Exception):
+                                await records.granted(self.deps.db, self.deps.now())
                             return found
                     elif not held:
                         admit.reason = waiter.reason = TURN  # a request before it in the FIFO goes first
