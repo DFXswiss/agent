@@ -80,6 +80,10 @@ ADR-641: `task create --model MODEL` chooses the task's model (`model_id` of `PO
 model the hub does not offer is `invalid_argument` `model_unknown`, `modelaccess.model_refusal`). The rows of `task
 list` and `task show` carry the task's `model_id` (null: the person's default), and `task show` the model the main
 session runs on (`main_session.model_id`).
+
+ADR-1012: `task create --handling session|orchestrator` sends the task's handling (`handling` of `POST /v1/tasks`,
+also in the answer; checked and behind the hub's switch `task_handling`, `agent_platform.handling`). The rows of `task
+list` and `task show` name the task's `handling` while the hub has the switch on (`handling.Shown`).
 """
 
 from __future__ import annotations
@@ -97,6 +101,8 @@ from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
+from agent_platform.handling import Shown
+from agent_platform.handling import refusal as handling_refusal
 from agent_platform.hub import segment
 from agent_platform.modelaccess import model_choice, model_of, model_refusal
 from agent_platform.modes import mode_names, refusal
@@ -241,6 +247,7 @@ def task_create(
     task: str | None = None,
     model_id: str | None = None,
     blobs: list[attachments.Blob] | None = None,
+    handling: str | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (with the files in memory `blobs` attached to that prompt -
     `attached`, ADR-908: the files the user sent the hosted orchestrator; sealed first, uploaded and committed before
@@ -255,7 +262,9 @@ def task_create(
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
     a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
     a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
-    task and it is no analysis (`invalid_argument` otherwise)."""
+    task and it is no analysis (`invalid_argument` otherwise). `handling` (ADR-1012, checked by the caller with
+    `handling.chosen`) is sent as the task's handling and named in the answer; None sends none (the organization's
+    default applies)."""
     org = find_org(account, _id(wg))
     prompt = None if text is None else checked_prompt(text)
     if prompt is not None:
@@ -268,6 +277,8 @@ def task_create(
     chosen: dict[str, object] = {} if github_identity is None else {"github_identity": _id(github_identity)}
     if modes:
         chosen["modes"] = mode_names(modes)
+    if handling is not None:
+        chosen["handling"] = handling
     model = model_choice(model_id)
     task = uuid7() if task is None else _id(task)  # checked like every argument before anything is written
     sealed = _sealed_files(account, (org, wg), None, blobs)
@@ -291,7 +302,7 @@ def task_create(
     except PlatformError as error:
         if error.fields.get("hub_error") == "no_device":
             raise PlatformError("no_device") from None
-        failed = model_refusal(refusal(error))
+        failed = handling_refusal(model_refusal(refusal(error)))
         # the ID the send used: when its answer was lost the task may exist, and `task create --id` with it never
         # creates a second one (`existing_task`)
         failed.fields.setdefault("task_id", task)
@@ -698,6 +709,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "task": {
             **{key: row.get(key) for key in keys},
             "model_id": model_of(row.get("model_id")),
+            **Shown(account).of(row),
             **agent_fields(agents, row),
             **ticket,
         },
@@ -806,6 +818,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         rows, before = _rows(account, wg, {"state": query.state} if query.state else {}, extra)
         truncated = isinstance(before, str)
     topic_names = tickets.topics(account, org) if any(isinstance(r, dict) and r.get("topic_id") for r in rows) else {}
+    shown = Shown(account)
     tasks = [
         {
             "task_id": row.get("task_id"),
@@ -814,6 +827,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
             "state": row.get("state"),
             "title": named.titles.get(str(row.get("task_id"))),
             "model_id": model_of(row.get("model_id")),
+            **shown.of(row),
             **agent_fields(named.agents, row),
             **tickets.row_fields(row, topic_names),
             "created_at": row.get("created_at"),

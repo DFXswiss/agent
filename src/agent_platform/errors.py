@@ -427,6 +427,34 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: use the task commands that exist "
         "(`agent-platform task list`, `agent-platform task edit`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "task_handling_off"): (
+        "Task handling (to-do only, one session or an orchestrator session, and the organization's role models) is "
+        "switched off on this hub, or the hub does not have it yet; nothing was changed. It is switched per "
+        "environment by the platform, not by a setting of yours: run the command without `--handling` (every task is "
+        "then handled by one session), and again once it is switched on."
+    ),
+    ("invalid_argument", "handling_invalid"): (
+        "A task's handling is todo, session or orchestrator (`allowed` names the ones this command takes): "
+        "`task capture` takes only todo, `task create` and `task start` take session or orchestrator, and the hub "
+        "takes todo only for an open task whose agent has not started. Nothing was changed."
+    ),
+    ("hub_refused", "handling_running"): (
+        "A main session of the task is still running, and a running session never changes its rights: wait until it "
+        "ended (`agent-platform task wait --task <task_id>`) or stop it (`agent-platform session stop`), then change "
+        "the handling; the next main session takes it."
+    ),
+    ("hub_refused", "handling_closed"): (
+        "The task is closed, so its handling stays as it is; reopen it first (`agent-platform task edit --task "
+        "<task_id> --status inProgress`) when it is to go on."
+    ),
+    ("hub_refused", "handling_fixed"): (
+        "The hosted orchestrator's task and an analysis (`fixed_for`) are always handled by one session; their "
+        "handling cannot change. Nothing was changed."
+    ),
+    ("invalid_argument", "setting_invalid"): (
+        "`--set` takes NAME=VALUE, each name once: orchestrator_model, executor_model and session_model take a model "
+        "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator."
+    ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."

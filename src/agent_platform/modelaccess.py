@@ -280,7 +280,7 @@ def set_task_model(account: Account, task: str, model: str | None) -> dict[str, 
     return {"task_id": task, "model_id": model}
 
 
-def _org(account: Account, org: str | None) -> str:
+def chosen_org(account: Account, org: str | None) -> str:
     """`--org`, else the account's only organization (`no_org`; several: `org_ambiguous` naming them)."""
     if org is not None:
         return uuid_argument(org)
@@ -356,7 +356,7 @@ def _withheld(value: object) -> dict[str, Any] | None:
 
 def org_models(account: Account, org: str | None) -> dict[str, Any]:
     """`models [--org]`: the models one can choose for a task of the organization (module docstring)."""
-    found = _org(account, org)
+    found = chosen_org(account, org)
     answer = account.call("GET", f"/v1/orgs/{segment(found)}/models")
     default, models, withheld = _record(answer.get("default")), answer.get("models"), answer.get("withheld")
     if default is None or not isinstance(models, list) or not isinstance(withheld, list):

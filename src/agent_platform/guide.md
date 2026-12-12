@@ -381,6 +381,31 @@ with `task_owner_only`. While an execution device of the organization runs a run
 choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
 runner first; tell your user, or create the task without `--model`.
 
+**How a task is handled** (ADR-1012): to-do only (`todo`: the task, nothing starts), one session (`session`: one
+session works on it) or an orchestrator session (`orchestrator`: a main session that writes no code itself; it starts
+executing subagents, has their results reviewed and merges under the repository's rules). Choose one only when your
+user asks for it; without `--handling` the organization's preselected handling applies:
+
+```sh
+agent-platform task create --wg <wg_id> --text - --handling orchestrator  < prompt.txt   # or session
+agent-platform task capture --wg <wg_id> --title "…" --handling todo    # a captured task is always a to-do
+agent-platform task start --task <task_id> --handling orchestrator      # changed before the first prompt
+agent-platform task handling --task <task_id> --handling orchestrator   # change it while no main session runs
+agent-platform org task-handling [--org <org_id>]   # the role models and the preselected handling, one line each
+agent-platform org task-handling --set orchestrator_model=<model_id> --set default_handling=session   # admins
+```
+
+`task show`, `task list` and `task overview` name each task's `handling`. A running main session never changes its
+rights: `task handling` is refused with `handling_running` until it ended, and the next main session takes the new
+handling; a closed task (`handling_closed`), the hosted orchestrator's task and an analysis (`handling_fixed`) keep
+theirs. A to-do started without `--handling` runs as one session. `org task-handling` prints `values`: per setting its
+value, DFX's default and where it applies (`orchestrator_model` and `session_model`: the model of a new task handled
+that way when none is chosen; `executor_model`: a subagent an orchestrator session starts without a model;
+`default_handling`: the preselection). `--set NAME=VALUE` is repeatable and changes only the named values; a model the
+platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
+admin changes it (`not_admin`). While the hub has task handling switched off, every one of these options and commands
+ends with `task_handling_off` and nothing is changed; run the command without `--handling` then.
+
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
 
