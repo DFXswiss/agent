@@ -38,9 +38,9 @@ def test_there_is_no_setting_of_the_role() -> None:
 def test_every_runner_announces_what_a_central_executor_takes() -> None:
     """A capability of the release: the hub uses it only for a device a valid central certificate names."""
     plain = SimpleNamespace(config=SimpleNamespace(login_argv=None, home=None))
-    assert ws.CENTRAL_FEATURES == ("central.requests", "central.measurement", "central.relay", "central.secrets")
-    assert ws.features(plain)[-4:] == ws.CENTRAL_FEATURES
-    assert ws.features(None)[-4:] == ws.CENTRAL_FEATURES
+    assert ws.CENTRAL_FEATURES == ("central.requests", "central.measurement")
+    assert ws.features(plain)[-2:] == ws.CENTRAL_FEATURES
+    assert ws.features(None)[-2:] == ws.CENTRAL_FEATURES
 
 
 def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:

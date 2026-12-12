@@ -139,7 +139,8 @@ ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
 MAX_FEATURES = 40
 """Room for every token a runner announces (at most 33 since `telegram`, ADR-706, `orchestrator.lookups`, ADR-912, and
 ADR-538 steps P2 and P3, after a CI area, ADR-631: the 25 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways,
-`ci.checks` and the four `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces) and some more;
+`ci.checks`, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings and the two
+`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces) and some more;
 a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
 announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")

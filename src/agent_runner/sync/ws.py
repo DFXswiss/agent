@@ -141,14 +141,18 @@ def _ci_area(home: Any) -> bool:
     return found is not None and found.spool is not None
 
 
-CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.relay", "central.secrets")
-"""What a central executor of this release takes (ADR-538 steps P2 and P3; the hub's
-`agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
-`mailbox.check`), the measurement and renewal of subscriptions, the central model relay (section 3a,
-`agent_runner.relay`, which serves only with `RELAY_URL` and `RELAY_LISTEN`) and the operator's secrets sealed to it
-(section 5, `relay.secrets`). A capability of the release, announced by every runner of it: the hub gives a device
-those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the
-announcement alone makes no device a central executor (ADR-820 section 3)."""
+CENTRAL_FEATURES = ("central.requests", "central.measurement")
+"""What a central executor of this release takes (ADR-538 step P2; the hub's `agent_hub.central.store.FEATURES`): the
+device requests that need a credential (`claude.login`, `credential.check`, `mailbox.check`), and the measurement and
+renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
+functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
+alone makes no device a central executor (ADR-820 section 3)."""
+RELAY_FEATURES = ("central.relay", "central.secrets")
+"""The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
+by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and
+`RELAY_LISTEN` set (`agent_runner.relay.tasks.configured`) - so the hub never names `relay` or `secrets` for an
+executor that cannot serve them; like `CENTRAL_FEATURES`, the hub uses them only for a device a valid central
+certificate names."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -187,8 +191,9 @@ def features(context: Any) -> tuple[str, ...]:
     of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. `CENTRAL_FEATURES` close the list on every device: the hub gives a device those functions
-    only while a valid central certificate names it (ADR-538 section 1)."""
+    program was installed. `RELAY_FEATURES` follow while the installation can serve the relay
+    (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
+    functions only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
@@ -203,6 +208,10 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
+    from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
+
+    if configured(context):
+        found.extend(RELAY_FEATURES)
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
 

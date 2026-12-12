@@ -2632,8 +2632,9 @@ device only checks it). While it acts, by the desired state of the last reconcil
 heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`VmEnv.pool_size` 0, its
 pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
-device state and the stored platform log. Every runner of this release announces the features `central.requests`,
-`central.measurement`, `central.relay` and `central.secrets` (`sync.ws.CENTRAL_FEATURES`); the hub uses them only for a device a valid certificate names.
+device state and the stored platform log. Every runner of this release announces the features `central.requests` and
+`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+`RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 

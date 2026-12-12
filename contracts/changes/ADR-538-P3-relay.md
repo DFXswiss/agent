@@ -65,13 +65,13 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
   metadata only (`{secrets: [{id, kind, name, version, devices}]}`).
 - `GET /v1/device/central-secrets` (read `device.central_secrets`): the items of the newest version of every secret
   sealed to the asking device, only for a valid central executor that announced `central.secrets`; else empty.
-- `central.functions` gains `secrets` (feature `central.secrets`, announced with `central.relay` by every runner of
-  this release, `sync.ws.CENTRAL_FEATURES`, and used by the hub only for a device a valid central certificate
-  names): a runner device of the platform stops issuing DFX keys (`dfx_key_state
+- `central.functions` gains `secrets` (feature `central.secrets`, announced with `central.relay` only by an
+  installation that can serve them - `RELAY_URL` and `RELAY_LISTEN` set, `sync.ws.RELAY_FEATURES` - and used by the
+  hub only for a device a valid central certificate names): a runner device of the platform stops issuing DFX keys (`dfx_key_state
   {issuer: false}`) and measuring the platform key's spend while it is named.
 - `api/me-devices.response.json`: `features` of a device takes up to 40 tokens (before 32;
-  `agent_hub.device.features.MAX_FEATURES`): every runner of this release announces the four
-  `sync.ws.CENTRAL_FEATURES`, so a fully set up runner announces 33.
+  `agent_hub.device.features.MAX_FEATURES`): a fully set up central executor with the relay's settings announces 33
+  (the two `sync.ws.CENTRAL_FEATURES` and the two `sync.ws.RELAY_FEATURES` among them).
 - Audit actions `read.platform.central_secrets`, `read.device.central_secrets` (group `read`, empty detail).
 - Operator command `agent-hub platform secret --kind platform-key|management-key|pool [--name LABEL --owner USER]
   (--file PATH | --remove)`.

@@ -133,8 +133,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
-                "model.access_order,orchestrator.lookups,model.relay,central.requests,central.measurement,"
-                "central.relay,central.secrets"
+                "model.access_order,orchestrator.lookups,model.relay,central.requests,central.measurement"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -504,20 +503,27 @@ def test_a_device_without_its_login_program_announces_no_logins_until_it_is_inst
     run(body)
 
 
-def test_every_runner_announces_relay_and_secrets_with_the_central_features() -> None:
-    """A capability of the release like `central.requests` (ADR-538 step P2): the hub uses it only for a device a valid
-    central certificate names, and the relay serves only with `RELAY_URL` and `RELAY_LISTEN` (`relay.tasks`)."""
+def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_them() -> None:
+    """A capability report, not a choice: with `RELAY_URL` and `RELAY_LISTEN` (`relay.tasks.configured`) the runner
+    announces `central.relay` and `central.secrets` before the central features; without either setting it announces
+    neither, so the hub never names `relay` or `secrets` for an executor that cannot serve them."""
 
     def announced(**relay: Any) -> tuple[str, ...]:
         return ws_module.features(SimpleNamespace(config=SimpleNamespace(login_argv=None, **relay)))
 
-    for settings in (
-        {"relay_url": "https://relay.example/relay/v1", "relay_listen": "127.0.0.1:8443"},
+    assert ws_module.RELAY_FEATURES == ("central.relay", "central.secrets")
+    present = announced(relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
+    assert present[-4:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
+    for absent in (
         {"relay_url": "https://relay.example/relay/v1"},
+        {"relay_listen": ("127.0.0.1", 8443)},
+        {"relay_url": None, "relay_listen": None},
         {},
     ):
-        assert announced(**settings)[-4:] == ws_module.CENTRAL_FEATURES
-    assert ws_module.CENTRAL_FEATURES[-2:] == ("central.relay", "central.secrets")
+        found = announced(**absent)
+        assert not set(ws_module.RELAY_FEATURES) & set(found)
+        assert found[-2:] == ws_module.CENTRAL_FEATURES
+    assert not set(ws_module.RELAY_FEATURES) & set(ws_module.features(None))
 
 
 def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tmp_path: Path) -> None:
@@ -527,7 +533,7 @@ def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tm
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     missing = ws_module.features(SimpleNamespace(config=LOGINS, host=host))
-    assert missing[-5:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
+    assert missing[-3:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
     (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     (tmp_path / "claude").rmdir()

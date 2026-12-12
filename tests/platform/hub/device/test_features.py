@@ -39,6 +39,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
         runner_ws.OAUTH_APP,
         runner_ws.OPERATOR_GITHUB,
         runner_ws.CI_CHECKS,
+        *runner_ws.RELAY_FEATURES,
         *runner_ws.CENTRAL_FEATURES,
     )
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
