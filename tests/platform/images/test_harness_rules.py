@@ -347,7 +347,11 @@ MANDATORY = [
     " agent.dfx.swiss)",
     "on a pull request no run that takes a runner starts before a Review 1 comment names its current head",
     "the label `ci` does not lift that, and a new commit voids it until a Review 1 comment names the new head.",
-    "On a draft, set the label `ci` first, then post the Review 1 comment.",
+    "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
+    # ADR-983: the platform refuses the label ci from every agent and bot until a defect-free Review 1 names the head
+    "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform"
+    " refuses every operation of an agent, task, subagent or bot that would add `ci`",
+    "So an agent sets `ci` on a draft only after that comment",
     "a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment"
     " again.",
     "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",

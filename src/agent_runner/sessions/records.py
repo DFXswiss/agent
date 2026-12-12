@@ -86,7 +86,7 @@ _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 COLUMNS = (
     "id::text AS id, task_id::text AS task_id, org_id::text AS org_id, wg_id::text AS wg_id, vm_id,"
     " parent_id::text AS parent_id, depth, state, claude_session_id, model_access, model_id,"
-    " credential_owner::text AS owner_id, created_at, ready_at, ended_at, resume_reason, prompt_turn"
+    " credential_owner::text AS owner_id, created_at, ready_at, ended_at, resume_reason, prompt_turn, boot_key"
 )
 TERMINAL_WAKE = "terminal_wake"
 """`resume_reason` (and the reason of the `resuming` transition) of a session woken for a person's terminal without a
@@ -127,6 +127,9 @@ class LocalSession:
     """Why the last resume began (migration `0075_subagent_result_message`): one of `WAKE_REASONS` or None."""
     prompt_turn: int | None = None
     """A subagent's transcript turn of its last accepted prompt (`subagents.session_state`), None before."""
+    boot_key: str | None = None
+    """The public boot key the guest reported at the session's newest start or resume (`sessions.bootkey`, ADR-538
+    section 3); None for a guest without one, whose session keeps the former path."""
 
 
 def time_text(seconds: float) -> str:

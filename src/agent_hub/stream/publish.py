@@ -47,6 +47,7 @@ BROWSER_FRAMES = frozenset(
         "metrics",
         "community",
         "attention",
+        "pr_watch",
         "resync",
     }
 )

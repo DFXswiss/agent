@@ -153,6 +153,17 @@ sentence names devices of an organization itself, that sentence holds.
   guest has no cryptography library at all") and its import-boundary test
   (`tests/platform/test_import_boundaries.py::test_guest_and_doubles_use_the_standard_library_only`) change with P3
   to name this exception, as they name KM-41's; the boot key never leaves the guest agent's memory.
+  (Note of step P3, part 1, as built: the guest agent has no system account of its own - its control process, which
+  holds the boot key, runs as root, its API process as `platform` -, so "its own system account" is root: the wheel
+  is root's with no access for group or others, and `platform` cannot read it either. "The current boot" is the
+  current start of the control process: the key is in that process' memory only, so a restart of the process within
+  one boot of the VM draws a new one. A second test holds the stdlib-only rule and names the exception as well,
+  `tests/platform/guest/test_server.py::test_guest_imports_only_the_standard_library`. What holds for the session
+  accounts is that they reach neither the guest agent's library in `/opt/agent-guest/crypto` nor the boot key, which
+  lives only in the control process' memory: the base image's own `python3-cryptography` package
+  (`/usr/lib/python3/dist-packages`, a dependency of cloud-init on Ubuntu 24.04) may exist and be importable by them,
+  but it is not the guest agent's library, holds no key, and the control process refuses it (the `samefile` check of
+  `agent_guest.bootkey`). Section 7, step P3.)
 - The relay checks the grant, picks the access (own subscription, API key, operator pool, platform key – the order of
   §10.1), injects the provider credential, streams the answer unchanged and reads usage, refusals and exhaustion from
   it. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §9, 2026-12-08, rule E-73: the
@@ -190,8 +201,8 @@ sentence names devices of an organization itself, that sentence holds.
   a migration renumbering (section 2) - the guest seals the export of the workspace to the central executor, which
   merges, signs and moves the branch, and seals the merged files back to the guest's boot key for the import. The
   signing keys stay central.
-- **A guest without a boot key.** A VM from a golden before P3 has no boot key and no cryptography library (section
-  3). Its sessions keep the old path - plaintext provisioning by the runner and plaintext workspace transfers and
+- **A guest without a boot key.** A VM from a golden before P3 has no boot key and no cryptography library of the guest
+  agent (section 3). Its sessions keep the old path - plaintext provisioning by the runner and plaintext workspace transfers and
   personal rules - until the VM moves to a golden of P3 or later: the runner sees from the session start answer that
   the guest reports no boot key and does not switch that session. With P3 the runner's minimum guest stand
   (`guest_stand`, [05-runner.md](../spec/05-runner.md) §3.9) is raised, so such VMs are replaced (`vm replace`) as
@@ -548,6 +559,22 @@ path is removed only after every running session moved over by itself.
    central executor (section 1, never to the platform key of ADR-470); the pool serves from records only. The DFX key issuer and its management key move to the central executor (section 2,
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
    so.
+   Built, part 1 - the guest's side of this step, without the relay (`agent_guest.bootkey`, guest change
+   `ADR-538-P3-boot-key`, runner migration `20261211140332_session_boot_key`; 04-crypto.md §4.15b, 03-api.md §7.1,
+   05-runner.md §5.1 and §6.1): the guest's control process draws an X25519 boot key in its memory at each of its
+   starts, names the public key in its session start answer (`boot_key`) and opens items sealed to it (HPKE of
+   04-crypto.md §1); the golden unpacks the pinned `cryptography` wheel for the control process alone
+   (`/opt/agent-guest/crypto`, root, no access for group or others - the control process runs as root and the guest
+   agent has no other account besides `platform` of its API process, which gets no access), and KM-37 and both
+   stdlib-only tests of the guest name the exception. The runner keeps the reported key with the session
+   (`runner.session.boot_key`) and sees from the answer alone whether a guest has one; a guest without one keeps the
+   former path (section 4). Not yet, and where: nothing is sealed to the boot key and no session's model access
+   changes - the relay, its grant and the `info` of the sealed items are the next part of this step; the runner's
+   minimum guest stand (section 4) is raised with that part, when a boot key is first needed; a control process that
+   restarts within a boot draws a new key, which the runner learns only from the session's next start or resume - the
+   relay's part decides how a running session's key is renewed
+   ([guest-services-restart.md](../runbooks/guest-services-restart.md)). Devices of an organization get the same
+   guest and report a key as well; nothing is decided for them (D-538-1).
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
    the CI controller itself with its GitHub calls (E-78) and the key conversion and installation reads of `agent-ci setup`, the
    registry calls (reads and pushes) of the CI controller's image builds with their token (section 6), the
@@ -595,7 +622,8 @@ path is removed only after every running session moved over by itself.
 
 - *Compromised guest* (from P7): it reads what its own sessions read anyway, with their session keys (section 4a) -
   no workgroup or organization key, no other session's content, no credential and no session grant of another VM;
-  the keys live in memory for the boot. Before P7 the guest holds no key (B4). Exception (KM-41, as KM-37 states it):
+  the keys live in memory for the boot. Before P7 the guest holds no key (B4) - from step P3 none but its boot key
+  (section 3), which is no scope key and opens only what is sealed to this guest. Exception (KM-41, as KM-37 states it):
   the guest of a hosted orchestrator holds the agent's own key pair in memory, which opens what the agent's user can
   read - that user's `CK`, every scope of the user and every credential record of the user (KM-40). This is the same
   residual as for a compromised runner host below, with the same remedy (a new pairing of the orchestrator, the old

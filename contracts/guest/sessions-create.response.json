@@ -8,6 +8,10 @@
     "state": {
       "type": "string",
       "const": "sandbox_ready"
+    },
+    "boot_key": {
+      "$ref": "../common.json#/$defs/b64u_32",
+      "description": "the public X25519 key of the guest's boot key (ADR-538 section 3, 04-crypto.md section 4.15b): drawn at every start of the guest's control process and held in its memory only; absent from a guest before the change ADR-538-P3-boot-key"
     }
   },
   "required": [

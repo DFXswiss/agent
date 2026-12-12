@@ -167,6 +167,25 @@ def _row(table: str) -> dict[str, Any]:
             "memory_use_pct": 41,
             "score": 63,
         },
+        # a monitor's sealed check version and a telling of a hit by a wake (ADR-940, migration
+        # 20261211141501_monitor)
+        "monitor_check": {
+            "task_id": new(),
+            "version": 1,
+            "sealed": b"sealed",
+            "sha256": HASH,
+            "size": 6,
+            "set_by_session": new(),
+            "set_at": NOW,
+        },
+        "monitor_tell": {
+            "wake_id": new(),
+            "hit_id": new(),
+            "task_id": new(),
+            "before_at": None,
+            "before_wake": None,
+            "told_at": NOW,
+        },
     }
     return rows[table]
 
