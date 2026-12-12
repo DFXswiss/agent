@@ -226,9 +226,11 @@ describe('the landing page of the tasks', () => {
     expect(screen.getByTestId('tasks.landing.capture')).toHaveTextContent('Task erfassen');
     expect(screen.queryByTestId('tasks.list')).toBeNull();
     await waitFor(() => expect(figure('total')).toHaveTextContent(/^0$/));
-    // counted, and not more than the rows shown: no way on at all
+    // counted, and not more than the rows shown: no "Show all {n}", but the plain way to the full list, which holds
+    // the search, the filters and the views
     expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
-    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveTextContent(/^Alle Tasks anzeigen$/);
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `/o/${t.org}/tasks/all`);
     expect(within(situationSelect()).getAllByRole('option')[1]).toHaveTextContent('Wartet auf mich');
     fireEvent.click(screen.getByTestId('tasks.overview.create'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));

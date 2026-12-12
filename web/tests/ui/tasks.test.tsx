@@ -985,11 +985,11 @@ describe('task list and home', () => {
     const total_ = () => screen.getByTestId('tasks.summary.figure.total');
     const reread = () =>
       act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
-    // the hub counts ten tasks: the landing page shows them all, no link is needed
+    // the hub counts ten tasks: the landing page shows them all, so no "Show all {n}" – but the plain way to the full
+    // list stays, which holds the search and the filters
     await waitFor(() => expect(total_()).toHaveTextContent(/^All tasks10$/));
     expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
-    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
-    expect(screen.queryByTestId('tasks.summary.more')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `${base}/all`);
     expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
     // one more: the link with the number of the hub
     total = 11;

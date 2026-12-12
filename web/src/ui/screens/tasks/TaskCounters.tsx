@@ -16,7 +16,7 @@ import {
 } from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
-import type { OverviewProps } from '../../calm/Overview';
+import { OVERVIEW_LIMIT, type OverviewProps } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -100,15 +100,19 @@ export function useTaskCounts(
 
 /**
  * The way from a landing page to its full list `allTo` (ADR-796 C3), as the calm overview takes it: "Show all {n}"
- * with the hub's total once the counters are read (the overview shows it when there are more than its rows), and the
- * plain link `label` while they are not read or their read failed – never a number of the client's own (rule E-58).
+ * with the hub's total once the counters are read and there are more tasks than the landing page shows, else the
+ * plain link `label` – while the counters are not read or their read failed (never a number of the client's own, rule
+ * E-58), and for a list that fits the landing page: the full list holds the search, the filters and the views, so the
+ * way to it is always there.
  */
 export function showAll(
   loaded: Loaded,
   allTo: string,
   label: string,
 ): Pick<OverviewProps, 'total' | 'allTo' | 'remainder'> {
-  return loaded.counts === null ? { remainder: { label, to: allTo } } : { total: loaded.counts.total, allTo };
+  return loaded.counts !== null && loaded.counts.total > OVERVIEW_LIMIT
+    ? { total: loaded.counts.total, allTo }
+    : { remainder: { label, to: allTo } };
 }
 
 /** Says that the counters of a landing page's summary could not be read (its figures show a dash then). */
