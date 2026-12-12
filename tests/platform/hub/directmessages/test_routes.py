@@ -104,13 +104,26 @@ def test_conversations_unread_and_read(scene: Scene) -> None:
     bob = scene.bob.client
     assert bob is not None
     listed = bob.get("/v1/direct-messages/conversations", params={"org": scene.org.id}).json()
-    assert (listed["unread"], listed["complete"]) == (4, True)
+    assert (listed["unread"], listed["total"], listed["complete"], listed["next_before"]) == (4, 2, True, None)
     assert [(c["with"], c["unread"], c["messages"]) for c in listed["conversations"]] == [
         (scene.carol.id, 1, 1),
         (scene.alice.id, 3, 3),
     ]
+    # paging of the conversations: total counts all of them, before starts after the named conversation
     one = bob.get("/v1/direct-messages/conversations", params={"org": scene.org.id, "limit": "1"}).json()
-    assert (len(one["conversations"]), one["complete"]) == (1, False)
+    assert (len(one["conversations"]), one["total"], one["complete"]) == (1, 2, False)
+    assert one["next_before"] == scene.carol.id
+    following = {"org": scene.org.id, "limit": "1", "before": one["next_before"]}
+    second = bob.get("/v1/direct-messages/conversations", params=following).json()
+    assert [c["with"] for c in second["conversations"]] == [scene.alice.id]
+    assert (second["total"], second["complete"], second["next_before"], second["unread"]) == (2, True, None, 4)
+    past = {"org": scene.org.id, "before": scene.alice.id}
+    assert bob.get("/v1/direct-messages/conversations", params=past).json()["conversations"] == []
+    # Alice has one conversation; Carol's with Bob is none of hers
+    alice_list = scene.alice.client.get(  # type: ignore[union-attr]
+        "/v1/direct-messages/conversations", params={"org": scene.org.id}
+    ).json()
+    assert (alice_list["total"], [c["with"] for c in alice_list["conversations"]]) == (1, [scene.bob.id])
     # paging of one conversation, newest first
     first = bob.get("/v1/direct-messages", params={"org": scene.org.id, "with": scene.alice.id, "limit": "2"}).json()
     assert len(first["messages"]) == 2
@@ -242,6 +255,28 @@ def test_an_identical_repeat_is_replayed_and_other_bytes_conflict(scene: Scene, 
     assert scene.rows("SELECT count(*) FROM hub.notification WHERE kind = 'message.direct'") == [(1,)]
 
 
+def test_a_repeat_after_a_change_of_the_members_is_still_replayed(scene: Scene, published: MemoryPublisher) -> None:
+    message = scene.seal(scene.alice, scene.bob, text="vor dem Agenten")
+    assert scene.send(scene.alice, message).json()["replayed"] is False
+    # Bob gets an agent: the reader set of a new message changes, the stored message stays what it was
+    bob_agent = own_agent(scene.hub, scene.bob, [scene.org]).actor
+    scene.agents[scene.bob.id] = [bob_agent]
+    published.clear()
+    again = scene.send(scene.alice, message)
+    assert (again.status_code, again.json()["replayed"]) == (200, True)
+    assert published.items() == []
+    # other bytes under the stored ID stay an id conflict, not a changed reader set
+    other = scene.seal(scene.alice, scene.bob, text="anders", message_id=message["header"]["id"])
+    assert scene.send(scene.alice, other).json() == {"error": "id_conflict"}
+    stale = scene.seal(scene.alice, scene.bob, readers=[scene.alice, scene.bob], message_id=message["header"]["id"])
+    assert scene.send(scene.alice, stale).json() == {"error": "id_conflict"}
+    # a repeat is the author's own: another actor naming the stored ID is refused before it learns anything
+    assert scene.send(scene.carol, scene.seal(scene.alice, scene.bob, message_id=message["header"]["id"])).json() == {
+        "error": "forbidden"
+    }
+    assert scene.rows("SELECT count(*) FROM hub.direct_message") == [(1,)]
+
+
 def test_agents_read_and_send_for_their_person(scene: Scene) -> None:
     bob_agent = own_agent(scene.hub, scene.bob, [scene.org]).actor
     scene.agents[scene.bob.id] = [bob_agent]
@@ -285,9 +320,17 @@ def test_query_parameters_are_checked(scene: Scene) -> None:
         assert bob.get("/v1/direct-messages", params=before).status_code == 400
         limit = {"org": scene.org.id, "limit": "0"}
         assert bob.get("/v1/direct-messages/conversations", params=limit).status_code == 400
+        wrong = {"org": scene.org.id, "before": "x"}
+        assert bob.get("/v1/direct-messages/conversations", params=wrong).status_code == 400
     # a cursor that is no message of the conversation
     cursor = {"org": scene.org.id, "with": scene.alice.id, "before": uuid7()}
     assert bob.get("/v1/direct-messages", params=cursor).status_code == 400
+    # a conversation cursor that names no conversation of the caller (Carol and Alice wrote nothing to each other)
+    scene.send(scene.alice, scene.seal(scene.alice, scene.bob))
+    carol = scene.carol.client
+    assert carol is not None
+    stray = carol.get("/v1/direct-messages/conversations", params={"org": scene.org.id, "before": scene.alice.id})
+    assert (stray.status_code, stray.json()) == (400, {"error": "request_invalid"})
     assert bob.get("/v1/direct-messages/not-a-uuid").status_code == 404
 
 
@@ -341,16 +384,15 @@ def test_a_concurrent_identical_insert_is_a_repeat(scene: Scene) -> None:
 def test_a_send_that_loses_the_race_answers_the_repeat(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     message = scene.seal(scene.alice, scene.bob)
     assert scene.send(scene.alice, message).status_code == 200
-    real = store.existing
     calls: list[int] = []
 
-    def late(connection: Any, checked: store.Checked) -> store.Sent | None:
+    def late(*_args: Any) -> store.Sent | None:
         calls.append(1)
-        return None if len(calls) == 1 else real(connection, checked)  # the first look misses the concurrent row
+        return None  # the route's look misses the concurrent row; the insert finds it
 
-    monkeypatch.setattr(store, "existing", late)
+    monkeypatch.setattr(store, "repeat", late)
     again = scene.send(scene.alice, message)
-    assert (again.status_code, again.json()["replayed"], len(calls)) == (200, True, 2)
+    assert (again.status_code, again.json()["replayed"], len(calls)) == (200, True, 1)
 
 
 def test_a_failing_frame_never_fails_the_send(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

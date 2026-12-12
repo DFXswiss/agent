@@ -446,6 +446,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The members of the organization changed while the message was sealed (a person or an agent joined or left); "
         "nothing was stored. Run the command again: it reads the organization anew."
     ),
+    ("hub_refused", "message_unverified"): (
+        "The message to answer could not be verified (its signature, its header, its readers or its persons do not "
+        "match the organization's verified log), or it is not one of yours; nothing was sent. Write with "
+        "`agent-platform message send --org <org_id> --to <user_id>` instead."
+    ),
     ("invalid_argument", "to"): (
         "The recipient is no other member of the organization: find the user IDs with `agent-platform member list "
         "--org <org_id>`; you cannot write to yourself."

@@ -123,19 +123,16 @@ def test_header_refusals(change: dict[str, Any], expected: str) -> None:
     assert code(lambda: dm.check_header(header)) == expected
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["", " padded", "x" * 2001, "a" + chr(0x202E) + "b", "a\x00b", "a" + chr(0x200B) + "b", "a" + chr(0xFEFF) + "b", 5],
-)
-def test_text_refusals(text: Any) -> None:
-    assert code(lambda: dm.check_text(text)) == "header_invalid"
+@pytest.mark.parametrize("text", ["", " padded", "x" * 2001, "a" + chr(0x202E) + "b", "a\x00b", 5])
+def test_the_body_text_follows_the_shared_text_rule(text: Any) -> None:
+    assert code(lambda: dm.check_body({"text": text, "v": 1})) == "header_invalid"
 
 
 def test_body_refusals() -> None:
     assert code(lambda: dm.check_body([])) == "header_invalid"
     assert code(lambda: dm.check_body({"text": "x"})) == "header_invalid"
     assert code(lambda: dm.check_body({"text": "x", "v": 2})) == "header_invalid"
-    assert dm.check_text("x" * 2000) == "x" * 2000
+    assert dm.check_body({"text": "x" * 2000, "v": 1}) == {"text": "x" * 2000, "v": 1}
     assert code(lambda: sealed(text=" no")) == "header_invalid"
 
 

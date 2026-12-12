@@ -8,6 +8,10 @@
     "org": {
       "$ref": "../common.json#/$defs/uuid"
     },
+    "before": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the next page: the other person of a listed conversation (next_before of the previous page); the page starts after that conversation"
+    },
     "limit": {
       "type": "string",
       "pattern": "^([1-9][0-9]?|100)$",

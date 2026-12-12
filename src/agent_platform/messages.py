@@ -6,12 +6,16 @@
   to each of them and signed by the actor (`agent_runner.crypto.directmessage`), and sent with
   `POST /v1/direct-messages`. The hub refuses a reader set that does not match its log (`409 conflict`,
   `readers_changed`): the tool then reads the log again and seals once more, once.
-- `message reply --message <id> --text <text|->`: reads the message (`GET /v1/direct-messages/{id}`) and answers its
-  other person in its organization with `reply_to` = the message.
-- `message list --org <org> [--with <user>] [--before <message>]`: without `--with` the conversations of the user in
-  the organization with the hub's unread counts; with it one page of the conversation, newest first, each message
-  verified (the author's key from the verified log, the header against the row, the author acting for the sender) and
-  opened with the actor's key; a message that fails any check is `verified: false` and carries no text.
+- `message reply --message <id> --text <text|->`: reads the message (`GET /v1/direct-messages/{id}`), verifies it like
+  `list` does and answers its other person in its organization, both taken from the verified header, with `reply_to` =
+  the message; a message that does not verify is refused (`message_unverified`) and nothing is sent.
+- `message list --org <org> [--with <user>] [--before <id>]`: without `--with` one page of the conversations of the
+  user in the organization with the hub's unread counts and `total` (`--before` the other person of `next_before`);
+  with it one page of the conversation, newest first (`--before` the message of `next_before`), each message verified
+  (the author's key from the verified log, the header against the row - `id`, `org`, `author`, `to`, `reply_to` -, the
+  author acting for the sender, the reader set: both persons and nobody but them and their agents, and the row being
+  a message between the user and `--with`) and opened with the actor's key; a message that fails any check is
+  `verified: false` and carries no text.
 - `message read --org <org> --with <user> --until <message>`: marks the messages from `--with` as read up to
   `--until` (`PUT /v1/direct-messages/read`).
 
@@ -37,11 +41,13 @@ from agent_runner.crypto.encoding import b64u_decode, format_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import USER, OrgState
+from agent_runner.crypto.text import check_text
 
 FEATURE = "direct_messages"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "direct_messages_off"
 READERS_CHANGED = "readers_changed"
+UNVERIFIED = "message_unverified"
 ROUTE = "/v1/direct-messages"
 ROW_KEYS = frozenset({"id", "org", "from", "author", "to", "reply_to", "thread", "created_at", "read_at", "message"})
 
@@ -68,7 +74,7 @@ def _id(value: str, reason: str) -> str:
 def _text(value: str) -> str:
     text = clean_text(value)
     try:
-        return directmessage.check_text(text)
+        return check_text(text)
     except CryptoError:
         raise PlatformError("invalid_argument", reason="text") from None
 
@@ -150,8 +156,35 @@ def message(account: Account, message_id: str) -> dict[str, Any]:
     return _row(account.call("GET", f"{ROUTE}/{segment(message_id)}").get("message"))
 
 
-def opened(account: Account, row: dict[str, Any]) -> dict[str, Any]:
-    """The row with its verified text, or `verified: false` and no text (module docstring)."""
+def acts_for(state: OrgState, principal: str, user: str) -> bool:
+    """`principal` is `user` or one of its agents in the log (removed ones included: the log keeps them)."""
+    found = state.principals.get(principal)
+    return principal == user or (found is not None and found.parent == user)
+
+
+def _agrees(state: OrgState, row: dict[str, Any], header: dict[str, Any]) -> bool:
+    """The header against the row, the author acting for the sender, and the reader set (ADR-1050 section 5,
+    04-crypto.md section 4.19): both persons are readers and every reader is one of them or an agent of one of them."""
+    keys = header.get("keys")
+    if not isinstance(keys, dict):
+        return False
+    sender, recipient = str(row["from"]), str(row["to"])
+    return (
+        header.get("id") == row["id"]
+        and header.get("org") == row["org"]
+        and header.get("author") == row["author"]
+        and header.get("to") == recipient
+        and header.get("reply_to") == (row["reply_to"] or "")
+        and acts_for(state, str(row["author"]), sender)
+        and sender in keys
+        and recipient in keys
+        and all(acts_for(state, reader, sender) or acts_for(state, reader, recipient) for reader in keys)
+    )
+
+
+def opened(account: Account, row: dict[str, Any], pair: tuple[str, str] | None = None) -> dict[str, Any]:
+    """The row with its verified text, or `verified: false` and no text (module docstring). `pair` (the user and the
+    other person of a requested conversation) also requires the row to be a message between exactly those two."""
     item = {key: row[key] for key in ("id", "org", "from", "author", "to", "reply_to", "thread", "created_at")}
     item["read_at"] = row["read_at"]
     try:
@@ -160,14 +193,8 @@ def opened(account: Account, row: dict[str, Any]) -> dict[str, Any]:
         header = row["message"].get("header")
         if author is None or not isinstance(header, dict):
             raise CryptoError("signature_invalid")
-        agrees = (
-            header.get("id") == row["id"]
-            and header.get("org") == row["org"]
-            and header.get("author") == row["author"]
-            and header.get("to") == row["to"]
-            and state.acting(author.id) == row["from"]
-        )
-        if not agrees:
+        between = pair is None or (row["from"], row["to"]) in (pair, pair[::-1])
+        if not (between and _agrees(state, row, header)):
             raise CryptoError("header_invalid")
         body = directmessage.open_message(
             account.signer.kem, account.actor, row["message"], b64u_decode(author.sig, 32)
@@ -178,12 +205,21 @@ def opened(account: Account, row: dict[str, Any]) -> dict[str, Any]:
     return {**item, "verified": True, "text": body["text"]}
 
 
-def conversations(account: Account, org: str) -> dict[str, Any]:
-    answer = account.call("GET", f"{ROUTE}/conversations?{urlencode({'org': org})}")
+def conversations(account: Account, org: str, before: str | None = None) -> dict[str, Any]:
+    """One page of the user's conversations in `org` (`before`: the other person named by `next_before`)."""
+    query = {"org": org, **({} if before is None else {"before": before})}
+    answer = account.call("GET", f"{ROUTE}/conversations?{urlencode(query)}")
     listed = answer.get("conversations")
-    if answer.get("org") != org or not isinstance(listed, list):
+    if answer.get("org") != org or not isinstance(listed, list) or not isinstance(answer.get("total"), int):
         raise unverified("response_invalid")
-    return {"org": org, "unread": answer.get("unread"), "complete": answer.get("complete"), "conversations": listed}
+    return {
+        "org": org,
+        "unread": answer.get("unread"),
+        "total": answer["total"],
+        "complete": answer.get("complete"),
+        "next_before": answer.get("next_before"),
+        "conversations": listed,
+    }
 
 
 def conversation(account: Account, org: str, other: str, before: str | None) -> dict[str, Any]:
@@ -198,15 +234,23 @@ def conversation(account: Account, org: str, other: str, before: str | None) -> 
         "total": answer.get("total"),
         "unread": answer.get("unread"),
         "next_before": answer.get("next_before"),
-        "messages": [opened(account, _row(row)) for row in rows],
+        "messages": [opened(account, _row(row), (account.user_id, other)) for row in rows],
     }
 
 
 def reply(account: Account, message_id: str, text: str) -> dict[str, Any]:
-    """Answer the other person of a message in its organization."""
+    """Answer the other person of a message in its organization. The message is verified first (`opened`); its org and
+    other person come from the verified header (the author acting for the sender, `to`), never from the hub's row
+    alone. A message that does not verify, or that is not the user's, is refused (`hub_refused`,
+    `message_unverified`, `verified: false`, `cause` the failed check) and nothing is sent."""
     row = message(account, message_id)
-    other = row["to"] if row["from"] == account.user_id else row["from"]
-    return send(account, str(row["org"]), str(other), text, reply_to=message_id)
+    item = opened(account, row)
+    header = row["message"]["header"]
+    me = account.user_id
+    if not item["verified"] or me not in (row["from"], row["to"]) or header["id"] != message_id:
+        raise PlatformError("hub_refused", reason=UNVERIFIED, verified=False, cause=item.get("code", "header_invalid"))
+    other = header["to"] if row["from"] == me else row["from"]
+    return send(account, str(header["org"]), str(other), text, reply_to=message_id)
 
 
 def mark_read(account: Account, org: str, other: str, until: str) -> dict[str, Any]:
@@ -237,11 +281,9 @@ def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[
     org = _id(args.org, "org")
     other = None if args.with_ is None else _id(args.with_, "with")
     before = None if args.before is None else _id(args.before, "before")
-    if other is None and before is not None:
-        raise PlatformError("invalid_argument", reason="before")
     _require_on(account)
     if other is None:
-        return conversations(account, org)
+        return conversations(account, org, before)
     return conversation(account, org, other, before)
 
 
@@ -288,7 +330,9 @@ def register(tree: Tree) -> None:
     )
     list_cmd.add_argument("--org", required=True, help="the organization")
     list_cmd.add_argument("--with", dest="with_", help="the other person: list the messages of this conversation")
-    list_cmd.add_argument("--before", help="the next page: the message ID of `next_before`")
+    list_cmd.add_argument(
+        "--before", help="the next page: `next_before` of the page before (a user ID without --with, else a message ID)"
+    )
     read_cmd = tree.command(
         group,
         "read",

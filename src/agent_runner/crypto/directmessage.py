@@ -7,7 +7,8 @@ set exactly `HEADER_KEYS`; `ct = AES-GCM(k_dm, body, AAD = canonical(header))` w
 header.salt, info = P || "direct-message")`; `sig = Ed25519_author(P || "dm-sig\\0" || canonical(header) || ct_raw)`.
 `DMK` is a fresh 32-byte key per message; `header.keys` maps every reader to the HPKE seal of `DMK` to the reader's
 X25519 key with `info = P || "dm-key\\0" || canonical({"id", "org", "recipient"})` (`wrap_message_key`). The wraps are
-part of the signed header. The body is body JSON `{"text", "v"}` with the community's text rule (`check_text`).
+part of the signed header. The body is body JSON `{"text", "v"}` with the community's text rule
+(`agent_hub.crypto.text.check_text`, the one the community messages use).
 
 The hub uses `check_header` and `verify_message` (format, size and author signature without any key); clients and
 the vector generator use the rest.
@@ -17,7 +18,6 @@ from __future__ import annotations
 
 import json
 import os
-import unicodedata
 from collections.abc import Mapping
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -27,13 +27,13 @@ from agent_runner.crypto import fields, hpke, signed
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, canonical, require_bytes
 from agent_runner.crypto.errors import fail
 from agent_runner.crypto.kdf import KEY_BYTES, SALT_BYTES, hkdf
+from agent_runner.crypto.text import check_text
 
 VERSION = 1
 ALG = "A256GCM-HKDF"
 HEADER_KEYS = frozenset({"v", "alg", "id", "org", "author", "to", "reply_to", "ts", "keys", "salt", "nonce"})
 BODY_KEYS = frozenset({"text", "v"})
 MAX_CT_BYTES = 16 * 1024
-MAX_TEXT_CHARS = 2000
 MIN_READERS = 2
 MAX_READERS = 64
 WRAP_BYTES = hpke.ENC_BYTES + KEY_BYTES + 16
@@ -41,12 +41,6 @@ WRAP_BYTES = hpke.ENC_BYTES + KEY_BYTES + 16
 INFO = b"direct-message"
 LABEL_SIG = b"dm-sig\x00"
 LABEL_KEY = b"dm-key\x00"
-TEXT_FORBIDDEN = frozenset(
-    [*range(0x202A, 0x202F), *range(0x2066, 0x206A), *range(0x200B, 0x2010), 0x2028, 0x2029, 0xFEFF]
-)
-"""Bidi controls, zero-width characters, line/paragraph separators and the BOM: the community's rule (14-community.md
-section 3)."""
-TEXT_CONTROLS_ALLOWED = frozenset({0x0A, 0x09})
 
 
 def content_key(message_key: bytes, salt: bytes) -> bytes:
@@ -94,17 +88,6 @@ def _max_ct(_header: dict[str, object]) -> int:
 
 
 FORMAT = signed.Format(check_header=check_header, derive_key=content_key, sig_label=LABEL_SIG, max_ct=_max_ct)
-
-
-def check_text(value: object) -> str:
-    """A message text: 1-2000 code points, trimmed, no control but line feed and tab, none of `TEXT_FORBIDDEN`."""
-    if not isinstance(value, str) or value != value.strip() or not 1 <= len(value) <= MAX_TEXT_CHARS:
-        fail("header_invalid")
-    for char in value:
-        point = ord(char)
-        if point in TEXT_FORBIDDEN or (unicodedata.category(char) == "Cc" and point not in TEXT_CONTROLS_ALLOWED):
-            fail("header_invalid")
-    return value
 
 
 def check_body(value: object) -> dict[str, object]:

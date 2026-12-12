@@ -95,11 +95,13 @@ async def post_message(
     root_key = context.config.platform_root_key
 
     def work(connection: Any) -> store.Sent:
-        checked = store.check(connection, signer, body.message, root_key)
-        repeat = store.existing(connection, checked)
-        if repeat is not None:  # an identical repeat (a retry) neither needs nor takes a token
+        # an identical repeat (a retry) is answered before the membership and reader checks, so a retry after a change
+        # of the members still finds its stored message; it neither needs nor takes a token
+        repeat = store.repeat(connection, signer, body.message)
+        if repeat is not None:
             unchanged()
             return repeat
+        checked = store.check(connection, signer, body.message, root_key)
         wait = limiter.acquire(str(checked.sender))  # per person: an agent shares its user's limit
         if wait is not None:
             raise HubError("rate_limited", headers={"Retry-After": str(wait)})
@@ -126,14 +128,16 @@ async def get_conversations(
     context: Context,
     principal: CurrentPrincipal,
     org: Annotated[str | None, Query()] = None,
+    before: Annotated[str | None, Query()] = None,
     limit: Annotated[str | None, Query()] = None,
 ) -> dict[str, Any]:
     org_id, person = cast(UUID, query_id(org)), person_of(principal)
+    start = query_id(before, required=False)
     count = parse_count(limit, DEFAULT_PAGE, 1, MAX_PAGE)
 
     def work(connection: Any) -> dict[str, Any]:
         store.require_member(connection, org_id, person)
-        return store.conversations(connection, org_id, person, count)
+        return store.conversations(connection, org_id, person, before=start, limit=count)
 
     return await in_transaction(context, work)
 

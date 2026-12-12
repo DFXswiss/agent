@@ -21,13 +21,13 @@ from agent_runner.crypto.encoding import P, b64u_encode, canonical, require_byte
 from agent_runner.crypto.errors import fail
 from agent_runner.crypto.kdf import KEY_BYTES, SALT_BYTES, hkdf
 from agent_runner.crypto.keys import ed25519_sign, ed25519_verify_b64u
+from agent_runner.crypto.text import check_text
 
 VERSION = 1
 ALG = "A256GCM-HKDF"
 HEADER_KEYS = frozenset({"v", "alg", "id", "author", "epoch", "ts", "salt", "nonce"})
 BODY_KEYS = frozenset({"name", "text", "v"})
 MAX_CT_BYTES = 16 * 1024
-MAX_TEXT_CHARS = 2000
 MAX_NAME_CHARS = 64
 SCOPE = "community"
 SCOPE_ID = "00000000-0000-0000-0000-000000000000"
@@ -37,11 +37,6 @@ LABEL_CHECK = b"community-check\x00"
 LABEL_REQUEST = b"community-request\x00"
 NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
 """Unicode categories a display name must not contain (control, format incl. bidi and zero-width, separators)."""
-TEXT_FORBIDDEN = frozenset(
-    [*range(0x202A, 0x202F), *range(0x2066, 0x206A), *range(0x200B, 0x2010), 0x2028, 0x2029, 0xFEFF]
-)
-"""Bidi controls, zero-width characters, line/paragraph separators and the BOM, refused in a text."""
-TEXT_CONTROLS_ALLOWED = frozenset({0x0A, 0x09})
 
 
 def key_check(community_key: bytes, epoch: int) -> bytes:
@@ -113,16 +108,6 @@ def check_name(value: object) -> str:
     if unicodedata.normalize("NFC", name) != name or any(unicodedata.category(c) in NAME_CATEGORIES for c in name):
         fail("header_invalid")
     return name
-
-
-def check_text(value: object) -> str:
-    """A message text: 1-2000 code points, trimmed, no control but line feed and tab, none of `TEXT_FORBIDDEN`."""
-    text = _trimmed(value, MAX_TEXT_CHARS)
-    for char in text:
-        point = ord(char)
-        if point in TEXT_FORBIDDEN or (unicodedata.category(char) == "Cc" and point not in TEXT_CONTROLS_ALLOWED):
-            fail("header_invalid")
-    return text
 
 
 def check_body(value: object) -> dict[str, object]:

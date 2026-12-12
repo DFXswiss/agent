@@ -32,9 +32,7 @@ What exists (checked at the base of this pull request):
   `OrgState.agents_of`). The hub and every client compute the same state from the same log.
 - **Notifications** (`agent_hub.notifications.rules`): a content-free row `hub.notification` (recipient, kind, org,
   `ref`, times), the hub's `detail` and `target` (`agent_hub.notifications.view`), the stream frame `notification` and the
-  unread count after the commit (`publish_rows`). The open pull request #982 (WM-16a: watchers, a notification mechanism
-  with kinds and mentions) is not on `develop`; this ADR builds only on what is there and adds one kind to the existing
-  closed list. When WM-16a lands, `message.direct` is one more kind of its registry; nothing here depends on it.
+  unread count after the commit (`publish_rows`). This ADR adds one kind to its closed list.
 - **The feature switch** (ADR-906 §11, `agent_hub.features`): per feature one switch per environment in
   `src/agent_hub/features.json`; a route declares its feature and does not exist while it is off.
 
@@ -84,9 +82,12 @@ neither the sender nor the text.
 The hub lists a person's conversations in an organization (newest first, with the hub's unread count per conversation)
 and the messages of one conversation (newest first, paged). Only the two persons of a message - through their
 browsers or agents - get it from the hub; a third person, also an admin of the organization, gets nothing. Listing
-needs active membership in the organization. The client verifies every message (signature under the author's key from
-its verified log, the header against the row, the reader set) before it opens it; a message that fails shows "Message
-could not be verified", never its content.
+needs active membership in the organization. The client verifies every message before it opens it: the signature
+under the author's key from its verified log; the header against the row (`id`, `org`, `author`, `to`, `reply_to`);
+the author acting for the row's sender; the reader set (both persons are readers, and every reader is one of the two
+persons or an agent of one of them); and, in a conversation it asked for, that the row is a message between itself and
+the other person. A message that fails shows "Message could not be verified", never its content, and is not answered:
+a reply takes its organization and its other person from the verified message only.
 
 ### 6. Feature switch
 
@@ -180,19 +181,21 @@ Checks, in this order (the first that fails answers):
 1. Body out of form: `400 request_invalid`; `ct` longer than the 16 KiB bound: `413 size_exceeded`.
 2. Header (C2): `400 header_invalid`.
 3. `header.author` is not the request's actor: `403 forbidden`.
-4. The organization `header.org` does not exist: `404 not_found`.
-5. The sender person is no active user member of the org: `403 forbidden`.
-6. `header.to` is the sender person: `400 request_invalid` (pointer `/message/header/to`); no active user member of the
+4. Idempotency by `header.id`: a message stored under that ID with the same bytes (header, `ct`, `sig`) answers `200`
+   with `replayed: true` and nothing of the steps below is checked again (a retry after a change of the members still
+   finds its message); other bytes under a stored ID `409 id_conflict`.
+5. The organization `header.org` does not exist: `404 not_found`.
+6. The sender person is no active user member of the org: `403 forbidden`.
+7. `header.to` is the sender person: `400 request_invalid` (pointer `/message/header/to`); no active user member of the
    org: `404 not_found`.
-7. `header.reply_to` names no stored message of the org between the same two persons: `400 request_invalid` (pointer
+8. `header.reply_to` names no stored message of the org between the same two persons: `400 request_invalid` (pointer
    `/message/header/reply_to`).
-8. The key set of `header.keys` is not the reader set of §1 in the hub's verified log: `409 conflict` with
+9. The key set of `header.keys` is not the reader set of §1 in the hub's verified log: `409 conflict` with
    `detail: {"reason": "readers_changed", "readers": [<principal>, …]}` (sorted).
-9. Signature under the author's key from the verified log: `401 signature_invalid`.
-10. Rate limit of the sender person (burst 20, one more every 3 s; the community's `PostLimiter`): `429 rate_limited`
-    with `Retry-After`. An identical repeat takes no token.
-11. Idempotency by `header.id`: the same bytes stored before answer `200` with `replayed: true`; other bytes under a
-    stored ID `409 id_conflict`.
+10. Signature under the author's key from the verified log: `401 signature_invalid`.
+11. Rate limit of the sender person (burst 20, one more every 3 s; the community's `PostLimiter`): `429 rate_limited`
+    with `Retry-After`. An identical repeat takes no token. A concurrent send of the same ID that commits first makes
+    this one a repeat or an `id_conflict` as in step 4.
 
 Effects (one transaction): the row (C3); the audit row `direct_message.send` (actor the sender person, `org_id`,
 target `direct_message` = the ID, detail `{ct_bytes, reply}`); the notification row `message.direct` to the recipient
@@ -206,16 +209,21 @@ Response `200`:
  "thread": "01a26b00-0000-7000-8000-000000000001", "created_at": "2026-12-12T15:30:00.123Z", "replayed": false}
 ```
 
-**`GET /v1/direct-messages/conversations?org=<org>&limit=<n>`** - the caller's conversations in the org, newest first
-(by the newest message, then the other person's ID descending), `limit` 1–100 (default 50).
+**`GET /v1/direct-messages/conversations?org=<org>&before=<user>&limit=<n>`** - one page of the caller's conversations
+in the org, newest first (by the newest message, then the other person's ID descending), `limit` 1–100 (default 50);
+`before` the other person of a conversation of the caller (`400 request_invalid` otherwise): the page starts after that
+conversation.
 
 ```json
-{"org": "…", "unread": 3, "complete": true,
+{"org": "…", "unread": 3, "total": 140, "complete": false, "next_before": "<user or null>",
  "conversations": [{"with": "<user>", "last_id": "<message>", "last_at": "<time>", "unread": 2, "messages": 14}]}
 ```
 
-`unread` (per conversation and in total) counts the messages to the caller without `read_at`; `complete` is false when
-there are more conversations than `limit`. The caller must be an active member of the org (`403 forbidden`).
+`unread` (per conversation and in total) counts the messages to the caller without `read_at`; `total` is the number of
+all the caller's conversations in the org, which the hub counts in the database at every answer, independent of the
+page and `limit`; `next_before` is the `with` of the last conversation of the page when more follow (the `before` of the
+next page), else null, and `complete` is true exactly when `next_before` is null. The caller must be an active member
+of the org (`403 forbidden`).
 
 **`GET /v1/direct-messages?org=<org>&with=<user>&before=<message>&limit=<n>`** - one conversation, newest first,
 `limit` 1–100 (default 50); `before` a message ID of the conversation (`400 request_invalid` otherwise).
@@ -267,20 +275,23 @@ ends `hub_refused`, reason `direct_messages_off`, while it is not true.
   (§1) from it, seals (C2) and sends. On `409 conflict` `readers_changed` it reads the log once more and seals again
   once.
 - `agent-platform message reply --message <id> --text <text|->`: reads the message (`GET /v1/direct-messages/{id}`),
-  answers its other person in its org with `reply_to` = the message.
-- `agent-platform message list --org <org> [--with <user>] [--limit <n>]`: without `--with` the conversations, with it
-  the messages, each verified and opened (`text`, or `verified: false` and no text).
+  verifies it as `list` does (§5) and answers its other person in its org - both from the verified message - with
+  `reply_to` = the message; a message that does not verify is refused (`hub_refused`, reason `message_unverified`,
+  `verified: false`) and nothing is sent.
+- `agent-platform message list --org <org> [--with <user>] [--before <id>]`: without `--with` one page of the
+  conversations with `total` and `next_before` (`--before` the other person named by `next_before`), with it one page
+  of the messages (`--before` the message named by `next_before`), each verified (§5) and opened (`text`, or
+  `verified: false` and no text).
 - `agent-platform message read --org <org> --with <user> --until <message>`: marks as read.
 
-MCP: the agent tool's server (`agent_platform.connector`) gets the tool `send_direct_message` `{org, to, text,
-reply_to?}`, which runs `message send` (or `message reply` with `reply_to`); every other command stays reachable
-through `run`.
+MCP: the agent tool's server (`agent_platform.connector`) gets the tool `send_direct_message` with the arguments
+`{org, to, text}` (runs `message send`) or `{reply_to, text}` (runs `message reply`); any other set of arguments is
+`invalid_argument`. Every other command stays reachable through `run`.
 
 ### C8. Web
 
-Owned by the web client's own pull request; it builds on C1-C6: the switch from `GET /v1/config`, the routes and
-frames as above, the crypto of C2 with its vectors, the notification target `messages`. Until it exists the web
-client offers no direct messages.
+The web client is part of this ADR's pull request and builds on C1-C6: the switch from `GET /v1/config`, the routes
+and frames as above, the crypto of C2 with its vectors, the verification of §5 and the notification target `messages`.
 
 ### C9. What the hub sees (`04-crypto.md` §7)
 

@@ -15,6 +15,8 @@ from agent_platform import connector, messages
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
+from agent_runner.crypto import directmessage
+from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.ids import uuid7
 
 from .support import RealHub, pair, person, run_ok
@@ -100,7 +102,7 @@ def test_arguments_are_checked_before_the_hub_is_asked(real: RealHub) -> None:
         (("reply", "--message", "x", "--text", "t"), "message"),
         (("list", "--org", org, "--with", "x"), "with"),
         (("list", "--org", org, "--with", bob.id, "--before", "x"), "before"),
-        (("list", "--org", org, "--before", uuid7()), "before"),
+        (("list", "--org", org, "--before", "x"), "before"),
         (("read", "--org", org, "--with", bob.id, "--until", "x"), "until"),
     ):
         code, refused = ada.tool.run("message", *argv)
@@ -206,6 +208,8 @@ ROW_CHANGES: tuple[tuple[str, Callable[[dict[str, Any]], Any], str | None], ...]
     ("other sender", lambda row: row.update({"from": uuid7()}), "header_invalid"),
     ("changed ciphertext", lambda row: row["message"].update(ct=row["message"]["ct"][:-4] + "AAAA"), None),
     ("unknown org", lambda row: row.update(org=uuid7()), "log_unverifiable"),
+    ("other reply reference", lambda row: row.update(reply_to=uuid7()), "header_invalid"),
+    ("no reader keys", lambda row: row["message"]["header"].update(keys=[]), "header_invalid"),
 )
 
 
@@ -229,6 +233,146 @@ def _check_rows(account: Account, message_id: str) -> None:
         assert (item["verified"], item["text"]) == (False, None), name
         if code is not None:
             assert item["code"] == code, name
+
+
+def _signed_row(author: Account, row: dict[str, Any], readers: list[str]) -> dict[str, Any]:
+    """`row` with a message the author really signs, sealed for `readers` (persons or agents of the org's log)."""
+    state = author.org_log(str(row["org"])).state
+    keys = {reader: b64u_decode(state.principals[reader].kem, 32) for reader in readers}
+    header = row["message"]["header"]
+    sealed = directmessage.seal_message(
+        id=row["id"],
+        org=row["org"],
+        author=author.signer.sig,
+        author_id=author.actor,
+        to=row["to"],
+        reply_to=header["reply_to"],
+        ts=header["ts"],
+        readers=keys,
+        text="versiegelt",
+    )
+    return {**row, "message": sealed}
+
+
+def test_the_reader_set_and_the_pair_are_checked(real: RealHub) -> None:
+    ada, bob, carol, org = _org(real)
+    sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "nur wir")
+    run_ok(ada.tool, "message", "send", "--org", org, "--to", carol.id, "--text", "an Carol")
+    writer, reader = Account.open(Home.from_env(ada.tool.env)), Account.open(Home.from_env(bob.tool.env))
+    try:
+        row = messages.message(reader, sent["id"])
+        persons = [ada.id, bob.id, ada.agent_id, bob.agent_id]
+        # signed by the author, but for a reader set that is not the pair's: Carol added, Bob left out
+        for readers in ([*persons, carol.id], [ada.id, ada.agent_id, bob.agent_id, carol.id]):
+            item = messages.opened(reader, _signed_row(writer, row, readers))
+            assert (item["verified"], item["text"], item["code"]) == (False, None, "header_invalid"), readers
+        assert messages.opened(reader, _signed_row(writer, row, persons))["text"] == "versiegelt"
+        # the row must be a message between the user and the person asked for
+        assert messages.opened(reader, row, (bob.id, ada.id))["verified"] is True
+        assert messages.opened(reader, row, (ada.id, bob.id))["verified"] is True
+        assert messages.opened(reader, row, (bob.id, carol.id))["code"] == "header_invalid"
+    finally:
+        writer.close()
+        reader.close()
+
+
+def test_a_conversation_answered_with_rows_of_another_pair_carries_no_text(
+    real: RealHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada, bob, carol, org = _org(real)
+    run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "an Bob")
+    run_ok(ada.tool, "message", "send", "--org", org, "--to", carol.id, "--text", "an Carol")
+
+    def swapped(method: str, path: str, real_call: Call, _account: Account, _body: Any) -> Any:
+        if method == "GET" and path.startswith(messages.ROUTE + "?") and f"with={bob.id}" in path:
+            # the hub answers the conversation with Bob by Ada's conversation with Carol
+            answer = real_call_for(path.replace(bob.id, carol.id))
+            return {**answer, "with": bob.id}
+        return real_call()
+
+    real_call_for = _caller(Account.call, ada)
+    answering(monkeypatch, swapped)
+    page = run_ok(ada.tool, "message", "list", "--org", org, "--with", bob.id)
+    assert [(m["verified"], m["text"], m["code"]) for m in page["messages"]] == [(False, None, "header_invalid")]
+
+
+def _caller(real_call: Callable[..., dict[str, Any]], who: Any) -> Callable[[str], dict[str, Any]]:
+    def call(path: str) -> dict[str, Any]:
+        account = Account.open(Home.from_env(who.tool.env))
+        try:
+            return real_call(account, "GET", path)
+        finally:
+            account.close()
+
+    return call
+
+
+FORGED_ROWS: tuple[tuple[str, Callable[[dict[str, Any], Any, Any], Any]], ...] = (
+    ("other sender", lambda row, _ada, carol: row.update({"from": carol.id})),
+    ("other recipient", lambda row, _ada, carol: row.update(to=carol.id)),
+    ("other org", lambda row, _ada, _carol: row.update(org=uuid7())),
+    ("other author", lambda row, _ada, carol: row.update(author=carol.agent_id)),
+    ("broken signature", lambda row, _ada, _carol: row["message"].update(sig=row["message"]["sig"][::-1])),
+)
+
+
+@pytest.mark.parametrize(("name", "forge"), FORGED_ROWS, ids=[name for name, _ in FORGED_ROWS])
+def test_a_reply_to_a_forged_row_is_refused_and_sends_nothing(
+    real: RealHub, monkeypatch: pytest.MonkeyPatch, name: str, forge: Callable[[dict[str, Any], Any, Any], Any]
+) -> None:
+    ada, bob, carol, org = _org(real)
+    sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "echt")
+    posts: list[Any] = []
+
+    def forged(method: str, path: str, real_call: Call, _account: Account, body: Any) -> Any:
+        if method == "POST" and path == messages.ROUTE:
+            posts.append(body)
+        answer = real_call()
+        if method == "GET" and path == f"{messages.ROUTE}/{sent['id']}":
+            row = copy.deepcopy(answer)
+            forge(row["message"], ada, carol)
+            return row
+        return answer
+
+    answering(monkeypatch, forged)
+    code, refused = bob.tool.run("message", "reply", "--message", sent["id"], "--text", "an wen?")
+    assert (code, refused["error"], refused["reason"], refused["verified"]) == (
+        1,
+        "hub_refused",
+        "message_unverified",
+        False,
+    ), name
+    via_mcp = _tool_call(bob.tool.env, {"reply_to": sent["id"], "text": "an wen?"})
+    assert (via_mcp["error"], via_mcp["reason"], via_mcp["verified"]) == ("hub_refused", "message_unverified", False)
+    assert posts == [], name
+
+
+def test_a_reply_to_a_message_of_others_is_refused(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    ada, bob, carol, org = _org(real)
+    sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "nicht für Carol")
+    stolen = _caller(Account.call, bob)(f"{messages.ROUTE}/{sent['id']}")
+
+    def served(method: str, path: str, real_call: Call, _account: Account, _body: Any) -> Any:
+        # a hub that hands Carol the stored message of Ada and Bob as it is
+        return stolen if method == "GET" and path == f"{messages.ROUTE}/{sent['id']}" else real_call()
+
+    answering(monkeypatch, served)
+    code, refused = carol.tool.run("message", "reply", "--message", sent["id"], "--text", "mische mich ein")
+    assert (code, refused["reason"], refused["verified"]) == (1, "message_unverified", False)
+
+
+def test_the_conversations_are_paged_with_their_total(real: RealHub) -> None:
+    ada, bob, carol, org = _org(real)
+    run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "an Bob")
+    run_ok(ada.tool, "message", "send", "--org", org, "--to", carol.id, "--text", "an Carol")
+    first = run_ok(ada.tool, "message", "list", "--org", org)
+    assert (first["total"], first["complete"], first["next_before"]) == (2, True, None)
+    assert [c["with"] for c in first["conversations"]] == [carol.id, bob.id]
+    # the next page after a conversation (as next_before names it when a page is full)
+    second = run_ok(ada.tool, "message", "list", "--org", org, "--before", carol.id)
+    assert ([c["with"] for c in second["conversations"]], second["total"]) == ([bob.id], 2)
+    code, refused = ada.tool.run("message", "list", "--org", org, "--before", uuid7())
+    assert (code, refused["error"]) == (1, "hub_refused")
 
 
 ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any]], ...] = (

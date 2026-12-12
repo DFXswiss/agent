@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-conversations.response.json",
   "title": "GET /v1/direct-messages/conversations response",
-  "description": "The caller's conversations in the org, newest first; unread and messages are the hub's counts (ADR-1050 C4).",
+  "description": "The caller's conversations in the org, newest first, one page; unread, messages and total are the hub's counts (ADR-1050 C4): total is the number of all conversations of the caller in the org, counted in the database, independent of the page.",
   "type": "object",
   "properties": {
     "org": {
@@ -11,8 +11,23 @@
     "unread": {
       "$ref": "../common.json#/$defs/count"
     },
+    "total": {
+      "$ref": "../common.json#/$defs/count"
+    },
     "complete": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "false when conversations follow after this page (next_before is then set)"
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the before of the next page (the other person of the last conversation of this page), null on the last page"
     },
     "conversations": {
       "type": "array",
@@ -52,7 +67,9 @@
   "required": [
     "org",
     "unread",
+    "total",
     "complete",
+    "next_before",
     "conversations"
   ],
   "additionalProperties": false

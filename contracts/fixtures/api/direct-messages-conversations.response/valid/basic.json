@@ -1,7 +1,9 @@
 {
   "org": "01930001-0000-7000-8000-000000000001",
   "unread": 1,
+  "total": 1,
   "complete": true,
+  "next_before": null,
   "conversations": [
     {
       "with": "01930011-0000-7000-8000-000000000011",

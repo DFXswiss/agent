@@ -917,13 +917,14 @@ every command ends with `hub_refused` `direct_messages_off`):
 ```sh
 agent-platform message send --org <org_id> --to <user_id> --text "Can you look at #12?"
 agent-platform message list --org <org_id>                         # your conversations with the unread counts
-agent-platform message list --org <org_id> --with <user_id>        # one conversation, newest first
+agent-platform message list --org <org_id> --before <next_before>  # the next page of conversations
+agent-platform message list --org <org_id> --with <user_id>        # one conversation, newest first (--before: older)
 agent-platform message reply --message <message_id> --text "Done."   # or --text - with the text on stdin
 agent-platform message read --org <org_id> --with <user_id> --until <message_id>
 ```
 
 Each listed message has `verified` and `text`; one with `verified: false` failed a check and has no text: never trust
-or repeat it. The unread counts are the hub's. In a chat program the tool `send_direct_message` does the same as
+or repeat it, and `message reply` refuses it (`message_unverified`). The unread counts and `total` are the hub's. In a chat program the tool `send_direct_message` does the same as
 `message send` (`{org, to, text}`) or `message reply` (`{reply_to, text}`).
 
 **Members, workgroups, invitations** (admin rights where the browser needs them):

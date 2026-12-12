@@ -35,6 +35,7 @@ from agent_hub.log.state import USER, OrgState
 from agent_hub.notifications.rules import Notification, direct_message_rule
 from agent_hub.orgs import logs
 from agent_hub.orgs.append import Appender
+from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
 MAX_CT_CHARS = (directmessage.MAX_CT_BYTES * 4 + 2) // 3
@@ -126,8 +127,8 @@ def _pair(connection: Connection, message: UUID) -> tuple[UUID, UUID, UUID, UUID
     return None if row is None else (row[0], row[1], row[2], row[3])
 
 
-def check(connection: Connection, actor: Appender, message: Mapping[str, Any], root_key: bytes) -> Checked:
-    """Every check of `POST /v1/direct-messages` after the body schema, in the order of ADR-1050 C4."""
+def _form(actor: Appender, message: Mapping[str, Any]) -> dict[str, object]:
+    """Steps 1-3 of ADR-1050 C4: the size bound, the header's form and the author being the request's actor."""
     ct_text = message.get("ct")
     if isinstance(ct_text, str) and len(ct_text) > MAX_CT_CHARS:
         raise HubError("size_exceeded", status=413)
@@ -137,6 +138,38 @@ def check(connection: Connection, actor: Appender, message: Mapping[str, Any], r
         raise refusal(error) from None
     if header["author"] != actor.id:
         raise HubError("forbidden")
+    return header
+
+
+def _stored(connection: Connection, message_id: UUID, header: object, ct: object, sig: object) -> Sent | None:
+    """The stored message under `message_id` as an identical repeat (`replayed`), None for a new ID; `409 id_conflict`
+    for other bytes (`ct` and `sig` as the request's b64u text)."""
+    row = connection.execute(
+        "SELECT org_id, sender_id, recipient_id, thread_id, created_at, header, ct, sig FROM hub.direct_message"
+        " WHERE id = %s",
+        (message_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    same = canonical(row[5]) == canonical(header)
+    if not (same and b64u_encode(bytes(row[6])) == ct and b64u_encode(bytes(row[7])) == sig):
+        raise HubError("id_conflict")
+    return Sent(message_id, row[0], row[1], row[2], row[3], row[4], replayed=True)
+
+
+def repeat(connection: Connection, actor: Appender, message: Mapping[str, Any]) -> Sent | None:
+    """Step 4 of ADR-1050 C4, before the membership, reader and signature checks: a message already stored under
+    `header.id` with the same bytes is an identical repeat (a retry, also after the members changed), other bytes are
+    `409 id_conflict`; None for a new ID."""
+    header = _form(actor, message)
+    return _stored(connection, UUID(cast(str, header["id"])), header, message.get("ct"), message.get("sig"))
+
+
+def check(connection: Connection, actor: Appender, message: Mapping[str, Any], root_key: bytes) -> Checked:
+    """Every check of `POST /v1/direct-messages` after the body schema, in the order of ADR-1050 C4 (the repeat of
+    step 4 is `repeat`)."""
+    ct_text = message.get("ct")
+    header = _form(actor, message)
     org = UUID(cast(str, header["org"]))
     state = org_state(connection, org, root_key)
     sender = state.acting(actor.id)
@@ -176,21 +209,6 @@ def check(connection: Connection, actor: Appender, message: Mapping[str, Any], r
     )
 
 
-def existing(connection: Connection, checked: Checked) -> Sent | None:
-    """An identical repeat of a stored message (`replayed`), None for a new ID; `409 id_conflict` for other bytes."""
-    row = connection.execute(
-        "SELECT org_id, sender_id, recipient_id, thread_id, created_at, header, ct, sig FROM hub.direct_message"
-        " WHERE id = %s",
-        (checked.id,),
-    ).fetchone()
-    if row is None:
-        return None
-    same = canonical(row[5]) == canonical(checked.header)
-    if not (same and bytes(row[6]) == checked.ct and bytes(row[7]) == checked.sig):
-        raise HubError("id_conflict")
-    return Sent(checked.id, row[0], row[1], row[2], row[3], row[4], replayed=True)
-
-
 def store(connection: Connection, checked: Checked, now: datetime) -> Sent:
     """Insert the checked message, its audit row and the recipient's notification row (ADR-1050 C4 effects)."""
     inserted = connection.execute(
@@ -213,7 +231,8 @@ def store(connection: Connection, checked: Checked, now: datetime) -> Sent:
         ),
     ).fetchone()
     if inserted is None:  # a concurrent send of the same ID committed first: a repeat or a conflict
-        return cast(Sent, existing(connection, checked))
+        ct, sig = b64u_encode(checked.ct), b64u_encode(checked.sig)
+        return cast(Sent, _stored(connection, checked.id, checked.header, ct, sig))
     append_audit(
         connection,
         AuditRow(
@@ -244,13 +263,10 @@ def store(connection: Connection, checked: Checked, now: datetime) -> Sent:
 
 
 def require_member(connection: Connection, org: UUID, person: UUID) -> None:
-    """`403 forbidden` unless `person` is an active user member of `org` (`hub.org_member`, the log's projection)."""
-    found = connection.execute(
-        "SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND kind = 'user'"
-        " AND removed_seq IS NULL",
-        (org, person),
-    ).fetchone()
-    if found is None:
+    """`403 forbidden` unless `person` is an active member of `org` (`agent_hub.orgs.rights.org_role`). The person of a
+    request with `auth="browser"` is always a user ID (`Principal.principal_id` of a session or an agent), so an
+    active member row is a user's."""
+    if org_role(connection, org, person) is None:
         raise HubError("forbidden")
 
 
@@ -286,25 +302,58 @@ def unread(connection: Connection, org: UUID, person: UUID, other: UUID | None =
     return int(cast(tuple[int], found)[0])
 
 
-def conversations(connection: Connection, org: UUID, person: UUID, limit: int) -> dict[str, Any]:
-    """`GET /v1/direct-messages/conversations`: the person's conversations in `org`, newest first."""
+_MINE = (
+    "SELECT id, created_at, recipient_id, read_at, CASE WHEN sender_id = %(me)s THEN recipient_id ELSE sender_id END"
+    " AS other FROM hub.direct_message WHERE org_id = %(org)s AND (sender_id = %(me)s OR recipient_id = %(me)s)"
+)
+"""The person's messages in the org with the other person of each (parameters `org`, `me`)."""
+
+
+def _conversation_at(connection: Connection, org: UUID, person: UUID, other: UUID) -> datetime:
+    """The time of the newest message of the conversation with `other` (`400 request_invalid` for none)."""
+    found = connection.execute(
+        f"SELECT max(created_at) FROM hub.direct_message WHERE {_PAIR}", {"org": org, "me": person, "with": other}
+    ).fetchone()
+    if found is None or found[0] is None:
+        raise HubError("request_invalid")
+    return cast(datetime, found[0])
+
+
+def conversations(
+    connection: Connection, org: UUID, person: UUID, *, before: UUID | None = None, limit: int
+) -> dict[str, Any]:
+    """`GET /v1/direct-messages/conversations`: one page of the person's conversations in `org`, newest first (by the
+    newest message, then the other person descending); `before` (the other person of a listed conversation) starts
+    the page after that conversation. `total` is the number of all the person's conversations in `org`, counted in the
+    database at every answer."""
+    at = None if before is None else _conversation_at(connection, org, person, before)
     rows = connection.execute(
-        "SELECT other, (array_agg(id ORDER BY created_at DESC, id DESC))[1], max(created_at),"
-        " count(*) FILTER (WHERE recipient_id = %(me)s AND read_at IS NULL), count(*) FROM ("
-        " SELECT id, created_at, recipient_id, read_at,"
-        " CASE WHEN sender_id = %(me)s THEN recipient_id ELSE sender_id END AS other"
-        " FROM hub.direct_message WHERE org_id = %(org)s AND (sender_id = %(me)s OR recipient_id = %(me)s)) m"
-        " GROUP BY other ORDER BY max(created_at) DESC, other DESC LIMIT %(limit)s",
-        {"org": org, "me": person, "limit": limit + 1},
+        "WITH c AS (SELECT other, (array_agg(id ORDER BY created_at DESC, id DESC))[1] AS last, max(created_at) AS at,"
+        " count(*) FILTER (WHERE recipient_id = %(me)s AND read_at IS NULL) AS new, count(*) AS n"
+        f" FROM ({_MINE}) m GROUP BY other)"
+        " SELECT other, last, at, new, n FROM c"
+        " WHERE %(at)s::timestamptz IS NULL OR (at, other) < (%(at)s, %(before)s)"
+        " ORDER BY at DESC, other DESC LIMIT %(limit)s",
+        {"org": org, "me": person, "at": at, "before": before, "limit": limit + 1},
     ).fetchall()
     listed = [
-        {"with": str(other), "last_id": str(last), "last_at": format_time(at), "unread": int(new), "messages": int(n)}
-        for other, last, at, new, n in rows[:limit]
+        {
+            "with": str(other),
+            "last_id": str(last),
+            "last_at": format_time(newest),
+            "unread": int(new),
+            "messages": int(n),
+        }
+        for other, last, newest, new, n in rows[:limit]
     ]
+    total = connection.execute(f"SELECT count(DISTINCT other) FROM ({_MINE}) m", {"org": org, "me": person}).fetchone()
+    more = len(rows) > limit
     return {
         "org": str(org),
         "unread": unread(connection, org, person),
-        "complete": len(rows) <= limit,
+        "total": int(cast(tuple[int], total)[0]),
+        "complete": not more,
+        "next_before": listed[-1]["with"] if more else None,
         "conversations": listed,
     }
 

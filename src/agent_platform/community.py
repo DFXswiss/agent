@@ -53,6 +53,7 @@ from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.keys import x25519_private, x25519_private_raw, x25519_public_raw
+from agent_runner.crypto.text import TEXT_FORBIDDEN
 
 PAGE = 50
 MAX_PAGE = 100
@@ -114,7 +115,7 @@ def clean_text(value: str) -> str:
     kept = (
         char
         for char in text
-        if char in TEXT_CONTROLS or (ord(char) not in fmt.TEXT_FORBIDDEN and unicodedata.category(char) != "Cc")
+        if char in TEXT_CONTROLS or (ord(char) not in TEXT_FORBIDDEN and unicodedata.category(char) != "Cc")
     )
     return "".join(kept).strip()
 
