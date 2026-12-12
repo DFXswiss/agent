@@ -1,10 +1,14 @@
 // The task tab "Claude Code" (KONZEPT E-43 and E-46, ADR-105) against the real hub and the device double, on the
 // desktop and both phones:
 //
-// - Look: the page is the task's text protocol over the whole window (one slim bar), drawn the way Claude Code draws a
-//   conversation – dark, in a terminal font, its header, prompts, answers, a folded run of tool calls and a file
-//   change, one input docked at the bottom and the status line below it; no terminal screen, no recording (E-46); no
-//   layout, touch-target or accessibility problem on the desktop and both phones, no runtime <style> (CSP fixture).
+// - Look: the page is the task's text protocol in the app's page frame (one slim bar; the app's header and navigation
+//   stay, pull request #1014), drawn the way Claude Code draws a conversation – dark, in a terminal font, its header,
+//   prompts, answers, a folded run of tool calls and a file change, one input docked at the bottom of the window and
+//   the status line below it; no terminal screen, no recording (E-46); no layout, touch-target or accessibility
+//   problem on the desktop and both phones, no runtime <style> (CSP fixture).
+// - Place (pull request #1014): it opens at the newest line and follows new lines; scrolled up it stays put and offers
+//   "Jump to the latest item"; "Load more" keeps the visible lines in place; "Full screen" lays it over the whole
+//   window, and the same button or Esc brings it back (Esc then interrupts nothing).
 // - Use: Enter sends a signed prompt (it appears in the protocol and the chat), Shift+Enter starts a line, Esc
 //   interrupts the turn (`interrupt` control); a failed send and being offline are lines above the input (the browser
 //   half of the merged line coverage, decision WEB-03 section 18).
@@ -14,7 +18,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { sessionEvents } from '../helpers/sessions.ts';
+import { outputEvent, sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
 async function openTask(page: Page, baseURL: string) {
@@ -41,12 +45,52 @@ async function openTask(page: Page, baseURL: string) {
   return { user, task, session };
 }
 
-test('looks like Claude Code: the text protocol over the whole window and one docked input', async ({
-  page,
-  baseURL,
-}) => {
+/** Whether the point at the middle of `testId`'s element shows that element (nothing lies over it). */
+async function shown(page: Page, testId: string): Promise<boolean> {
+  return page.evaluate((id) => {
+    const element = document.querySelector(`[data-testid="${id}"]`);
+    if (element === null) return false;
+    const box = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }, testId);
+}
+
+/** How far the protocol is scrolled from its end (CSS pixels). */
+async function fromEnd(page: Page): Promise<number> {
+  return page
+    .getByTestId('task.terminal.protocol')
+    .evaluate((box) => Math.round(box.scrollHeight - box.scrollTop - box.clientHeight));
+}
+
+/** The first row whose top edge is inside the protocol's box, with its distance from the box's top. */
+async function firstVisibleRow(page: Page): Promise<{ key: string; offset: number }> {
+  return page.getByTestId('task.terminal.protocol').evaluate((box) => {
+    const top = box.getBoundingClientRect().top;
+    const row = [...box.querySelectorAll<HTMLElement>('[data-key]')].find(
+      (item) => item.getBoundingClientRect().top >= top,
+    )!;
+    return { key: row.dataset.key!, offset: Math.round(row.getBoundingClientRect().top - top) };
+  });
+}
+
+/** The distance of the row `key` from the protocol's top. */
+async function rowOffset(page: Page, key: string): Promise<number> {
+  return page.getByTestId('task.terminal.protocol').evaluate((box, wanted) => {
+    const row = [...box.querySelectorAll<HTMLElement>('[data-key]')].find((item) => item.dataset.key === wanted)!;
+    return Math.round(row.getBoundingClientRect().top - box.getBoundingClientRect().top);
+  }, key);
+}
+
+const lines = (from: number, count: number) =>
+  Array.from({ length: count }, (_, index) => outputEvent(`Line ${from + index}`));
+
+test('looks like Claude Code: the text protocol in the page frame and one docked input', async ({ page, baseURL }) => {
   await openTask(page, baseURL!);
   await expect(page.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
+  // in the page frame like every other tab: the app's header and navigation stay in view
+  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-frame', 'framed');
+  expect(await shown(page, 'shell.header')).toBe(true);
+  expect(await page.getByTestId('task.screen').evaluate((node) => getComputedStyle(node).position)).not.toBe('fixed');
   const protocol = page.getByTestId('task.terminal.protocol');
   await expect(protocol).toContainText('Sessions that expire during a request are still accepted.');
   await expect(protocol).toContainText('Reading the expiry check.');
@@ -76,9 +120,21 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   });
   expect(look.background).toBe('rgb(30, 30, 30)');
   expect(look.fontFamily).toContain('DejaVu Sans Mono');
-  // the input is at the bottom of the window, a touch target, and the page never scrolls sideways
+  // the input is at the bottom of the window, above a bottom navigation, a touch target, and the page never scrolls
+  // sideways; the page fills the height below the header and does not grow with the protocol
   expect(look.field.bottom).toBeLessThanOrEqual(look.viewport.height + 1);
+  expect(await shown(page, 'chat.composer.prompt')).toBe(true);
   expect(look.field.height).toBeGreaterThanOrEqual(44);
+  // it ends at the bottom of the window, above the shell's bottom padding (the bottom navigation of a phone), also with
+  // only a few lines in the protocol
+  const end = await page.getByTestId('task.screen').evaluate((node) => {
+    const shell = document.querySelector<HTMLElement>('[data-testid="shell.layout"]')!;
+    return {
+      bottom: node.getBoundingClientRect().bottom + scrollY,
+      limit: innerHeight - parseFloat(getComputedStyle(shell).paddingBottom),
+    };
+  });
+  expect(Math.abs(end.bottom - end.limit)).toBeLessThanOrEqual(1);
   expect(look.scrollWidth).toBeLessThanOrEqual(look.viewport.width);
   expect(await layoutProblems(page)).toEqual([]);
   // a prompt bar is positioned, so it is drawn over the touch target of a line button below it (`PromptBar`,
@@ -86,6 +142,103 @@ test('looks like Claude Code: the text protocol over the whole window and one do
   const bar = protocol.getByTestId('chat.prompt.text').first();
   expect(await bar.evaluate((node) => getComputedStyle(node).position)).toBe('relative');
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
+});
+
+test('opens at the newest line, follows it, stays put when scrolled up, and "Load more" keeps the lines', async ({
+  page,
+  baseURL,
+}) => {
+  const { session } = await openTask(page, baseURL!);
+  // more lines than one page of the protocol (200 events): opened again, the oldest are behind "Load more"
+  await sessionEvents(session, lines(0, 260));
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  const protocol = page.getByTestId('task.terminal.protocol');
+  await expect(protocol).toContainText('Line 259');
+  // as in Safari before 27, which has no scroll anchoring: the client keeps the lines in place itself (`ScrollKeeper`,
+  // `useFollowEnd`)
+  await protocol.evaluate((box) => {
+    (box as HTMLElement).style.overflowAnchor = 'none';
+  });
+  await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+  await expect(protocol).toHaveAttribute('data-follow', 'end');
+  await expect(page.getByTestId('task.terminal.newest')).toHaveCount(0);
+  // new lines: still at the newest
+  await sessionEvents(session, lines(260, 5));
+  await expect(protocol).toContainText('Line 264');
+  await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+  // scrolled up: new lines move nothing, the way back is offered
+  await protocol.evaluate((box) => {
+    box.scrollTop = Math.round((box.scrollHeight - box.clientHeight) / 2);
+  });
+  await expect(page.getByTestId('task.terminal.newest')).toBeVisible();
+  await expect(protocol).toHaveAttribute('data-follow', 'away');
+  const before = await firstVisibleRow(page);
+  await sessionEvents(session, lines(265, 3));
+  await expect(protocol).toContainText('Line 267');
+  expect(Math.abs((await rowOffset(page, before.key)) - before.offset)).toBeLessThanOrEqual(2);
+  expect(await fromEnd(page)).toBeGreaterThan(24);
+  // the way back: at the newest line and following again
+  await page.getByTestId('task.terminal.newest').click();
+  await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+  await expect(page.getByTestId('task.terminal.newest')).toHaveCount(0);
+  await sessionEvents(session, lines(268, 2));
+  await expect(protocol).toContainText('Line 269');
+  await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+  // "Load more" at the start of the loaded lines keeps the lines in view where they are
+  const earlier = protocol.getByTestId('chat.earlier');
+  const loadMore = protocol.getByTestId('chat.load-more');
+  for (let step = 0; step < 6 && (await loadMore.count()) === 0; step += 1)
+    await earlier.evaluate((b) => (b as HTMLButtonElement).click());
+  await expect(loadMore).toBeVisible();
+  await protocol.evaluate((box) => {
+    box.scrollTop = 300;
+  });
+  await expect(protocol).toHaveAttribute('data-follow', 'away');
+  const total = Number(await protocol.getByTestId('chat.timeline').getAttribute('data-total'));
+  const kept = await firstVisibleRow(page);
+  // a click without Playwright's scrolling into view: the position is the person's
+  await loadMore.evaluate((button) => (button as HTMLButtonElement).click());
+  await expect
+    .poll(async () => Number(await protocol.getByTestId('chat.timeline').getAttribute('data-total')))
+    .toBeGreaterThan(total);
+  await expect.poll(async () => Math.abs((await rowOffset(page, kept.key)) - kept.offset)).toBeLessThanOrEqual(2);
+});
+
+test('goes full screen on request and comes back with the button or Esc, which then interrupts nothing', async ({
+  page,
+  baseURL,
+}) => {
+  const { session } = await openTask(page, baseURL!);
+  const controls: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith(`/v1/sessions/${session}/control`))
+      controls.push(request.url());
+  });
+  const screenPage = page.getByTestId('task.screen');
+  const button = page.getByTestId('task.fullscreen');
+  await expect(button).toHaveText('Full screen');
+  await button.click();
+  await expect(screenPage).toHaveAttribute('data-frame', 'full');
+  await expect(button).toHaveText('Exit full screen');
+  const viewport = page.viewportSize()!;
+  expect(await screenPage.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height });
+  await expect.poll(() => shown(page, 'shell.header')).toBe(false);
+  // over the whole window no theme is applied to the document
+  expect(await page.locator('html').getAttribute('data-theme')).toBeNull();
+  // Esc leaves full screen and does not interrupt the working session
+  await page.getByTestId('chat.composer.prompt').press('Escape');
+  await expect(screenPage).toHaveAttribute('data-frame', 'framed');
+  // once the frame has settled, the app's header is in view again
+  await expect.poll(() => shown(page, 'shell.header')).toBe(true);
+  // the same button leaves it too
+  await button.click();
+  await expect(screenPage).toHaveAttribute('data-frame', 'full');
+  await button.click();
+  await expect(screenPage).toHaveAttribute('data-frame', 'framed');
+  await expect.poll(() => shown(page, 'shell.header')).toBe(true);
+  expect(controls).toEqual([]);
+  expect(await layoutProblems(page)).toEqual([]);
 });
 
 test('is used like Claude Code: Enter sends, Shift+Enter starts a line, Esc interrupts', async ({ page, baseURL }) => {

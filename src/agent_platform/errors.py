@@ -283,6 +283,38 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Another of your own views already has this name (any case): choose another name, or save into that view with "
         "`--view <name>`; the list of views shows their names."
     ),
+    ("invalid_argument", "query_invalid"): (
+        "The text is no query of the query language, or it names something the organization does not have: `problem` "
+        "says what is wrong and `position` (a character of the text, from 0) or `field` where. A query is clauses "
+        'such as `status = todo`, `assignee = currentUser()`, `label IN (a, b)`, `title ~ "text"` or `created >= '
+        "-7d`, joined with AND, OR, NOT and brackets, optionally followed by `ORDER BY <field> ASC|DESC`; a text "
+        "with spaces or a keyword is written in quotes. `not_evaluable` means that the query mixes, under OR or NOT, "
+        "a sealed field with a predicate only the hub can evaluate: join the two with AND instead."
+    ),
+    ("invalid_argument", "filter_name_taken"): (
+        "Another of your own saved filters already has this name (any case): choose another name, or save into that "
+        "filter with `--filter <name>`; the list of saved filters shows their names."
+    ),
+    ("invalid_argument", "filter_ambiguous"): (
+        "Several shared filters of other members have this name and none of your own: name the filter by its ID "
+        "instead - `filters` lists the IDs of those with the name, and the list of saved filters shows whose each is."
+    ),
+    ("invalid_argument", "tz_invalid"): (
+        "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
+        "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
+        "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "tz_invalid"): (
+        "The hub does not list the time zone of this search, although this machine does: it is an old name of a zone "
+        "(`Asia/Calcutta`, `Europe/Kiev`) or a zone newer than the hub's zone database. Nothing was changed. Run the "
+        "search again with `--tz <zone>` and the current name of the zone (`--tz Asia/Kolkata`, `--tz Europe/Kyiv`), "
+        "or with `--tz UTC`."
+    ),
+    ("hub_refused", "query_too_expensive"): (
+        "The hub stopped the search: over the tasks of this organization the query takes longer than the hub allows "
+        "one request. Nothing was changed. Narrow the query - fewer clauses joined with OR, a workgroup with `--wg`, "
+        "a task state with `--state` - and run it again."
+    ),
     ("invalid_argument", "map_invalid"): (
         "A `--map COLUMN=TARGET` names no standard column or field, or a `--map` or `--ignore-column` names a column "
         "the file does not have, or one column is mapped twice: correct the column names (as in the file's header row, "

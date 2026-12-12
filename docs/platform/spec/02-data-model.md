@@ -148,6 +148,13 @@ are the table `task_link` above; custom fields, their values, labels and saved v
 a task is read from its audit rows (`task.create` carries the initial `urgency`, `assignee_id`, `topic_id` and
 `imported`, §2.9) and its signed events; there is no history table.
 
+The query language ([ADR-906](../adr/906-work-management.md) §6, work package WM-10) adds no table and no column:
+the hub part of a query is a filter, an order and a grouping that a request carries, and its fields and functions
+read three tables and no other: the columns of `task` (every field but two), the attention record of the task in
+`task_attention` (the fields `overview` and `situation`) and the links of a task in `task_link` (the list function
+`linkedTasks`, which reads `task` once more for the task it names); a saved filter is a sealed event
+(`filter.profile`, `04-crypto.md` §4.3), removed from the lists by a mark in a newer version of it.
+
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
 all ended, or its own agent; NULL while it is open and for a task closed before the migration (check
@@ -414,13 +421,20 @@ Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel
 row of a credential record, through which a cascade child finds the record's owner). Each table of `HISTORY` has an
 AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as `0095_device_presence_kept`
 keeps the row itself; `credential` BEFORE `UPDATE OR DELETE`, so its history row exists before the cascade removes
-its children) that runs `hub.keep_row()` with six comma-separated arguments: 0 the selection kinds (a kind,
+its children) that runs `hub.keep_row()` with six comma-separated arguments, and an optional seventh: 0 the selection kinds (a kind,
 `=<column>` for the kind in that column with `cred` → the owner (`org` or `user`) and `platform` → `hub`, `owner` for
 `org` when the ID is an organization's, else `user`, or `credential` for the owner of the credential record the ID
 names - from the live record, or from the record's kept delete row when a cascade of that delete removes the row),
 1 their columns (the first with a value wins; read from the **old** row, so an update is selected by the scope the
 row had), 2 the key columns, 3 the excluded columns (secrets, never written), 4 the watched columns (an update writes a
-row only when one of them changed; empty: every column), 5 the digested columns. Selections of note: `notification`
+row only when one of them changed; empty: every column), 5 the digested columns, 6 (optional, migration
+`20261212095639_row_history_bumps`) the bump columns: a time the writer sets anew with every write - an update whose
+changed kept columns are all bump columns writes no row, any other change keeps the bump columns' old values with the
+rest. Only `dfx_issuer` (`announced_at`) and `personal_rules_use` (`set_at`) pass it. `vm.state_at` is no bump column
+(its version keeps the time a VM entered its state), and neither is `set_at` of `subscription_use` and `mailbox_use`
+(no insert is kept, so the first update's version keeps the time a release began): their writers
+(`agent_hub.subscriptions.store.set_use`, `agent_hub.mailboxes.store.set_use`) update the row only when a value other
+than `set_at` changed, so a mirror sent again with the same value updates nothing. Selections of note: `notification`
 by its `org_id`, else (an account notification) by its recipient; `github_app` by the owner of its credential record;
 `key_wrap` and `scope_epoch` of scope `cred` by their owner. Tables with two triggers: `credential`
 (`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history` for every other kind,

@@ -498,6 +498,53 @@ agent-platform task view share --org <org_id> --view Security    # --private mak
 agent-platform task view delete --org <org_id> --view Security
 ```
 
+The query language finds tasks with one text (only where the hub has work management switched on; otherwise the
+commands end with `work_management_off`). A query is clauses joined with `AND`, `OR`, `NOT` and brackets, optionally
+followed by `ORDER BY <field> ASC|DESC`:
+
+```sh
+agent-platform task search --org <org_id> --query "assignee = currentUser() AND status != completed ORDER BY priority DESC"
+# --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
+# Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
+# current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# also the hub's count per value (a query without a client part); a field under its name or an alias (project)
+# fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+# fields evaluated here over the rows the hub answers: title (summary), description, text, label (labels),
+#   repository (repo), github_org, cf["<custom field>"] (or cf[<name>] for a name of letters, digits, _ . -)
+# operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
+# values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
+#   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
+#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
+#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   inside a function; now is taken once per search here, and by the hub at each of its requests
+# a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
+#   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
+#   What you cannot open is locked, never empty: a field of a ticket (title, description, repository, github_org)
+#   whose newest text may lie in an event sealed under a key you do not hold, and the labels and custom fields of
+#   such a task, pass no clause, not even IS EMPTY; NOT is the plain negation also there (NOT title IS EMPTY
+#   selects a locked title). text with one of title and description locked passes ~ = IN only on a match of the
+#   readable part. A row says meta_locked: true (a field of the ticket is locked; a null title is then unknown or
+#   missing) or fields_locked: true (labels then [])
+# plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
+#   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
+#   those scanned (source scan, with scanned, locked and complete - never a figure of the hub); locked counts the
+#   scanned rows passed over because a field the query reads is locked for you: each may belong to the result
+# query_invalid: problem names what is wrong (with position or field); not_evaluable: the query mixes, under OR or
+#   NOT, a sealed field with a predicate only the hub can evaluate - join the two with AND
+agent-platform task filter save --org <org_id> --name "My open tasks" --query "assignee = currentUser() AND status != completed"
+# --shared lists it for every member; --filter <own filter> saves a new version of that filter under the --name
+# given (--name is always needed; without --query its query is kept, and a shared filter stays shared)
+agent-platform task search --org <org_id> --filter "My open tasks"   # a filter's ID, or its name in any case
+#   and in either Unicode writing (trimmed, lower case, normal form NFC - like the names inside a query); a text
+#   of the form of an ID is looked up as an ID only, never as a name
+agent-platform task filter list --org <org_id>
+agent-platform task filter rename --org <org_id> --filter "My open tasks" --name "Mine"
+agent-platform task filter share --org <org_id> --filter Mine    # --private makes it private again
+agent-platform task filter delete --org <org_id> --filter Mine   # removed from the lists; its versions stay stored
+```
+
 **Your user's own Mac as an execution device** (optional; DFX devices are the default). When your user wants this
 Mac to run their tasks, connect it – your user never needs a terminal for it (ADR-074):
 

@@ -1,0 +1,6 @@
+{
+  "name": "Old",
+  "shared": true,
+  "query": "label = security",
+  "deleted": true
+}

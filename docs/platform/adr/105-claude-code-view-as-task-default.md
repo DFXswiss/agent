@@ -1,6 +1,7 @@
 # ADR-105: A task looks like Claude Code started locally
 
 Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion); the default view changed on 2026-12-02: the task page opens on "Details", "Claude Code" is chosen (addendum below)
+Changed 2026-12-12 by pull request #1014 ([E-43](../KONZEPT.md#e-43), change of 2026-12-12): decision 1 "Whole window" no longer holds by default – the tab stands in the app's frame (header and navigation stay), fills the height left there and opens at the newest line; the whole window (`fixed inset-0`) is a choice ("Full screen", left with the same button or Esc), as [spec/06-web.md](../spec/06-web.md) §5.2a says.
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): §6 Punkt 7 no longer makes the view read-only and the "no keystroke path" of this ADR is no rule any more; the keys and modes of "What stays different" (scrolling the TUI, Shift+Tab, arrow keys, slash commands, a typing terminal) are now allowed but not built. Changed the same day by [ADR-484](484-cloud-task-window.md): the local session's text message is gone with the local session. The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)

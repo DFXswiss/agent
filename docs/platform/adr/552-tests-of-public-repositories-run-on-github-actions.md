@@ -84,8 +84,9 @@ to a revision that contains this change, and the guard of the default branch che
 with its own loader. This repository therefore does it in two reviewed changes after the merge, the pin first, then
 the key: the first moves the pin of `.github/workflows/a38-guard.yml` to `4893350b5f6317a3f04a7a2607b44e03187acc10`
 and passes `attribution_patterns` from the Actions variable `A38_ATTRIBUTION_PATTERNS`, which every revision with this
-change requires; this first step is still open: #935 (task 01a25f9c, 11 December) changed only the docs and tests,
-and the workflow change needs a maintainer's approval and that variable; the second sets `public_ci_on_github`. Until the key is set, today's A38
+change requires. #935 (task 01a25f9c, 11 December) changed only the docs and tests; the workflow change followed on
+12 December in its own pull request, which a maintainer with the workflows permission opened, and it needs the variable
+set before its merge; the second sets `public_ci_on_github`. Until the key is set, today's A38
 rules apply here, and the author report keeps enforcing `platform-static`. `platform-runner` (`combine`) is already
 required for Ready of every pull request into `develop`
 next to `test` (`pytest`), which every pull request requires: `test` in `lifecycle.required_workflows`,
@@ -96,8 +97,8 @@ every pull request: a required workflow that a path filter skips would hold ever
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push. The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
-Once a reviewed change has moved the pin of its guard workflow (not yet: the workflow still uses `a38-guard@3528240c`,
-and #935 changed only the docs and tests), this repository sets `"public_ci_on_github": true` in its
+Once a reviewed change has moved the pin of its guard workflow to `a38-guard@4893350b` (12 December), this
+repository sets `"public_ci_on_github": true` in its
 trusted `.github/pr-guard.json` (task 01a25f9c); its pull requests then need no author report, and their GitHub
 checks stay the Ready gate. Until then the key stays unset (#954).
 
@@ -163,8 +164,8 @@ checks stay the Ready gate. Until then the key stays unset (#954).
 
 [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) phase 3 removes `.github/workflows/a38-guard.yml` and
 `.github/workflows/a38-pr-event.yml` from this repository; the approval gate of agent.dfx.swiss judges A38 for it with
-the guard's own code in-process. The first of the two steps above, moving the pin of that workflow, therefore no
-longer applies here: no pinned guard revision of this repository exists. The guard code that reads this repository's
+the guard's own code in-process. The first of the two steps above, moving the pin of that workflow to `4893350b`, was
+done on 12 December and ends with that workflow: no pinned guard revision of this repository is left. The guard code that reads this repository's
 trusted `.github/pr-guard.json` is the code of the gate's environment, read from the tip of `develop`, so a reviewed
 change of `.github/pr-guard.json` that sets `public_ci_on_github` takes effect once the code of that environment knows
 the key; nothing else waits for it. The adopters that still run the guard keep the two steps above. The sentences

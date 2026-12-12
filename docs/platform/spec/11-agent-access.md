@@ -489,6 +489,60 @@ list returns these rows only to clients that ask with `?account=1` (old web clie
 audit: `GET /v1/me/audit` lists the user's account-level audit rows (agent pairing, claim, revocation, passkeys,
 recovery) with `agent_id`; the settings show it as "Security activity".
 
+The query language (ADR-906 §6, work package WM-10): `task search --org|--wg --query <text>|--filter <saved filter>
+[--tz <zone>] [--state <task state>] [--group-by <hub field>]` parses the text (`agent_platform.taskquery`),
+resolves every name through the sealed profiles of the organization and splits the query
+(`agent_platform.queryplan`): the hub part goes to the hub as the filter `query` of the task list of each readable
+workgroup (03-api.md §4.6), with `tz` – the time zone of the machine the tool runs on
+(`agent_platform.querydays.machine_zone`: `TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC)
+or `--tz`, each `UTC` or the name of a zone of a region of the zone database as the hub takes it (03-api.md
+§4.6; another name of the machine's zone counts as UTC, another `--tz` is `tz_invalid`; a name the machine lists
+and the hub does not - an old name such as `Asia/Calcutta`, which the zone list of the hub's image does not hold -
+ends the search as `hub_refused` with the reason `tz_invalid`, whose next step is `--tz <zone>` with the current
+name of the zone) –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
+the same zone. The answer names the zone (`tz`), what went to the hub (`plan.hub`) and whether a part was evaluated
+here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
+and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `locked`, `complete`); `locked` is
+the number of scanned rows the search passed over because a field the query reads is locked for the reader - rows
+whose answer the readable fields do not fix, so each may belong to the result. A text that is no query,
+or one that cannot be resolved or split, ends as `invalid_argument` with `reason` `query_invalid`, `problem` (a code
+of the parser, or of the resolver or the splitter - `not_evaluable` is the splitter's) and `position` or `field` - also for a text cut
+off, for a character that is none of a query (white space other than space, tab, carriage return and line feed;
+half of a surrogate pair; a mark or a digit of another script in a word), for a text nested deeper than the
+language (`too_deep`: more than eight brackets, a function inside a function inside a function), and for a day or
+an instant that is none of the calendar in the years 1900 to 2999. The text is read in its normal form NFC; a
+custom field is `cf["<name>"]` or, for a name of letters, digits, `_`, `.` and `-`, `cf[<name>]`. A search whose statement the hub
+stops after its time (`413 quota_exceeded`, scope `query`) ends as `hub_refused` with `query_too_expensive`. The
+tool takes now once per search for the part it evaluates; each request is answered at the hub's instant. A
+task row of the hub whose value is of another kind than its field ends the search as `hub_refused` with
+`response_invalid`; a code the tool does not know (a hub newer than the tool) is a text and no such problem: in
+the part the tool evaluates it passes no comparison of its field - also `!=` and `NOT IN`, which the newer hub
+passes for the same task in a hub part -, counts as a value for `IS EMPTY` and is ordered last. A sealed value is
+read by the type of its field (`agent_platform.queryplan.usable`; ADR-906 §6): a text is a text of at least one
+character, a set (labels, a multiple choice) a list of which the texts count, an integer an integer within
+±(2^53 − 1), a date a calendar day, a boolean true or false. One that is not of the type of its
+field is no value, like a missing one: every comparison with it is false, also `!=`, `NOT IN` and `!~`,
+`IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts the task last. What the reader cannot open is locked,
+never empty (ADR-906 §6). The labels and custom field values (`task.fields`, one full set that the newest event
+replaces whole) are locked together when the newest one is under a key the reader does not hold or does not fit the
+contract. The ticket (`task.meta`) is built field by field, so title, description, repository and GitHub
+organization are locked each on its own: when an event the reader cannot open is newer than the newest readable
+event that carries a text for the field (`agent_platform.tasksearch.ticket_fields`). A locked field passes no
+clause, not even `IS EMPTY`, and is ordered last with the tasks without a value; `NOT` is the plain negation also
+over a locked field (`NOT title IS EMPTY` selects a task whose title is locked). Of `text` with one of title and
+description locked only what is certain passes: `~`, `=`, `IN` when the readable part matches, and `IS NOT EMPTY`.
+A row of the answer carries `meta_locked` (a field of the ticket is locked: a null `title` is then unknown or
+missing) and `fields_locked`. Saved filters are
+`task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
+organization, owned by their author, private or shared, removed from the lists by a mark in a newer version; a
+name names the user's own filter before a shared one of another member, and a name of several shared ones only
+is `filter_ambiguous` with their IDs (`filters`); a text of the form of an ID (a UUID, in either case) is looked up
+as an ID only, never as a name - an ID that is no listed filter is `filter_unknown`, also when a filter carries
+that text as its name; the name of a filter is compared like the names inside a query -
+trimmed, lower case, in the normal form NFC (`agent_platform.queryplan.folded`) -, where it is looked up and where
+a name of the user's own filters must be free (`filter_name_taken`). `--group-by` takes a hub field under its name or an alias. The
+session tool that lists tasks takes no query: nothing is parsed on a device.
+
 A command of work management (ADR-906) asks the hub for its switch once per run, before its first request to a route
 of that feature (`agent_platform.work`: `command` wraps the command's work, `require` is the question): it reads
 `features.work_management` of `GET /v1/config` (03-api.md §4.1) with its signed request – the hub signs the answer;
