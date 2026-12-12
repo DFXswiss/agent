@@ -28,14 +28,16 @@
 // hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/platform-fleet';
 import '../../../core/i18n/lazy/vm-memory';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { netRates } from '../../../core/monitoring/overview';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE } from '../../../core/org/devices';
 import {
+  decertifyCommand,
+  DEVICE_RETIREMENT,
   type Fleet,
   type FleetDevice,
   type FleetVm,
@@ -43,6 +45,10 @@ import {
   type KnownNames,
   orgName,
   readFleet,
+  readRetired,
+  type Retired,
+  retireDevice,
+  retireReasonValid,
   type VmGroupEntry,
 } from '../../../core/platform/fleet';
 import { selectKnownNames } from '../../../core/platform/fleet-names';
@@ -57,9 +63,12 @@ import {
   vmCount,
   vmStateKey,
 } from '../../../core/platform/fleet-view';
+import { isRecord } from '../../../core/registry';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PROFILE_KINDS } from '../../../core/tasks/directory';
 import { pullOnce } from '../../../core/tasks/pull';
+import { featureOn } from '../../../core/work/features';
+import { CopyButton } from '../../calm/CopyButton';
 import { Disclosure } from '../../calm/Disclosure';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -78,10 +87,12 @@ import { useAppEnv } from '../../shell/context';
 import { CapacityBadge } from '../devices/CapacityBadge';
 import { LoadFigure } from '../devices/LoadFigure';
 import { NotAvailable } from '../errors/pages';
+import { BUTTON, DANGER } from '../members/ActionDialog';
+import { Dialog } from '../members/Dialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
-import { usePlatformAdmin } from './usePlatformAdmin';
+import { usePlatformAdmin, usePlatformOperator } from './usePlatformAdmin';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
 export const POLL_MS = 15_000;
@@ -545,9 +556,83 @@ function Truncated({ fleet, devices = true }: { readonly fleet: Fleet; readonly 
   );
 }
 
+// --- the notice after a retirement (ADR-1006 C9) ---
+
+/** What the device page hands to the landing page after a retirement: the name it showed and the hub's answer. */
+interface RetiredNoticeState {
+  readonly name: string;
+  readonly result: Retired;
+}
+
+/** The notice of the navigation state, when it holds a well-formed one (a stale history entry may hold anything). */
+function retiredNoticeOf(state: unknown): RetiredNoticeState | null {
+  const notice = isRecord(state) ? state.retired : null;
+  if (!isRecord(notice) || typeof notice.name !== 'string') return null;
+  const result = readRetired(notice.result);
+  return result === null ? null : { name: notice.name, result };
+}
+
+/** What the retirement left owed, said to the operator: for a platform device the root's decertification (its command
+ *  collapsed below the sentence, §12.3c C11), for an org device the removal by an admin of its organization. */
+function RetiredNotice({ notice, onClose }: { readonly notice: RetiredNoticeState; readonly onClose: () => void }) {
+  const { t } = useI18n();
+  const { origin } = useAppEnv();
+  const { name, result } = notice;
+  const command = decertifyCommand(origin, result.device_id);
+  const owesNothing = !result.owed.platform_decertify && result.owed.org_removal.length === 0;
+  return (
+    <div
+      role="status"
+      className="flex min-w-0 flex-col gap-2 rounded bg-gray-100 p-3 text-gray-800"
+      data-testid="platform-fleet.retired"
+      data-device={result.device_id}
+      data-changed={String(result.changed)}
+    >
+      <p className="font-medium">
+        {t(result.changed ? 'platform-fleet.retired.done' : 'platform-fleet.retired.already', { name })}
+      </p>
+      {result.owed.platform_decertify && (
+        <>
+          <p data-testid="platform-fleet.retired.decertify">{t('platform-fleet.retired.decertify')}</p>
+          <Disclosure summary={t('platform-fleet.retired.command')} testId="platform-fleet.retired.command">
+            <div className="flex min-w-0 flex-col gap-2">
+              <pre className="overflow-x-auto rounded bg-white p-2 text-sm">
+                <code data-testid="platform-fleet.retired.command.text">{command}</code>
+              </pre>
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <CopyButton
+                  text={command}
+                  label={t('platform-fleet.retired.copy')}
+                  copiedLabel={t('platform-fleet.retired.copied')}
+                  testId="platform-fleet.retired.copy"
+                />
+              </span>
+            </div>
+          </Disclosure>
+        </>
+      )}
+      {result.owed.org_removal.length > 0 && (
+        <p data-testid="platform-fleet.retired.org">{t('platform-fleet.retired.org')}</p>
+      )}
+      {owesNothing && <p data-testid="platform-fleet.retired.nothing">{t('platform-fleet.retired.nothing')}</p>}
+      <button
+        type="button"
+        className={`${BUTTON} self-start`}
+        onClick={onClose}
+        data-testid="platform-fleet.retired.close"
+      >
+        {t('platform-fleet.retired.close')}
+      </button>
+    </div>
+  );
+}
+
 export function PlatformFleetScreen() {
   const { t } = useI18n();
   const page = useFleetPage();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const notice = retiredNoticeOf(location.state);
   if (page.admin !== true) return <Gate admin={page.admin} />;
   return (
     <main className={MAIN} data-testid="platform-fleet.screen">
@@ -555,6 +640,9 @@ export function PlatformFleetScreen() {
         <h1 className="text-2xl font-semibold">{t('platform-fleet.title')}</h1>
         <p className="text-sm text-gray-700">{t('platform-fleet.intro')}</p>
       </header>
+      {notice !== null && (
+        <RetiredNotice notice={notice} onClose={() => void navigate(FLEET, { replace: true, state: null })} />
+      )}
       <Status page={page} />
       {page.fleet !== null && <Landing fleet={page.fleet} names={page.names} />}
     </main>
@@ -1022,12 +1110,167 @@ function DeviceDetail({
   );
 }
 
+// --- retiring a device (ADR-1006 C9) ---
+
+/** The refusals of the retirement the page says in a sentence of its own; any other code reads "could not". */
+const RETIRE_ERRORS: readonly string[] = ['forbidden', 'not_found', 'device_online', 'request_invalid'];
+
+/** The confirmation of the retirement: what happens, what stays owed for this kind of device, the reason and the box
+ *  "I understand"; only both enable "Retire for good". After the hub's answer the page goes to the landing page with
+ *  the notice of what is owed; a refusal is a sentence with its code on request. */
+function RetireDialog(props: { readonly device: FleetDevice; readonly name: string; readonly onClose: () => void }) {
+  const { device, name, onClose } = props;
+  const { t } = useI18n();
+  const { app } = useAppEnv();
+  const navigate = useNavigate();
+  const reasonId = useId();
+  const [reason, setReason] = useState('');
+  const [understood, setUnderstood] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const valid = retireReasonValid(reason);
+  const submit = async () => {
+    setBusy(true);
+    setCode(null);
+    try {
+      const result = await retireDevice(app.client, device.device_id, reason);
+      void navigate(FLEET, { state: { retired: { name, result } } });
+    } catch (failure) {
+      setBusy(false);
+      setCode(actionErrorCode(failure));
+    }
+  };
+  return (
+    <Dialog
+      title={t('platform-fleet.retire.title', { name })}
+      testId="platform-fleet.retire.dialog"
+      busy={busy}
+      onClose={onClose}
+    >
+      <p>{t('platform-fleet.retire.what')}</p>
+      <p data-testid="platform-fleet.retire.owed">
+        {t(device.kind === 'platform' ? 'platform-fleet.retire.owed.platform' : 'platform-fleet.retire.owed.org')}
+      </p>
+      <label htmlFor={reasonId} className="flex flex-col gap-1">
+        <span>{t('platform-fleet.retire.reason')}</span>
+        <input
+          id={reasonId}
+          className="min-h-11 rounded border border-gray-300 px-2"
+          value={reason}
+          disabled={busy}
+          aria-invalid={reason !== '' && !valid}
+          onChange={(event) => setReason(event.target.value)}
+          data-testid="platform-fleet.retire.reason"
+        />
+      </label>
+      {reason !== '' && !valid && (
+        <p className="text-sm text-red-800" data-testid="platform-fleet.retire.reason.invalid">
+          {t('platform-fleet.retire.reason.invalid')}
+        </p>
+      )}
+      <label className="flex min-h-11 items-center gap-2">
+        <input
+          type="checkbox"
+          checked={understood}
+          disabled={busy}
+          onChange={(event) => setUnderstood(event.target.checked)}
+          data-testid="platform-fleet.retire.understood"
+        />
+        <span>{t('platform-fleet.retire.understood')}</span>
+      </label>
+      {busy && (
+        <p role="status" data-testid="platform-fleet.retire.busy">
+          {t('platform-fleet.retire.busy')}
+        </p>
+      )}
+      {code !== null && (
+        <div
+          role="alert"
+          className="flex min-w-0 flex-wrap items-center gap-x-3 text-red-800"
+          data-testid="platform-fleet.retire.error"
+          data-code={code}
+        >
+          <span>{t(`platform-fleet.retire.error.${RETIRE_ERRORS.includes(code) ? code : 'other'}`)}</span>
+          <Disclosure summary={t('platform-fleet.failed.detail')} inline testId="platform-fleet.retire.error.detail">
+            <code className="text-sm">{code}</code>
+          </Disclosure>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          className={DANGER}
+          disabled={busy || !valid || !understood}
+          onClick={() => void submit()}
+          data-testid="platform-fleet.retire.confirm"
+        >
+          {t('platform-fleet.retire.confirm')}
+        </button>
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          onClick={onClose}
+          data-testid="platform-fleet.retire.cancel"
+        >
+          {t('platform-fleet.retire.cancel')}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The one place of the retirement: at the end of the device's page, apart from every harmless control (§12.3c C13);
+ *  disabled with its reason for an online device. */
+function RetireSection({ device, name }: { readonly device: FleetDevice; readonly name: string }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const hintId = useId();
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4"
+      aria-labelledby={`${hintId}-title`}
+      data-testid="platform-fleet.retire"
+    >
+      <h2 id={`${hintId}-title`} className="font-semibold text-red-800">
+        {t('platform-fleet.retire.heading')}
+      </h2>
+      <p className="text-sm text-gray-700">{t('platform-fleet.retire.intro')}</p>
+      {device.online && (
+        <p id={hintId} className="text-sm text-gray-700" data-testid="platform-fleet.retire.online">
+          {t('platform-fleet.retire.online')}
+        </p>
+      )}
+      <button
+        type="button"
+        className={`${DANGER} self-start`}
+        disabled={device.online}
+        {...(device.online && { 'aria-describedby': hintId })}
+        onClick={() => setOpen(true)}
+        data-testid="platform-fleet.retire.open"
+      >
+        {t('platform-fleet.retire.open')}
+      </button>
+      {open && <RetireDialog device={device} name={name} onClose={() => setOpen(false)} />}
+    </section>
+  );
+}
+
+/** The retirement is offered while the hub has its feature on and the verified platform log grants `operator`. */
+function useRetireAllowed(): boolean {
+  const { app } = useAppEnv();
+  const on = useStore((state) => featureOn(state.config.config, DEVICE_RETIREMENT), app.store);
+  const operator = usePlatformOperator();
+  return on && operator;
+}
+
 export function PlatformFleetDeviceScreen() {
   const { t } = useI18n();
   // the route names the device
   const { device: id } = useParams() as { device: string };
   const page = useFleetPage();
   const items = useDeviceItems(page.fleet, page.names);
+  const retire = useRetireAllowed();
   if (page.admin !== true) return <Gate admin={page.admin} />;
   const found = items.find((item) => item.device.device_id === id) ?? null;
   const back: ReactNode = (
@@ -1057,6 +1300,7 @@ export function PlatformFleetDeviceScreen() {
       {page.fleet !== null && found !== null && (
         <DeviceDetail device={found.device} name={found.name} fleet={page.fleet} names={page.names} />
       )}
+      {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}
     </main>
   );
 }

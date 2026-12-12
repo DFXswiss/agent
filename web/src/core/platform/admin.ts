@@ -6,7 +6,16 @@ import type { PlatformState } from '../log/platform';
 /** The platform roles that make a platform admin. */
 export const ADMIN_ROLES = ['operator', 'inviter'] as const;
 
+/** The platform role that may act on the devices of the platform (pause, retire; ADR-1006). */
+export const OPERATOR = 'operator';
+
 /** The user is a platform admin as the verified platform log says (false while it is not verified). */
 export function isPlatformAdmin(platform: PlatformState | null, userId: string | null): boolean {
   return platform !== null && userId !== null && ADMIN_ROLES.some((role) => platform.hasRole(userId, role));
+}
+
+/** The user is a platform operator as the verified platform log says (false while it is not verified): an inviter
+ *  reads the overview but retires no device (ADR-1006 C9). */
+export function isPlatformOperator(platform: PlatformState | null, userId: string | null): boolean {
+  return platform !== null && userId !== null && platform.hasRole(userId, OPERATOR);
 }

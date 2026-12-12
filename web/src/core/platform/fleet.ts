@@ -26,12 +26,13 @@ import {
   isCapacity,
 } from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
+import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
 
 type Client = Pick<SignedClient, 'request'>;
 
 /** The platform admin right (`admin.ts`, kept apart from this module for the first load). */
-export { ADMIN_ROLES, isPlatformAdmin } from './admin';
+export { ADMIN_ROLES, isPlatformAdmin, isPlatformOperator, OPERATOR } from './admin';
 
 /** The groups of a device's VMs, in display order. */
 export const GROUPS = ['agent', 'pool', 'work', 'ci', 'stopped', 'broken'] as const;
@@ -299,3 +300,98 @@ export function mergeNames(parts: readonly KnownNames[]): KnownNames {
 }
 
 export const NO_NAMES: KnownNames = { orgs: new Map(), workgroups: new Map(), members: new Map(), devices: new Map() };
+
+// --- retirement (ADR-1006) ---
+//
+// A platform operator retires a device that will never return: `POST /v1/platform/devices/{device}/retire` with the
+// reason and the device ID again as `confirm`. Only an offline device can be retired (`409 conflict` with the reason
+// `device_online`, read here as the code `device_online`). The answer names what the hub cannot sign itself (`owed`):
+// the platform root's decertification of a platform device, or the removal of an org device by an admin of its org.
+
+/** The feature switch of the retirement (`GET /v1/config`, `features`). */
+export const DEVICE_RETIREMENT = 'device_retirement';
+
+/** The reason is one line of at most this many characters (the hub's rule of the pause reason). */
+export const RETIRE_REASON_MAX = 200;
+
+// one line without control characters and with at least one character that is not a space (`REASON_PATTERN` of the
+// hub, `common.json#/$defs/placement_pause_reason`)
+// eslint-disable-next-line no-control-regex -- control characters are exactly what the hub refuses
+const REASON = /^[^\u0000-\u001f\u007f]*[^\u0000- \u007f][^\u0000-\u001f\u007f]*$/u;
+
+/** The reason passes the hub's rule: 1 to `RETIRE_REASON_MAX` characters (code points), one line, not only spaces. */
+export function retireReasonValid(input: string): boolean {
+  const length = [...input].length;
+  return length >= 1 && length <= RETIRE_REASON_MAX && REASON.test(input);
+}
+
+/** What the hub cannot do itself and names in its answer. */
+export interface RetireOwed {
+  /** The platform root must still append `device_decertify` for this platform device. */
+  readonly platform_decertify: boolean;
+  /** The organizations whose admin must still remove this org device. */
+  readonly org_removal: readonly string[];
+}
+
+/** The answer of the retirement (the same form for a first retirement and a repeat, `changed` false). */
+export interface Retired {
+  readonly device_id: string;
+  readonly changed: boolean;
+  readonly retired: DeviceRetirement;
+  readonly kind: 'platform' | 'org';
+  readonly owner_org: string | null;
+  readonly owed: RetireOwed;
+}
+
+function owedOf(value: unknown): RetireOwed | null {
+  if (!isRecord(value) || typeof value.platform_decertify !== 'boolean') return null;
+  if (!Array.isArray(value.org_removal) || !value.org_removal.every(isText)) return null;
+  return { platform_decertify: value.platform_decertify, org_removal: value.org_removal };
+}
+
+/** The answer of the retirement when it is well-formed, else null. */
+export function readRetired(body: unknown): Retired | null {
+  if (!isRecord(body) || !isText(body.device_id) || typeof body.changed !== 'boolean') return null;
+  if (!isDeviceRetirement(body.retired) || (body.kind !== 'platform' && body.kind !== 'org')) return null;
+  const owed = owedOf(body.owed);
+  if (!isTextOrNull(body.owner_org) || owed === null) return null;
+  return {
+    device_id: body.device_id,
+    changed: body.changed,
+    retired: { at: body.retired.at, by: body.retired.by, reason: body.retired.reason },
+    kind: body.kind,
+    owner_org: body.owner_org,
+    owed,
+  };
+}
+
+/**
+ * Retires `device` for good with the operator's reason; the hub's answer. A refusal keeps its code (`forbidden`,
+ * `not_found`, `request_invalid`), an online device is `device_online`, an answer that is malformed or names another
+ * device is `unavailable`.
+ */
+export async function retireDevice(client: Client, device: string, reason: string): Promise<Retired> {
+  let body: unknown;
+  try {
+    body = await client.request('POST', `/v1/platform/devices/${encodeURIComponent(device)}/retire`, {
+      body: { reason, confirm: device },
+    });
+  } catch (error) {
+    if (
+      error instanceof HubError &&
+      error.code === 'conflict' &&
+      isRecord(error.detail) &&
+      error.detail.reason === 'device_online'
+    ) {
+      throw new HubError('device_online', error.status, error.detail);
+    }
+    throw error;
+  }
+  const retired = readRetired(body);
+  if (retired === null || retired.device_id !== device) throw new HubError('unavailable', 200);
+  return retired;
+}
+
+/** The platform root's command that decertifies a retired platform device (runbooks/device-certification.md). */
+export const decertifyCommand = (hub: string, device: string): string =>
+  `agent-hub platform decertify --key-file <root-key-file> --hub ${hub} --device ${device}`;

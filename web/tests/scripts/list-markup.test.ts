@@ -398,6 +398,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the org workgroups with their access (the invited accounts are a Picker)',
   },
   'src/ui/screens/devices/AddDevice.tsx': { count: 1, reason: 'the org workgroups as checkboxes' },
+  'src/ui/screens/devices/DevicesScreen.tsx': {
+    count: 1,
+    reason:
+      'the retired org devices an admin must still remove (ADR-1006): at most RETIRED_SHOWN (5) at a time, the rest ' +
+      'counted; each removal shows the next',
+  },
   'src/ui/screens/devices/dialogs.tsx': {
     count: 1,
     reason: 'native <option>s of the org workgroups (the candidates are a Picker)',

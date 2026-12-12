@@ -6,7 +6,7 @@
 // where the admin decrypts them ("Private – <name>" for a known member's private org, else what the thing is in words
 // with the copy control of its ID – no ID is ever on the page), shares only between values that fit together, the
 // live reads every 15 s and a failed read without its code in the sentence – in jsdom against the org world.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
@@ -27,7 +27,9 @@ import {
 import { routes } from '../../src/ui/screens/platform-fleet/routes';
 import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { DEVICE, deviceJson, NO_GROUPS, sample, vmJson } from '../core/platform/fleet-fixtures';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { setConfig } from '../../src/core/store/slices/config';
+import { DEVICE, deviceJson, NO_GROUPS, retiredJson, sample, vmJson } from '../core/platform/fleet-fixtures';
 import { mount, names } from './org-world';
 
 const at = [
@@ -856,6 +858,260 @@ describe('platform overview: one device', () => {
     expect(within(agent).getByTestId('platform-fleet.vm.memory.inside')).toHaveTextContent(
       '1.0 GiB of 8.0 GiB (12.5%)',
     );
+  });
+});
+
+describe('platform overview: retiring a device (ADR-1006)', () => {
+  const RETIRE = `POST /v1/platform/devices/${OTHER_DEVICE}/retire`;
+  const switchedOn = (w: OrgWorld, on = true) =>
+    setConfig(w.store, { features: { device_retirement: on } } as unknown as PlatformConfig);
+  const reason = () => screen.getByTestId('platform-fleet.retire.reason');
+  const understood = () => screen.getByTestId('platform-fleet.retire.understood');
+  const confirm = () => screen.getByTestId('platform-fleet.retire.confirm');
+
+  /** An operator on the page of the offline org device, the dialog open, reason and box filled. */
+  async function readyToRetire(answer: () => unknown) {
+    const w = await adminWorld();
+    switchedOn(w);
+    w.client.on(RETIRE, answer);
+    const mounted = mount(w, at, `/platform/fleet/${OTHER_DEVICE}`);
+    fireEvent.click(await screen.findByTestId('platform-fleet.retire.open'));
+    fireEvent.change(reason(), { target: { value: 'Mac mini in office 2 is broken for good' } });
+    fireEvent.click(understood());
+    return { w, ...mounted };
+  }
+
+  it('is not offered while the feature is off, to an inviter, or on the landing page and the full list', async () => {
+    const off = await adminWorld();
+    switchedOn(off, false);
+    mount(off, at, `/platform/fleet/${OTHER_DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    expect(screen.queryByTestId('platform-fleet.retire')).toBeNull();
+    cleanup();
+    // an older hub without `features`: off
+    const none = await adminWorld();
+    mount(none, at, `/platform/fleet/${OTHER_DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    expect(screen.queryByTestId('platform-fleet.retire')).toBeNull();
+    cleanup();
+    const inviter = await orgWorld();
+    role(inviter, 'inviter');
+    switchedOn(inviter);
+    inviter.client.on(GET, () => fleetBody(inviter));
+    mount(inviter, at, `/platform/fleet/${OTHER_DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    expect(screen.queryByTestId('platform-fleet.retire')).toBeNull();
+    cleanup();
+    // without a verified platform log the page waits and offers nothing
+    const unverified = await orgWorld({ noPlatform: true });
+    switchedOn(unverified);
+    mount(unverified, at, `/platform/fleet/${OTHER_DEVICE}`);
+    expect(screen.getByTestId('platform-fleet.loading')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.retire')).toBeNull();
+    cleanup();
+    for (const path of ['/platform/fleet', '/platform/fleet/all']) {
+      const w = await adminWorld();
+      switchedOn(w);
+      mount(w, at, path);
+      await waitFor(() => expect(screen.queryAllByTestId('platform-fleet.device').length).toBeGreaterThan(0));
+      expect(screen.queryByTestId('platform-fleet.retire')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('stands at the end of the page, disabled with its reason for an online device', async () => {
+    const w = await adminWorld();
+    switchedOn(w);
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const section = await screen.findByTestId('platform-fleet.retire');
+    // after every value and every group of VMs: the last part of the page
+    expect(section.parentElement!.lastElementChild).toBe(section);
+    expect(section.compareDocumentPosition(screen.getByTestId('platform-fleet.groups'))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    const open = within(section).getByTestId('platform-fleet.retire.open');
+    expect(open).toBeDisabled();
+    expect(open).toHaveAccessibleDescription('Only an offline device can be retired. This device is online.');
+    fireEvent.click(open);
+    expect(screen.queryByTestId('platform-fleet.retire.dialog')).toBeNull();
+  });
+
+  it('asks for a valid reason and the box before it retires, and says what stays owed for the kind', async () => {
+    const w = await adminWorld();
+    switchedOn(w);
+    w.client.on(RETIRE, () => retiredJson({ device_id: OTHER_DEVICE }));
+    mount(w, at, `/platform/fleet/${OTHER_DEVICE}`);
+    const open = await screen.findByTestId('platform-fleet.retire.open');
+    expect(open).toBeEnabled();
+    expect(screen.queryByTestId('platform-fleet.retire.online')).toBeNull();
+    fireEvent.click(open);
+    const dialog = screen.getByTestId('platform-fleet.retire.dialog');
+    expect(dialog).toHaveTextContent('Retire Device without a readable name for good');
+    expect(dialog).toHaveTextContent('disappears from every list, its sessions end and it can never connect again');
+    expect(dialog).toHaveTextContent('Nothing is deleted');
+    expect(screen.getByTestId('platform-fleet.retire.owed')).toHaveTextContent(
+      'an admin of its organization must still remove it',
+    );
+    expect(confirm()).toBeDisabled();
+    // the box alone is not enough
+    fireEvent.click(understood());
+    expect(confirm()).toBeDisabled();
+    // a reason of spaces only, or of two lines, is refused with the rule
+    fireEvent.change(reason(), { target: { value: '   ' } });
+    expect(screen.getByTestId('platform-fleet.retire.reason.invalid')).toHaveTextContent('1 to 200 characters');
+    expect(reason()).toHaveAttribute('aria-invalid', 'true');
+    expect(confirm()).toBeDisabled();
+    fireEvent.change(reason(), { target: { value: 'x'.repeat(201) } });
+    expect(confirm()).toBeDisabled();
+    // the reason alone is not enough either
+    fireEvent.change(reason(), { target: { value: 'broken for good' } });
+    expect(screen.queryByTestId('platform-fleet.retire.reason.invalid')).toBeNull();
+    fireEvent.click(understood());
+    expect(confirm()).toBeDisabled();
+    fireEvent.click(understood());
+    expect(confirm()).toBeEnabled();
+    // cancel closes the dialog and sends nothing
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.cancel'));
+    expect(screen.queryByTestId('platform-fleet.retire.dialog')).toBeNull();
+    expect(w.client.of(RETIRE)).toHaveLength(0);
+  });
+
+  it('says for a platform device that the platform root must still decertify it', async () => {
+    const w = await adminWorld();
+    switchedOn(w);
+    w.client.on(GET, () => fleetBody(w, { devices: [deviceJson({ online: false })] }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    fireEvent.click(await screen.findByTestId('platform-fleet.retire.open'));
+    expect(screen.getByTestId('platform-fleet.retire.owed')).toHaveTextContent(
+      'the platform root must still decertify it in the platform log',
+    );
+  });
+
+  it('retires an org device and goes to the landing page with the removal its organization owes', async () => {
+    const { w, router } = await readyToRetire(() => retiredJson({ device_id: OTHER_DEVICE }));
+    fireEvent.click(confirm());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet'));
+    expect(w.client.of(RETIRE)).toEqual([
+      {
+        method: 'POST',
+        target: `/v1/platform/devices/${OTHER_DEVICE}/retire`,
+        body: { reason: 'Mac mini in office 2 is broken for good', confirm: OTHER_DEVICE },
+      },
+    ]);
+    const notice = await screen.findByTestId('platform-fleet.retired');
+    expect(notice).toHaveAttribute('data-device', OTHER_DEVICE);
+    expect(notice).toHaveTextContent('Device without a readable name is retired.');
+    expect(within(notice).getByTestId('platform-fleet.retired.org')).toHaveTextContent(
+      'An admin of its organization must still remove the device',
+    );
+    expect(within(notice).queryByTestId('platform-fleet.retired.decertify')).toBeNull();
+    expect(within(notice).queryByTestId('platform-fleet.retired.nothing')).toBeNull();
+    // no ID on the landing page (§12.3c C9)
+    expect(notice.textContent).not.toMatch(UUID);
+    fireEvent.click(within(notice).getByTestId('platform-fleet.retired.close'));
+    await waitFor(() => expect(screen.queryByTestId('platform-fleet.retired')).toBeNull());
+    expect(screen.getByTestId('platform-fleet.screen')).toBeVisible();
+  });
+
+  it('names the root command for a platform device, collapsed and copyable', async () => {
+    const answer = retiredJson({
+      device_id: OTHER_DEVICE,
+      kind: 'platform',
+      owner_org: null,
+      owed: { platform_decertify: true, org_removal: [] },
+    });
+    const { router } = await readyToRetire(() => answer);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet'));
+    const notice = await screen.findByTestId('platform-fleet.retired');
+    expect(within(notice).getByTestId('platform-fleet.retired.decertify')).toHaveTextContent(
+      'The platform root must still decertify the device',
+    );
+    expect(within(notice).queryByTestId('platform-fleet.retired.org')).toBeNull();
+    // the command is an addition to the sentence, collapsed (§12.3c C11)
+    expect(within(notice).queryByTestId('platform-fleet.retired.command.text')).toBeNull();
+    fireEvent.click(within(notice).getByTestId('platform-fleet.retired.command.toggle'));
+    expect(within(notice).getByTestId('platform-fleet.retired.command.text')).toHaveTextContent(
+      `agent-hub platform decertify --key-file <root-key-file> --hub https://hub.example --device ${OTHER_DEVICE}`,
+    );
+    expect(within(notice).getByTestId('platform-fleet.retired.copy')).toHaveTextContent('Copy command');
+  });
+
+  it('says when the device was retired already and nothing more is owed', async () => {
+    const answer = retiredJson({
+      device_id: OTHER_DEVICE,
+      changed: false,
+      owed: { platform_decertify: false, org_removal: [] },
+    });
+    const { router } = await readyToRetire(() => answer);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet'));
+    const notice = await screen.findByTestId('platform-fleet.retired');
+    expect(notice).toHaveAttribute('data-changed', 'false');
+    expect(notice).toHaveTextContent('Device without a readable name was already retired.');
+    expect(within(notice).getByTestId('platform-fleet.retired.nothing')).toBeVisible();
+  });
+
+  it('says every refusal in a sentence, its code on request, and stays on the page', async () => {
+    const cases: [HubError, string, string][] = [
+      [new HubError('forbidden', 403), 'forbidden', 'Only a platform operator can retire a device.'],
+      [new HubError('not_found', 404), 'not_found', 'The hub does not know this device'],
+      [
+        new HubError('conflict', 409, { reason: 'device_online' }),
+        'device_online',
+        'The device is online again. Only an offline device can be retired.',
+      ],
+      [new HubError('request_invalid', 400), 'request_invalid', 'did not accept the reason or the confirmation'],
+      [new HubError('unavailable', 503), 'unavailable', 'The device could not be retired. Try again later.'],
+    ];
+    for (const [failure, code, sentence] of cases) {
+      const { router } = await readyToRetire(() => {
+        throw failure;
+      });
+      fireEvent.click(confirm());
+      const alert = await screen.findByTestId('platform-fleet.retire.error');
+      expect(alert).toHaveAttribute('data-code', code);
+      expect(alert).toHaveTextContent(sentence);
+      // the code is a detail on request
+      expect(within(alert).queryByText(code, { selector: 'code' })).toBeNull();
+      fireEvent.click(within(alert).getByTestId('platform-fleet.retire.error.detail.toggle'));
+      expect(within(alert).getByText(code, { selector: 'code' })).toBeVisible();
+      // the dialog stays and may try again
+      expect(confirm()).toBeEnabled();
+      expect(router.state.location.pathname).toBe(`/platform/fleet/${OTHER_DEVICE}`);
+      cleanup();
+    }
+  });
+
+  it('shows "Retiring…" while the hub answers and locks the dialog', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    await readyToRetire(() => new Promise((resolve) => (finish = resolve)));
+    fireEvent.click(confirm());
+    expect(await screen.findByTestId('platform-fleet.retire.busy')).toHaveTextContent('Retiring…');
+    expect(confirm()).toBeDisabled();
+    expect(reason()).toBeDisabled();
+    expect(understood()).toBeDisabled();
+    expect(screen.getByTestId('platform-fleet.retire.cancel')).toBeDisabled();
+    await act(async () => finish(retiredJson({ device_id: OTHER_DEVICE })));
+    expect(await screen.findByTestId('platform-fleet.retired')).toBeVisible();
+  });
+
+  it('shows no notice for a history entry that holds none or a malformed one', async () => {
+    const w = await adminWorld();
+    const { router } = mount(w, at, '/platform/fleet');
+    await screen.findByTestId('platform-fleet.overview');
+    const good = { name: 'Old Mac', result: retiredJson() };
+    for (const state of [
+      null,
+      { retired: null },
+      { retired: { ...good, name: 7 } },
+      { retired: { ...good, result: { ...retiredJson(), owed: null } } },
+    ]) {
+      await act(async () => router.navigate('/platform/fleet', { state }));
+      expect(screen.queryByTestId('platform-fleet.retired')).toBeNull();
+    }
+    await act(async () => router.navigate('/platform/fleet', { state: { retired: good } }));
+    expect(screen.getByTestId('platform-fleet.retired')).toHaveTextContent('Old Mac is retired.');
   });
 });
 
