@@ -5,6 +5,7 @@ refused for such a mailbox, and every way the sign-in does not finish."""
 
 from __future__ import annotations
 
+import http.server
 import json
 import socket
 import threading
@@ -19,7 +20,8 @@ import pytest
 from agent_doubles.mail.double import MailDouble
 from agent_doubles.mail.oauth import ProviderDouble
 from agent_doubles.mail.testca import DoubleCA
-from agent_platform import credentials, devicereq, mailsignin
+from agent_platform import credentials, creds, devicereq, mailsignin, pairing
+from agent_platform.errors import PlatformError
 
 from .conftest import Tool
 from .fakes import mailboxes as fake
@@ -136,9 +138,15 @@ def test_a_new_mailbox_signs_in_at_the_provider_and_list_names_the_sign_in(  # n
 def test_signing_in_again_replaces_the_password_and_keeps_the_rest(
     tool: Tool, hub: HubFake, account: User, provider: ProviderDouble, browser: list[str]
 ) -> None:
+    login = add(hub, account.id, sealed(hub, account, body(name="login")))
     record_id = add(hub, account.id, sealed(hub, account, body(name="old", use={"wgs": [WG]})))
+    # the mailbox of the automatic login signs in with a password: it is never switched to the provider's sign-in
+    code, refused = tool.run("mailbox", "signin", "--id", login, *_options(provider), stdin=SECRET)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "primary_mailbox")
+    assert "oauth" not in stored(hub, account, login)
     code, done = tool.run("mailbox", "signin", "--id", record_id, *_options(provider), stdin=SECRET)
     assert code == 0, done
+    assert fake.state_of(hub).puts[-1]["login"] is False
     first = stored(hub, account, record_id)
     assert "imap_password" not in first
     assert first["name"] == "old"
@@ -238,7 +246,7 @@ def test_another_attempts_state_and_an_unreachable_token_address_are_refused(
         def visit() -> None:
             with httpx.Client(verify=ca.client_context()) as client:
                 location = client.get(url).headers["location"]
-                pages.append(client.get(location.replace("/callback", "/other")).status_code)
+                pages.append(client.get(f"{location.split('?')[0]}/other").status_code)
                 pages.append(client.get(location.split("?")[0]).status_code)
                 pages.append(client.get(location.replace("state=", "state=x")).status_code)
 
@@ -310,6 +318,85 @@ def test_the_body_takes_exactly_one_sign_in() -> None:
     assert (
         credentials.valid_mailbox({**neither, "oauth": {**oauth, "client_secret": "s", "authorize_url": "x"}}) is False
     )
+
+
+@pytest.mark.parametrize("preset", ["microsoft", "google"])
+def test_signing_in_again_with_the_id_alone_keeps_the_presets_parameters_and_redirect(  # noqa: PLR0917 - fixtures
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    provider: ProviderDouble,
+    browser: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    preset: str,
+) -> None:
+    """Review 2 of #997: the preset's authorization parameters (Google's `access_type=offline`) and its redirect
+    (Microsoft's `http://localhost:<port>`) are stored with the mailbox, so `mailbox signin --id` alone works."""
+    real = mailsignin.PROVIDERS[preset]
+    provider.offline_only = preset == "google"
+    double = mailsignin.Provider(
+        provider.authorize_url, provider.token_url, "imap.example.org", "imap", real.extra, real.redirect_host
+    )
+    monkeypatch.setitem(mailsignin.PROVIDERS, preset, double)
+    first = ["--provider", preset, "--client-id", provider.client_id, "--client-secret-stdin"]
+    code, done = tool.run(
+        "mailbox", "signin", *first, "--name", "work", "--email", "owner@example.org", stdin=SECRET
+    )  # fmt: skip
+    assert code == 0, done
+    record_id = done["mailbox_id"]
+    assert stored(hub, account, record_id)["oauth"]["provider"] == preset
+    code, again = tool.run("mailbox", "signin", "--id", record_id)
+    assert code == 0, again
+    host = "localhost" if preset == "microsoft" else "127.0.0.1"
+    for url in browser:
+        query = parse_qs(urlsplit(url).query)
+        redirect = urlsplit(query["redirect_uri"][0])
+        assert (redirect.hostname, redirect.path) == (host, "")
+        assert query.get("access_type") == (["offline"] if preset == "google" else None)
+    assert len(browser) == 2
+    assert fake.state_of(hub).records[record_id]["primary"] is False
+
+
+def test_a_state_that_is_no_ascii_is_a_refused_state(
+    tool: Tool, account: User, provider: ProviderDouble, ca: DoubleCA, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #997: a callback with a state of any text is `sign_in_failed` `state`, never an internal error."""
+
+    def strange(_environ: Any, url: str, _fallback: str) -> None:
+        def visit() -> None:
+            with httpx.Client(verify=ca.client_context()) as client:
+                location = client.get(url).headers["location"]
+                client.get(f"{location.split('?')[0]}?code=a&state=%C3%A4")
+
+        threading.Thread(target=visit, daemon=True).start()
+
+    monkeypatch.setattr(mailsignin, "open_browser", strange)
+    assert _failed(tool, provider) == "state"
+
+
+def test_the_loopback_listener_without_an_ipv6_loopback_serves_ipv4(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`pairing.serve_loopback(ipv6=True)` on a computer without `::1` (or with its port taken) serves `127.0.0.1`."""
+
+    def refuse(*_args: Any) -> None:
+        raise OSError("no IPv6 loopback")
+
+    monkeypatch.setattr(pairing, "_Loopback6", refuse)
+    ports: list[int] = []
+    timeout = PlatformError("pairing_timeout")
+    with pytest.raises(PlatformError) as expired:
+        pairing.serve_loopback(
+            lambda _port, _done: http.server.BaseHTTPRequestHandler, ports.append, 0.2, timeout, ipv6=True
+        )
+    assert expired.value.code == "pairing_timeout"
+    assert ports
+
+
+def test_set_mailbox_never_replaces_a_provider_sign_in() -> None:
+    """The automatic login's `credentials set-mailbox` keeps the stored primary record's release; a provider sign-in
+    (never primary by the hub's rule) is refused rather than overwritten by a password."""
+    with pytest.raises(PlatformError) as refused:
+        creds.keep_release({}, None, {"oauth": {}})
+    assert (refused.value.code, refused.value.fields) == ("invalid_argument", {"reason": "provider_sign_in"})
 
 
 def test_the_pkce_pair_is_of_the_specified_form() -> None:

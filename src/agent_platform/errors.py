@@ -253,7 +253,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("sign_in_failed", "token_refused"): (
         "The provider refused to exchange the sign-in (client ID, secret or redirect not accepted); check the client's "
-        "registration (a loopback redirect `http://127.0.0.1`), then run `agent-platform mailbox signin` again."
+        "registration - the redirect is `http://localhost` for `--provider microsoft` (a mobile and desktop platform), "
+        "a desktop client for `--provider google`, else `http://127.0.0.1` with any port - then run `agent-platform "
+        "mailbox signin` again."
+    ),
+    ("invalid_argument", "primary_mailbox"): (
+        "This is the mailbox of the automatic login, which signs in with an IMAP password; it cannot sign in at its "
+        "provider. Add the provider's mailbox as a new mailbox: `agent-platform mailbox signin --name <name> ...`."
     ),
     ("sign_in_failed", "unreachable"): (
         "The provider's token address could not be reached; check the network and `--token-url`, then sign in again."

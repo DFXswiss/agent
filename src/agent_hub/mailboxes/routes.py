@@ -12,7 +12,10 @@
 
 A browser write is signed by the caller's identity or the caller's own-identity agent (ADR-082 section 9.5) and sealed
 under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identity` with kind `mailbox`): a user's first
-mailbox becomes primary (the mailbox of the automatic login), further ones never do. `use` (optional) replaces the
+mailbox becomes primary (the mailbox of the automatic login), further ones never do; a mailbox the client marks
+`login: false` (the provider's own sign-in, ADR-904 stage S2c) never becomes primary, so the user's first password
+mailbox does, and the primary record is never stored with `login: false` (`400 request_invalid`). `use` (optional)
+replaces the
 plaintext mirror of the record's sealed release (`store.set_use`, `403 forbidden` for a workgroup the caller has no
 access to); without it the mirror stays. Reads and deletes of a record that is not the caller's are `404 not_found`.
 
@@ -73,6 +76,8 @@ class PutBody(BaseModel):
     record: dict[str, Any]
     expected_version: Version
     use: UseBody | None = None
+    login: Annotated[bool, Field(strict=True)] | None = None
+    """False: a mailbox with the provider's own sign-in (ADR-904 S2c), never the mailbox of the automatic login."""
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -122,6 +127,7 @@ async def put_mailbox(context: Context, principal: CurrentPrincipal, id: str, bo
             now=now,
             root_key=context.config.platform_root_key,
             kind=KIND,
+            login=body.login is not False,
         )
         if body.use is not None:
             store.set_use(connection, record_id, user, wgs=list(body.use.wgs), now=now)

@@ -83,7 +83,8 @@ const MAILBOX_KEYS = [
   'purpose',
   'use',
 ];
-const OAUTH_KEYS = ['token_url', 'authorize_url', 'client_id', 'client_secret', 'refresh_token', 'scope'];
+const OAUTH_KEYS = ['token_url', 'authorize_url', 'client_id', 'client_secret', 'refresh_token', 'scope', 'provider'];
+const OAUTH_PROVIDERS: readonly unknown[] = ['microsoft', 'google'];
 const OAUTH_URL_RE = /^https:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(\/[!-~]{0,1024})?$/;
 const OAUTH_TEXT_RE = /^[!-~]{1,512}$/;
 const OAUTH_SCOPE_RE = /^[!-~]([ -~]{0,1022}[!-~])?$/;
@@ -109,6 +110,8 @@ export interface MailboxOAuth {
   readonly client_secret?: string;
   readonly refresh_token: string;
   readonly scope?: string;
+  /** The preset of `mailbox signin --provider` (`microsoft`, `google`). */
+  readonly provider?: string;
 }
 
 export interface MailboxBody {
@@ -176,7 +179,8 @@ export const isOAuth = (value: unknown): value is MailboxOAuth =>
   textOf(value, 'client_id', OAUTH_TEXT_RE, false) &&
   textOf(value, 'client_secret', OAUTH_TEXT_RE, true) &&
   textOf(value, 'refresh_token', PRINTABLE_RE, false) &&
-  textOf(value, 'scope', OAUTH_SCOPE_RE, true);
+  textOf(value, 'scope', OAUTH_SCOPE_RE, true) &&
+  (value.provider === undefined || OAUTH_PROVIDERS.includes(value.provider));
 
 /** Exactly one sign-in: an IMAP password or the provider's own (`oauth`). */
 const signsIn = (value: Record<string, unknown>): boolean =>

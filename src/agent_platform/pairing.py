@@ -64,6 +64,8 @@ import hmac
 import html
 import os
 import secrets
+import select
+import socket
 import subprocess
 import sys
 import time
@@ -492,19 +494,39 @@ HandlerFor = Callable[[int, Callable[[], None]], type[BaseHTTPRequestHandler]]
 """`handler_for(port, done)`: the request handler of a loopback listener; it calls `done()` when the wait is over."""
 
 
+class _Loopback6(HTTPServer):
+    address_family = socket.AF_INET6
+
+
+def _ipv6_twin(port: int) -> HTTPServer | None:
+    """A listener on `::1` with the same port, None where the computer has no IPv6 loopback or the port is taken."""
+    try:
+        return _Loopback6(("::1", port), BaseHTTPRequestHandler)
+    except OSError:
+        return None
+
+
 def serve_loopback(
-    handler_for: HandlerFor, on_ready: Callable[[int], None], timeout: float, expired: PlatformError
+    handler_for: HandlerFor,
+    on_ready: Callable[[int], None],
+    timeout: float,
+    expired: PlatformError,
+    *,
+    ipv6: bool = False,
 ) -> None:
-    """Serve a listener on `127.0.0.1` (a free port) until the handler calls `done` or `timeout` seconds passed
-    (`expired` is raised). Every accepted connection gets at most the time that is left (the handler's socket
-    timeout, `StreamRequestHandler.timeout`), so a connection that sends nothing never holds the loop past the
-    deadline. Used by the pairing (`listen`) and the mailbox sign-in (`mailsignin`)."""
+    """Serve a listener on `127.0.0.1` (a free port) - with `ipv6` also on `::1` with the same port, for a redirect to
+    `localhost`, which a browser may resolve to either - until the handler calls `done` or `timeout` seconds passed
+    (`expired` is raised). Only loopback addresses are bound. Every accepted connection gets at most the time that is
+    left (the handler's socket timeout, `StreamRequestHandler.timeout`), so a connection that sends nothing never holds
+    the loop past the deadline. Used by the pairing (`listen`) and the mailbox sign-in (`mailsignin`)."""
     finished: list[bool] = []
-    server = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
-    port = server.server_address[1]
+    servers = [HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)]
+    port = servers[0].server_address[1]
+    twin = _ipv6_twin(port) if ipv6 else None
+    servers += [twin] if twin is not None else []
     handler = handler_for(port, lambda: finished.append(True))
-    server.RequestHandlerClass = handler
-    server.timeout = POLL_S
+    for server in servers:
+        server.RequestHandlerClass = handler
     deadline = time.monotonic() + timeout
     try:
         on_ready(port)
@@ -513,9 +535,12 @@ def serve_loopback(
             if left <= 0:
                 raise expired
             handler.timeout = left
-            server.handle_request()
+            ready, _, _ = select.select(servers, [], [], min(POLL_S, left))
+            for server in ready:
+                server.handle_request()
     finally:
-        server.server_close()
+        for server in servers:
+            server.server_close()
 
 
 def listen(pairing: Pairing, on_ready: Callable[[int], None], timeout: float | None = None) -> None:

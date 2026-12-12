@@ -11,7 +11,9 @@
   checked against the challenge) and `grant_type=refresh_token` (`refresh_token`, `client_id`). A client with a secret
   needs `client_secret`. Each success issues an access token that signs in to `user` at the mail double with
   ``AUTHENTICATE XOAUTH2`` (`MailStore.grant_bearer`) and, at the code exchange and - with `rotate` - at each refresh, a
-  new refresh token; a rotated refresh token is invalid at once (``invalid_grant``).
+  new refresh token; a rotated refresh token is invalid at once (``invalid_grant``). With `offline_only` (Google's
+  rule) the code exchange issues a refresh token only when the authorization asked `access_type=offline`.
+  `_loopback` takes `localhost` as well (Microsoft's registered redirect).
 - `fail_next(kind)` lets the next token request fail: `invalid_grant`, `invalid_client` (``400``/``401`` with that
   `error`), `server_error` (``500``), `malformed` (``200`` without an access token), `not_json` (``200`` with text),
   `huge` (``200`` above 64 KiB) or `slow` (no answer for `slow_seconds`). `revoke()` ends every refresh token.
@@ -43,6 +45,7 @@ class _Code:
     challenge: str
     redirect_uri: str
     client_id: str
+    offline: bool = False
 
 
 @dataclass
@@ -55,6 +58,8 @@ class ProviderDouble:
     client_secret: str | None = None
     rotate: bool = True
     deny: bool = False
+    offline_only: bool = False
+    """Issue a refresh token at the code exchange only when the authorization asked `access_type=offline` (Google)."""
     slow_seconds: float = 2.0
     host: str = "127.0.0.1"
     requests: list[str] = field(default_factory=list)
@@ -122,7 +127,8 @@ class ProviderDouble:
             return 400, {"error": "invalid_request"}
         code = "code-" + secrets.token_urlsafe(16)
         with self._lock:
-            self._codes[code] = _Code(query.get("code_challenge", ""), redirect, self.client_id)
+            offline = query.get("access_type") == "offline"
+            self._codes[code] = _Code(query.get("code_challenge", ""), redirect, self.client_id, offline)
         return 302, {"location": f"{redirect}?{urlencode({'code': code, 'state': state})}"}
 
     def token(self, form: dict[str, str]) -> tuple[int, Any]:
@@ -148,7 +154,8 @@ class ProviderDouble:
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         if code is None or code.redirect_uri != form.get("redirect_uri") or code.challenge != challenge:
             return 400, {"error": "invalid_grant"}
-        return 200, self._issue(self.issue_refresh())
+        offline = code.offline or not self.offline_only
+        return 200, self._issue(self.issue_refresh() if offline else None)
 
     def _refreshed(self, form: dict[str, str]) -> tuple[int, Any]:
         old = form.get("refresh_token", "")
@@ -172,7 +179,8 @@ class ProviderDouble:
 def _loopback(uri: str) -> bool:
     try:
         parts = urlsplit(uri)
-        return parts.scheme == "http" and ip_address(parts.hostname or "").is_loopback
+        host = parts.hostname or ""
+        return parts.scheme == "http" and (host == "localhost" or ip_address(host).is_loopback)
     except ValueError:
         return False
 

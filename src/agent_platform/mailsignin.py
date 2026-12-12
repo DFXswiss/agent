@@ -8,14 +8,19 @@ requires one for a desktop client) come with the command and are sealed into the
 `authorize(...)` runs the OAuth 2.0 authorization-code flow with PKCE (RFC 7636, `S256`) through a loopback redirect
 (RFC 8252 section 7.3):
 
-1. a listener on `127.0.0.1` with a free port - the pairing's (`pairing.serve_loopback`), which gives every accepted
+1. a listener on the loopback with a free port - the pairing's (`pairing.serve_loopback`), which gives every accepted
    connection at most the time left, so a connection that sends nothing never holds the wait past its end; the
-   redirect address is `http://127.0.0.1:<port>/callback`;
+   redirect address is `http://<host>:<port>` with the host the provider matches without a port (`Provider.
+   redirect_host`): `http://localhost:<port>` for Microsoft (Entra ignores the port only of `localhost`; the owner
+   registers `http://localhost`, and the listener answers on `127.0.0.1` and `::1`, as a browser may resolve either),
+   `http://127.0.0.1:<port>` for Google and any other provider (the owner registers a desktop client, or the loopback
+   address); the path is the root, as registered;
 2. the provider's authorization address with `response_type=code`, the client ID, the redirect, the scope, a random
    `state`, the code challenge and the provider's extra parameters is opened in the browser (`pairing.open_browser`,
    `AGENT_PLATFORM_BROWSER`) and printed to stderr for a browser on another computer (forward the port, `ssh -L`);
 3. the first request to the callback ends the wait: an `error` (the owner declined) is `sign_in_failed` `denied`, a
-   `state` that differs is `sign_in_failed` `state`, no callback within `SIGN_IN_TIMEOUT_S` is `sign_in_failed`
+   `state` that differs (compared as UTF-8 bytes, so any text the browser sends is a refusal, never an internal
+   failure) is `sign_in_failed` `state`, no callback within `SIGN_IN_TIMEOUT_S` is `sign_in_failed`
    `timeout`; the page tells the owner to return to the terminal;
 4. the code is exchanged at the token address (`grant_type=authorization_code` with the code verifier and the client
    secret when there is one, within `TOKEN_TIMEOUT_S`): an answer without a refresh token is `sign_in_failed`
@@ -24,8 +29,9 @@ requires one for a desktop client) come with the command and are sealed into the
 
 The refresh token is returned to the caller only; the access token of the exchange is dropped (the central executor
 gets its own at every use). Nothing of the exchange is printed or logged. `PROVIDERS` holds the public endpoints of
-two providers from their documentation (`--provider`); any other provider takes `--authorize-url`, `--token-url` and
-`--scope` instead.
+two providers from their documentation (`--provider`; its name is stored with the mailbox, so `--id` alone signs in
+again with the same parameters and redirect); any other provider takes `--authorize-url`, `--token-url` and `--scope`
+instead.
 """
 
 from __future__ import annotations
@@ -47,7 +53,9 @@ from agent_platform.pairing import open_browser, serve_loopback
 
 SIGN_IN_TIMEOUT_S = 300.0
 TOKEN_TIMEOUT_S = 30.0
-CALLBACK = "/callback"
+CALLBACK = "/"
+LOOPBACK = "127.0.0.1"
+LOCALHOST = "localhost"
 DONE_PAGE = b"<!doctype html><title>Signed in</title><p>The sign-in is done. Return to the terminal.</p>"
 FAILED_PAGE = b"<!doctype html><title>Not signed in</title><p>The sign-in did not finish. Return to the terminal.</p>"
 
@@ -56,22 +64,27 @@ Browse = Callable[[Mapping[str, str], str, str], None]
 
 @dataclass(frozen=True)
 class Provider:
-    """The public endpoints, IMAP host and scope of a provider (from its documentation)."""
+    """The public endpoints, IMAP host and scope of a provider (from its documentation), the parameters its
+    authorization needs for a refresh token, and the host of the loopback redirect it matches without a port."""
 
     authorize_url: str
     token_url: str
     imap_host: str
     scope: str
     extra: Mapping[str, str] = field(default_factory=dict)
+    redirect_host: str = LOOPBACK
 
 
 PROVIDERS: dict[str, Provider] = {
+    # Microsoft Entra ignores the port only of a `localhost` redirect: register `http://localhost`
     "microsoft": Provider(
         "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
         "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         "outlook.office365.com",
         "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+        redirect_host=LOCALHOST,
     ),
+    # a Google desktop client takes the loopback address with any port
     "google": Provider(
         "https://accounts.google.com/o/oauth2/v2/auth",
         "https://oauth2.googleapis.com/token",
@@ -84,7 +97,7 @@ PROVIDERS: dict[str, Provider] = {
 
 @dataclass(frozen=True)
 class Client:
-    """The owner's client at the provider and where to sign in."""
+    """The owner's client at the provider and where to sign in (`extra` and `redirect_host` of its `Provider`)."""
 
     authorize_url: str
     token_url: str
@@ -92,6 +105,7 @@ class Client:
     scope: str
     client_secret: str | None = field(default=None, repr=False)
     extra: Mapping[str, str] = field(default_factory=dict)
+    redirect_host: str = LOOPBACK
 
 
 def pkce() -> tuple[str, str]:
@@ -135,7 +149,7 @@ def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeou
     redirects: list[str] = []
 
     def ready(port: int) -> None:
-        redirect = f"http://127.0.0.1:{port}{CALLBACK}"
+        redirect = f"http://{client.redirect_host}:{port}"
         redirects.append(redirect)
         query = {
             "response_type": "code",
@@ -152,11 +166,12 @@ def _callback(client: Client, environ: Mapping[str, str], browse: Browse, timeou
         browse(environ, url, f"agent-platform: open {url}")
 
     expired = PlatformError("sign_in_failed", reason="timeout")
-    serve_loopback(lambda _port, done: _handler(found, done), ready, timeout, expired)
+    both = client.redirect_host == LOCALHOST  # a browser may resolve `localhost` to `::1`
+    serve_loopback(lambda _port, done: _handler(found, done), ready, timeout, expired, ipv6=both)
     redirect = redirects[0]
     if "code" not in found:
         raise PlatformError("sign_in_failed", reason="denied")
-    if not secrets.compare_digest(found.get("state", ""), state):
+    if not secrets.compare_digest(found.get("state", "").encode(), state.encode()):
         raise PlatformError("sign_in_failed", reason="state")
     return found["code"], redirect, verifier
 

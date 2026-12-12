@@ -2,13 +2,16 @@
 // automatic login), address, purpose and the workgroups it is released to; change, release, check and delete (asked
 // once). A record that does not open is "not verifiable" with its code and the error catalog's text of it (ADR-082
 // section 9.14: never used) and can only be deleted. The password is never shown. A mailbox with the provider's own
-// sign-in (ADR-904 stage S2c) says so and can be released and deleted; it is signed in, and signed in again, only with
-// `agent-platform mailbox signin` (no sign-in form here), so it has no "Change" and no "Check".
+// sign-in (ADR-904 stage S2c) says so in words and can be released and deleted; it is signed in, and signed in again,
+// only with the agent tool (no sign-in form here), whose full command with this mailbox's ID lies behind the shared
+// copy control (calm pages C9/C11: no command in the open); it has no "Change" and no "Check", and it is never marked
+// as the mailbox of the automatic login.
 import { useState } from 'react';
 import { type Mailbox, removeMailbox } from '../../../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
+import { CopyButton } from '../../../calm/CopyButton';
 import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 import { MailboxCheck } from './MailboxCheck';
@@ -73,7 +76,7 @@ export function MailboxCard({
       data-name={item.name ?? ''}
     >
       <h4 className="font-semibold">{item.name ?? t('mailbox.unnamed')}</h4>
-      {item.primary && (
+      {item.primary && !provider && (
         <p className="self-start rounded bg-gray-100 px-2 text-sm" data-testid="mbcard.primary">
           {t('mailbox.primary')}
         </p>
@@ -84,9 +87,15 @@ export function MailboxCard({
             {item.email}
           </p>
           {provider && (
-            <p className="text-sm text-gray-700" data-testid="mbcard.provider">
-              {t('mailbox.provider')}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700" data-testid="mbcard.provider">
+              <p>{t('mailbox.provider')}</p>
+              <CopyButton
+                text={`agent-platform mailbox signin --id ${item.id}`}
+                label={t('mailbox.provider.copy')}
+                copiedLabel={t('mailbox.provider.copied')}
+                testId="mbcard.provider.copy"
+              />
+            </div>
           )}
           {item.purpose !== null && (
             <p className="text-sm text-gray-700" data-testid="mbcard.purpose">

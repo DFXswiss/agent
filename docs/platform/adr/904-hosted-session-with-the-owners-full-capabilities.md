@@ -263,7 +263,17 @@ Note (2026-12-12, stage S2c: mailboxes that allow only the provider's own sign-i
   session named. That is acceptable: these are exactly the records the hub answers that device for the workgroup
   (`GET /v1/device/mailboxes`) and that it opens with the owner's `CK` it already holds; the decision adds no access,
   it only bounds the use to the time of an open operation of that device and workgroup, and every use is audited.
-- **Not in this stage:** the automatic Claude login and `mailbox.check` keep signing in with a password only.
+- **The owner's sign-in per provider** (after Review 2 of #997): the tool redirects to a loopback address with a free
+  port and no path, as each provider matches it - `http://localhost:<port>` for Microsoft (Entra ignores the port only
+  of `localhost`; the owner registers `http://localhost`, and the tool's listener answers on `127.0.0.1` and `::1`),
+  `http://127.0.0.1:<port>` for Google (a desktop client takes any loopback port) and any other provider. The preset
+  (`oauth.provider`) is sealed with the mailbox, so `mailbox signin --id` alone signs in again with the same
+  parameters (Google's `access_type=offline`, `prompt=consent`) and redirect.
+- **Not in this stage:** the automatic Claude login and `mailbox.check` keep signing in with a password only. A mailbox
+  with the provider's own sign-in is therefore never the primary record (the mailbox of the automatic login): its
+  writes carry `login: false`, the hub never makes such a record primary and refuses `login: false` for the primary
+  one, so the user's first password mailbox becomes primary; `credentials set-mailbox` never replaces a provider
+  sign-in, and the primary mailbox cannot be switched to one (`invalid_argument` `primary_mailbox`).
 
 ### 7. Decisions of the owner
 

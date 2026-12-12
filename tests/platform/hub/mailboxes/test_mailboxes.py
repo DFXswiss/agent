@@ -76,6 +76,20 @@ def test_the_release_mirror_names_only_workgroups_of_the_owner(desk: Desk) -> No
     assert _put(desk, writer, version=3, record_id=record_id, use={"wgs": ["eng"]}, checked=False).status_code == 400
 
 
+def test_a_mailbox_with_the_provider_sign_in_never_becomes_the_login_mailbox(desk: Desk) -> None:
+    """Review 2 of #997 (ADR-904 stage S2c): a mailbox written with `login: false` never becomes primary, so the user's
+    first password mailbox does; the primary record is never stored with `login: false`."""
+    writer = desk.scene.writer
+    provider = _created(desk, writer, login=False)
+    password = _created(desk, writer)
+    listed = {item["id"]: item["primary"] for item in writer.browser.get("/v1/me/mailboxes").json()["mailboxes"]}
+    assert listed == {provider: False, password: True}
+    assert _put(desk, writer, version=2, record_id=provider, login=False).json() == {"version": 2}
+    refused = _put(desk, writer, version=2, record_id=password, login=False)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert _put(desk, writer, version=2, record_id=password, login=True).json() == {"version": 2}
+
+
 def test_other_peoples_records_are_not_found_and_delete_removes_mirror_and_record(desk: Desk) -> None:
     writer, reader = desk.scene.writer, desk.scene.reader
     record_id = _created(desk, writer, use={"wgs": [desk.scene.wg]})
@@ -190,6 +204,15 @@ def test_the_device_executing_a_mail_find_stores_the_rotated_sign_in(desk: Desk)
     # a session on a device of an organization is never routed: an operation with an executor is nobody's here
     routed = _operation(desk, device, wg, executor_id=desk.scene.other_device.id)
     assert _device_use(desk, device, record_id, routed).status_code == 403
+    # every decision is audited, content-free: allowed `ok`, refused `denied` (Review 2 of #997)
+    rows = desk.world.rows(
+        "SELECT result, actor_kind, device_id::text, target_kind, target_id, detail FROM hub.audit"
+        " WHERE action = 'mailbox.use' ORDER BY seq"
+    )
+    assert rows == [
+        ("ok", "device", device.id, "credential", record_id, {"operation_id": operation}),
+        ("denied", "device", device.id, "credential", record_id, {"operation_id": routed}),
+    ]
 
 
 def test_a_platform_runner_device_never_uses_or_stores_a_provider_sign_in(

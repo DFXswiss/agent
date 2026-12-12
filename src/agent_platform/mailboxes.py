@@ -226,7 +226,9 @@ def _seal_put(account: Account, record_id: str, body: dict[str, Any], version: i
         ts=format_time(datetime.now(UTC)),
     )
     record = seal_credential(key, fields, body_json(body), account.signer.sig)
-    put = {"record": record, "expected_version": version, "use": {"wgs": _wgs(body)}}
+    put: dict[str, Any] = {"record": record, "expected_version": version, "use": {"wgs": _wgs(body)}}
+    if "oauth" in body:  # never the mailbox of the automatic login (ADR-904 stage S2c)
+        put["login"] = False
     try:
         stored = account.call("PUT", f"/v1/mailboxes/{segment(record_id)}", put)
     except PlatformError as error:
@@ -333,18 +335,22 @@ def release(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _own_body(account: Account, record_id: str) -> dict[str, Any]:
+    """The opened body of an own mailbox, with the hub's `primary` mark added under the key `primary` (not a body
+    field: the callers drop it)."""
     answer = fetch(account, record_id)
     if answer is None:
         raise PlatformError("not_found")
     try:
-        return open_own(account, record_id, answer, account.cred_keys())[1]
+        body = open_own(account, record_id, answer, account.cred_keys())[1]
     except Unverifiable as error:
         raise unverified(error.code) from None
+    return {**body, "primary": answer.get("primary") is True}
 
 
 def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
     body = _own_body(account, record_id)
+    body.pop("primary")
     if "oauth" in body:  # `mailbox.check` signs in with a password; `mail.find` checks the provider's sign-in
         body.clear()
         raise PlatformError("invalid_argument", reason="provider_sign_in")
@@ -355,10 +361,11 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _client(args: Any, context: Context, stored: dict[str, Any]) -> mailsignin.Client:
-    """The owner's client and the provider's addresses (`mailsignin`): the options first, then `--provider`, then what
-    the mailbox stored (`stored`, its `oauth`; empty for a new mailbox); `invalid_argument` `sign_in_options` when
-    something is missing."""
-    provider = mailsignin.PROVIDERS.get(args.provider) if args.provider else None
+    """The owner's client and the provider's addresses (`mailsignin`): the options first, then `--provider` (or the
+    provider the mailbox stored), then what the mailbox stored (`stored`, its `oauth`; empty for a new mailbox);
+    `invalid_argument` `sign_in_options` when something is missing."""
+    name = args.provider or stored.get("provider")
+    provider = mailsignin.PROVIDERS.get(name) if isinstance(name, str) else None
     preset: dict[str, Any] = (
         {}
         if provider is None
@@ -376,17 +383,22 @@ def _client(args: Any, context: Context, stored: dict[str, Any]) -> mailsignin.C
     oauth = {name: value for name, value in {**found, "client_secret": secret}.items() if value}
     if not valid_oauth({**oauth, "refresh_token": "-"}) or "authorize_url" not in oauth or "scope" not in oauth:
         raise PlatformError("invalid_argument", reason="sign_in_options")
+    if provider is None:
+        return mailsignin.Client(
+            oauth["authorize_url"], oauth["token_url"], oauth["client_id"], oauth["scope"], oauth.get("client_secret")
+        )
     return mailsignin.Client(
         oauth["authorize_url"],
         oauth["token_url"],
         oauth["client_id"],
         oauth["scope"],
         oauth.get("client_secret"),
-        provider.extra if provider is not None else {},
+        provider.extra,
+        provider.redirect_host,
     )
 
 
-def _oauth(client: mailsignin.Client, refresh_token: str) -> dict[str, Any]:
+def _oauth(client: mailsignin.Client, refresh_token: str, provider: str | None) -> dict[str, Any]:
     oauth = {
         "token_url": client.token_url,
         "authorize_url": client.authorize_url,
@@ -396,6 +408,8 @@ def _oauth(client: mailsignin.Client, refresh_token: str) -> dict[str, Any]:
     }
     if client.client_secret is not None:
         oauth["client_secret"] = client.client_secret
+    if provider is not None:
+        oauth["provider"] = provider
     return oauth
 
 
@@ -406,13 +420,19 @@ def signin(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if args.id is not None:
         record_id = uuid_argument(args.id)
         stored = _own_body(account, record_id)
-        client = _client(args, context, dict(stored.get("oauth", {})))
+        if stored.pop("primary", False):
+            # the mailbox of the automatic login signs in with a password (ADR-904 stage S2c)
+            stored.clear()
+            raise PlatformError("invalid_argument", reason="primary_mailbox")
+        kept = dict(stored.get("oauth", {}))
         stored.clear()
+        client = _client(args, context, kept)
+        provider = args.provider or kept.get("provider")
         refresh = mailsignin.authorize(client, context.environ)
 
         def edit(body: dict[str, Any]) -> None:
             body.pop("imap_password", None)
-            body["oauth"] = _oauth(client, refresh)
+            body["oauth"] = _oauth(client, refresh, provider)
 
         result = change(account, record_id, edit)
         return {**result, "sign_in": "provider"}
@@ -440,7 +460,7 @@ def signin(account: Account, args: Any, context: Context) -> dict[str, Any]:
         body["use"] = {"wgs": wgs}
     if not valid_mailbox({**body, "imap_password": "-"}):
         raise PlatformError("invalid_argument", reason="mailbox")
-    body["oauth"] = _oauth(client, mailsignin.authorize(client, context.environ))
+    body["oauth"] = _oauth(client, mailsignin.authorize(client, context.environ), args.provider)
     result = create(account, body)
     body.clear()
     return {**result, "name": args.name, "wgs": wgs, "sign_in": "provider"}

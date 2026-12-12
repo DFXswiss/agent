@@ -13,6 +13,7 @@ import json
 import socket
 from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -300,6 +301,56 @@ def test_the_imap_server_refusing_the_token_is_a_refused_sign_in(store_dsn: str,
         failed = await _fails(env, op_env, {"mailbox": "work"})
         assert (failed.code, failed.message) == ("upstream_error", executors.REFUSED)
         assert op_env.audits()[0]["detail"]["result"] == "upstream_error"
+
+    run(store_dsn, body)
+
+
+def test_the_token_request_goes_to_the_checked_address_not_a_second_resolution(
+    store_dsn: str, mail: Callable[[], MailDouble], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #997: the token endpoint `localhost` is checked to resolve to `127.0.0.2`, where the provider
+    listens; the system resolves `localhost` to `127.0.0.1` (nothing listens there on that port), so a request that
+    resolved the host again would fail."""
+    double = mail()
+    double.add_account(USER, "unused-password")
+    double.deliver({"to": USER, "from": SENDER, "subject": "Your code", "text": "Code 424242"})
+    provider = ProviderDouble(double, USER, client_secret=SECRET, host="127.0.0.2").start()
+    checked: list[str] = []
+
+    async def resolve(host: str, port: int) -> list[str]:
+        checked.append(host)
+        return ["127.0.0.2"] if host == "localhost" else [host]
+
+    monkeypatch.setattr(web, "resolve", resolve)
+    monkeypatch.setattr(web, "public", lambda address: address.startswith("127.0.0."))
+    try:
+
+        async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
+            port = urlsplit(provider.token_url).port
+            hub.add(oauth_body(provider, token_url=f"https://localhost:{port}/token"))
+            found = await find(operation_context(env, op_env, {"mailbox": "work"}))
+            assert len(found["messages"]) == 1
+            assert checked == ["localhost", "127.0.0.1"]
+            assert len(provider.requests) == 1
+
+        run(store_dsn, body)
+    finally:
+        provider.stop()
+
+
+@pytest.mark.parametrize("missing", ["client_id", "refresh_token"])
+def test_a_sign_in_without_its_client_or_refresh_token_is_a_clean_refusal(
+    store_dsn: str, provider: ProviderDouble, missing: str
+) -> None:
+    async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
+        stored = oauth_body(provider)
+        del stored["oauth"][missing]
+        record_id = hub.add(stored)
+        failed = await _fails(env, op_env, {"mailbox": "work"})
+        assert (failed.code, failed.retryable) == ("upstream_error", False)
+        assert failed.message == oauth.INCOMPLETE.format(id=record_id)
+        assert provider.requests == []
+        assert hub.uses == []
 
     run(store_dsn, body)
 

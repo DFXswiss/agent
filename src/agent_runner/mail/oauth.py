@@ -84,6 +84,10 @@ ADDRESS = (
     "The mailbox's token endpoint is not an https address the platform can use; its owner signs in again with"
     " agent-platform mailbox signin --id {id}."
 )
+INCOMPLETE = (
+    "The mailbox's sign-in lacks its client ID or refresh token; its owner signs in again with agent-platform mailbox"
+    " signin --id {id}."
+)
 PRIVATE = (
     "The mailbox's token endpoint or IMAP host resolves to a network that is not the public internet; the platform"
     " signs in to mailboxes only at public addresses. Nothing was sent."
@@ -221,6 +225,8 @@ async def access(context: Any, mailbox: Mailbox, operation_id: str) -> Access:
     grant = mailbox.grant
     assert grant is not None
     fields = grant.body["oauth"]
+    if not all(_text(fields.get(name)) for name in ("client_id", "refresh_token")):
+        raise OperationFailed("upstream_error", message=INCOMPLETE.format(id=mailbox.id))
     target = web.target(fields.get("token_url"))
     if target is None:
         raise OperationFailed("upstream_error", message=ADDRESS.format(id=mailbox.id))

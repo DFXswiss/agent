@@ -3,7 +3,7 @@
 // workgroups, the check on a device (valid, invalid, failed, refused, read error), delete with one confirmation, a
 // record that does not open, load failures – and that no password reaches the DOM.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -317,13 +317,22 @@ describe('MailboxesSection', () => {
   });
 
   it('shows a mailbox with the provider own sign-in, offers no change or check and lets it be deleted', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const { hub } = await page({
       seed: async (h) => {
-        await h.add(A, providerBody({ name: 'work' }));
+        // a hub from before Review 2 marked it primary: the card still never calls it the login mailbox
+        await h.add(A, providerBody({ name: 'work' }), { primary: true });
       },
     });
     const card = await screen.findByTestId(`mbcard.${A}`);
     expect(within(card).getByTestId('mbcard.provider')).toHaveTextContent('Signs in at its provider');
+    expect(within(card).queryByTestId('mbcard.primary')).toBeNull();
+    // the command is not shown in the open (calm pages C9/C11): the copy control holds it with this mailbox's ID
+    expect(card).not.toHaveTextContent('agent-platform');
+    fireEvent.click(within(card).getByTestId('mbcard.provider.copy'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`agent-platform mailbox signin --id ${A}`));
+    expect(await within(card).findByText('Command copied')).toBeVisible();
     expect(within(card).queryByTestId('mbcard.edit')).toBeNull();
     expect(within(card).queryByTestId('mbcard.check')).toBeNull();
     expect(within(card).getByTestId('mbcard.release')).toBeVisible();

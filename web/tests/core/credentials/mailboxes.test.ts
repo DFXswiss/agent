@@ -69,6 +69,7 @@ describe('bodies', () => {
     expect(validBody('mailbox', providerBody())).toBe(true);
     const { client_secret: _secret, scope: _scope, authorize_url: _url, ...least } = OAUTH;
     expect(isMailboxBody({ ...providerBody(), oauth: least })).toBe(true);
+    expect(isMailboxBody({ ...providerBody(), oauth: { ...OAUTH, provider: 'google' } })).toBe(true);
     expect(isMailboxBody({ ...providerBody(), imap_password: PASSWORD })).toBe(false);
     const { oauth: _oauth, ...neither } = providerBody();
     expect(isMailboxBody(neither)).toBe(false);
@@ -79,6 +80,7 @@ describe('bodies', () => {
       { client_secret: 'with space' },
       { refresh_token: 7 },
       { scope: ' leading' },
+      { provider: 'other' },
       { extra: 'x' },
     ])
       expect(isMailboxBody({ ...providerBody(), oauth: { ...OAUTH, ...bad } })).toBe(false);
@@ -165,9 +167,15 @@ describe('loadMailboxes', () => {
     expect(JSON.stringify(found)).not.toContain('OAUTHCANARY');
     await releaseMailbox(t.context, A, [t.wg]);
     expect(await hub.opened(A)).toEqual(providerBody({ name: 'work', use: { wgs: [t.wg] } }));
+    // never the mailbox of the automatic login (Review 2 of #997): every write says so to the hub
+    expect(hub.puts.at(-1)).toMatchObject({ id: A, body: { login: false } });
+    // a new password mailbox after it is the mailbox of the automatic login
+    await addMailbox(t.context, form({ name: 'login' }), [], await loadMailboxes(t.context));
+    expect([...hub.rows.values()].map((row) => row.primary)).toEqual([false, true]);
+    expect(hub.puts.at(-1)?.body.login).toBeUndefined();
     await expect(startMailboxCheck(t.context, 'device', A)).rejects.toMatchObject({ code: 'invalid_argument' });
     await removeMailbox(t.context, A);
-    expect(await loadMailboxes(t.context)).toEqual([]);
+    expect((await loadMailboxes(t.context)).map((entry) => entry.name)).toEqual(['login']);
   });
 
   it('keeps records that do not open as unverifiable, skips gone ones and lists nothing without keys', async () => {

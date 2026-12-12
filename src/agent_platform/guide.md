@@ -1000,13 +1000,19 @@ agent-platform mailbox signin --id <mailbox_id>                  # sign in again
 ```
 
 `mailbox signin` (ADR-904 stage S2c) is for a mailbox whose provider allows only its own sign-in (no IMAP password).
-You register your own client at the provider once (a "desktop" or "public" client with the loopback redirect
-`http://127.0.0.1`, the IMAP permission and offline access); the platform has no client and no secret of its own at any
-provider. The command opens the provider's page in your browser (authorization code with PKCE through a loopback
-redirect on `127.0.0.1`; on another computer forward the printed port with `ssh -L`), and seals the refresh token, your
-client's ID (and secret, from stdin only) and the provider's addresses into the mailbox, like its password before.
-`--provider microsoft|google` fills the public addresses, the IMAP host and the scope; any other provider takes
-`--authorize-url`, `--token-url`, `--scope` and `--imap-host`. At every use the platform's central executor gets a
+You register your own client at the provider once, with the IMAP permission and offline access; the platform has no
+client and no secret of its own at any provider. The redirect the tool sends is a loopback address with a free port
+and no path: for `--provider microsoft` it is `http://localhost:<port>` - register `http://localhost` under the
+platform "Mobile and desktop applications" (Entra ignores the port only for `localhost`); for `--provider google` it
+is `http://127.0.0.1:<port>` - create a client of type "Desktop app" (it takes the loopback address with any port);
+any other provider gets `http://127.0.0.1:<port>`. The command opens the provider's page in your browser
+(authorization code with PKCE; the listener answers only on the loopback, on `127.0.0.1` and, for `localhost`, also
+on `::1`; on another computer forward the printed port with `ssh -L`), and seals the refresh token, your client's ID
+(and secret, from stdin only), the provider's addresses and the preset into the mailbox, like its password before.
+`--provider microsoft|google` fills the public addresses, the IMAP host, the scope and the provider's offline
+parameters, and `mailbox signin --id <mailbox_id>` alone signs in again with the stored preset; any other provider
+takes `--authorize-url`, `--token-url`, `--scope` and `--imap-host`. Such a mailbox never becomes the mailbox of the
+automatic login (that one signs in with a password; `credentials set-mailbox` never replaces a provider sign-in). At every use the platform's central executor gets a
 short-lived access token with the refresh token and signs in with it; a token the provider rotates is stored back
 sealed. When `mail.find` answers "… signs in again with agent-platform mailbox signin --id <id>", the sign-in was
 revoked or expired: run that command. `mailbox list` shows `sign_in` (`password` or `provider`), never a token or

@@ -75,7 +75,8 @@ export class MailHub {
     const header = (body.record as Sealed).header as Record<string, unknown>;
     const use = body.use as { wgs: string[] };
     this.rows.set(id, {
-      primary: row?.primary ?? this.rows.size === 0,
+      // a mailbox written with `login: false` (the provider's own sign-in) never becomes primary (ADR-904 S2c)
+      primary: row?.primary ?? (body.login !== false && ![...this.rows.values()].some((found) => found.primary)),
       record: body.record,
       version: header.version as number,
       use: use.wgs.length === 0 ? null : use,

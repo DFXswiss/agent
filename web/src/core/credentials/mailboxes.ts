@@ -299,7 +299,8 @@ async function put(context: RequestsContext, id: string, version: number, body: 
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   try {
     await context.client.request('PUT', `/v1/mailboxes/${encodeURIComponent(id)}`, {
-      body: { record, expected_version: version, use: mirror(body) },
+      // a mailbox with the provider's own sign-in is never the mailbox of the automatic login (ADR-904 stage S2c)
+      body: { record, expected_version: version, use: mirror(body), ...(body.oauth !== undefined && { login: false }) },
     });
     return true;
   } catch (error) {

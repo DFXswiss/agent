@@ -177,7 +177,9 @@ TOKEN_URL_RE = re.compile(r"https://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[!-~]{0,
 OAUTH_TEXT_RE = re.compile(r"[!-~]{1,512}")
 OAUTH_SCOPE_RE = re.compile(r"[!-~]([ -~]{0,1022}[!-~])?")
 OAUTH_FIELDS = frozenset({"token_url", "client_id", "refresh_token"})
-OAUTH_OPTIONAL = frozenset({"client_secret", "scope", "authorize_url"})
+OAUTH_OPTIONAL = frozenset({"client_secret", "scope", "authorize_url", "provider"})
+OAUTH_PROVIDERS = ("microsoft", "google")
+"""`oauth.provider`: the preset of `mailbox signin --provider` the mailbox was signed in with (`mailsignin`)."""
 
 
 def valid_oauth(value: object) -> bool:
@@ -191,6 +193,7 @@ def valid_oauth(value: object) -> bool:
         and ("client_secret" not in value or _text(value["client_secret"], OAUTH_TEXT_RE))
         and ("scope" not in value or _text(value["scope"], OAUTH_SCOPE_RE))
         and ("authorize_url" not in value or _text(value["authorize_url"], TOKEN_URL_RE))
+        and value.get("provider", OAUTH_PROVIDERS[0]) in OAUTH_PROVIDERS
     )
 
 
