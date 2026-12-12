@@ -28,7 +28,8 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    a session that ends (`stopped`, `failed`) or is suspended revokes its main orchestrator (`session_ended`) in the
    same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
-   6.6);
+   6.6); a session that comes back into `working` or `idle` from another state restarts the bound of the restore of
+   its orchestrator's missing claim (`agent_hub.agents.orchestrator.resumed`, ADR-320 section 4);
 6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
    ended one did not deliver (KOR-11); after a `stopped` or `failed` of a session a move released (ADR-631) the same
    `carry_over` clears its mark and creates the next main session on the device with room, unless one of the attempts
@@ -268,6 +269,9 @@ def record(
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
             # orchestrator has run on its device
             effects.hint(cast(UUID, session.device_id), orchestrator.HINT, {"session_id": str(session.id)})
+    if state in orchestrator.RUNNING and session.state not in orchestrator.RUNNING:
+        # back from a pause: the restore of a missing claim is ordered again and its bound starts anew (ADR-320 §4)
+        orchestrator.resumed(connection, session.id, received_at)
     if ends:
         # ADR-631 section 7: a child on another device ends with its parent; its parent's device ends only local ones
         from agent_hub.operations import remote  # noqa: PLC0415 - the remote children use this module's transitions

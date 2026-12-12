@@ -21,7 +21,8 @@ below fails closed: until all of them are done, nothing merges and the pull requ
    accounts; ADR-681). Note its identity ID (`agent-platform` lists it with the organization's GitHub accounts).
 3. **Let it merge into `develop` only.** In the repository's rulesets, allow the merge account to merge pull requests
    into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871, the A38 guard's
-   status). Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules. A
+   status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
+   `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11). Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules. A
    rule that requires a person's approving review on `develop` makes every automatic merge fail with "refused"
    (GitHub `405`); after three refusals of one head the pull request shows `stopped`.
 4. **Optionally name the bases and extra protected paths** in the trusted `.github/pr-guard.json` on the default branch

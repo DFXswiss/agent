@@ -81,8 +81,9 @@ missing issue is not a defect. The lane does not change files. Its prompt contai
 Further sentences may follow. They do not remove the task. The sentence is a
 reminder, not proof that the lane obeyed it.
 
-In a repository that adopts A38 (it has `.github/workflows/a38-guard.yml` on its
-default branch), both dimensions of both stages also judge the change against
+In a repository that adopts A38 (it has `.github/a38.json` on its default
+branch, whether its guard workflow judges A38 or, as in `DFXswiss/agent`, the
+approval gate of agent.dfx.swiss does), both dimensions of both stages also judge the change against
 the general pull request quality rules of A38
 ([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
 declared deviations, complete tests of every function the change adds or

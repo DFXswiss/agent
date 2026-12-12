@@ -1,0 +1,35 @@
+{
+  "subscriptions": [],
+  "shared": [
+    {
+      "id": "01930070-0000-7000-8000-000000000070",
+      "via": {
+        "pool": true,
+        "orgs": ["0193000c-0000-7000-8000-00000000000c"]
+      },
+      "owner_id": null,
+      "reading": {
+        "fetched_at": "2026-12-03T09:00:00.000Z",
+        "unreadable": false,
+        "windows": [
+          {
+            "window": "five_hour",
+            "used_percent": 35,
+            "resets_at": "2026-12-03T11:00:00.000Z",
+            "severity": null
+          }
+        ]
+      },
+      "state": {
+        "usable": true,
+        "binding": "five_hour",
+        "release": null
+      },
+      "fable_state": {
+        "usable": true,
+        "binding": "five_hour",
+        "release": null
+      }
+    }
+  ]
+}

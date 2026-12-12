@@ -158,3 +158,15 @@ removed it until the pin moved); its pull requests need no author report, and th
   Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
   logs, read and write for a re-run), an OAuth connection (scope `repo`) has both. The session rules and the refusal
   message of section 1 name both operations.
+
+## Addendum (2026-12-12): this repository runs no guard workflow any more (ADR-871 phase 3)
+
+[ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) phase 3 removes `.github/workflows/a38-guard.yml` and
+`.github/workflows/a38-pr-event.yml` from this repository; the approval gate of agent.dfx.swiss judges A38 for it with
+the guard's own code in-process. The first of the two steps above, moving the pin of that workflow to `4893350b`, was
+done on 12 December and ends with that workflow: no pinned guard revision of this repository is left. The guard code that reads this repository's
+trusted `.github/pr-guard.json` is the code of the gate's environment, read from the tip of `develop`, so a reviewed
+change of `.github/pr-guard.json` that sets `public_ci_on_github` takes effect once the code of that environment knows
+the key; nothing else waits for it. The adopters that still run the guard keep the two steps above. The sentences
+above about `test` and `platform-runner` among the required workflows of `.github/pr-guard.json` were stale before
+this addendum: its `lifecycle` names `platform-pr-check` alone, which auto-merge (ADR-695) requires.

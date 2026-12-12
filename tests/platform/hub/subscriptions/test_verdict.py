@@ -10,7 +10,8 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.credentials.eligibility import eligible_device_ids
-from agent_hub.credentials.records import load_identity
+from agent_hub.credentials.records import identity_key, load_identity
+from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.log.wraps import cred_readers
@@ -233,6 +234,72 @@ def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiab
         assert _verdict(desk, _store(desk, writer, _sealed(desk, writer, header=other))) == verdict.UNVERIFIABLE
     moved = _sealed(desk, writer)
     assert _verdict(desk, _store(desk, writer, moved, record_id=str(uuid7()))) == verdict.UNVERIFIABLE
+
+
+def _counted_checks(monkeypatch: Any) -> list[int]:
+    """Counts the signature checks the verdict really runs (the ones `verdict._signed_epoch` did not keep)."""
+    checks: list[int] = []
+    real = credential_format.verify_credential
+
+    def counted(record: Any, key: bytes) -> Any:
+        checks.append(1)
+        return real(record, key)
+
+    monkeypatch.setattr(credential_format, "verify_credential", counted)
+    return checks
+
+
+def test_a_kept_signature_check_never_outlives_the_key_or_the_epoch(desk: Desk, monkeypatch: Any) -> None:
+    """The kept check of a record (`verdict._signed_epoch`) serves only the same stored bytes under the same key: the
+    author's key and the epochs the hub holds are read at every verdict, so a record stops verifying at once when its
+    epoch no longer counts or its author's key is another one - also while its check is kept."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    record = _store(desk, writer, _sealed(desk, writer))
+    checks = _counted_checks(monkeypatch)
+    with desk.hub.pool.connection() as connection:
+        stored = load_identity(connection, record, KIND)
+        assert stored is not None
+        assert verdict.verdict(connection, stored, {1}) == verdict.VERIFIED
+        assert verdict.verdict(connection, stored, {1}) == verdict.VERIFIED
+        assert len(checks) == 1  # the second verdict used the kept check
+        # the epoch no longer counts: unverifiable at once, from the kept check
+        assert verdict.verdict(connection, stored, {2}) == verdict.UNVERIFIABLE
+        assert verdict.verdict(connection, stored, set()) == verdict.UNVERIFIABLE
+        assert len(checks) == 1
+        # the author's key is another one now: another digest, a new check, which fails
+        other = identity_key(connection, UUID(reader.id))
+        monkeypatch.setattr("agent_hub.subscriptions.verdict.identity_key", lambda _connection, _owner: other)
+        assert verdict.verdict(connection, stored, {1}) == verdict.UNVERIFIABLE
+        assert len(checks) == 2
+
+
+def test_different_bytes_miss_the_kept_check_and_the_kept_checks_stay_bounded(desk: Desk, monkeypatch: Any) -> None:
+    """A record whose stored bytes differ (here: a forged signature of the same record) is checked again, never served
+    from the check of the other bytes; the digest separates the parts (`_signed_digest`: parts that run together give
+    other digests); at most `SIGNED_KEPT` checks are kept, each as a digest and an epoch."""
+    writer = desk.scene.writer
+    sealed = _sealed(desk, writer)
+    forged = {**sealed, "sig": b64u_encode(bytes(64))}
+    good = _store(desk, writer, sealed)
+    bad = _store(desk, writer, forged, record_id=str(uuid7()))
+    checks = _counted_checks(monkeypatch)
+    with desk.hub.pool.connection() as connection:
+        found = [load_identity(connection, record, KIND) for record in (good, bad)]
+        assert found[0] is not None
+        assert found[1] is not None
+        stored, other = found[0], replace(found[1], id=found[0].id)
+        assert verdict.verdict(connection, stored, {1}) == verdict.VERIFIED
+        assert verdict.verdict(connection, other, {1}) == verdict.UNVERIFIABLE
+        assert len(checks) == 2
+    key = b"k" * 32
+    assert verdict._signed_digest("ab", b"c", b"s", key) != verdict._signed_digest("a", b"bc", b"s", key)
+    assert verdict._signed_digest("a", b"b", b"cs", key) != verdict._signed_digest("a", b"bc", b"s", key)
+    monkeypatch.setattr(verdict, "SIGNED_KEPT", 2)
+    monkeypatch.setattr(credential_format, "verify_credential", lambda _record, _key: {"epoch": 1})
+    for index in range(4):
+        verdict._signed_epoch(json.dumps({"n": index}), b"ct", b"sig", key)
+    assert len(verdict._SIGNED) <= 2
+    assert all(len(digest) == 32 for digest in verdict._SIGNED)
 
 
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:

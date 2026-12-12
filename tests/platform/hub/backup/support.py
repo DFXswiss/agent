@@ -233,6 +233,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
+        workflow, statuses = new_id(), (new_id(), new_id())
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -305,6 +306,34 @@ class Estate:
                 "INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)"
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
+            ),
+            # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
+            # (ADR-906 section 1)
+            (
+                "INSERT INTO hub.workflow (id, org_id, created_by, created_at) VALUES (%s, %s, %s, %s)",
+                (workflow, org, writer.id, now),
+            ),
+            *(
+                (
+                    "INSERT INTO hub.workflow_status (id, workflow_id, org_id, category, position, category_default)"
+                    " VALUES (%s, %s, %s, 'todo', %s, %s)",
+                    (status, workflow, org, position, position == 0),
+                )
+                for position, status in enumerate(statuses)
+            ),
+            (
+                "INSERT INTO hub.workflow_transition (id, workflow_id, org_id, from_status_id, to_status_id, position)"
+                " VALUES (%s, %s, %s, %s, %s, 0)",
+                (new_id(), workflow, org, *statuses),
+            ),
+            (
+                "INSERT INTO hub.resolution (id, org_id, position, created_by, created_at) VALUES (%s, %s, 0, %s, %s)",
+                (new_id(), org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, workflow, writer.id, now),
             ),
             (
                 # the writer's pin of the task (ADR-715)
