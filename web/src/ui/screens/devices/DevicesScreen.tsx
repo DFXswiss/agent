@@ -17,6 +17,9 @@
 // batch), unpair (rotation batch) and rename. Controls the user's verified rights do not
 // allow are not rendered (section 1.2).
 //
+// A device a platform operator retired (ADR-1006) is in no card and no count; for an admin a notice above the list
+// names each retired org device that is still a member, with "Remove from the organization" - the unpair dialog.
+//
 // The cards and the rows of an open card's VMs are one `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered),
 // rebuilt when their inputs change and memoized on their content, so a presence poll re-renders only the rows whose
 // content changed. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
@@ -38,6 +41,8 @@ import {
   type HubDevice,
   listedRows,
   loadOrgDevices,
+  type RetiredDevice,
+  retiredOrgDevices,
   selectDeviceLabels,
   unassignOrgPlan,
   unassignPlan,
@@ -45,11 +50,12 @@ import {
 } from '../../../core/org/devices';
 import { keyRing } from '../../../core/org/batch';
 import { pullOnce } from '../../../core/tasks/pull';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
-import { ActionDialog, PRIMARY } from '../members/ActionDialog';
+import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
 import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
@@ -64,6 +70,7 @@ import {
   type TreeRow,
   vmsKey,
 } from '../monitoring/tree';
+import { useUnits } from '../monitoring/units';
 import { OverviewNotes, useMonitoringData } from '../monitoring/view';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AddDevice } from './AddDevice';
@@ -217,6 +224,67 @@ function PlatformArea({ access, onOpen }: { readonly access: boolean | null; rea
   );
 }
 
+/** The retired devices the notice names at most at a time; the rest is counted and follows once these are removed. */
+export const RETIRED_SHOWN = 5;
+
+/** For an admin: each retired org device that is still a member (ADR-1006 section 4) with its name, who retired it,
+ *  when and why, and the one action that removes it - the "Unpair" of its card with its confirmation. At most
+ *  `RETIRED_SHOWN` at a time, so the notice stays small above the list. */
+export function RetiredNotices(props: {
+  readonly items: readonly RetiredDevice[];
+  readonly onRemove: (row: DeviceRow) => void;
+}) {
+  const { t } = useI18n();
+  const units = useUnits();
+  if (props.items.length === 0) return null;
+  const shown = props.items.slice(0, RETIRED_SHOWN);
+  const rest = props.items.length - shown.length;
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-3 rounded border border-amber-300 bg-amber-50 p-3 text-amber-950"
+      role="note"
+      data-testid="devices.retired"
+    >
+      <p className="font-medium">{t('devices.retired.title')}</p>
+      <p className="text-sm">{t('devices.retired.body')}</p>
+      {shown.map(({ row, retired }) => (
+        <div
+          key={row.id}
+          className="flex min-w-0 flex-col gap-1"
+          data-testid="devices.retired.item"
+          data-device={row.id}
+        >
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
+            <span className="font-medium" data-testid="devices.retired.name">
+              {deviceName(t, row)}
+            </span>
+            <span>{t('devices.retired.by')}</span>
+            <TimeLabel at={Date.parse(retired.at)} testId="devices.retired.time" />
+          </p>
+          <p className="text-sm [overflow-wrap:anywhere]" data-testid="devices.retired.reason">
+            {t('devices.retired.reason', { reason: retired.reason })}
+          </p>
+          <button
+            type="button"
+            className={`${BUTTON} self-start`}
+            onClick={() => props.onRemove(row)}
+            data-testid="devices.retired.remove"
+          >
+            {t('devices.retired.remove')}
+          </button>
+        </div>
+      ))}
+      {rest > 0 && (
+        <p className="text-sm" data-testid="devices.retired.more">
+          {t('devices.retired.more', { count: units.number(rest) })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+const NO_RETIRED: readonly RetiredDevice[] = [];
+
 export function DevicesScreen() {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
@@ -247,6 +315,11 @@ export function DevicesScreen() {
   const rows = useMemo(() => listedRows(all, hub.more), [all, hub.more]);
   const member = state !== null && userId !== null && state.member(userId) !== null;
   const admin = member && canManageDevices(state, userId!);
+  // the removals the admins owe for retired org devices (members who are no admins see nothing of it)
+  const retired = useMemo(
+    () => (admin ? retiredOrgDevices(state!, verified, hubRows, labels) : NO_RETIRED),
+    [admin, state, verified, hubRows, labels],
+  );
   const toOrg = admin && canAssignToOrg(state!, keyRing(app.store, org));
   const names = directory.workgroups;
   const context = useMemo((): CardContext => ({ admin, toOrg, names, onOpen: setOpen }), [admin, toOrg, names]);
@@ -281,6 +354,7 @@ export function DevicesScreen() {
         </p>
       )}
       <OverviewNotes view={monitoring} />
+      <RetiredNotices items={retired} onRemove={(row) => setOpen({ kind: 'unpair', row })} />
       {all.length === 0 && (
         <p className="text-gray-600" data-testid="devices.empty">
           {t('devices.empty')}

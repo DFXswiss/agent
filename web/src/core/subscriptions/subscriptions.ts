@@ -36,12 +36,14 @@ import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
+import { isPlatformOperator } from '../platform/admin';
 import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 
 export const KIND = 'claude_subscription';
-export const OPERATOR_ROLE = 'operator';
+/** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
+export { OPERATOR_ROLE } from '../platform/admin';
 /** The window id of an operator subscription whose hub reading names only its binding window (KOR-50). */
 export const FULLEST = 'fullest';
 
@@ -482,7 +484,7 @@ export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
 export function operatorOrgs(context: RequestsContext): string[] {
   const { userId, profile } = context.store.getState().me;
   const platform = context.store.getState().orgs.platform?.state ?? null;
-  if (userId === null || platform === null || !platform.hasRole(userId, OPERATOR_ROLE)) return [];
+  if (platform === null || !isPlatformOperator(platform, userId)) return [];
   return meOrgs(profile)
     .map((org) => org.org_id)
     .filter((org) => platform.operatorSubscribed(org));

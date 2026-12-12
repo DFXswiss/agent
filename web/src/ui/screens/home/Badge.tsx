@@ -1,6 +1,6 @@
 // The badge of the navigation entry Home (06-web.md section 4.0): the number of tasks that wait for a decision of the
-// user (`needs_decision_mine` of the counters); nothing while it is zero or unknown. Shown in the sidebar, the
-// navigation row and the phone's bottom bar.
+// user (`needs_decision_mine` of the counters); nothing while it is zero or unknown. Shown in the sidebar, on the
+// icon of the icon rail and in the phone's bottom bar.
 import { badgeText } from '../../../core/attention/view';
 import { useSummary } from './hooks';
 import { useI18n } from '../../i18n';

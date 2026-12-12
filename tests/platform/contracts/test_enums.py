@@ -317,6 +317,8 @@ ADR904_S2A_AUDIT = "mail.write mail.settings mail.use mail.confirm"
 owner's settings of it, the hub's decision on each use and the owner's confirmation of a held send."""
 """ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
 forwarding of an SSH key into a work VM job."""
+ADR953_AUDIT = "task.queue_wait"
+"""ADR-953 (contracts/changes/ADR-953.md): a work VM start of the task is stuck in its device's queue."""
 ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 """ADR-904 stage S2b (contracts/changes/ADR-904.md): reading and sending with the owner's Telegram account, the owner's
 confirmation per message switched on or off, and the owner's decision on a held send."""
@@ -482,6 +484,8 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+DEVICE_RETIRE_AUDIT = "device.retire"
+"""ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})

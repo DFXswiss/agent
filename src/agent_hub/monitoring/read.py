@@ -10,7 +10,7 @@ readable workgroups that have not ended or ended less than `SESSION_GRACE` ago (
 of an ended session stay, 08-monitoring.md section 3): at most `SESSIONS_MAX`, the most recently active first (the hub
 time of the session's newest state transition, else its creation; ties by ID), with `sessions_total` (all such
 sessions) and `truncated` (ADR-086 section 2). The devices are those of the org's device list (at most its cap,
-`devices_truncated` when it cut them).
+`devices_truncated` when it cut them) without the retired ones (ADR-1006: `retired` of the list).
 Work VMs (KOR-29): the work VMs of those sessions
 with a sample within `SESSION_GRACE` (the hub keeps no row per work VM; a work VM that was torn down disappears 15
 minutes after its last sample), under the device that sampled them, with the session's task and workgroup. An ended
@@ -367,7 +367,8 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     """The devices, VMs and sessions of the org the member sees."""
     wgs = readable_wgs(connection, org, user)
     listed = org_devices(connection, org, now, online_seconds, user=user, window=device_window(None, None))
-    devices = listed["devices"]
+    # ADR-1006: a retired device is no capacity of the org any more (its VM rows are deleted already)
+    devices = [device for device in listed["devices"] if device["retired"] is None]
     vms = connection.execute(
         "SELECT id, device_id, wg_id, state FROM hub.vm WHERE wg_id = ANY(%s::uuid[]) AND state <> 'deleted'"
         " ORDER BY created_at DESC, id DESC",

@@ -527,6 +527,27 @@
       ],
       "additionalProperties": false
     },
+    "device_retirement": {
+      "type": "object",
+      "description": "a device retired for good (ADR-1006, POST /v1/platform/devices/{device}/retire): when (hub time), which platform operator retired it (a user with the platform role operator) and the reason the operator wrote; final, the device is removed and never comes back under its ID",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/time"
+        },
+        "by": {
+          "$ref": "#/$defs/uuid"
+        },
+        "reason": {
+          "$ref": "#/$defs/placement_pause_reason"
+        }
+      },
+      "required": [
+        "at",
+        "by",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "log_head": {
       "type": "object",
       "description": "membership-log head",

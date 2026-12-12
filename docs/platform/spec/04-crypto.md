@@ -408,6 +408,12 @@ Platform decertification: the hub marks the org `rotation_pending`; the next adm
 `device_unassign` for every explicit assignment of that device in the org (and `device_unassign_org` when it is
 assigned to the organization, ADR-075) + R; until then the hub refuses the decertified
 device anyway. Vectors for R (every entry type, edge cases) are part of `contracts/vectors/`.
+Retirement (ADR-1006): a platform operator's retirement of a device is a mark at the hub, no log entry - the hub
+refuses the device (`key_revoked`) and serves it no key, wrap, event or credential, but it signs nothing and makes no
+client rotate or unassign anything. The log entries stay owed by their key holders: for a retired **org device** an
+admin of its organization appends `remove` + R (and the users whose `CK` it was eligible for rotate `CK`, §5.10); for a
+retired **platform device** the root appends `device_decertify` and certifies a new platform-key epoch (§4.15), after
+which the decertification rule above applies. Until then key recipients stay as the verified logs say.
 
 ### 4.8 Platform log **(new)**
 
@@ -967,6 +973,10 @@ device then stores OK/WK from the package and requests wraps for later epochs vi
   Already read content stays with the removed principal (documented).
 - Credential key rotation: when a device stops being eligible for a user's `CK`, the user's browser rotates
   `CK`, re-encrypts all credential records of that user under the new epoch and re-wraps (`03-api.md` §4.8).
+- Retired device (ADR-1006): the hub refuses it at once; the removal above (org device, by an org admin) or the
+  decertification of §5.9 and §4.7 (platform device, by the root, with a new platform-key epoch, §4.15) is still owed
+  and is what rotates the keys. The web and the agent tool show the owed removal to the org's admins; nothing removes
+  it automatically on the hub's word.
 
 ### 5.11 Catch-up wrapping
 

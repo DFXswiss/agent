@@ -426,6 +426,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_kind"],
     },
     "device.pause": {"properties": {}, "required": []},
+    "device.retire": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["platform", "org"]}],
+            "state_before": [{"type": "string", "enum": ["pending_certification", "active", "decertified"]}],
+            "vms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "requests": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "dfx_keys": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+        },
+        "required": ["kind", "state_before", "vms", "requests", "dfx_keys"],
+    },
     "github_hook.create": {
         "properties": {
             "owner": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"}],
@@ -3017,6 +3027,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "cut": [{"type": "boolean"}],
         },
         "required": ["from_device", "to_device", "reason", "cut"],
+    },
+    "task.queue_wait": {
+        "properties": {
+            "device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "waited_s": [{"type": "integer", "minimum": 0}],
+            "outcome": [{"type": "string", "enum": ["moving", "no_room", "moved_lately", "held"]}],
+            "need_mib": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "to_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["device", "waited_s", "outcome", "need_mib", "to_device"],
     },
     "task.placement": {
         "properties": {
