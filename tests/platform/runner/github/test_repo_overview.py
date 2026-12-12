@@ -472,7 +472,7 @@ def test_a_repository_github_does_not_answer_and_a_client_that_does_not_open(
     @contextlib.asynccontextmanager
     async def closed(_context: Any, _operation: Any, _data: Any) -> AsyncIterator[Any]:
         raise ops.NotConnected()
-        yield  # type: ignore[unreachable]  # pragma: no cover - the generator form
+        yield  # type: ignore[unreachable]  # the generator form; never reached
 
     monkeypatch.setattr(ops, "identity_client", closed)
     run(overview.round_once(world.context, b"s", 500.0))
@@ -573,7 +573,7 @@ def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.Monkey
     monkeypatch.setattr(overview, "runtime", lambda _context: None)
 
     async def until(_context: Any, _event: asyncio.Event, seconds: float) -> bool:
-        raise AssertionError("no time of the device's own before the hub's first assignment")  # pragma: no cover
+        raise AssertionError("no time of the device's own before the hub's first assignment")
 
     monkeypatch.setattr(events, "until", until)
     state = overview.state_for(world.context)

@@ -116,8 +116,8 @@ CHOICE = re.compile(r"\[([^\[\]]*\s\|\s[^\[\]]*)\]|(?<![<\w-])[\w-]+(?:\|[\w-]+)
 
 def variants(example: str) -> list[str]:
     """The example with its optional parts, once with each alternative of its choices (the n-th run takes the n-th
-    alternative of every choice, or its last)."""
-    text = re.sub(r"\s\.\.\.(?=\]|$)", "", example)
+    alternative of every choice, or its last). A repeatable argument (`<owner/name>...`, `[--tag X ...]`) runs once."""
+    text = re.sub(r"(?:\s|(?<=>))\.\.\.(?=\]|\s|$)", "", example)
     choices = [
         (match.group(1) or match.group(0)).split(" | " if match.group(1) else "|") for match in CHOICE.finditer(text)
     ]
@@ -267,6 +267,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<next_before>": "1",
         "<owner>": "octo-org",  # a pull request address: https://github.com/<owner>/<name>/pull/<n>
         "<n>": "7",
+        "<owner/name>": "octo-org/demo",  # a repository of the overview (ADR-1035): not watched, refused on the merits
+        "<time>": "2026-12-01T00:00:00.000Z",  # `repo overview --since`: the hub's time form
         "<seq>": "0",
         "<account_code>": str(run_ok(bob, "status")["account_code"]),
         "<agent_id>": str(uuid7()),
