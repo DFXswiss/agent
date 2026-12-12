@@ -14,7 +14,7 @@ import pytest
 
 from agent_platform import costs
 from agent_platform.account import Account
-from agent_platform.errors import NEXT, PlatformError
+from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.ids import uuid7
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 
@@ -351,8 +351,12 @@ def test_off_ends_with_cost_monitoring_off_before_any_cost_request(
             "ok": False,
             "error": "hub_refused",
             "reason": "cost_monitoring_off",
-            "next": NEXT["hub_refused"],
+            "next": NEXT_FOR_REASON[("hub_refused", "cost_monitoring_off")],
         }
+    # its own sentence, not the general step of the code, and it names commands that read costs without the feature
+    assert str(shown["next"]).startswith("Cost monitoring is switched off on this hub")
+    assert shown["next"] != NEXT["hub_refused"]
+    assert "`agent-platform billing --org <org_id>`" in str(shown["next"])
     # the switch was asked once per run, and no request reached a cost route
     asked = paths(hub, seen)
     assert asked.count("/v1/config") == 2
