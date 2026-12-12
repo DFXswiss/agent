@@ -3919,7 +3919,7 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
   decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
   all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
-  (`web.public`, as a web request; `rights_denied` otherwise).
+  (`address.public`, as a web request; `rights_denied` otherwise).
 - **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
   (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
   by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service

@@ -69,7 +69,7 @@ import httpx
 
 from agent_runner.httpshare import tls_context
 from agent_runner.operations.extensions import CheckFailed
-from agent_runner.vaultuse.address import public
+from agent_runner.vaultuse import address as address_rule  # `address` is this module's checked address below
 from agent_runner.vaultuse.item import Opened
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
@@ -326,7 +326,7 @@ async def address(wanted: Target) -> str:
         raise Failed("upstream_error", UNRESOLVED) from None
     if not found:
         raise Failed("upstream_error", UNRESOLVED)
-    if not all(public(item) for item in found):
+    if not all(address_rule.public(item) for item in found):
         raise CheckFailed("rights_denied", message=PRIVATE)
     return found[0]
 
