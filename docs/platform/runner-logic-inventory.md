@@ -1052,6 +1052,8 @@ covers that.
 | `src/agent_runner/crypto/signed.py` | none - sealed object shape |
 | `src/agent_runner/crypto/storage.py` | none - local sealing only |
 | `src/agent_runner/crypto/vault.py` | none - copy of the hub's vault item record format (crypto, format) |
+| `src/agent_runner/crypto/vaultitems/__init__.py` | none - docstring only (package marker) |
+| `src/agent_runner/crypto/vaultitems/vectors.py` | none - test vectors only (copy of the hub's vault vector generator, crypto) |
 | `src/agent_runner/crypto/vectors.py` | none - test vectors only |
 | `src/agent_runner/crypto/wrap.py` | none - wrap format only |
 | `src/agent_runner/dfxdebug/__init__.py` | none - docstring only |
@@ -1298,6 +1300,7 @@ covers that.
 | `src/agent_runner/operations/drain.py` | SE-51 |
 | `src/agent_runner/operations/executors.py` | SE-48 |
 | `src/agent_runner/operations/extensions.py` | SE-42 |
+| `src/agent_runner/operations/failures.py` | none - the closed list of operation error codes and the two exceptions of the pipeline, moved unchanged from `extensions.py` (format) |
 | `src/agent_runner/operations/hold.py` | none - carries out the hub's hold of a send for the owner's confirmation (ADR-904 decision 8, the one reading for `telegram.send` and `mail.send`): acts when the hub says so and asks again after the hub's `retry_after_seconds`, `decision_missing` without the hub's schedule (rule E-76); `MAX_ASK_AGAIN` is the contract's bound (format, bound) |
 | `src/agent_runner/operations/journal.py` | SE-33 |
 | `src/agent_runner/operations/pipeline.py` | EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51 |
@@ -1551,6 +1554,7 @@ covers that.
 | `src/agent_runner/terminal/requests.py` | SE-14, SE-39 |
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
+| `src/agent_runner/vaultuse/address.py` | none - the public-address rule, moved unchanged from `web.py` (bound) |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport) |
 | `src/agent_runner/vaultuse/telegram.py` | none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off |
 | `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, through `operations/hold.py`, `decision_missing` without the hub's schedule) |
