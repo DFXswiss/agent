@@ -233,9 +233,11 @@ zone, so "by today" means the person's day.
 time part), `pr_closed`, `pr_missing`, `empty`, `prs_open` (a live pull request is `open`), `items_open` (a live item
 is not done). `reached` and `cancelled` carry none.
 
-**Figures** (answered with the state): `prs {total, merged, open, closed, missing}`, `items {total, done}`,
-`tasks {total}` – live rows only – and `missing`: the live pull requests that are not merged and the live items that
-are not done, by ID, in the order of section 7.
+**Figures** (answered with the state, in the milestone's `figures`): `prs {total, merged, open, closed, missing}`,
+`items {total, done}`, `tasks {total}` – live rows only. Beside them the function names what is `missing`: the live
+pull requests that are not merged and the live items that are not done, by ID, in the order of section 7. `missing`
+is no part of `figures`: the detail route answers it as its own field `missing {prs, items}`, with the pull requests
+of workgroups the reader cannot read left out (section 5), so a list never names a hidden row by ID.
 
 **Why these choices.**
 
@@ -509,7 +511,9 @@ commands.
 - **Transitions and notifications** (`test_evaluate.py`): the job and a write racing on one milestone record one
   transition and one notification; at risk → open → at risk notifies twice; overdue and reached once each; no
   notification for a recipient who left the organization; the job does nothing while the switch is off; an outcome
-  reported through `POST /v1/device/pr-outcomes` reaches the state on the next pass.
+  reported through `POST /v1/device/pr-outcomes` reaches the state on the next pass (`test_outcomes.py`: a session's
+  device reports its pull request closed, reopened and merged; the job turns the milestone at risk, open and reached,
+  one notification per transition to at risk and reached, latched against a later report).
 - **Operations** (`tests/platform/hub/operations/`, `tests/platform/runner/operations/`): the four types with the
   registration's clear fields, a link row of another task refused, a subagent's link, the profile categories, the
   formal checks, the contracts and fixtures (`tests/platform/contracts`).
