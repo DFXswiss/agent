@@ -395,11 +395,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - adr538: P3
 - risk: low
 
-### SE-22  How much of a tool call, output or patch is kept in an event
+### SE-22  How much of a tool call or output is kept in an event
 - where: `src/agent_runner/sessions/clip.py` `cap`, `clip`
 - names: agent_runner.sessions.clip:cap, agent_runner.sessions.clip:clip, agent_runner.sessions.clip:FIELD_CAP, agent_runner.sessions.clip:MAX_BODY, agent_runner.sessions.clip:CAPPED, agent_runner.sessions.clip:FIELDS
 - kind: threshold, policy-check
-- decides: that tool input, result and file patches keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound.
+- decides: that tool input and result keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound. Not part of this item: the reduction of a `session.tool` or `session.file` record to metadata before the cap (`agent_guest.contentfree`, owner decision of 2026-12-12), which is the contract's form of the record, applied alike by every guest and runner of the release - a file change has no patch to cap.
 - inputs: the guest record, constants of the installed code.
 - hub knows today: nothing (the content is sealed).
 - two devices differ: the task history shows more or less of the same action depending on the device release.

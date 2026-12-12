@@ -8,7 +8,8 @@
 //   müssen nach oben."; one below the other in the full width on one time axis, below one row with the range and the
 //   preview), the course of "net x% free" over time (`FreeChart`, ADR-091
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
-//   as bars over the range of its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
+//   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
+//   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
 //   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
@@ -27,7 +28,10 @@
 // On both: every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`,
 // ADR-091 sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir,
 // dass du das nachguckst."); the rows of the list (`loadSubscriptions`) add what only the owner can read – name,
-// status, use – and are joined with the figures by key. "Fable" (off by default, `?fable=1`; on, every figure is the
+// status, use – and are joined with the figures by key. Both are read side by side, and the page stands as soon as
+// the figures and the list are there (owner rule 2026-12-12: within 100 ms): the records are opened once the figures
+// are there (at once for the holder of the role `operator`, whose figures need their names), and the names follow
+// (`opening`, the hidden mark of `SubscriptionsLoadState`), a login only then. "Fable" (off by default, `?fable=1`; on, every figure is the
 // one of what is left for Fable – the variant `fable` of the summary –, off no Fable information anywhere: ADR-091
 // section 3a); the links between the two pages keep it. Only the user reads the pages (the data are the user's own
 // and, apart, those of other owners the user's sessions may use, grouped by organization, one shared with an
@@ -45,7 +49,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
 import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
-import { asksOwner, LOGIN_PARAM, loginPath } from '../../../core/subscriptions/subscriptions';
+import { asksOwner, LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
   entries,
@@ -65,13 +69,13 @@ import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
-import { HoursChart } from '../../subscriptions/HoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
 import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
 import { OwnerNames, TICK_MS, useTexts } from '../../subscriptions/texts';
-import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { useNamedSummary, useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
+import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
 
 const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
@@ -88,13 +92,18 @@ function useSubscriptionsPage(rangeId: string | null) {
   const { app } = useAppEnv();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  const { rows, error, reload } = useSubscriptions();
+  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed -
+  // at once for the holder of the role `operator`, whose figures need the names of the opened records
+  const named = useNamedSummary();
+  const [figured, setFigured] = useState(false);
+  const { rows, error, reload } = useSubscriptions(!named && !figured);
   const now = useNow(true, TICK_MS);
   // ADR-091 section 3a: off, no Fable information; on, everything as if only Fable were used
   const [fableValue, setFableValue] = useQueryParam(FABLE_KEY);
   const fable = fableValue === '1';
   const setFable = useCallback((on: boolean) => setFableValue(on ? '1' : null), [setFableValue]);
   const read = useSummary(rows, rangeId);
+  if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
   // the list joined with the figures of the variant of the switch "Fable", once both are there
   const page = useMemo(
@@ -133,7 +142,9 @@ function useSubscriptionsPage(rangeId: string | null) {
     next.delete(LOGIN_PARAM);
     setSearch(next, { replace: true });
   }, [wanted, search, setSearch]);
-  const login = rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary) ?? null;
+  // a login starts once its record is opened (whether it holds its own mailbox decides how it runs)
+  const login =
+    rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary && !opening(row)) ?? null;
   // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
   // ID) goes there
   const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
@@ -372,11 +383,13 @@ function Charts({
   variant,
   rangeId,
   onRange,
+  use,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
+  readonly use: TokenUse;
 }) {
   const { t } = useTexts();
   // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
@@ -400,7 +413,13 @@ function Charts({
         now={state.now}
       />
       {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <HoursChart range={range} course={variant.history?.series.map((series) => series.metric)} axis={course.axis} />
+      <TokenUseChart
+        range={range}
+        course={variant.history?.series.map((series) => series.metric)}
+        axis={course.axis}
+        hours={use.hours}
+        workspace={use.workspace}
+      />
     </section>
   );
 }
@@ -410,6 +429,9 @@ export function SubscriptionsScreen() {
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const state = useSubscriptionsPage(rangeId);
+  // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
+  // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
+  const use = useTokenUse(historyRange(rangeId));
   const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
@@ -438,7 +460,12 @@ export function SubscriptionsScreen() {
             aria-label={t('subscriptions.hours.title')}
             data-testid="subscriptions.charts"
           >
-            <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
+            <TokenUseChart
+              range={historyRange(rangeId)}
+              onRange={setRangeId}
+              hours={use.hours}
+              workspace={use.workspace}
+            />
           </section>
         </>
       )}
@@ -448,7 +475,7 @@ export function SubscriptionsScreen() {
         <>
           <LoginSection state={state} />
           <Figures state={state} variant={page.variant} found={page.entries} />
-          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} />
+          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
           <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}

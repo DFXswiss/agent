@@ -5,9 +5,9 @@
 // 1 MiB, the session fixes the code, the second run passes in a fresh VM, and the session opens a draft pull request.
 // Both run VMs are gone right after their runs; the hub stores no full log (ADR-080, addendum of 2026-12-12): the result
 // names the size of the output, kept nowhere, the hub holds no object of kind `log`, the chat card says "Full log not
-// kept by the hub" and the run's tail keeps its end; closing the task deletes the work VM at once (`task_closed`, or `session_ended` when the stop of the
-// session came first). The measured start times of the
-// run VMs go to the iteration's artefacts (`e2e-62/test-runs.json`). T1 only.
+// kept by the hub" and no stored result or event carries output; closing the task deletes the work VM at once
+// (`task_closed`, or `session_ended` when the stop of the session came first). The measured start times of the run VMs
+// go to the iteration's artefacts (`e2e-62/test-runs.json`). T1 only.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures/test.ts';
@@ -57,7 +57,8 @@ interface RunResult {
   readonly ready_ms: number;
   readonly duration_ms: number;
   readonly log: { bytes: number; kept: 'machine' | 'nowhere' } | null;
-  readonly tail: string;
+  /** Only in results stored before 2026-12-12: the hub keeps no output (owner decision of 2026-12-12). */
+  readonly tail?: string;
 }
 
 interface VmRow {
@@ -128,7 +129,8 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, no 
   expect(red.log!.bytes).toBeGreaterThan(1024 * 1024);
   expect(red.log!.bytes).toBeGreaterThan(expectedBytes);
   expect(red.log!.kept).toBe('nowhere');
-  expect(red.tail).toContain('FAILED (failures=1)');
+  // the hub stores no output (owner decision of 2026-12-12): neither the stored result nor the run's events carry it
+  expect(results.map((result) => result.tail)).toEqual([undefined, undefined]);
   // no code path wrote a log or a workspace copy to the hub
   expect(
     await orchestrator.hubQuery<{ n: number }>(
@@ -141,6 +143,7 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, no 
   expect(events.map((body) => [body.run_id, body.state])).toEqual(
     results.map((result) => [result.run_id, result.state]),
   );
+  expect(events.map((body) => 'tail' in body)).toEqual([false, false]);
 
   // Both run VMs went right after their runs; the work VM still runs.
   await expect
@@ -171,13 +174,12 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, no 
     ['created', true],
   ]);
 
-  // The chat shows both runs; the red run says that the hub keeps no full log (no viewer, no error), its tail stays.
+  // The chat shows both runs; the red run says that the hub keeps no full log (no viewer, no error).
   await expect(page.getByTestId('chat.test.run')).toHaveCount(2, { timeout: 30_000 });
   const card = page.getByTestId('chat.test.run').first();
   await expect(card.getByTestId('log.not-kept')).toHaveAttribute('data-kept', 'nowhere');
   await expect(card.getByTestId('log.not-kept')).toContainText('Full log not kept by the hub');
   await expect(card.getByTestId('log.open')).toHaveCount(0);
-  expect(red.tail).toContain('FAILED (failures=1)');
 
   // 2. Closing the task deletes its work VM at once.
   await page.getByTestId('task.close').click();

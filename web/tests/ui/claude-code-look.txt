@@ -7,7 +7,8 @@
 # `SESSION_FAILED` stands for the catalog's title of the failure reason, which the test puts in. A blank line between items is
 # asserted by the test (`gap-5`, one line of 20 px). Three colour names are the tab's own, lighter than Claude Code's
 # for WCAG AA (`theme.ts`, ADR-105 addendum "Still different"): `bar` (the grey on the prompt bar) and `addedSign`,
-# `removedSign` (the number and sign of a diff row).
+# `removedSign` (the number and sign of a diff row). A file change shows no diff rows: its event carries no patch since
+# the owner's decision of 2026-12-12 (ADR-025 addendum), so the tab says only what was changed, not how.
 
 ## header
 {claude| ▐}{claude,bg=black|▛███▛█}   {b|Claude Code} {inactive|v2.1.330}
@@ -98,17 +99,11 @@
 
 ## update
 {success|●} {b|Update}(app.py)
-{inactive|  ⎿  }Added {b|1} line, removed {b|1} line
-     {inactive| 1  }def add(a, b):
-     {removedSign,bg=diffRemoved| 2 -}{bg=diffRemoved|    return a - b}
-     {addedSign,bg=diffAdded| 2 +}{bg=diffAdded|    return a + b}
+{inactive|  ⎿  }Updated app.py
 
 ## write
 {success|●} {b|Write}(notes.md)
-{inactive|  ⎿  }Wrote {b|3} lines to notes.md
-     {inactive| 1 }# Notes
-     {inactive| 2 }
-     {inactive| 3 }add() now adds.
+{inactive|  ⎿  }Wrote notes.md
 
 ## turn
 {inactive|✻ Worked for 19s · done {done}}

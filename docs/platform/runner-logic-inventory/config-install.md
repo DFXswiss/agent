@@ -362,12 +362,12 @@
 - risk: medium
 
 ### MI-22  Saving and restoring the orchestrator's state across a VM switch
-- where: `src/agent_runner/orchestrator/moves.py` `step` (168), `save` (114), `restore` (139), `_newest_cred` (62), `vouches` (194); `src/agent_runner/orchestrator/vm_retire.py` `flush` (24), `checkpoints` (48)
-- names: `agent_runner.orchestrator.moves:step`, `agent_runner.orchestrator.moves:save`, `agent_runner.orchestrator.moves:restore`, `agent_runner.orchestrator.moves:_newest_cred`, `agent_runner.orchestrator.moves:vouches`, `agent_runner.orchestrator.vm_retire:flush`, `agent_runner.orchestrator.vm_retire:checkpoints`
+- where: `src/agent_runner/orchestrator/moves.py` `step` (268), `save` (177), `restore` (190), `measure` (243), `restore_ordered` (280), `_newest_cred` (97), `vouches` (304); `src/agent_runner/orchestrator/vm_retire.py` `flush` (41), `pause` (60), `checkpoints` (70)
+- names: `agent_runner.orchestrator.moves:step`, `agent_runner.orchestrator.moves:save`, `agent_runner.orchestrator.moves:restore`, `agent_runner.orchestrator.moves:measure`, `agent_runner.orchestrator.moves:restore_ordered`, `agent_runner.orchestrator.moves:_newest_cred`, `agent_runner.orchestrator.moves:vouches`, `agent_runner.orchestrator.vm_retire:flush`, `agent_runner.orchestrator.vm_retire:pause`, `agent_runner.orchestrator.vm_retire:checkpoints`
 - kind: local-state, choose, measure-decide
-- decides: When the claimed orchestrator's keys are read from a guest and kept, under which credential key epoch (the newest the device holds), when they are put into another VM, and that a paused orchestrator session without a checkpoint may still be moved by the golden switch because its state is kept here.
-- inputs: `runner.orchestrator`, `runner.orchestrator_state`, the session's current VM, the held `cred` scope keys.
-- hub knows today: nothing; the module says "never the hub: the row stays on this device".
+- decides: When the claimed orchestrator's keys are read from a guest and kept, under which credential key epoch (the newest the device holds), what the claim in the session's VM measures and when a change of it is reported to the hub, that a session with a handed-over orchestrator whose state is not kept is never moved by a VM switch (the binding hold), and that a paused orchestrator session without a checkpoint may still be moved by the golden switch because its state is kept here. The moment of the restore into another VM is no longer the device's choice: the hub orders it and the runner carries it out (`restore_ordered`).
+- inputs: `runner.orchestrator`, `runner.orchestrator_state`, the session's current VM, the held `cred` scope keys, the hub's step `restore`.
+- hub knows today: the claim the device measures and reports (`hub.agent.vm_claim`, outbox item `orchestrator_claim`), and that it orders the restore (`orchestrators` step `restore`); the kept state itself stays on the device ("never the hub: the row stays on this device").
 - two devices differ: The state exists on one device only, so a session that continues on another device loses its orchestrator and needs a new approval; the vouching changes which sessions a golden switch moves.
 - verdict: moves
 - why: ADR-538 section 2 already moves it: the guest seals its state to the central executor, which opens it for the new VM; the runner only stores ciphertext and carries it.

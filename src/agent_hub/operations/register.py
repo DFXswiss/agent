@@ -68,7 +68,11 @@ registration runs in one transaction:
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
    named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
-   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`). The
+   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
+   The child's device is decided before the decision is written (`children.child_device`): when the task's model is
+   chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
+   device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
+   no child is created and none is placed on another device, whatever the switch (ADR-641 section 2 as amended). The
    hub decides the model access of the child in the same transaction, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
@@ -109,6 +113,7 @@ from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIM
 from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
 from agent_hub.models import access
 from agent_hub.operations import children, dedupe, labels, limits, remote
@@ -137,6 +142,11 @@ IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 FUTURE_SKEW = timedelta(seconds=120)
 """How far `requested_at` may lie ahead of the hub clock (the signature window of 03-api.md section 1)."""
+CHILD_MODEL_REFUSAL = "model_not_allowed"
+"""The error code of a `subagent.request` denied because the task's model is chosen and the parent's device has not
+announced `task.model` (module docstring, step 5; ADR-641 section 2 as amended): an existing code of the closed list,
+so the runner of the parent's outdated device reads the answer - its copy of the list refuses a code it does not know,
+and its decision parser takes a denied answer only with `state`, `replayed` and `error_code`."""
 
 
 class DedupeRequest(Strict):
@@ -506,6 +516,28 @@ def _decide(
     return ("duplicate", None, held) if held is not None else ("accepted", None, None)
 
 
+def _child_placement(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    parent: Parent,
+    decision: tuple[str, str | None],
+    *,
+    now: datetime,
+    capacity_move: bool,
+) -> tuple[str, str | None, UUID | None]:
+    """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
+    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model is
+    refused (`CHILD_MODEL_REFUSAL`); every other decision unchanged, without a device."""
+    state, error_code = decision
+    if state != "accepted" or request.type != SUBAGENT_REQUEST:
+        return state, error_code, None
+    device = children.child_device(connection, task, parent, now, capacity_move=capacity_move)
+    if device is None:
+        return "denied", CHILD_MODEL_REFUSAL, None
+    return state, error_code, device
+
+
 @dataclass(frozen=True)
 class _Route:
     """What the routing of an accepted operation to a central executor reads (module docstring, step 4)."""
@@ -565,11 +597,14 @@ def register(
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
+    switches: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
-    start on another device (`agent_hub.operations.children`)."""
+    start on another device (`agent_hub.operations.children`). `switches` are the hub's features: with
+    `work_management` on, the task an accepted `person.request` captures gets its watchers
+    (`agent_hub.tasks.requests.create`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
@@ -626,6 +661,9 @@ def register(
         subagent_limits=subagent_limits,
     )
     duplicate_of = None if held is None else held.operation_id
+    state, error_code, device_of_child = _child_placement(
+        connection, request, task, parent, (state, error_code), now=now, capacity_move=capacity_move
+    )
     executor = _write_decision(
         connection,
         operation,
@@ -680,9 +718,9 @@ def register(
                 ),
             ),
             requested_model=request.child_model,
-            capacity_move=capacity_move,
+            device=device_of_child,
         )
-        if state == "accepted" and request.type == SUBAGENT_REQUEST
+        if device_of_child is not None
         else None
     )
     outcome.body = _answer(
@@ -707,6 +745,7 @@ def register(
             owner=_asker(task),
             now=now,
             effects=outcome.effects,
+            switches=switches,
         )
         outcome.body["request_task_id"] = str(captured)
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))

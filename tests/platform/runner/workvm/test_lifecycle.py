@@ -19,7 +19,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import RUN_CUT, RUN_HEAD, RUN_OUTPUT_LIMIT, CallFailed, WorkVms
+from agent_runner.workvm.manager import RUN_OUTPUT_LIMIT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, TASK, TASK_B, World, session
@@ -319,12 +319,9 @@ def test_a_long_job_names_its_log_on_the_machine_and_uploads_nothing(world: Worl
     world.run(body)
     finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
     assert finals[0]["log"] == {"bytes": RUN_OUTPUT_LIMIT + 10, "kept": "machine"}
-    # HOT-37: the event keeps the start and the end of the output, never more than RUN_OUTPUT_LIMIT characters
-    kept = finals[0]["output"]
-    assert len(kept) == RUN_OUTPUT_LIMIT
-    assert kept.startswith("x" * RUN_HEAD)
-    assert kept.endswith("x" * 100)
-    assert RUN_CUT in kept
+    # owner decision of 2026-12-12: the event keeps no output at all, only its size (the log stays on the machine)
+    assert all("output" not in final for final in finals)
+    assert finals[0]["output_bytes"] == RUN_OUTPUT_LIMIT + 10
     assert "log" not in finals[1]
 
 
