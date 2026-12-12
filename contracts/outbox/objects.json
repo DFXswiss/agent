@@ -1194,7 +1194,7 @@
     },
     "body_runtime": {
       "type": "object",
-      "description": "VM runtime of a platform device attributed to one session (12-billing.md section 4): 0 < runtime_ms <= to - from, at most one hour per item",
+      "description": "VM runtime of a platform device attributed to one session (12-billing.md section 4): 0 < runtime_ms <= to - from, at most one hour per item (to - from <= 1 h; a longer interval is refused request_invalid, ADR-1010 section 4)",
       "properties": {
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"

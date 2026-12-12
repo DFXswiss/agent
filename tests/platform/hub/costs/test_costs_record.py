@@ -156,6 +156,32 @@ def test_a_runtime_item_is_split_over_its_hours_by_length(costs: Costs) -> None:
     assert totals[f"memory:{memory}"] == 1024 * 1_200_000
 
 
+def test_a_runtime_item_is_at_most_one_hour_and_writes_a_bounded_number_of_hour_rows(costs: Costs) -> None:
+    """Review 2, defect 2: one item writes at most two hour rows per resource and price. The base handler refuses an
+    interval longer than one hour (`billing.outbox.MAX_INTERVAL`, the contract's bound; the runner sends a longer gap
+    in pieces), before the extension writes a counter or an hour row; an item at the bound is booked as before."""
+    now = costs.now()
+    base = _hour(now) - timedelta(hours=3)
+    costs.price("vcpu", "0.036", base - timedelta(hours=1))
+    _task, session = costs.session()
+    capacity = {"cpus": 2, "memory_mib": 1024, "disk_gib": 10}
+    # at the bound: exactly one hour across a whole hour, booked in full over its two hours
+    start = base + timedelta(minutes=30)
+    costs.runtime(session, start, start + timedelta(hours=1), **capacity)
+    found = costs.cost_rows(session)
+    assert len(found) == 2 * 4  # held, vcpu, memory and disk: two hours each
+    assert {row[0] for row in found} == {base, base + timedelta(hours=1)}
+    counters = costs.rows("SELECT resource, quantity FROM hub.reservation_counter WHERE session_id = %s", session)
+    assert dict(counters) == {"held": 3_600_000, "vcpu": 7_200_000, "memory": 1024 * 3_600_000, "disk": 36_000_000}
+    # above the bound by one millisecond, and a year: refused, nothing recorded, the counters unchanged
+    for begin, end in ((base - timedelta(milliseconds=1), base + timedelta(hours=1)), (now - timedelta(days=365), now)):
+        extra = {"from": format_time(begin), "to": format_time(end)}
+        assert costs.bill.runtime(session, 1000, extra=extra, **capacity) == ("rejected", "request_invalid")
+        assert costs.cost_rows(session) == found
+        after = costs.rows("SELECT resource, quantity FROM hub.reservation_counter WHERE session_id = %s", session)
+        assert after == counters
+
+
 def test_the_largest_remainder_of_the_split() -> None:
     at = datetime(2026, 11, 21, 10, 59, 59, tzinfo=UTC)
     assert record.hours(at, at) == [(0, at, at)]

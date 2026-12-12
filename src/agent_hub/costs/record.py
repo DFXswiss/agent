@@ -10,7 +10,9 @@ it belongs to, in its own transaction, so the hour table and the totals always a
   else the session's (`''` when neither is known);
 - `reserved(...)`: the `runtime` item (`agent_hub.consumption.outbox.record_reservation`) - every quantity it adds to
   `reservation_counter`, split over the UTC hours its interval covers in proportion to their length, largest remainder
-  first (`agent_hub.consumption.prices.shares`), so the parts add up to the quantity;
+  first (`agent_hub.consumption.prices.shares`), so the parts add up to the quantity; the base handler refuses an
+  interval longer than one hour (`agent_hub.billing.outbox.MAX_INTERVAL`), so one item touches at most two UTC hours
+  per resource and price;
 - the egress fold (`agent_hub.monitoring.rollup.EGRESS_HOURS`): the bytes of each folded bucket to the hour of the
   bucket's start, in SQL beside the fold's own statement.
 
