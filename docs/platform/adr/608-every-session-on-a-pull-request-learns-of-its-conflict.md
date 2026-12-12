@@ -275,3 +275,57 @@ the hub no longer calls current ... fresh through another device" ("Worst-case d
 through a device in the background only a link whose kept state is not current, one without one and a kept conflict;
 the hub sends the stream frame `pr_watch` to the readers of a link's workgroup when a report changed what they are
 shown, and a kept state newer than a device's answer wins over it in the row.
+
+## Amendment (2026-12-12, the bound)
+
+The owner restated the rule on 2026-12-12: every session whose pull request has a merge conflict is told and resolves
+it. Sections 1 to 3 did not make that hold. The hub's state that day had 24 links in `conflict`, and 5 of them were told.
+11 had a waiting notice although the task's session was live and idle. 510 links stayed `checking`, and conflicting
+pull requests of open tasks were not watched at all. The causes in the code before this amendment:
+
+- **a. Silent `checking`.** Every round that could not read a link reported a bare `checking`, so the hub could tell
+  nobody why: a session the device holds no record of, nobody who still writes, no identity, not connected, a repository
+  outside the list, the quota, GitHub's refusal or any failure (`agent_runner.github.watch._one`, `_link_round`,
+  `_unread`). The hub keeps a `checking` without a bound (§2).
+- **b. Idle sessions were the keeper's alone.** The watch left an idle or suspended session to the branch keeper's round
+  (`_watch_tells`). The keeper skips for reasons of its own that no report carries. A notice kept for the link was
+  handed only while the round read the key it names (§3), and `develop` replaces the base tip, and so the key, within
+  minutes. The kept notice then waited without end, and nobody else told the session.
+- **c. No order for a newer key.** A live session never gets a notice kept at the hub (§2), so a newer conflict depended
+  on the keeper (b) or on a turn's end (`in_turn`, §2). The hub saw `told_key` differ from `conflict_key` and did
+  nothing about it.
+- **d. A closed task's link was nobody's.** The link belongs to the task that opened it (§1), and the assignment took
+  only the links of open tasks. Once that task was closed, nobody watched the pull request, also while another open task
+  worked on it.
+
+The decision is now:
+
+1. **Adopted links (d).** A link with a sealed body and no outcome of a closed task, without a pending auto-merge
+   outcome, is watched for the open task that took part in it last in a working role (`hub.pr_involvement` of ADR-650:
+   `created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`). Its item names that task, its newest main
+   session, and the row's sealed body and origin, which that task's device opens like a link. Reports, notices and
+   starts count for that task. A conflict a session of another task was told of is none of its own.
+2. **The hub orders the telling (b, c).** Every assignment item carries `tell`. It is true for a conflict of an open
+   task whose current key no session of the watching task was told of, when a notice waits for the link or the key is
+   untold for 300 seconds (`TELL_AFTER_S`, two device ticks and a margin, since `conflict_at`, the first report of the
+   key). With `tell`, the device tells the session itself in every live state: an idle or suspended one too (resumed),
+   with the same prompt ID and text as the keeper's notice, so a conflict is still told once. A session in a turn that
+   took the same files on the same head stays `in_turn` until its turn ends, as in §2.
+3. **The device says why (a).** A report of `checking` or of an untold `conflict` carries `reason`. A link not read
+   carries `pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`,
+   `github` or `failed`. A conflict not told carries `handed`, `waiting`, `in_turn` or `keeper`. The hub keeps it with
+   the state (`pr_link_watch.reason`).
+4. **The bound, visible.** A link of an open task whose current conflict no session of the watching task was told of,
+   or that no report read, for 15 minutes (`BOUND_S`) is `untold` `{since, reason}`. It is shown in `GET
+   /v1/workgroups/{wg}/pr-links`, in the single link read and in `pr list` and `pr show`. The hub's own reasons come
+   first: `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` (the notice waits: a person's stop, a
+   failure a person must change, HOT-51 gave up, or the restart for a notice was used). Then comes the device's reason,
+   else `unreported`, `untold` or `unread`. The job `contexts.pr_watch_untold` (every 60 seconds) audits such a link on
+   the watching task as `pr.conflict {epoch, event: untold, reason}`, once per reason since the time it counts from.
+   This also holds where no device reports any more. The task's people and its owner read it with the task.
+
+The bound replaces the open end of "Worst-case delay". A conflict of a live session on an online device is told within
+about four minutes by the keeper, or within five to seven minutes by the watch on the hub's order. It is told in any
+case within 15 minutes, or it is `untold` with its reason and audited. A pull request from a fork is told like any other
+conflict: the session reports that it cannot write the fork. A pull request a task continues without any link, and that
+no task linked, is still watched only on the device (§1, `local_links`) and has no row at the hub.

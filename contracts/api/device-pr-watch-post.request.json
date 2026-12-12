@@ -64,6 +64,33 @@
           },
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_report"
+          },
+          "reason": {
+            "description": "ADR-608 (amendment of 2026-12-12): only with checking or conflict - why the device did not read the link (pending, unopened, owner_gone, no_owner, identity, not_connected, repo_not_allowed, quota, github, failed) or did not tell its conflict (handed, waiting, in_turn, keeper); null or absent: none given",
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "unopened",
+                  "owner_gone",
+                  "no_owner",
+                  "identity",
+                  "not_connected",
+                  "repo_not_allowed",
+                  "quota",
+                  "github",
+                  "failed",
+                  "handed",
+                  "waiting",
+                  "in_turn",
+                  "keeper"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

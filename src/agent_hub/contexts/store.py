@@ -807,10 +807,12 @@ def list_links(
     cursor: str | None,
     limit: int,
     now: datetime,
+    online_seconds: int,
     open_only: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
-    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`).
+    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
+    `untold` whether the link is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`).
     `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`), so a client
     that lists the open pull requests reads one page instead of every link the workgroup ever had."""
     where = "wg_id = %s"
@@ -828,10 +830,16 @@ def list_links(
     last = rows[limit - 1] if len(rows) > limit else None
     keys = [(row[0], row[1]) for row in rows[:limit]]
     found = watch.watches(connection, wg_id, keys, now=now)
+    untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
     merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
     return {
         "items": [
-            {**_link_row(row), "watch": found.get((row[0], row[1])), "auto_merge": merges[(row[0], row[1])]}
+            {
+                **_link_row(row),
+                "watch": found.get((row[0], row[1])),
+                "untold": untold.get((row[0], row[1])),
+                "auto_merge": merges[(row[0], row[1])],
+            }
             for row in rows[:limit]
         ],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),

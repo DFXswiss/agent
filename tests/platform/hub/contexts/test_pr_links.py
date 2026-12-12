@@ -53,6 +53,7 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
         **OPEN,
     }
     found["watch"] = None
+    found["untold"] = None  # ADR-608 amendment 2026-12-12: within the bound
     found["auto_merge"] = NO_AUTO_MERGE
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
@@ -131,6 +132,7 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
         "linked_by": None,
         "created_at": at,
         "watch": None,
+        "untold": None,
         "auto_merge": NO_AUTO_MERGE,
         **OPEN,
     }
@@ -305,6 +307,7 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
         **OPEN,
     }
     single["watch"] = None
+    single["untold"] = None
     single["auto_merge"] = NO_AUTO_MERGE
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
@@ -502,12 +505,12 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     expected = [{key: names.get(value, value) for key, value in item.items()} for item in shared["items"]]
     # the list and the browser's single read add `watch` (ADR-608), null without a report of the conflict watch, and
     # `auto_merge` (ADR-695 section 10 point 7)
-    watched = [{**item, "watch": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
+    watched = [{**item, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
     assert (status, page) == (200, {"items": watched, "next_cursor": None, "titles": {task: None}})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
-    assert found == (200, {**merged, "watch": None, "auto_merge": NO_AUTO_MERGE})
+    assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE})
     assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]

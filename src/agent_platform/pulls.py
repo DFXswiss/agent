@@ -210,6 +210,17 @@ def _watch(value: object) -> dict[str, Any] | None:
     return dict(value)
 
 
+def _untold(value: object) -> dict[str, str] | None:
+    """The hub's `untold` of a link (ADR-608, amendment of 2026-12-12): since when and why no session of the task was
+    told of its current conflict, or no report read it, past the bound; None when the hub names none or it has not the
+    contract's shape. The reason is the hub's, shown as it is (KONZEPT E-58)."""
+    if not isinstance(value, dict) or set(value) != {"since", "reason"}:
+        return None
+    if not isinstance(value["since"], str) or not isinstance(value["reason"], str):
+        return None
+    return {"since": value["since"], "reason": value["reason"]}
+
+
 def _count(value: object, limit: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= limit
 
@@ -303,6 +314,7 @@ def open_row(
         "repo": None,
         "number": None,
         "watch": _watch(row.get("watch")),
+        "untold": _untold(row.get("untold")),
         "adopted": None,
         "auto_merge": merge,
         "auto_merge_line": auto_merge_line(merge),
