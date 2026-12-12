@@ -3,6 +3,9 @@
 Status: Accepted in part (2026-12-09): the voice path (§1, §3–§5) with the coordinator's decisions D-835-1 (T1) and
 D-835-3 is built. The sealed attachments (§2: the audio of a voice message, documents, photos) are open until the owner
 decides D-835-2; until then files get a fixed text. This ADR amends ADR-706 §1 and §6; step 1 works without it.
+Amended by [ADR-911](911-telegram-forwarded-messages.md) (2026-12-10): a forwarded message - also a forwarded voice
+message or file - is no longer answered with the text-only reply; its text or caption reaches the orchestrator in a
+marked block, and what is not passed on is named there (§1).
 Amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12-10): the owner's directive decides
 D-835-2 for F1 - pictures and files become prompts with the file attached, and the orchestrator passes them on with
 `--attach`; `--file` stays refused in session mode, and the writes are not limited to the orchestrator's own workgroup
@@ -62,7 +65,8 @@ What exists after step 1 ([ADR-706](706-telegram-channel-of-the-hosted-orchestra
   each item of an album as a message of its own with the same `media_group_id`, and the runner answers the album's
   first item and settles the others without a text (`inbound._once_per_album`; the albums answered live in the
   daemon's memory, at most 256, `inbound.ALBUMS_MAX`).
-- A forwarded or edited voice message, a video, a sticker, an animation (a GIF, which Telegram sends with a `document`
+- A forwarded voice message is a forwarded message ([ADR-911](911-telegram-forwarded-messages.md)): it is not
+  transcribed, and its block names it as not passed on. An edited voice message, a video, a sticker, an animation (a GIF, which Telegram sends with a `document`
   field as well; `media.has_file` tells it apart) and every other kind keep the text-only answer, whose wording now
   names text and voice messages - also once per album (an album of videos; an album of photos and videos gets each
   of the two texts once).

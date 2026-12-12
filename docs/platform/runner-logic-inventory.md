@@ -63,7 +63,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 22 | 78 | 192 |
 | total | 433 | 54 | 95 | 582 |
 
-582 items in 815 modules; 347 modules decide nothing (their line in the module table names why).
+582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -1515,6 +1515,7 @@ covers that.
 | `src/agent_runner/telegram/bridge.py` | EC-03, TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10 |
 | `src/agent_runner/telegram/client.py` | TG-06, TG-10 |
 | `src/agent_runner/telegram/forms.py` | TG-04, TG-11 |
+| `src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (format); its only bound is the agent tool's prompt length |
 | `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
 | `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |

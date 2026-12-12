@@ -1,0 +1,6 @@
+{
+  "forwarded_group": {
+    "gap_s": 2.5,
+    "wait_s": 3
+  }
+}

@@ -4312,7 +4312,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    - Only a `message` with text from a person (`from.is_bot` false) in a private chat whose sender is in the record's
      `accounts` with that chat is a prompt. A sender who is not linked, a group, a supergroup, a channel post, a bot or
      any other update gets no answer (counted `refused`). A voice message of a linked account (`voice` with a
-     `file_id` and a `duration`, not forwarded, not edited; ADR-835) is a prompt as well, whose text the guest
+     `file_id` and a `duration`, not forwarded - a forwarded one is a forwarded message, below -, not edited;
+     ADR-835) is a prompt as well, whose text the guest
      transcribes: one over 10 minutes by its `duration` (`media.VOICE_MAX_SECONDS`) or over 20 MiB by its `file_size`
      gets the fixed "too long" or "too large" text before anything is downloaded; else, right before each hand-over
      (the session runs and its golden has the guest change `ADR-835`, else the update is kept as for an older guest),
@@ -4373,10 +4374,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
      once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
      A sticker,
-     an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages, pictures and files reach the orchestrator, once
-     per album too (an
-     album of videos); a service message in
+     an animation (which Telegram sends with a `document` field too), a video, an edited message or any other message without text of a linked
+     account gets the fixed text that only text and voice messages, pictures and files (and the text of forwarded
+     messages) reach the orchestrator, once per album too (an album of videos); a forwarded message (`forward_origin`, ADR-911) is a
+     prompt: its text or caption in a block marked as written by someone else, with its origin as far as Telegram
+     reveals it (`telegram.forwarded`), and its photo, file, voice message or other part named there as not passed
+     on (a forwarded picture or file is never attached); a forwarded `/start` is a forwarded message, never a link. The hub's answer to a taken status names the gap
+     and the wait (`forwarded_group` `{gap_s, wait_s}`, `03-api.md` §6.1; `inbound.take_group`): the own texts and
+     forwarded messages of one linked chat sent within `gap_s` (by their `date`) of each other form a group when one
+     of them is forwarded and their text fits a prompt: one prompt, in the order sent, with the first message's event
+     ID (`inbound.group`); its other messages are marked `delivering` with that ID at the first hand-over (the group is
+     then frozen) and settled with the first one's state, and the offset goes past the last one. A group, or a text of
+     the user, that ends the batch waits until `wait_s` after its `date` by the sync runtime's wall clock, at most
+     `wait_s` on the monotonic clock (`inbound.gather_wait`). Without the hub's values nothing is grouped and nothing
+     waits, and `decision_missing` is logged once. A service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
    - `/start <code>` of a person in a private chat while a `telegram.link` of the owner is open (`03-api.md` §4.10),
@@ -4548,7 +4559,9 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
    pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
    the quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
-   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908).
+   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908). A group's prompt (ADR-911 §2) keeps that line before each own text
+   of the group, and its receipt goes on every message of the group, the first one first (`inbound._receipts`), also
+   after the hub's `prompt_taken`.
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
@@ -4617,7 +4630,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
 German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
-files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
+files the user sends, and the text of messages the user forwards, reach the orchestrator (edited ones do not;
+`TEXT_ONLY`); the three texts of ADR-908
 for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
 (`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
 orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
