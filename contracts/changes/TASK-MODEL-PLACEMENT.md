@@ -21,7 +21,8 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
   ended a main session that still waited to start (`requested`) on a device without `task.model` when the task's model
   was chosen (`agent_hub.models.choice.replace_outdated`); the task continues by itself in a new session on a device
   that runs the model (a successor with a new session ID, also for a start without a prompt); only when a person
-  stopped or interrupted the waiting start does it continue with the next prompt. A subagent accepted before the model
+  interrupted the waiting start and no instruction was waiting does it continue with the next prompt (a start a
+  person stopped is never ended for the model: it is already `stopping` and ends `stopped`). A subagent accepted before the model
   was chosen that still waits to start on such a device is ended with the same reason (`failed` at the hub) and not
   continued; what its parent sees depends on where the child was placed. A child on the parent's own device: that
   device stops it at its next reconcile, at the earliest 60 s after the child was created

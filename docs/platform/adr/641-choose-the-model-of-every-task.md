@@ -185,8 +185,11 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   model) and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). Its successor
   (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
   a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); when nothing is
-  carried over and a person stopped or interrupted the waiting start, none follows and the task continues with the
-  next prompt; a start without a prompt (`start: true`) that nobody stopped or interrupted gets its successor as well. The ended start ran no agent, so the successor does not continue it: its device state names no
+  carried over and a person interrupted the waiting start, none follows and the task continues with the
+  next prompt; a start without a prompt (`start: true`) that nobody interrupted gets its successor as well, and so does an
+  interrupted start that holds a waiting instruction. A start a person stopped is never ended for the model: the
+  stop makes it `stopping` at once (`agent_hub.tasks.service.control`), and only a `requested` start is ended
+  (`OUTDATED_STARTS`); it ends `stopped`. The ended start ran no agent, so the successor does not continue it: its device state names no
   `resume_from` for it (the task's earlier ended session, none for a new task) and no `failovers` entry, and no
   checkpoint is refused because of it (`agent_hub.sessions.derive.ran_no_agent_sql`, also for a session refused for
   lack of capacity or moved off a failed device before it ever worked); its session row
