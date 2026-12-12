@@ -299,6 +299,34 @@ describe("one person's page", () => {
     await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #30'));
   });
 
+  it('keeps the first page of the chosen period when the one of the former period arrives after it', async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    open(`${COSTS}/people/${BOB}`, () => new Promise((resolve) => pending.push(resolve)));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.30d'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    // the new first page first, then the late one of Today: the tasks of 30 days stay, no loading line
+    await act(async () => pending[1]!(personAnswer(BOB, [personTask(task(1), 30, true)])));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #30'));
+    await act(async () => pending[0]!(personAnswer(BOB, [personTask(task(1), 1, true)])));
+    expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #30');
+    expect(screen.queryByTestId('costs.loading')).toBeNull();
+  });
+
+  it('keeps the failure of the chosen period when the first page of the former one fails after it', async () => {
+    const pending: ((failure: unknown) => void)[] = [];
+    open(`${COSTS}/people/${BOB}`, () => new Promise((_, reject) => pending.push(reject)));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.30d'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    // the new first page fails first, then the late failure of Today: the failure of 30 days stays
+    await act(async () => pending[1]!(new HubError('forbidden', 403)));
+    expect(await screen.findByTestId('costs.failed')).toHaveAttribute('data-code', 'forbidden');
+    await act(async () => pending[0]!(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('costs.loading')).toBeNull();
+  });
+
   it('answers zeros for a person without costs, and shows a failure of the first page', async () => {
     open(`${COSTS}/people/${BOB}`, () => personAnswer(BOB, []));
     expect(await screen.findByTestId('costs.person.none')).toHaveTextContent(

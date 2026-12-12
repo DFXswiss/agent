@@ -523,6 +523,34 @@ describe('the overview of the costs', () => {
     await waitFor(() => expect(text('costs.real.value')).toBe('$12.34'));
   });
 
+  it('keeps the figures of the chosen period when the answer of the former one arrives after them', async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    const { targets } = open(COSTS, () => new Promise((resolve) => pending.push(resolve)));
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.7d'));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    // the new answer first, then the late one of Today: the figures of 7 days stay, no loading line
+    await act(async () => pending[1]!(overview()));
+    await waitFor(() => expect(text('costs.real.value')).toBe('$12.34'));
+    await act(async () => pending[0]!({ ...overview({ real: 1_000_000 }), period: 'today' }));
+    expect(text('costs.real.value')).toBe('$12.34');
+    expect(screen.queryByTestId('costs.loading')).toBeNull();
+  });
+
+  it('keeps the failure of the chosen period when the former one fails after it', async () => {
+    const pending: ((failure: unknown) => void)[] = [];
+    const { targets } = open(COSTS, () => new Promise((_, reject) => pending.push(reject)));
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.7d'));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    // the new request fails first, then the late failure of Today: the failure of 7 days stays
+    await act(async () => pending[1]!(new HubError('forbidden', 403)));
+    await waitFor(() => expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'forbidden'));
+    await act(async () => pending[0]!(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('costs.loading')).toBeNull();
+  });
+
   it('shows no figure of the former period while the new one is read', async () => {
     const pending: ((value: unknown) => void)[] = [];
     open(COSTS, (target) => (paramsOf(target).period === 'today' ? overview() : new Promise((r) => pending.push(r))));
