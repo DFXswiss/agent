@@ -26,10 +26,10 @@ def test_job_is_an_owned_table() -> None:
 
 def test_the_same_request_keeps_the_same_identity() -> None:
     # A retried mention must land on the job it retries, not beside it.
-    first = job_id("DFXswiss/backend", "5178", "pr-review")
-    again = job_id("dfxswiss/BACKEND", "5178", "pr-review")
+    first = job_id("DFXswiss/product", "5178", "pr-review")
+    again = job_id("dfxswiss/PRODUCT", "5178", "pr-review")
     assert first == again
-    assert first.startswith("dfxswiss_backend__5178__pr_review__")
+    assert first.startswith("dfxswiss_product__5178__pr_review__")
 
 
 @pytest.mark.parametrize(

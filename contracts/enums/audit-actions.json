@@ -1442,6 +1442,22 @@
       "group": "credential"
     },
     {
+      "action": "vault.telegram",
+      "group": "credential"
+    },
+    {
+      "action": "vault.send",
+      "group": "credential"
+    },
+    {
+      "action": "vault.decision",
+      "group": "credential"
+    },
+    {
+      "action": "read.me.vault_confirmations",
+      "group": "read"
+    },
+    {
       "action": "read.vault.items",
       "group": "read"
     },

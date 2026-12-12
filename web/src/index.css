@@ -47,15 +47,29 @@
     font-family: theme('fontFamily.sans');
   }
 
+  /* Section 12.3a: the colours are the tokens of the theme (`theme/tokens.ts`); their two sets are base styles of
+     the Tailwind configuration, the light one being the look of the base. */
   body {
-    background-color: theme('colors.gray.50');
-    color: theme('colors.gray.900');
+    background-color: rgb(var(--theme-surface-page));
+    color: rgb(var(--theme-text));
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* In the dark theme a text field, a select and a text area stand on the theme's surface instead of the browser's
+     own dark field colour, which differs per browser; the light theme keeps the browser's white. `:where` keeps the
+     rule below every class, so a field with a background class keeps it. */
+  :where(:root[data-theme='dark'])
+    :where(
+      input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+      select,
+      textarea
+    ) {
+    background-color: rgb(var(--theme-surface));
   }
 
   /* Section 12.3: the keyboard focus is always visible. */
   :focus-visible {
-    outline: 2px solid theme('colors.blue.700');
+    outline: 2px solid rgb(var(--theme-focus));
     outline-offset: 2px;
   }
 
@@ -85,8 +99,10 @@
   background: url('./assets/dfx-logo.svg') no-repeat center / contain;
 }
 
-/* The same logo with white letters for the navy header of the landing page (section 2.4a). */
-.dfx-logo.dfx-logo-light {
+/* The same logo with white letters for the navy header of the landing page (section 2.4a) and for the header of the
+   dark theme (section 12.3a). */
+.dfx-logo.dfx-logo-light,
+:root[data-theme='dark'] .dfx-logo {
   background-image: url('./assets/dfx-logo-light.svg');
 }
 

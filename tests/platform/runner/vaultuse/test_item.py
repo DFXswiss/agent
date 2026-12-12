@@ -192,7 +192,7 @@ def test_a_record_that_does_not_verify_or_fit_is_never_used(
 ) -> None:
     answer = dict(_bad_answers())[case]()
 
-    async def ask(*_args: Any) -> dict[str, Any]:
+    async def ask(*_args: Any, **_named: Any) -> dict[str, Any]:
         return answer  # the hub is not trusted (00 section 3 B2): also an answer outside its contract
 
     monkeypatch.setattr(item, "ask", ask)

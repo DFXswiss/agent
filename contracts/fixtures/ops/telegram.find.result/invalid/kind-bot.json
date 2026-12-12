@@ -1,0 +1,13 @@
+{
+  "chat": {
+    "id": "-1001234567890",
+    "kind": "bot",
+    "title": "Example channel",
+    "username": "example_channel",
+    "unread": null,
+    "last_date": "2026-12-11T10:00:00.000Z"
+  },
+  "chats": [],
+  "messages": [],
+  "truncated": false
+}

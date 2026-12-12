@@ -4,16 +4,17 @@ import { useI18n } from '../../i18n';
 
 const RING = 'h-4 w-4 shrink-0';
 
-/** The fixed visual mark for the situation the hub names on a task. */
+/** The fixed visual mark for the situation the hub names on a task. The disc of a closed task, its check and the
+ *  track of a running one are tokens of the theme (`theme/tokens.ts`); the status colours are the same in both. */
 function SituationIcon({ situation }: { readonly situation: AttentionRow['situation'] }) {
   if (situation === null) {
     return (
       <svg className={RING} viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="8" cy="8" r="7" fill="#0b1426" />
+        <circle cx="8" cy="8" r="7" className="fill-theme-mark-closed" />
         <path
           d="m4.5 8 2.2 2.2 4.8-5"
           fill="none"
-          stroke="white"
+          className="stroke-theme-mark-closed-check"
           strokeWidth="1.7"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -54,7 +55,7 @@ function SituationIcon({ situation }: { readonly situation: AttentionRow['situat
   const waiting = situation === 'answer' || situation === 'person' || situation === 'merge' || situation === 'decision';
   return (
     <svg className={RING} viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" fill="none" stroke="#dde5f0" strokeWidth="2" />
+      <circle cx="8" cy="8" r="6" fill="none" className="stroke-gray-200" strokeWidth="2" />
       <circle
         cx="8"
         cy="8"
