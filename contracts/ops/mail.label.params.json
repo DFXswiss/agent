@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/mail.label.params.json",
+  "title": "operation mail.label params",
+  "description": "Parameters of the operation type mail.label (03-api.md section 9, ADR-904 stage S2a): set or clear flags of one mail and/or move it; additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_mail_label"
+}

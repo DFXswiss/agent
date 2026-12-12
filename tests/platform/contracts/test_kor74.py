@@ -20,6 +20,6 @@ def test_the_mailbox_of_a_check_request_is_the_credential_body() -> None:
         ["imap_password"],
         ["oauth"],
     ]
-    assert [set(form["properties"]) - {"imap_password", "oauth"} for form in forms] == [
-        {"imap_host", "imap_port", "imap_user", "email", "name", "purpose", "use"}
-    ] * 2
+    common = {"imap_host", "imap_port", "imap_user", "email", "name", "purpose", "use"}
+    smtp = {"smtp_host", "smtp_port", "smtp_saves_sent"}  # ADR-904 stage S2a: its SMTP sign-in is the IMAP password
+    assert [set(form["properties"]) - {"imap_password", "oauth"} for form in forms] == [common | smtp, common]
