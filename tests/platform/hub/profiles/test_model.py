@@ -132,6 +132,15 @@ def test_a_web_request_with_a_vault_item_is_a_write() -> None:
     assert not any("web.request" in BUILTIN[name].operations for name in ("read_only", "review", "merge", "analysis"))
 
 
+def test_writing_to_a_mailbox_is_a_write() -> None:
+    """ADR-904 stage S2a: `mail.draft`, `mail.send` and `mail.label` change a mailbox, so they are of class `write` -
+    the development role has them, the read-only, review and merge roles do not (reading stays `mail.find`)."""
+    for name in ("mail.draft", "mail.send", "mail.label"):
+        assert CLASSES[name] == model.WRITE
+        assert name in BUILTIN["development"].operations
+        assert not any(name in BUILTIN[role].operations for role in ("read_only", "review", "merge", "analysis"))
+
+
 def test_roles_are_derived_from_the_classes() -> None:
     assert set(BUILTIN) == {
         "read_only",
