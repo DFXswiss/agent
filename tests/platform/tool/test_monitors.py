@@ -97,10 +97,11 @@ def test_monitor_list(tool: Tool, hub: HubFake, account: User) -> None:
     paused["wakes_last_hour"] = 7
     plain = record(second, open_hits=None)
     rows: list[Any] = [paused, plain, "junk", {"task_id": 1}]
-    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, {"monitors": rows}))
+    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, {"monitors": rows, "truncated": False}))
     code, listed = tool.run("monitor", "list")
     assert code == 0, listed
     assert listed["monitors"] == [paused, plain]
+    assert listed["truncated"] is False
     assert listed["lines"] == [
         f"{first}  paused (wake_cap)  every 180s  check v3  last ok 2026-12-11T09:57:00.000Z  open hits 1  wakes 7/6"
         " per hour",
@@ -109,9 +110,36 @@ def test_monitor_list(tool: Tool, hub: HubFake, account: User) -> None:
     assert account.id
 
 
-def test_monitor_list_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account: User) -> None:
-    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, {"monitors": None}))
-    assert tool.run("monitor", "list")[1]["reason"] == "response_invalid"
+def test_monitor_list_says_when_the_hub_cut_it(tool: Tool, hub: HubFake, account: User) -> None:
+    task = uuid7()
+    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, {"monitors": [record(task)], "truncated": True}))
+    code, listed = tool.run("monitor", "list")
+    assert code == 0, listed
+    assert listed["truncated"] is True
+    assert listed["lines"] == [
+        f"{task}  running  every 180s  check none  last ok never  open hits 0  wakes 0/6 per hour",
+        monitors.CUT_LINE,
+    ]
+    assert account.id
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"monitors": None, "truncated": False},
+        {"monitors": []},
+        {"monitors": [], "truncated": "yes"},
+        {"monitors": [], "truncated": None},
+        {"monitors": [], "truncated": 1},
+    ],
+)
+def test_monitor_list_refuses_a_malformed_answer(
+    tool: Tool, hub: HubFake, account: User, answer: dict[str, Any]
+) -> None:
+    hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, answer))
+    code, refused = tool.run("monitor", "list")
+    assert code != 0
+    assert (refused["error"], refused["reason"]) == ("hub_refused", "response_invalid")
     assert account.id
 
 

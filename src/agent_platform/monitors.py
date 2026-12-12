@@ -1,7 +1,8 @@
 """Monitors of tasks (ADR-940 sections 6 to 8, package P3a): the agent tool's side of the working mode `monitor`.
 
-- `monitor list`: the monitors of the tasks the user reads, newest change first (`GET /v1/monitors`), every record and
-  one line per monitor (`monitor_line`);
+- `monitor list`: the monitors of the tasks the user reads, newest change first (`GET /v1/monitors`), every record,
+  one line per monitor (`monitor_line`) and the hub's `truncated`, with a last line (`CUT_LINE`) when the list is cut
+  (a `truncated` that is no boolean is `response_invalid`);
 - `monitor show --task ID`: one task's monitor (`GET /v1/tasks/{task}/monitor`), the record, its line and one line per
   open hit (`hit_line`); a read, it wakes nothing;
 - `task pause --task ID` / `task resume --task ID`: `PUT /v1/tasks/{task}/monitor` with `{"paused": true|false}` (a
@@ -36,6 +37,8 @@ MAX_INTERVAL_S = 86_400
 """The bounds of the interval (`agent_hub.monitor.rules`, ADR-940 section 3)."""
 _INTERVAL = re.compile(r"([0-9]{1,6})([smh]?)")
 _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600}
+CUT_LINE = "the list is cut: these are the most recently changed monitors, more exist"
+"""The last line of `monitor list` when the hub says `truncated` (it answers at most 100 monitors)."""
 
 
 def interval_seconds(text: str) -> int:
@@ -108,12 +111,18 @@ def hit_line(hit: Mapping[str, Any]) -> str:
 
 
 def monitor_list(account: Account) -> dict[str, Any]:
-    """The monitors the user reads, in the hub's order."""
-    rows = account.call("GET", "/v1/monitors").get("monitors")
-    if not isinstance(rows, list):
+    """The monitors the user reads, in the hub's order, with the hub's `truncated`: when the hub cut the list (it
+    answers at most `LIST_MAX` monitors), a last line says so."""
+    answer = account.call("GET", "/v1/monitors")
+    rows, truncated = answer.get("monitors"), answer.get("truncated")
+    # the hub's flag, as `githubhooks.hooks` takes it: no boolean is an answer that does not verify
+    if not isinstance(rows, list) or not isinstance(truncated, bool):
         raise PlatformError("hub_refused", reason="response_invalid")
     monitors = [row for row in rows if isinstance(row, dict) and isinstance(row.get("task_id"), str)]
-    return {"monitors": monitors, "lines": [monitor_line(row) for row in monitors]}
+    lines = [monitor_line(row) for row in monitors]
+    if truncated:
+        lines.append(CUT_LINE)
+    return {"monitors": monitors, "truncated": truncated, "lines": lines}
 
 
 def monitor_show(account: Account, task: str) -> dict[str, Any]:

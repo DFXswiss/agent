@@ -677,7 +677,8 @@ cleared hit. The session then reports, ending with `result: ❗ …` when your u
 
 ```sh
 agent-platform task create --wg <wg_id> --text - --monitor 5m  < prompt.txt   # = --mode monitor, check every 5 min
-agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits)
+agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits);
+                                                # at most 100, a cut list says so (truncated true, a last line)
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once

@@ -349,10 +349,10 @@
 - risk: medium
 
 ### MI-21  The runner's own copy of the hub's rule for orchestrator requests
-- where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (40), `ORCHESTRATION_WRITES` (22), `AGENT_ROUTES` (37); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
+- where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
 - names: `agent_runner.orchestrator.scope:relay_allowed`, `agent_runner.orchestrator.scope:ORCHESTRATION_WRITES`, `agent_runner.orchestrator.scope:AGENT_ROUTES`, `agent_runner.orchestrator.journal:hub_relay`
 - kind: policy-check, admit
-- decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, nine named writes); anything else is answered `refused` on the device.
+- decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
 - inputs: The session's effective profile name, method and target of the request.
 - hub knows today: The hub decides the same thing too: `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (the module says a test holds both equal). A request refused on the device never reaches the hub, so the hub does not see it.
 - two devices differ: After a release that adds a write, a device on the older version refuses what the hub allows; the same orchestrator works or not depending on its device.
