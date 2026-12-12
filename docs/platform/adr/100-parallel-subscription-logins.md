@@ -255,7 +255,8 @@ following parts of §4 and of the consequences; the rest stands.
   is the frame and `final` false, with the plaintext `{frame, image}` (`contracts/requests/claude.login.picture.json`).
   The response body is sealed, so the hub cannot refuse a picture inside it; the contract is the rule: the request
   service checks every `claude.login` response body against `claude.login.response.json` before it seals it and
-  refuses one that breaks it (`agent_runner.requests.service.check_body`, reason `format`).
+  refuses one that breaks it (`agent_runner.requests.service.check_body`, reason `format`; the check is code,
+  `agent_runner.requests.shape`, held to every fixture of the contract - the daemon reads no contract file).
 - **The hub only relays the picture**, like the live picture of ADR-085 §6: the unlogged table `hub.request_picture`
   (migration `20261212144627_request_pictures`) holds at most the newest picture per login request - an older or
   equal frame is dropped - and `GET /v1/device-requests/{id}` names it as `picture {frame, envelope}`: the newest

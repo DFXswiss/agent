@@ -50,7 +50,8 @@ for ever (rule E-66). Breaking for the removed field:
 The response body is sealed: the hub cannot refuse a picture inside a stored response. The contract is the rule: the
 runner's request service checks every `claude.login` response body against `requests/claude.login.response.json`
 before it seals it and refuses one that breaks it (`agent_runner.requests.service.check_body`, `ResponseFormat`, reason
-`format`), and the clients refuse such a `verify` as not following the contract.
+`format`) - a check in code (`agent_runner.requests.shape`, held to every fixture of the contract), since the daemon reads
+no contract file at run time -, and the clients refuse such a `verify` as not following the contract.
 
 ## The context checkpoint (ADR-072 addendum 2026-12-12)
 

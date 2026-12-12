@@ -63,7 +63,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 22 | 79 | 193 |
 | total | 433 | 54 | 96 | 583 |
 
-583 items in 845 modules; 369 modules decide nothing (their line in the module table names why).
+583 items in 848 modules; 372 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -1418,6 +1418,7 @@ covers that.
 | `src/agent_runner/requests/hints.py` | none - parsing hub hint |
 | `src/agent_runner/requests/reconcile.py` | none - step wiring only |
 | `src/agent_runner/requests/service.py` | SE-42, SE-62, SE-64 |
+| `src/agent_runner/requests/shape.py` | none - the form of a `claude.login` response as its contract states it (format) |
 | `src/agent_runner/requests/tasks.py` | none - task wiring only |
 | `src/agent_runner/retention/__init__.py` | none - empty file |
 | `src/agent_runner/retention/tasks.py` | MI-19 |

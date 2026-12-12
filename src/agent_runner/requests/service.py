@@ -70,14 +70,11 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cache
-from pathlib import Path
 from typing import Any, cast
 
 from psycopg import AsyncConnection
 
-from agent_guest.schema import SchemaSet, pointers
-from agent_runner import bulkio, registry
+from agent_runner import registry
 from agent_runner.crypto import request as request_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -90,6 +87,7 @@ from agent_runner.orgs.db import session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.reconcile.hints import wake
+from agent_runner.requests import shape
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
@@ -135,10 +133,6 @@ def expiry(kind: str) -> float:
     return EXPIRY_BY_KIND.get(kind, EXPIRY_S)
 
 
-CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
-"""The contracts of this installation's tree (the runner runs from its checkout, `agent_runner.vm.golden`)."""
-
-
 class ResponseFormat(ValueError):
     """A response body that breaks its kind's contract (`requests/<kind>.response.json`): never sealed (reason
     `format`)."""
@@ -146,26 +140,19 @@ class ResponseFormat(ValueError):
     reason = "format"
 
 
-@cache
-def _schemas() -> SchemaSet:
-    return SchemaSet(CONTRACTS)
-
-
-CHECKED_KINDS = frozenset({"claude.login"})
-"""The kinds whose response bodies are checked against their contract before they are sealed: `claude.login`, whose
-contract holds the owner's rule of 2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
+CHECKS: Mapping[str, Callable[[Mapping[str, object]], bool]] = {"claude.login": shape.login_response}
+"""The kinds whose response bodies are checked against their contract before they are sealed, each by a check in
+code (`requests.shape`; the daemon reads no file of the tree): `claude.login`, whose contract holds the owner's rule of
+2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
 
 
 def check_body(kind: str, body: Mapping[str, object]) -> None:
-    """`ResponseFormat` unless `body` follows `requests/<kind>.response.json` (kinds of `CHECKED_KINDS`). The
-    contract is the rule: a stored `verify` of `claude.login` is `{step, frame}` and carries no picture since the
-    owner's decision of 2026-12-12 (the picture goes through the hub's relay, `RequestService.picture`)."""
-    if kind not in CHECKED_KINDS:
-        return
-    rel = f"requests/{kind}.response.json"
-    violations = _schemas().errors(rel, dict(body))
-    if violations:
-        raise ResponseFormat(f"format: {kind} response breaks its contract at {pointers(violations)}")
+    """`ResponseFormat` unless `body` follows `requests/<kind>.response.json` (kinds of `CHECKS`). The contract is the
+    rule: a stored `verify` of `claude.login` is `{step, frame}` and carries no picture since the owner's decision of
+    2026-12-12 (the picture goes through the hub's relay, `RequestService.picture`)."""
+    check = CHECKS.get(kind)
+    if check is not None and not check(body):
+        raise ResponseFormat(f"format: a {kind} response that breaks its contract")
 
 
 ACTIVE, ANSWERED, FAILED, ABANDONED, REJECTED = "active", "answered", "failed", "abandoned", "rejected"
@@ -705,9 +692,9 @@ class RequestService:
         The body is checked against its kind's contract before anything is sealed (`check_body`, `ResponseFormat`,
         reason `format`): the hub cannot read a sealed response and keeps it for ever, so a body the contract does not
         allow - such as a picture in a `verify` of `claude.login`, the owner's decision of 2026-12-12 - never leaves
-        the device; a picture goes through `picture`. The check - and the first load of the schema - runs in the worker
-        pool, off the event loop (`bulkio.run`)."""
-        await bulkio.run(check_body, request.kind, body)
+        the device; a picture goes through `picture`. The check is code of a few comparisons (`requests.shape`): it
+        reads no file and does not block the loop."""
+        check_body(request.kind, body)
         async with self.lock(request.id):
             async with session(self.context.pool) as conn:
                 await conn.execute(

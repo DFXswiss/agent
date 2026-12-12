@@ -123,7 +123,7 @@ def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn:
         )
         assert relayed == PICTURE
         assert env.hub.bodies(request_id) == [{"step": "verify", "frame": 2}, {"step": "done"}]
-        assert refused == ["format|format: claude.login response breaks its contract at ['/image', '']"]
+        assert refused == ["format|format: a claude.login response that breaks its contract"]
         assert await state(env, request_id) == ("answered", 2)
 
     run(store_dsn, body)
