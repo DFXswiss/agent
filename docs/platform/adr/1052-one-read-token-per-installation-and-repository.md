@@ -72,6 +72,20 @@ reads in `github.comment` (`REVIEW.md` and `CONTRIBUTING.md` at the base, the co
 base reads of the keeper, the watch and `github.merge_base` of the same two commits are answered from the cache without
 a request.
 
+### 5. The CI controller's list of open pull requests with GraphQL
+
+The CI controller (`agent_runner.ci`) uses the same App installation and polls every configured repository every
+`poll_seconds` (60 s): the open pull requests (one REST page per hundred, up to ten), the newest 100 comments of the
+repository (`orders`), `.agent/ci.json` of the base per followed head, the migration gate's reads, and the comments of
+a held head at most once per poll (`first_review`). Every `GET` already goes with `If-None-Match` (`AppGitHub.cache`),
+so only a changed answer is counted - but in an active repository the list of open pull requests changes between
+almost every two polls. `open_pulls` now reads it with one GraphQL query per hundred (`open_pulls_query`, `query
+CiOpenPulls`, newest first as REST lists them) on the `graphql` budget, with REST's pages as the fallback (any failure
+or error, an answer outside the form, a pull request with more than one page of labels). The answers of an
+installation's tokens are kept under one key of the installation (`quota.installation_key`), so the objects named by
+their SHA and the guard's reads of section 4 outlive the hourly token. The comments of `orders` stay REST: GraphQL has
+no list of a repository's newest issue comments.
+
 ## Load figure
 
 `test_quota_app_reads.py::test_the_requests_of_each_operation_type_before_and_after` against the GitHub double: ten

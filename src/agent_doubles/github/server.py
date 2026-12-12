@@ -172,6 +172,7 @@ from agent_doubles.github.repos import (
     WorkflowRun,
     World,
     diff_trees,
+    iso,
     noreply_email,
     parse_iso,
     tarball,
@@ -464,6 +465,8 @@ BRIEF_PULL = "BriefPull"
 """The operation name of the brief read of one pull request (`agent_runner.github.pullquery`)."""
 BRIEF_FIELDS = "number title state isDraft url mergeable mergeStateStatus"
 """Fields the brief query must name (`agent_runner.github.pullquery.QUERY`); another form is a failure."""
+CI_OPEN_PULLS = "CiOpenPulls"
+"""The operation name of the CI controller's query of the open pull requests (`agent_runner.ci.github`)."""
 
 
 def graphql_error(mutation: str | None, kind: str, message: str) -> dict[str, Any]:
@@ -1988,7 +1991,54 @@ class _Handler(DoubleHandler):
             return self._background_pulls(call, query, variables)
         if query.startswith(f"query {BRIEF_PULL}("):
             return self._brief_pull(call, query, variables)
+        if query.startswith(f"query {CI_OPEN_PULLS}("):
+            return self._ci_open_pulls(call, variables)
         return None
+
+    def _ci_open_pulls(self, call: Call, variables: dict[str, Any]) -> Result:
+        """The CI controller's query of the open pull requests of a repository (`agent_runner.ci.github.
+        open_pulls_query`): ``repository { databaseId pullRequests(states: OPEN, first: 100, after, orderBy: CREATED_AT
+        DESC) }`` in the order and with the fields of ``GET …/pulls?state=open``, the cursor the index of the next one.
+        The repository is checked as that REST read: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``."""
+        owner, name, after = variables.get("owner"), variables.get("name"), variables.get("after")
+        if not isinstance(owner, str) or not isinstance(name, str) or not (after is None or isinstance(after, str)):
+            self.double.fail(f"{call.route.key}: malformed open pulls query")
+            return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
+        reading = replace(call, route=GET_PULL, params={"owner": owner, "repo": name, "number": "1"})
+        try:
+            self._check_repo_access(reading)
+        except Reply as refused:
+            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+            return 200, {"data": {"repository": None}, **graphql_error(None, kind, BACKGROUND_REFUSED)}, []
+        repo = reading.the_repo
+        listed = sorted(
+            (pull for pull in repo.pulls.values() if pull.state == "open"),
+            key=lambda pull: (pull.created, pull.number),
+            reverse=True,
+        )
+        start = int(after) if after is not None and after.isdigit() else 0
+        page = listed[start : start + 100]
+        nodes = []
+        for pull in page:
+            head, _base, _changes, _commits = render.pull_changes(repo, pull)
+            source = pull.source or repo
+            nodes.append(
+                {
+                    "number": pull.number,
+                    "title": pull.title,
+                    "isDraft": pull.draft,
+                    "createdAt": iso(pull.created),
+                    "headRefName": pull.head,
+                    "headRefOid": head,
+                    "baseRefName": pull.base,
+                    "headRepository": {"databaseId": source.id},
+                    "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": label} for label in pull.labels]},
+                }
+            )
+        more = start + 100 < len(listed)
+        info = {"hasNextPage": more, "endCursor": str(start + 100) if more else None}
+        found = {"databaseId": repo.id, "pullRequests": {"pageInfo": info, "nodes": nodes}}
+        return 200, {"data": {"repository": found}}, []
 
     def _brief_pull(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
         """The brief read of one pull request (`agent_runner.github.pullquery`): ``repository(owner, name) {

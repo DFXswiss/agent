@@ -9,11 +9,12 @@ written anywhere and never leave the controller.
 
 - `app`: `GET /app` with the app JWT -> the app's slug (`app_slug`), which the controller names to the runner for
   the merge gate;
-- `open_pulls`: `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha, base_ref, draft, created_at, head_ref,
-  same_repository, title, labels)`; `same_repository` compares GitHub's numeric repository IDs of head and base (a
-  release rule serves no fork, `repos.Repository.release`); `title` and the label names order the checks that wait
-  for room (`controller.priority_of`, ADR-817), `draft` and the label `ci` decide whether light checks start
-  (`controller.light_allowed`, ADR-889);
+- `open_pulls`: one GraphQL query per hundred open pull requests (`open_pulls_query`, `query CiOpenPulls`, on the
+  `graphql` budget; ADR-1052 section 5), else `GET /repos/{repo}/pulls?state=open` -> `Pull(number, head_sha,
+  base_ref, draft, created_at, head_ref, same_repository, title, labels)`; `same_repository` compares GitHub's
+  numeric repository IDs of head and base (a release rule serves no fork, `repos.Repository.release`); `title` and
+  the label names order the checks that wait for room (`controller.priority_of`, ADR-817), `draft` and the label
+  `ci` decide whether light checks start (`controller.light_allowed`, ADR-889);
 - `definition`: `GET /repos/{repo}/contents/.agent/ci.json?ref=<ref>` -> the file's bytes, None when it is missing
   (`read_definition`; the controller asks for the base branch of the pull request);
 - `archive`: `GET /repos/{repo}/tarball/<sha>` (one redirect to codeload, without the token) into a file of the spool
@@ -65,7 +66,8 @@ written anywhere and never leave the controller.
 Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
 failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
-is asked again with `If-None-Match` and its `304` is not counted.
+is asked again with `If-None-Match` and its `304` is not counted; the answers of an installation's tokens are kept
+under one key of the installation (`quota.installation_key`), so objects named by their SHA outlive the hourly token.
 """
 
 from __future__ import annotations
@@ -340,6 +342,73 @@ def _time(value: object) -> float | None:
         return None
 
 
+PULL_PAGES = 10
+"""At most this many pages of a hundred open pull requests (REST pages or GraphQL queries)."""
+OPEN_PULLS = "CiOpenPulls"
+OPEN_PULLS_QUERY = (
+    f"query {OPEN_PULLS}($owner: String!, $name: String!, $after: String) {{ repository(owner: $owner, name: $name) {{"
+    " databaseId pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: CREATED_AT, direction: DESC})"
+    " { pageInfo { hasNextPage endCursor } nodes { number title isDraft createdAt headRefName headRefOid baseRefName"
+    " headRepository { databaseId } labels(first: 100) { pageInfo { hasNextPage } nodes { name } } } } } }"
+)
+
+
+def _node_pull(node: object, base_id: object) -> dict[str, Any] | None:
+    """One pull request of the query in the form of `GET /repos/{repo}/pulls` as far as `_pull` reads it, None for a
+    node outside the form (the query then cannot answer)."""
+    if not isinstance(node, dict):
+        return None
+    labels = node.get("labels")
+    info = labels.get("pageInfo") if isinstance(labels, dict) else None
+    names = labels.get("nodes") if isinstance(labels, dict) else None
+    if not isinstance(info, dict) or info.get("hasNextPage") is not False or not isinstance(names, list):
+        return None  # more labels than one page: REST lists them all
+    head_repo = node.get("headRepository")
+    head_id = head_repo.get("databaseId") if isinstance(head_repo, dict) else None
+    return {
+        "number": node.get("number"),
+        "title": node.get("title"),
+        "draft": node.get("isDraft"),
+        "created_at": node.get("createdAt"),
+        "head": {"sha": node.get("headRefOid"), "ref": node.get("headRefName"), "repo": {"id": head_id}},
+        "base": {"ref": node.get("baseRefName"), "repo": {"id": base_id}},
+        "labels": names,
+    }
+
+
+async def open_pulls_query(client: GitHubClient, repo: str) -> list[dict[str, Any]] | None:
+    """The open pull requests of `repo`, newest first (REST's order of `GET /pulls`), with one GraphQL query per
+    hundred on GitHub's `graphql` budget instead of REST's pages on `core` (ADR-1052 section 5): in the form `_pull`
+    reads. None when the query cannot answer - any failure or error, an answer outside the form, a pull request with
+    more than one page of labels, more than `PULL_PAGES` pages: the caller reads REST's pages, as before."""
+    owner, name = repo.split("/", 1)
+    found: list[dict[str, Any]] = []
+    after: str | None = None
+    for _ in range(PULL_PAGES):
+        try:
+            data, errors = await client.graphql_read(OPEN_PULLS_QUERY, {"owner": owner, "name": name, "after": after})
+        except GitHubError:
+            return None
+        repository = data.get("repository") if isinstance(data, dict) else None
+        pulls = repository.get("pullRequests") if isinstance(repository, dict) else None
+        info = pulls.get("pageInfo") if isinstance(pulls, dict) else None
+        nodes = pulls.get("nodes") if isinstance(pulls, dict) else None
+        if errors or not isinstance(info, dict) or not isinstance(nodes, list):
+            return None
+        for node in nodes:
+            item = _node_pull(node, repository.get("databaseId") if isinstance(repository, dict) else None)
+            if item is None:
+                return None
+            found.append(item)
+        cursor = info.get("endCursor")
+        if info.get("hasNextPage") is not True:
+            return found
+        if not isinstance(cursor, str):
+            return None
+        after = cursor
+    return None
+
+
 async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | None:
     """`.agent/ci.json` at `ref` (module docstring, `definition`); also the merge gate's read of the base branch
     (`agent_runner.github.merge`). None when the file is missing; a failure is the client's `GitHubError`."""
@@ -374,7 +443,11 @@ class AppGitHub:
     `CHECK_RUNS_KEPT`, oldest out first. A run this map lost (a restart), or one that completed, is followed by a new
     run of that name on the next report; GitHub shows the newest."""
 
-    def _client(self, token: str) -> GitHubClient:
+    def _client(self, token: str, installation_id: int | None = None) -> GitHubClient:
+        """A client of `token`; of an installation's token (`installation_id`) its kept answers are the
+        installation's, so the token renewed every hour finds them (ADR-809 section 1): the controller mints every
+        token of an installation alike, without narrowing (`token`), so each reaches exactly what the one before did."""
+        key = None if installation_id is None else quota.installation_key(0, installation_id, None, {})
         return GitHubClient(
             api_url=self.config.api_url,
             web_url=web_url(self.config.api_url),
@@ -384,6 +457,7 @@ class AppGitHub:
             gate=self.gate,
             transport=self.transport,
             cache=self.cache,
+            cache_key=key,
         )
 
     def _jwt(self) -> str:
@@ -424,7 +498,7 @@ class AppGitHub:
             raise GitHubUnavailable("not_installed")
         try:
             token = await self.token(repository.installation_id)
-            async with self._client(token) as client:
+            async with self._client(token, repository.installation_id) as client:
                 return await act(client)
         except TextRefused:
             # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
@@ -436,9 +510,16 @@ class AppGitHub:
             raise GitHubUnavailable(error.kind) from None
 
     async def open_pulls(self, repository: Repository) -> list[Pull]:
-        items = await self._call(
-            repository, lambda client: client.items(f"/repos/{repository.repo}/pulls?state=open", max_pages=10)
-        )
+        """The open pull requests, newest first (module docstring, `open_pulls`): one GraphQL query per hundred
+        (`open_pulls_query`), REST's pages when the query cannot answer."""
+
+        async def read(client: GitHubClient) -> list[Any]:
+            found = await open_pulls_query(client, repository.repo)
+            if found is not None:
+                return found
+            return await client.items(f"/repos/{repository.repo}/pulls?state=open", max_pages=PULL_PAGES)
+
+        items = await self._call(repository, read)
         return [pull for pull in (_pull(item) for item in items) if pull is not None]
 
     async def definition(self, repository: Repository, ref: str) -> bytes | None:

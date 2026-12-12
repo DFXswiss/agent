@@ -17,8 +17,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from agent_doubles.ci.github import CiGitHub, Installation
+from agent_runner.ci import github as ci_github
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull, app_jwt, web_url
 from agent_runner.ci.repos import parse
+from agent_runner.github import gitobj
 
 from .kit import REPO, SHA, config, config_data, pull_item
 
@@ -122,7 +124,134 @@ def test_the_open_pull_requests_are_listed() -> None:
         Pull(7, SHA, "develop", created_at=opened, head_ref="feature"),
         Pull(8, "b" * 40, "main", draft=True, head_ref="feature"),
     ]
-    assert [path for method, path in double.journal if method == "POST"] == ["/app/installations/11/access_tokens"]
+    posts = [path for method, path in double.journal if method == "POST"]
+    assert posts == ["/app/installations/11/access_tokens", "/graphql", "/graphql"]  # one query per poll, no REST
+    assert ("GET", f"/repos/{REPO}/pulls") not in double.journal
+
+
+def test_the_query_and_the_rest_pages_list_the_same_pull_requests() -> None:
+    """The query of the open pull requests (ADR-1052 section 5) answers what REST's pages answer, also across pages."""
+    double = _github()
+    double.pulls[REPO] = [
+        pull_item(n, title=f"T{n}", labels=[{"name": "ci"}], created_at="2026-12-05T12:00:00Z") for n in range(1, 151)
+    ]
+    for item in double.pulls[REPO]:
+        item["base"]["repo"] = {"id": 501}  # GitHub names the base's repository on every one
+    double.pulls[REPO][3]["head"] = {"sha": SHA, "ref": "own", "repo": {"id": 501}}
+    double.pulls[REPO][4]["draft"] = True
+    repository = config().repositories[0]
+    queried = asyncio.run(_app(double).open_pulls(repository))
+    assert [method for method, path in double.journal if path == "/graphql"] == ["POST", "POST"]  # two pages
+    double.graphql = False
+    double.journal.clear()
+    read = asyncio.run(_app(double).open_pulls(repository))
+    assert ("GET", f"/repos/{REPO}/pulls") in double.journal
+    assert queried == read
+    assert len(read) == 150
+    assert read[3].same_repository
+    assert read[4].draft
+
+
+def _answering(*answers: Any) -> AppGitHub:
+    queue = list(answers)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "t", "expires_at": "2027-01-15T09:00:00Z"})
+        if request.url.path == "/graphql":
+            return httpx.Response(200, json=queue.pop(0))
+        return httpx.Response(200, json=[pull_item(7)])
+
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    return AppGitHub(config(), lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: NOW, sleep=sleep)
+
+
+def _page(nodes: list[Any], more: bool = False, cursor: Any = None, labels_more: bool = False) -> dict[str, Any]:
+    for node in nodes:
+        if isinstance(node, dict):
+            node.setdefault("labels", {"pageInfo": {"hasNextPage": labels_more}, "nodes": []})
+    info = {"hasNextPage": more, "endCursor": cursor}
+    return {"data": {"repository": {"databaseId": 501, "pullRequests": {"pageInfo": info, "nodes": nodes}}}}
+
+
+NODE = {"number": 9, "title": "Q", "isDraft": False, "headRefName": "f", "headRefOid": SHA, "baseRefName": "develop"}
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [{"errors": [{"type": "FORBIDDEN"}], "data": None}],  # refused
+        [{"data": {"repository": None}, "errors": [{"type": "NOT_FOUND"}]}],
+        [{"data": {"repository": {"pullRequests": None}}}],  # outside the form
+        [_page([dict(NODE)], labels_more=True)],  # more labels than one page
+        [{**_page([dict(NODE)]), "errors": [{"type": "SOMETHING"}]}],  # an error beside the data
+        [_page(["odd"])],
+        [_page([dict(NODE)], more=True, cursor=None)],  # a next page without a cursor
+        [_page([dict(NODE)], more=True, cursor="1")] * 10,  # more than `PULL_PAGES` pages
+    ],
+)
+def test_a_query_that_cannot_answer_leaves_the_list_to_rest(answers: list[Any]) -> None:
+    app = _answering(*[json.loads(json.dumps(answer)) for answer in answers])
+    assert [pull.number for pull in asyncio.run(app.open_pulls(config().repositories[0]))] == [7]
+
+
+def test_a_query_that_fails_leaves_the_list_to_rest() -> None:
+    double = _github()
+    double.faults["/graphql"] = [(502, {"message": "Server Error"})]
+    found = asyncio.run(_app(double).open_pulls(config().repositories[0]))
+    assert [pull.number for pull in found] == [7, 8]
+    assert ("GET", f"/repos/{REPO}/pulls") in double.journal
+
+
+def test_a_renewed_installation_token_finds_what_the_one_before_kept() -> None:
+    """The answers of an installation's tokens are kept under one key of the installation (ADR-809 section 1): an
+    object named by its SHA, read with the token before the renewal, needs no request with the new token."""
+    double = _github()
+    blob = gitobj.blob_sha(b"-- requires: x\n")
+    double.blobs[(REPO, blob)] = b"-- requires: x\n"
+    double.expires_at = "2027-01-15T08:20:00Z"  # NOW + 1200 s
+    clock = [NOW]
+    app = _app(double, clock)
+    repository = config().repositories[0]
+    asyncio.run(app.blob(repository, blob))
+    clock[0] = NOW + 1000  # within the margin: a new token
+    double.expires_at = "2027-01-15T09:20:00Z"
+    assert asyncio.run(app.blob(repository, blob)) == b"-- requires: x\n"
+    assert sum(1 for _method, path in double.journal if path.endswith("/access_tokens")) == 2
+    assert sum(1 for _method, path in double.journal if "/git/blobs/" in path) == 1
+
+
+def test_the_query_answers_the_list_from_one_page() -> None:
+    app = _answering(_page([dict(NODE, headRepository={"databaseId": 501})]))
+    found = asyncio.run(app.open_pulls(config().repositories[0]))
+    assert found == [Pull(9, SHA, "develop", head_ref="f", same_repository=True, title="Q")]
+
+
+def test_each_poll_of_the_open_pull_requests_costs_no_core_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The load figure of the CI controller's list (ADR-1052 section 5): per repository and poll REST read one page per
+    hundred open pull requests, counted whenever the list changed since the poll before (an unchanged one answers `304`,
+    not counted); the query costs nothing on `core` and one `graphql` point per hundred."""
+    double = _github()
+    double.pulls[REPO] = [pull_item(n) for n in range(1, 91)]
+    repository = config().repositories[0]
+    figures = {}
+    for before in (True, False):
+        with monkeypatch.context() as patched:
+            if before:
+
+                async def no_query(*_args: Any) -> None:
+                    return None
+
+                patched.setattr(ci_github, "open_pulls_query", no_query)
+            double.journal.clear()
+            asyncio.run(_app(double).open_pulls(repository))
+        core = [path for method, path in double.journal if method == "GET"]
+        points = [path for method, path in double.journal if path == "/graphql"]
+        figures[before] = (len(core), len(points))
+    print(f"ADR-1052 CI open pull requests per poll (90 open), core and graphql: {figures[True]} -> {figures[False]}")
+    assert figures == {True: (1, 0), False: (0, 1)}
 
 
 def test_the_title_and_the_label_names_of_a_pull_request_are_read() -> None:
@@ -143,8 +272,10 @@ def test_the_title_and_the_label_names_of_a_pull_request_are_read() -> None:
 
 def test_a_pull_request_from_the_repository_itself_is_told_from_a_fork_by_repository_id() -> None:
     """A release rule serves no fork (spec 16 section 18.2): head and base are the same repository only when GitHub's
-    numeric repository IDs are equal - a fork may have the same owner/name text in its head label, never the ID."""
+    numeric repository IDs are equal - a fork may have the same owner/name text in its head label, never the ID. REST's
+    form, which names the base's repository per pull request (the query names it once, `open_pulls_query`)."""
     double = _github()
+    double.graphql = False
 
     def item(number: int, head_repo: object, base_repo: object, ref: object = "develop") -> dict[str, Any]:
         found = pull_item(number, head={"sha": SHA, "ref": ref, "repo": head_repo})
@@ -434,7 +565,7 @@ def test_the_installation_token_is_kept_until_shortly_before_it_expires() -> Non
     asyncio.run(app.open_pulls(repository))
     clock[0] = NOW + 1000  # within the margin of 300 s before the expiry
     asyncio.run(app.open_pulls(repository))
-    assert sum(1 for method, _path in double.journal if method == "POST") == 2
+    assert sum(1 for method, path in double.journal if method == "POST" and path.endswith("/access_tokens")) == 2
 
 
 @pytest.mark.parametrize(
