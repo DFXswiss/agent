@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-handovers-confirm.response.json",
+  "title": "POST /v1/device/renewal-handovers/confirm response",
+  "description": "Body of a successful response to POST /v1/device/renewal-handovers/confirm (03-api.md section 4.16a): empty.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
