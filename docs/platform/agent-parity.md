@@ -63,6 +63,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | task-consumption | screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, the comparison value (the charges are on the tab "Costs", ADR-642), runtime of sessions, work VMs and Macs, CPU and memory, the waiting and run time of test runs and work VM jobs with the reserved capacity – with the breakdown per session, work VM, test run and job, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477) | `task usage --task` | done |
 | task-order-consumption | screens/tasks (task overview and task list sorted by tokens, comparison value, CPU core time, memory peak, runtime or USD equivalent – `--order` `tokens`, `value`, `core_time`, `memory_peak`, `runtime` or `equivalent` – with the figures in each row; ADR-477 §4, §7) | `task overview --order`, `task list --order` | done |
 | market-prices | settings/billing (the market prices of the USD equivalent with their sources, for admins; ADR-477 §7) | `market-prices --org` | done |
+| costs-overview | screens/costs (cost monitoring `/o/:org/costs`, every person `/o/:org/costs/people`, every task `/o/:org/costs/tasks`: real and computed costs by type, model and person, the course and the top tasks; ADR-1010) | `costs overview --org --period --from --to --bucket --tz --all-people --all-tasks` | done |
+| costs-person | screens/costs (one person's tasks `/o/:org/costs/people/:user` with their real and computed costs, 50 per page; ADR-1010) | `costs person --org --user --period --from --to --bucket --tz --before` | done |
 | credential-list | settings/credentials | `credentials list` | done |
 | credential-claude-login | settings/credentials | `claude connect`, `claude setup-token` | done |
 | credential-claude-relay | settings/credentials | `claude login --device --mode --request --code --wait` | done |
@@ -387,6 +389,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
 | `GET /v1/orgs/{org}/market-prices` | market-prices |
+| `GET /v1/orgs/{org}/costs` | costs-overview |
+| `GET /v1/orgs/{org}/costs/people/{user}` | costs-person |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
 | `GET /v1/orgs/{org}/models` | models-list |
 | `GET /v1/orgs/{org}` | key-rotation |
