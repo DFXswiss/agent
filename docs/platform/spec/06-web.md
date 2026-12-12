@@ -2142,7 +2142,7 @@ Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's
 `upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-58); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along). HOT-24: the hold `checkpoint_impossible`
-reads "Session … cannot be saved on this VM: its guest refuses to export the conversation and files, for example
+reads "Session … cannot be saved on this VM: its guest refuses to export the conversation, for example
 because it is older (since …).
 Without a switch by hand the VM stays on its version; a switch continues the session without the state of this VM."
 (`de`: "Sitzung … lässt sich auf dieser VM nicht sichern …"), and the confirmation lists those sessions – the hub's

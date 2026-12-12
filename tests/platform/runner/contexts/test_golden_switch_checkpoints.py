@@ -77,7 +77,7 @@ def test_the_newest_checkpoint_says_whether_a_paused_session_may_move(rig: Rig) 
         assert await worker.take(await due()) == "taken"
         assert await holds() == {sid: None}
         async with env.pool.connection() as conn:
-            # a workspace too large to be saved
+            # a checkpoint sealed before 2026-12-12 that left its workspace out (too large)
             await conn.execute(
                 "UPDATE runner.context_session SET checkpoint_state = 'omitted' WHERE session_id = %s", (sid,)
             )
