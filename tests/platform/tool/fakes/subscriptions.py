@@ -15,6 +15,8 @@ section 4.8):
   with a span);
 - `GET /v1/me/subscriptions/usage/hours`: the answer in `hours` as it is (SUB-HOURS), else one hour without use from
   `since`; the queries in `hours_queries`;
+- `GET /v1/orgs/{org}/usage/hours`: the answer in `workspace_hours` as it is (WS-HOURS), else `404 not_found`; the
+  organization and query of every read in `workspace_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated` (none) and `cli_missing` (`login.cli_missing`), and `subscriptions.parallel` (KOR-73) for the devices in
   `parallel`.
@@ -71,6 +73,10 @@ class Subscriptions:
     """The answer of `GET /v1/me/subscriptions/usage/hours` (SUB-HOURS), sent as it is; None answers one hour without
     use from `since`."""
     hours_queries: list[dict[str, str]] = field(default_factory=list)
+    workspace_hours: Any = None
+    """The answer of `GET /v1/orgs/{org}/usage/hours` (WS-HOURS), sent as it is; None answers `404 not_found` (no
+    member, or the feature off)."""
+    workspace_queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
 
 def empty_variant(query: dict[str, str]) -> Json:
@@ -244,7 +250,14 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             "lines": [],
         }
 
+    def workspace_hours(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        found.workspace_queries.append((org, dict(request.query)))
+        if found.workspace_hours is None:
+            return 404, {"error": "not_found"}
+        return 200, found.workspace_hours
+
     hub.override("r_devices", devices)
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/usage/hours", workspace_hours)
     path = r"/v1/subscriptions/(?P<record_id>[0-9a-f-]+)"
     hub.add_route("GET", r"/v1/me/subscriptions", listing)
     hub.add_route("GET", r"/v1/me/subscriptions/usage", usage)

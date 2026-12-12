@@ -313,8 +313,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/parts/File.tsx': {
     count: 2,
     reason:
-      'the two parts of a change summary (added, removed) and the rows of one diff: DIFF_ROWS (50) or WRITE_ROWS ' +
-      '(10) until opened, a patch of at most 64 KiB (agent_guest/scanner.py PATCH_LIMIT)',
+      'the two parts of a change summary (added, removed) and the rows of one diff of an event stored with its patch ' +
+      'before 2026-12-12: DIFF_ROWS (50) or WRITE_ROWS (10) until opened, a patch of at most 64 KiB as stored then',
   },
   'src/ui/claude-items/parts/Hook.tsx': {
     count: 1,
@@ -359,6 +359,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/charts/RangeSwitch.tsx': {
     count: 1,
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
+  },
+  'src/ui/subscriptions/WorkspaceHoursChart.tsx': {
+    count: 1,
+    reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
     count: 3,

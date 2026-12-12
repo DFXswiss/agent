@@ -5,8 +5,8 @@
 // subscriptions the page does not list as a line of its own; the hours of the viewer's clock, an hour without use an
 // empty slot. The chart of the monitoring screens (`Chart`: uPlot with legend, tooltip and keyboard on wide screens, a
 // sparkline on a phone, the data table with one column per line and the exact values), the value axis in short numbers ("2B"); loading,
-// failure with reload and the empty state as the course shows them. Read when shown, when the range changes and every
-// `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
+// failure with reload and the empty state as the course shows them. Read when shown (or with the page that shows it,
+// `hours`), when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
 // chart stands alone with the range switch of its own.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCompact, localTimeZone } from '../../core/i18n';
@@ -41,14 +41,17 @@ interface Read {
   readonly hours: Hours;
 }
 
-function useHours(range: HistoryRange) {
+/** The hours of `range`, read at once and every `REFRESH_MS` (`read` false: nothing is read - the chart shows the
+ *  hours its page read, `HoursChart`'s `hours`). */
+export function useHours(range: HistoryRange, read = true) {
   const { app } = useAppEnv();
   const [found, setFound] = useState<Read | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
+    if (!read) return;
     let live = true;
-    const read = () => {
+    const load = () => {
       const at = app.tasks.now();
       return loadHours(app.tasks, range, at).then(
         (hours) => {
@@ -59,19 +62,21 @@ function useHours(range: HistoryRange) {
         (failure: unknown) => live && setError(requestErrorCode(failure)),
       );
     };
-    void read();
-    const timer = setInterval(() => void read(), REFRESH_MS);
+    void load();
+    const timer = setInterval(() => void load(), REFRESH_MS);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [app, range, round]);
+  }, [app, range, round, read]);
   const reload = useCallback(() => {
     setError(null);
     setRound((value) => value + 1);
   }, []);
   return { read: found !== null && found.range === range.id ? found : null, error, reload };
 }
+
+export type HoursState = ReturnType<typeof useHours>;
 
 /** The chart. `onRange`: the page shows no course of "net free" (it lists no subscription), so the chart has the
  *  range switch itself; absent, it follows the switch of the course above it. */
@@ -80,7 +85,11 @@ export function HoursChart({
   onRange,
   course = NO_LINES,
   axis,
+  hours,
 }: {
+  /** The hours its page read already (`useHours`: "My subscriptions" reads them with the list and the figures, owner
+   *  rule 2026-12-12: within 100 ms); absent, the chart reads them itself. */
+  readonly hours?: HoursState | undefined;
   readonly range: HistoryRange;
   readonly onRange?: ((id: string) => void) | undefined;
   /** The keys of the lines of the course of "net free" above it, in its order: the bars keep their positions and so
@@ -94,7 +103,8 @@ export function HoursChart({
   const units = useUnits();
   // the times of a bar's start and end in the viewer's zone, with the zone's offset where the clock changes
   const time = useMemo(() => hourTime(locale, localTimeZone()), [locale]);
-  const { read, error, reload } = useHours(range);
+  const own = useHours(range, hours === undefined);
+  const { read, error, reload } = hours ?? own;
   // the keys as one text: the course's list is a new array on every read of the summary, its lines rarely change
   const lines = course.join('\n');
   const data = useMemo(

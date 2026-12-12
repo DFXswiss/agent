@@ -5,18 +5,24 @@
 // start with its code, a locked identity with `unauthorized`.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CLAIM_MISSING,
   CLAIM_MS,
   type HostedEnv,
+  type HostedLocks,
   type HostedStatus,
   isExists,
+  isTaken,
   loadHosted,
+  lockName,
   parseHosted,
   privateOrg,
+  reconnecting,
   RESUME_MS,
   START_MS,
   type Started,
   startHosted,
   type Step,
+  stopOf,
 } from '../../../src/core/agents/hosted';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { setAgents } from '../../../src/core/store/slices/agents';
@@ -423,7 +429,7 @@ describe('startHosted', () => {
       hosted(other.t, running('suspended'), ACTIVE, 'idle'),
       named(entry(other.t, running('working'), ACTIVE, OTHER)),
     );
-    await expect(startHosted(other.env)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(startHosted(other.env)).rejects.toMatchObject({ code: 'unavailable', detail: { stop: 'changed' } });
   });
 
   it('refuses without an unlocked identity, without a private organization, on other refusals and when nothing comes', async () => {
@@ -437,7 +443,7 @@ describe('startHosted', () => {
     // created, but the hub names none afterwards
     const lost = await scene();
     lost.answers.push(NONE);
-    await expect(startHosted(lost.env)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(startHosted(lost.env)).rejects.toMatchObject({ code: 'unavailable', detail: { stop: 'changed' } });
     // the sending fails otherwise: the refusal ends the start (a retry reads the hub first)
     const unsent = await scene();
     unsent.answers.push(NONE);
@@ -501,18 +507,23 @@ describe('startHosted', () => {
     await expect(startHosted({ ...left.env, live: () => false })).rejects.toMatchObject({ code: 'unavailable' });
     const gone = await scene();
     gone.answers.push(hosted(gone.t, running('starting')), NONE);
-    await expect(startHosted(gone.env)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(startHosted(gone.env)).rejects.toMatchObject({ code: 'unavailable', detail: { stop: 'changed' } });
   });
 
   it('fails when the claim fails, takes too long or the page left, and passes refusals on', async () => {
     const failed = await scene();
     failed.answers.push(hosted(failed.t, running()));
     agentsSay(failed.t, 'confirmed', null);
-    await expect(startHosted(failed.env)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(startHosted(failed.env)).rejects.toMatchObject({
+      code: 'unavailable',
+      detail: { stop: 'claim_failed' },
+    });
+    // the claim did not come within CLAIM_MS: said as such, never as a platform that cannot be reached
     const slow = await scene();
     slow.answers.push(hosted(slow.t, running()));
     agentsSay(slow.t, 'confirmed');
-    await expect(startHosted(slow.env)).rejects.toMatchObject({ code: 'unavailable' });
+    const late = startHosted(slow.env).catch((caught: unknown) => caught);
+    expect(stopOf(await late)).toBe('claim');
     expect(slow.t.clock.now - CLAIM_MS).toBeGreaterThanOrEqual(0);
     const left = await scene();
     left.answers.push(hosted(left.t, running()));
@@ -522,6 +533,7 @@ describe('startHosted', () => {
     const handedOver = mocks.handOver.mock.calls.length;
     await expect(startHosted({ ...left.env, live: () => reads++ < 3 })).rejects.toMatchObject({
       code: 'unavailable',
+      detail: null,
     });
     expect(mocks.handOver).toHaveBeenCalledTimes(handedOver + 1);
     expect(reads).toBe(4);
@@ -536,5 +548,178 @@ describe('startHosted', () => {
       return hosted(locked.t, running());
     });
     await expect(startHosted(locked.env)).rejects.toMatchObject({ code: 'unauthorized' });
+  });
+});
+
+/** `navigator.locks` of one browser: exclusive locks by name, granted in the order requested; `ifAvailable` answers
+ * null at once while the lock is held. */
+function browserLocks(): HostedLocks & { readonly names: string[] } {
+  const held = new Set<string>();
+  const queues = new Map<string, (() => void)[]>();
+  const names: string[] = [];
+  return {
+    names,
+    async request<T>(name: string, options: { readonly ifAvailable?: boolean }, run: (lock: unknown) => Promise<T>) {
+      names.push(name);
+      if (held.has(name)) {
+        if (options.ifAvailable === true) return run(null);
+        await new Promise<void>((resolve) => {
+          const queue = queues.get(name) ?? [];
+          queues.set(name, queue);
+          queue.push(resolve);
+        });
+      }
+      held.add(name);
+      try {
+        return await run({ name });
+      } finally {
+        held.delete(name);
+        queues.get(name)?.shift()?.();
+      }
+    },
+  };
+}
+
+describe('startHosted across tabs and waits', () => {
+  it('says why a wait ended (stopOf) and knows a pairing another tab confirmed first (isTaken)', () => {
+    for (const kind of ['keys', 'claim', 'claim_failed', 'changed'] as const) {
+      expect(stopOf(new HubError('unavailable', 0, { stop: kind }))).toBe(kind);
+    }
+    // a real `unavailable` (no answer) has no stop; a foreign or malformed one neither
+    expect(stopOf(new HubError('unavailable', 0))).toBeNull();
+    expect(stopOf(new HubError('unavailable', 0, { stop: 'later' }))).toBeNull();
+    expect(stopOf(new HubError('id_conflict', 409, { stop: 'keys' }))).toBeNull();
+    expect(stopOf(new Error('unavailable'))).toBeNull();
+    expect(isTaken(new HubError('id_conflict', 409))).toBe(true);
+    expect(isTaken(new HubError('pairing_unknown', 404))).toBe(false);
+    expect(isTaken(new Error('id_conflict'))).toBe(false);
+  });
+
+  it('pairs once when two tabs open the page: the second waits for the first and opens the same one', async () => {
+    const s = await scene();
+    const locks = browserLocks();
+    // tab A reads the session before its approval; tab B, after A, reads it running
+    s.answers.push(hosted(s.t, running()), hosted(s.t, running('working'), ACTIVE));
+    agentsSay(s.t, 'confirmed', 'active');
+    // a second confirmation of the same pairing with other values is the hub's id_conflict
+    mocks.confirmPairing.mockResolvedValueOnce(undefined).mockRejectedValue(new HubError('id_conflict', 409));
+    const stepsA: Step[] = [];
+    const stepsB: Step[] = [];
+    const tabA = startHosted({ ...s.env, locks }, (step) => stepsA.push(step));
+    const tabB = startHosted({ ...s.env, locks }, (step) => stepsB.push(step));
+    const [a, b] = await Promise.all([tabA, tabB]);
+    expect(a).toEqual({ orgId: s.t.org, taskId: TASK, sessionId: SESSION });
+    expect(b).toEqual(a);
+    // one pairing: one request, one confirmation, one handover
+    expect(mocks.requestOrchestrator).toHaveBeenCalledTimes(1);
+    expect(mocks.confirmPairing).toHaveBeenCalledTimes(1);
+    expect(mocks.handOver).toHaveBeenCalledTimes(1);
+    expect(stepsA).toEqual(['find', 'session', 'pairing', 'ready']);
+    expect(stepsB).toEqual(['other', 'find', 'session', 'ready']);
+    expect(new Set(locks.names)).toEqual(new Set([lockName(s.t.me.id)]));
+  });
+
+  it('starts at once when no other tab holds the lock, and a waiting tab left meanwhile sends nothing', async () => {
+    const s = await scene();
+    const locks = browserLocks();
+    s.answers.push(hosted(s.t, running('working'), ACTIVE));
+    expect(await startHosted({ ...s.env, locks })).toMatchObject({ taskId: TASK });
+    // B waits behind A, and its page is left before A ends
+    const busy = await scene();
+    busy.answers.push(hosted(busy.t, running('working'), ACTIVE));
+    let release: () => void = () => undefined;
+    const holding = locks.request(lockName(busy.t.me.id), {}, () => new Promise<void>((r) => (release = r)));
+    let live = true;
+    const steps: Step[] = [];
+    const waiting = startHosted({ ...busy.env, locks, live: () => live }, (step) => steps.push(step));
+    await Promise.resolve();
+    live = false;
+    release();
+    await holding;
+    await expect(waiting).rejects.toMatchObject({ code: 'unavailable', detail: null });
+    expect(steps).toEqual(['other']);
+  });
+
+  it('waits for the claim of a pairing another tab or browser confirmed or handed over first, never failing on it', async () => {
+    const confirmed = await scene();
+    confirmed.answers.push(hosted(confirmed.t, running()));
+    agentsSay(confirmed.t, 'confirmed', 'active');
+    mocks.confirmPairing.mockRejectedValueOnce(new HubError('id_conflict', 409));
+    expect(await startHosted(confirmed.env)).toMatchObject({ sessionId: SESSION });
+    expect(mocks.handOver).not.toHaveBeenCalled();
+    expect(mocks.loadAgents).toHaveBeenCalledTimes(2);
+    const handed = await scene();
+    handed.answers.push(hosted(handed.t, running()));
+    agentsSay(handed.t, 'active');
+    mocks.handOver.mockRejectedValueOnce(new HubError('id_conflict', 409));
+    expect(await startHosted(handed.env)).toMatchObject({ sessionId: SESSION });
+    // any other refusal of the confirmation still ends the start with its code
+    const refused = await scene();
+    refused.answers.push(hosted(refused.t, running()));
+    mocks.confirmPairing.mockRejectedValueOnce(new HubError('pairing_unknown', 404));
+    await expect(startHosted(refused.env)).rejects.toMatchObject({ code: 'pairing_unknown' });
+  });
+
+  it('says that the session registered no keys in time instead of an unreachable platform', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running()));
+    mocks.waitForPairing.mockRejectedValueOnce(new HubError('unavailable', 0, { stop: 'keys' }));
+    const caught = await startHosted(s.env).catch((error: unknown) => error);
+    expect(stopOf(caught)).toBe('keys');
+    expect(mocks.confirmPairing).not.toHaveBeenCalled();
+  });
+});
+
+describe('startHosted while the orchestrator reconnects by itself (ADR-320 section 4)', () => {
+  /** `connecting` with the hub's reason `claim_missing`: the agent is active, the session's new VM takes it over. */
+  const RECONNECTING = { ...statusOf(running(), ACTIVE, 'working'), phase: 'connecting', reason: 'claim_missing' };
+  const reconnectingAnswer = (t: TaskWorld) => hosted(t, running(), ACTIVE, 'working', RECONNECTING);
+
+  it('never pairs: it follows the status until the hub says running and then opens the orchestrator', async () => {
+    const s = await scene();
+    s.answers.push(reconnectingAnswer(s.t), reconnectingAnswer(s.t), hosted(s.t, running(), ACTIVE));
+    const steps: [Step, string | null][] = [];
+    const started = await startHosted(s.env, (step, task) => steps.push([step, task]));
+    expect(started).toEqual({ orgId: s.t.org, taskId: TASK, sessionId: SESSION });
+    expect(steps.map(([step]) => step)).toEqual(['find', 'session', 'reconnect', 'reconnect', 'reconnect', 'ready']);
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+    expect(mocks.confirmPairing).not.toHaveBeenCalled();
+    expect(mocks.sendFollowUp).not.toHaveBeenCalled();
+  });
+
+  it('pairs as usual once the hub no longer names the reconnect (the agent was revoked)', async () => {
+    const s = await scene();
+    s.answers.push(reconnectingAnswer(s.t), hosted(s.t, running()));
+    agentsSay(s.t, 'active');
+    const steps: Step[] = [];
+    await startHosted(s.env, (step) => steps.push(step));
+    expect(steps).toEqual(['find', 'session', 'reconnect', 'reconnect', 'pairing', 'ready']);
+    expect(mocks.requestOrchestrator).toHaveBeenCalledTimes(1);
+    expect(mocks.confirmPairing).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands another phase or a reconnect longer than START_MS to the live view, and stops when the page left', async () => {
+    const paused = await scene();
+    paused.answers.push(reconnectingAnswer(paused.t), hosted(paused.t, running('suspended'), ACTIVE));
+    expect(await startHosted(paused.env)).toMatchObject({ held: { phase: 'paused' }, resumed: false });
+    const slow = await scene();
+    slow.answers.push(reconnectingAnswer(slow.t));
+    expect(await startHosted(slow.env)).toMatchObject({
+      held: { phase: 'connecting', reason: 'claim_missing' },
+      resumed: false,
+    });
+    expect(slow.t.clock.now - START_MS).toBeGreaterThanOrEqual(0);
+    expect(mocks.requestOrchestrator).not.toHaveBeenCalled();
+    const left = await scene();
+    left.answers.push(reconnectingAnswer(left.t));
+    await expect(startHosted({ ...left.env, live: () => false })).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('reads the reconnect from the hub only: connecting without its reason is no reconnect', () => {
+    const status = (phase: string, reason: string | null) => ({ phase, reason }) as HostedStatus;
+    expect(reconnecting(status('connecting', 'claim_missing'))).toBe(true);
+    expect(reconnecting(status('connecting', null))).toBe(false);
+    expect(reconnecting(status('running', 'claim_missing'))).toBe(false);
+    expect(CLAIM_MISSING).toBe('claim_missing');
   });
 });

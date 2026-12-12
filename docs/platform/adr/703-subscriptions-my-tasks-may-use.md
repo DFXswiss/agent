@@ -11,7 +11,9 @@ setting; amended by
 line any more but handed out by a copy control beside its name; amended by
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §2 - "nothing of other people" no
 longer holds for the use: every member of a workspace sees the whole use of its subscriptions on "Who used how much"
-and in the bar chart "Token use per hour"
+and in the bar chart "Token use per hour"; amended again by ADR-896 §8 (2026-12-12): with the feature
+`workspace_usage` the chart counts every session of the active workspace on any access, not only the subscriptions the
+page lists
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no

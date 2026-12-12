@@ -653,6 +653,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label.profile",
                         "view.profile",
                         "filter.profile",
+                        "workflow.profile",
+                        "resolution.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -766,6 +768,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "too_large",
                         "failed",
                         "hub_error",
+                        "upstream_error",
+                        "outdated",
+                        "params_lost",
                     ],
                 }
             ],
@@ -1662,6 +1667,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_observation",
                         "access_refused",
                         "job_memory",
+                        "orchestrator_claim",
                     ],
                 }
             ],
@@ -2304,9 +2310,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
+    "read.org.usage.hours": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
+    "read.task.watchers": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -2507,6 +2515,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2659,6 +2668,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2710,6 +2720,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2829,6 +2840,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],
             "theme": [{"type": "string", "enum": ["system", "light", "dark"]}],
+            "notify_assigned": [{"type": "boolean"}],
+            "notify_status": [{"type": "boolean"}],
+            "notify_changed": [{"type": "boolean"}],
+            "notify_mentioned": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -2874,6 +2889,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label.profile",
                         "view.profile",
                         "filter.profile",
+                        "workflow.profile",
+                        "resolution.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2973,6 +2990,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "status_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "resolution_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "from_status_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change"]}],
         },
         "required": [],
     },
@@ -3084,6 +3113,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_id", "vm_id"],
     },
     "task.pin": {"properties": {}, "required": []},
+    "task.mention": {
+        "properties": {
+            "event_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["event_id", "user_id"],
+    },
     "task.unlink": {
         "properties": {
             "link_id": [
@@ -3098,6 +3138,23 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["link_id", "kind", "other_task_id", "direction"],
     },
     "task.unpin": {"properties": {}, "required": []},
+    "task.unwatch": {
+        "properties": {
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["user_id"],
+    },
+    "task.watch": {
+        "properties": {
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "source": [{"type": "string", "enum": ["manual", "creator", "assignee", "mention", "rule"]}],
+        },
+        "required": ["user_id", "source"],
+    },
     "terminal.close": {
         "properties": {
             "reason": [
@@ -3487,4 +3544,49 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "read.monitors": {"properties": {}, "required": []},
     "read.task.monitor": {"properties": {}, "required": []},
+    "read.org.resolutions": {"properties": {}, "required": []},
+    "read.org.topic.work": {"properties": {}, "required": []},
+    "read.org.topics.work": {"properties": {}, "required": []},
+    "read.org.workflow": {"properties": {}, "required": []},
+    "read.org.workflows": {"properties": {}, "required": []},
+    "read.task.transitions": {"properties": {}, "required": []},
+    "resolution.archive": {"properties": {}, "required": []},
+    "resolution.put": {
+        "properties": {
+            "position": [{"type": "integer", "minimum": 0, "maximum": 9999}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["position", "created"],
+    },
+    "resolution.unarchive": {"properties": {}, "required": []},
+    "topic.workflow": {
+        "properties": {
+            "workflow_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "from_workflow_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["workflow_id", "from_workflow_id"],
+    },
+    "workflow.archive": {
+        "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["version"],
+    },
+    "workflow.put": {
+        "properties": {
+            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "statuses": [{"type": "integer", "minimum": 3, "maximum": 30}],
+            "transitions": [{"type": "integer", "minimum": 0, "maximum": 200}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["version", "statuses", "transitions", "created"],
+    },
+    "workflow.unarchive": {
+        "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["version"],
+    },
 }
