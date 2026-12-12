@@ -46,7 +46,7 @@
   "group.person": "Responsible person",
   "group.person.header": "{name}: {open} open, {active} active now",
   "group.person.shown": "{shown} of them shown",
-  "group.person.narrowed": "The figures per person count the open tasks under the hub's filters; \"Only my tasks\", the search, labels and the table's filters narrow only the rows below them.",
+  "group.person.narrowed": "The figures per person count the open tasks under the hub's filters; the search, labels and the table's filters narrow only the rows below them.",
   "group.person.unresolved": "Nobody can be named as the opener of these tasks, so they stand in no group (a defect, please report it): {tasks}",
   "group.person.failed": "The figures per person could not be read.",
   "group.person.incomplete": "The figures name the {max} people with the most open tasks.",

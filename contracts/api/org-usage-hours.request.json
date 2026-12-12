@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-usage-hours.request.json",
+  "title": "GET /v1/orgs/{org}/usage/hours request",
+  "description": "query parameters (03-api.md section 4.8, ADR-896 section 8): the span and hours of GET /v1/me/subscriptions/usage/hours - `since` (required) and `until` (default now), at most 92 days; `minute` (default 0) the minute after the full UTC hour at which the viewer's hours begin, a multiple of 5 from 0 to 55.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "minute": {
+      "type": "string",
+      "enum": ["0", "5", "10", "15", "20", "25", "30", "35", "40", "45", "50", "55"]
+    }
+  },
+  "required": ["since"],
+  "additionalProperties": false
+}

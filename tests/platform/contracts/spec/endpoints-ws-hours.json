@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of the package WS-HOURS (ADR-896 section 8): the token use per hour of a whole workspace - every session of the organization on any access, per person and per access kind -, from which the bar chart \"Token use per hour\" of \"My subscriptions\" is drawn while the feature workspace_usage is on.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/usage/hours",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.8"
+    }
+  ]
+}
