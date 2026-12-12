@@ -234,7 +234,6 @@ describe('the overview of the costs', () => {
     // the hub counts 7 people: the full list is one link away
     expect(screen.getByTestId('costs.people.overview.show-all')).toHaveTextContent('Show all 7');
     expect(screen.getByTestId('costs.people.overview.show-all')).toHaveAttribute('href', `${COSTS}/people?period=30d`);
-    expect(screen.getByTestId('costs.people.without-task')).toBeVisible();
     fireEvent.click(within(rows[1]!).getByTestId('costs.person.link'));
     await waitFor(() => expect(router.state.location.pathname).toBe(`${COSTS}/people/${BOB}`));
     expect(router.state.location.search).toBe('?period=30d');
@@ -250,9 +249,7 @@ describe('the overview of the costs', () => {
     expect(link).toHaveAttribute('href', `/o/${ORG}/t/${TASK_A}?tab=consumption`);
     expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveTextContent('Ada Lovelace');
     expect(within(rows[1]!).queryByTestId('costs.task.link')).toBeNull();
-    expect(within(rows[1]!).getByTestId('costs.task.hidden')).toHaveTextContent(
-      'Task 42In a workgroup you do not read',
-    );
+    expect(within(rows[1]!).getByTestId('costs.task.hidden')).toHaveTextContent('Task 42not readable for you');
     expect(screen.getByTestId('costs.tasks.overview.show-all')).toHaveAttribute('href', `${COSTS}/tasks`);
     fireEvent.click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${ORG}/t/${TASK_A}`));
@@ -388,7 +385,6 @@ describe('the overview of the costs', () => {
     expect(screen.queryByTestId('costs.spread')).toBeNull();
     expect(screen.getByTestId('costs.people.none')).toHaveTextContent('Nobody has costs in this period.');
     expect(screen.getByTestId('costs.tasks.none')).toHaveTextContent('No task has costs in this period.');
-    expect(screen.queryByTestId('costs.people.without-task')).toBeNull();
   });
 
   it('shows the first five people, and points to the quotas of the subscriptions', async () => {

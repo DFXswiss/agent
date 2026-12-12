@@ -387,7 +387,7 @@ function TypeList({
       {rows.map((row) => (
         <li
           key={row.type}
-          className="grid min-h-11 min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)] items-center gap-x-3 px-3 py-1"
+          className="grid min-h-11 min-w-0 grid-cols-[minmax(7.5rem,2fr)_minmax(0,3fr)_minmax(4.5rem,2fr)] items-center gap-x-3 px-3 py-1"
           data-calm-item=""
           data-testid="costs.type"
           data-type={row.type}
@@ -562,8 +562,13 @@ export function Course({ view }: { readonly view: CostView }) {
   const computedTitle = t('costs.course.computed', { per });
   const realTitle = t('costs.course.real', { per });
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="costs.course" data-bucket={view.bucket}>
-      <h2 className="font-semibold">{t('costs.course.title')}</h2>
+    // each chart names itself: the section needs no heading of its own (the page stays within its height)
+    <section
+      className="flex min-w-0 flex-col gap-3"
+      aria-label={t('costs.course.title')}
+      data-testid="costs.course"
+      data-bucket={view.bucket}
+    >
       <Chart
         id="costs-computed"
         title={computedTitle}
@@ -617,7 +622,7 @@ export function TaskName({ task, org }: { readonly task: TaskCosts; readonly org
   const { t } = useI18n();
   if (!task.readable)
     return (
-      <span className="flex flex-col" data-testid="costs.task.hidden">
+      <span className="inline-flex min-h-11 flex-wrap items-baseline gap-x-2" data-testid="costs.task.hidden">
         <span>{t('costs.task.number', { number: task.number })}</span>
         <span className={QUIET}>{t('costs.task.unreadable')}</span>
       </span>

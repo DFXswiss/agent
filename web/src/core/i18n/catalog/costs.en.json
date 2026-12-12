@@ -93,7 +93,6 @@
   "people.title": "By person",
   "people.list": "The people with the highest costs",
   "people.none": "Nobody has costs in this period.",
-  "people.without-task": "Charges without a task belong to nobody: they count in the totals only.",
   "people.page": "Costs per person",
   "people.search": "Search by name",
   "people.truncated": "The list ends at 10,000 people.",
@@ -106,7 +105,7 @@
   "tasks.many": "{count} tasks",
   "task.number": "Task {number}",
   "task.titled": "{number}: {title}",
-  "task.unreadable": "In a workgroup you do not read",
+  "task.unreadable": "not readable for you",
   "person.title": "Costs of {name}",
   "person.tasks": "Tasks",
   "person.none": "No task of this person has costs in this period.",
@@ -118,5 +117,5 @@
   "state.idle": "Waiting",
   "state.failed": "Failed",
   "state.closed": "Closed",
-  "quotas": "Subscription quotas are shares of a flat fee, not costs: see who used how much"
+  "quotas": "Subscription quotas are no costs: who used how much"
 }

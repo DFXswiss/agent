@@ -18,7 +18,7 @@ import {
   TaskRow,
   usePeople,
 } from './lists';
-import { ByType, costsPath, Course, Headline, LINK, MAIN, PeriodBar, ReadState } from './parts';
+import { ByType, costsPath, Course, Headline, MAIN, PeriodBar, ReadState } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 /** The rows of each list on the overview (at most 10, ADR-796; five keep the page within its height, C2). */
@@ -36,13 +36,21 @@ export function CostsScreen() {
   const empty = answer !== null && answer.totals.realMicroUsd === 0 && answer.totals.computedMicroUsd === 0;
   return (
     <main className={`${MAIN} lg:max-w-7xl`} data-testid="costs.page">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold" data-testid="costs.title">
-          {t('costs.title')}
-        </h1>
-        <p className="text-sm text-gray-700">{t('costs.intro')}</p>
-      </header>
-      <PeriodBar state={state} bucket={answer?.bucket ?? null} />
+      {/* the heading and the period switch side by side where there is room */}
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <header className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-2xl font-semibold" data-testid="costs.title">
+            {t('costs.title')}
+          </h1>
+          <p className="text-sm text-gray-700">
+            {t('costs.intro')}{' '}
+            <Link className="text-blue-800 underline" to="/subscriptions/usage" data-testid="costs.quotas">
+              {t('costs.quotas')}
+            </Link>
+          </p>
+        </header>
+        <PeriodBar state={state} bucket={answer?.bucket ?? null} />
+      </div>
       <ReadState read={read} asked={state.query !== null} />
       {answer !== null && (
         <>
@@ -82,11 +90,6 @@ export function CostsScreen() {
                   />
                 </Overview>
               )}
-              {answer.totals.withoutTask !== null && answer.totals.withoutTask.realMicroUsd > 0 && (
-                <p className="text-sm text-gray-600" data-testid="costs.people.without-task">
-                  {t('costs.people.without-task')}
-                </p>
-              )}
             </section>
             <section className="flex min-w-0 flex-col gap-2" data-testid="costs.tasks">
               <h2 className="font-semibold">{t('costs.tasks.title')}</h2>
@@ -116,9 +119,6 @@ export function CostsScreen() {
           </div>
         </>
       )}
-      <Link className={`${LINK} self-start text-sm`} to="/subscriptions/usage" data-testid="costs.quotas">
-        {t('costs.quotas')}
-      </Link>
     </main>
   );
 }

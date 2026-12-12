@@ -93,7 +93,6 @@
   "people.title": "Nach Person",
   "people.list": "Die Personen mit den höchsten Kosten",
   "people.none": "Niemand hat Kosten in diesem Zeitraum.",
-  "people.without-task": "Belastungen ohne Aufgabe gehören niemandem: Sie zählen nur in den Summen.",
   "people.page": "Kosten pro Person",
   "people.search": "Nach Name suchen",
   "people.truncated": "Die Liste endet bei 10 000 Personen.",
@@ -106,7 +105,7 @@
   "tasks.many": "{count} Aufgaben",
   "task.number": "Aufgabe {number}",
   "task.titled": "{number}: {title}",
-  "task.unreadable": "In einer Arbeitsgruppe, die du nicht liest",
+  "task.unreadable": "für dich nicht lesbar",
   "person.title": "Kosten von {name}",
   "person.tasks": "Aufgaben",
   "person.none": "Keine Aufgabe dieser Person hat Kosten in diesem Zeitraum.",
@@ -118,5 +117,5 @@
   "state.idle": "Wartet",
   "state.failed": "Fehlgeschlagen",
   "state.closed": "Geschlossen",
-  "quotas": "Abo-Kontingente sind Anteile einer Pauschale, keine Kosten: siehe, wer wie viel verbraucht hat"
+  "quotas": "Abo-Kontingente sind keine Kosten: wer wie viel verbraucht hat"
 }

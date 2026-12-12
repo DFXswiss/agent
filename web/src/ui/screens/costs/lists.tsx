@@ -89,10 +89,8 @@ function Amounts({ real, computed }: { readonly real: number; readonly computed:
 export function PersonRow({ item }: RowProps<PersonItem>) {
   const { t, locale } = useI18n();
   return (
-    <div
-      className="grid min-w-0 grid-cols-1 items-center gap-x-4 md:grid-cols-[minmax(0,3fr)_minmax(0,4fr)_minmax(8rem,2fr)]"
-      data-testid="costs.person.row"
-    >
+    // one line where there is room, else the name and the figures on a line each
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.person.row">
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <PersonLink name={item.name} id={item.person.userId} to={item.to} />
         <span className="text-sm text-gray-600" data-testid="costs.person.tasks">
@@ -101,12 +99,16 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
             : t('costs.tasks.many', { count: formatNumber(item.person.tasks, locale) })}
         </span>
       </span>
-      <Amounts real={item.person.realMicroUsd} computed={item.person.computedMicroUsd} />
-      <UsageBar
-        share={item.person.computedShare}
-        label={t('costs.share.person', { name: item.name, kind: t('costs.kind.computed') })}
-        testId="costs.person.computed-share"
-      />
+      <span className="ml-auto flex min-w-0 items-center gap-x-4">
+        <Amounts real={item.person.realMicroUsd} computed={item.person.computedMicroUsd} />
+        <span className="flex w-28 shrink-0">
+          <UsageBar
+            share={item.person.computedShare}
+            label={t('costs.share.person', { name: item.name, kind: t('costs.kind.computed') })}
+            testId="costs.person.computed-share"
+          />
+        </span>
+      </span>
     </div>
   );
 }
@@ -119,24 +121,24 @@ export function TaskRow({ item }: RowProps<TaskItem>) {
   // a state this client has no word for is left out
   const state = 'state' in task && TASK_STATES.includes(task.state ?? '') ? task.state : null;
   return (
-    <div
-      className="grid min-w-0 grid-cols-1 items-center gap-x-4 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,4fr)]"
-      data-testid="costs.task.row"
-    >
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+    // one line where there is room, else the task with its person and the figures on a line each
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.task.row">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3">
         <TaskName task={task} org={item.org} />
         {state !== null && (
           <span className="text-sm text-gray-600" data-testid="costs.task.state">
             {t(`costs.state.${state}`)}
           </span>
         )}
-      </span>
-      <span className="min-w-0 text-sm">
         {item.responsible !== null && (
-          <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
+          <span className="min-w-0 text-sm">
+            <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
+          </span>
         )}
       </span>
-      <Amounts real={task.realMicroUsd} computed={task.computedMicroUsd} />
+      <span className="ml-auto">
+        <Amounts real={task.realMicroUsd} computed={task.computedMicroUsd} />
+      </span>
     </div>
   );
 }
