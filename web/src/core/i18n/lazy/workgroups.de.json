@@ -37,7 +37,7 @@
   "placement.loading": "Geräte werden geladen…",
   "placement.save": "Speichern",
   "placement.vm_per_task": "Test-Workgroup: eigene VM je Aufgabe",
-  "placement.vm_per_task_note": "Jede Aufgabe läuft in einer frischen VM mit dem aktuellen Stand, die sie mit keiner anderen Sitzung teilt und die nach der Aufgabe gelöscht wird. Für Tests wie den Betriebstest eines Releases.",
+  "placement.vm_per_task_note": "Jede Aufgabe läuft in einer frischen VM mit dem aktuellen Stand, die sie mit keiner anderen Session teilt und die nach der Aufgabe gelöscht wird. Für Tests wie den Betriebstest eines Releases.",
   "placement.cancel": "Abbrechen",
   "placement.auto": "Automatisch",
   "placement.line": "Gerät: {device}",

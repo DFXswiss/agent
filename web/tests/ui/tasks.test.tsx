@@ -1216,7 +1216,7 @@ describe('task page', () => {
     putSession(t.store, sessionRow(t, { state: 'requested', ...recovered }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
     expect(screen.getByTestId('task.recovery')).toHaveTextContent(
-      'Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war (Session hing fest)',
+      'Die Plattform hat diese Session selbst neu gestartet, nachdem die vorige gescheitert war (Session hing fest)',
     );
   });
 
@@ -1259,7 +1259,7 @@ describe('task page', () => {
       ],
       [
         'workspace_omitted',
-        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt.',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu gross und wurde nicht wiederhergestellt.',
       ],
       [
         'workspace_from_git',
