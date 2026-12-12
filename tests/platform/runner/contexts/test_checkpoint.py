@@ -467,11 +467,11 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert ck.contexts.object_limits == {}  # the organisation's quota says nothing about one checkpoint
         limit = first.bytes - 1
         ck.store.refuse_detail["put"] = {"quota": {"scope": "object", "limit": limit, "used": 0}}
-        ck.guest.archives[sid] = bulky(noise[1:])
+        ck.guest.archives[sid] = bulky(noise + b"1")  # another content, a little larger
         assert await taken(ck, sid) == "taken"
         assert ck.contexts.object_limits == {sid: limit}
         # the next checkpoint over the limit: no chunk is sent, the local copy stays
-        ck.guest.archives[sid] = bulky(noise[2:])
+        ck.guest.archives[sid] = bulky(noise + b"22")
         puts = len([t for m, t in ck.hub.targets if m == "PUT"])
         assert await taken(ck, sid) == "taken"
         newest = (await objects(ck))[0]
@@ -483,7 +483,7 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert any(skipped in line for line in ck.lines)
         # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
         other = await ck.pk.add_session(2, state="working")
-        ck.guest.archives[other] = bulky(noise[3:], session_id=session_id(2))
+        ck.guest.archives[other] = bulky(noise + b"333", session_id=session_id(2))
         assert await taken(ck, other) == "taken"
         assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts + 1
         assert ck.contexts.object_limits == {sid: limit, other: limit}

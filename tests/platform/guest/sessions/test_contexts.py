@@ -308,7 +308,7 @@ def test_export_holds_context_and_transcript_never_the_workspace(
     from agent_runner.contexts import archive as runner_archive  # noqa: PLC0415
 
     checked = runner_archive.inspect(io.BytesIO(reply.body), runner_archive.limits_for(1 << 30, 1 << 30))
-    assert (checked.workspace_state, checked.unsaved is not None and checked.unsaved.files) == ("git_unsaved", 6)
+    assert (checked.workspace_state, checked.unsaved is not None and checked.unsaved.files) == ("git_unsaved", 11)
 
 
 def test_export_for_a_runner_without_trees_names_an_empty_workspace(
@@ -533,6 +533,30 @@ def test_links_unreadable_files_and_directories_are_counted(
     assert again is not None
     assert f"{REPO_DIR}/latest" in again["paths"]  # a link that cannot be read: unread, not deleted
     assert again["deleted"] == 1
+
+
+def test_an_entry_that_vanishes_and_a_directory_too_deep(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry removed between the listing and its check is not counted (it is gone); a directory deeper than
+    ``files.MAX_DEPTH`` is ``unread`` with its path, not entered."""
+    base = build_session(manager, context)
+    (base / "work" / "deep" / "er").mkdir(parents=True)
+    session = context.state.session(OLD)
+    assert session is not None
+    real_stat = os.stat
+
+    def stat_(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == "a.txt":
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat_)
+    monkeypatch.setattr(files, "MAX_DEPTH", 1)
+    found, _count, _size = contexts.unsaved(session, str(tmp_path), [])
+    assert found is not None
+    assert "a.txt" not in found["paths"]
+    assert "deep/er" in found["paths"]
 
 
 def test_the_rules_of_unsaved() -> None:
