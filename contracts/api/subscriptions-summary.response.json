@@ -694,6 +694,32 @@
                     "type": "null"
                   }
                 ]
+              },
+              "held": {
+                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, a new login is needed; `unknown_release`: not usable without any known end): they count at `from`, as on the page, and are left out of every later point; absent from an older hub",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "blocked",
+                        "unknown_release"
+                      ]
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "count"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 2
               }
             },
             "required": [

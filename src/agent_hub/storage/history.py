@@ -333,9 +333,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
-        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row (its
-        # last poll `seen_at` is no change worth a row), a release overwrites enabled and set_at (hostbridge/service.py)
-        "host_bridge": (Kept(_user(), ("user_id",), watched=("agent_id", "enabled", "switched_at")),),
+        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row; a poll
+        # (`seen_at` and the polling agent `agent_id`) is no change worth a row - two agents of one owner polling in
+        # turn would write rows without end (Review 2 of #998 at 4652180, defect 2; the trigger since
+        # 20261212134333_host_bridge_history_polls); a release overwrites enabled and set_at (hostbridge/service.py)
+        "host_bridge": (Kept(_user(), ("user_id",), watched=("enabled", "switched_at")),),
         "host_release": (Kept(WG, ("user_id", "wg_id")),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
@@ -343,6 +345,34 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
         "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
+        # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
+        "monitor": (
+            Kept(
+                TASK,
+                ("task_id",),
+                watched=(
+                    "state",
+                    "reason",
+                    "interval_s",
+                    "wakes_per_hour",
+                    "daily_cost_cap_micro_usd",
+                    "check_version",
+                    "last_error_code",
+                    "paused_by",
+                    "cap_since",
+                    "cost_day",
+                    "cost_base_micro_usd",
+                ),
+            ),
+        ),
+        # a hit of a monitor: a changed fingerprint or severity, an acknowledgement, a mute and a wake overwrite it
+        "monitor_hit": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake"),
+            ),
+        ),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
@@ -505,6 +535,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
             " nothing (ON CONFLICT DO NOTHING) and no job prunes a row (20261210090918_cpu_health,"
             " outbox/handlers_job_memory.py)",
+        ),
+        "monitor_run": (
+            "kept",
+            "never deleted; the outcome, the times, the counts and the sealed parts are set once by the report or the"
+            " sweep, `woke` once with the wake (20261211141501_monitor, monitor/store.py)",
+        ),
+        "monitor_wake": (
+            "kept",
+            "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
+            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
+            " monitor/store.py)",
         ),
         "log_query": (
             "kept",

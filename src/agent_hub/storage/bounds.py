@@ -146,6 +146,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
+        "monitor": ("latest", "one row per task that had the mode monitor: its newest state and settings (ADR-940)"),
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),
@@ -343,6 +344,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "host_request": (
             "record",
             "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
+        ),
+        "monitor_check": ("record", "one per published version of a monitor's sealed check (ADR-940), append-only"),
+        "monitor_run": (
+            "record",
+            "one per run the hub ordered for a monitor (ADR-940), at most one per interval of at least 60 s and"
+            " monitor, never deleted; readers load the newest of one task only",
+        ),
+        "monitor_hit": ("record", "one per opening of a hit of a monitor by its digest (ADR-940), never deleted"),
+        "monitor_wake": ("record", "one per wake of a monitor's session, at most its wake cap per hour (ADR-940)"),
+        "monitor_tell": (
+            "record",
+            "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
+            " append-only",
         ),
         "ci_handover": (
             "record",

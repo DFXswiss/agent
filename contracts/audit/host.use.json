@@ -40,7 +40,8 @@
         "not_found",
         "no_permission",
         "too_large",
-        "failed"
+        "failed",
+        "hub_error"
       ]
     },
     "duration_ms": {

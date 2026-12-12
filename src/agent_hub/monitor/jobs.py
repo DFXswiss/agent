@@ -1,0 +1,42 @@
+"""Jobs of the monitor area (ADR-027 section 4; ADR-940 sections 3, 6 and 7).
+
+`monitor.sweep` every `SWEEP_INTERVAL_SECONDS`: first the runs and wakes of monitors that may no longer run are ended
+(`store.end_orphans`); then for every task with the mode on that is not closed, in its own transaction with the task
+locked first (`store.sweep`): the daily cost cap, a run that was not reported in time, a monitor none of whose runs was
+reported for too long (the monitor of the monitors) and the next run that is due. The notices go to the owners after
+each commit; a device that got a run or a wake is told (`reconcile {}`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_hub.db.pool import transaction
+from agent_hub.jobs import Job
+from agent_hub.monitor import store
+from agent_hub.notifications.rules import publish_rows
+from agent_hub.sessions.effects import Effects
+
+SWEEP_INTERVAL_SECONDS = 15.0
+
+
+def sweep(context: Any) -> int:
+    """One pass (module docstring); the number of runs and wakes it told a device of."""
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        store.end_orphans(connection, now)
+        tasks = store.candidates(connection)
+    told = 0
+    for task_id in tasks:
+        with transaction(context.pool) as connection:
+            swept = store.sweep(connection, task_id, now)
+        effects = Effects()
+        for device in swept.devices:
+            effects.hint(device, "reconcile", {})
+        effects.flush()
+        publish_rows(swept.notices, context.pool)
+        told += len(swept.devices)
+    return told
+
+
+JOBS = (Job("monitor.sweep", SWEEP_INTERVAL_SECONDS, sweep),)
