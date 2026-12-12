@@ -208,7 +208,14 @@ describe('the messages of a conversation', () => {
       w.row(closed, w.bob, w.bob, w.ada),
       w.row(good, w.bob, w.bob, w.ada, { created_at: 'garbage' }),
     ];
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: rows }));
+    w.client.on('GET /v1/direct-messages', () => ({
+      org: w.org,
+      with: w.bob.id,
+      unread: 0,
+      total: 1,
+      next_before: null,
+      messages: rows,
+    }));
     const thread = await loadThread(w.context, w.org, w.bob.id);
     expect(thread.messages.map((m) => m.status)).toEqual([...Array(13).fill('unverifiable'), 'verified']);
     expect(thread.messages.every((m) => (m.status === 'verified') === (m.text !== null))).toBe(true);
@@ -217,31 +224,34 @@ describe('the messages of a conversation', () => {
   });
 
   it('refuses an answer out of form and needs the session, the identity and a verified, unblocked log', async () => {
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: [{ id: 'x' }] }));
+    const head = { org: w.org, with: w.bob.id, unread: 0, total: 1, next_before: null };
+    w.client.on('GET /v1/direct-messages', () => ({ ...head, messages: [{ id: 'x' }] }));
     expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
     for (const body of [
       null,
-      { unread: 'x', total: 1, next_before: null, messages: [] },
-      { unread: 0, total: 1, next_before: null, messages: {} },
-      { unread: 0, total: 1, next_before: 5, messages: [] },
-      { unread: 0, next_before: null, messages: [] },
-      { unread: 0, total: 1.5, next_before: null, messages: [] },
-      // the hub's answers out of form (contracts/fixtures/api/direct-messages-list.response/invalid)
-      noTotal,
-      totalNegative,
+      // an answer about another organization or another person than asked for, or without them
+      { ...head, org: await idOf('another org'), messages: [] },
+      { ...head, with: w.carol.id, messages: [] },
+      { ...head, org: undefined, with: undefined, messages: [] },
+      { ...head, unread: 'x', messages: [] },
+      { ...head, messages: {} },
+      { ...head, next_before: 5, messages: [] },
+      { org: w.org, with: w.bob.id, unread: 0, next_before: null, messages: [] },
+      { ...head, total: 1.5, messages: [] },
+      // the hub's answers out of form (contracts/fixtures/api/direct-messages-list.response/invalid), for this person
+      { ...noTotal, org: w.org, with: w.bob.id },
+      { ...totalNegative, org: w.org, with: w.bob.id },
     ]) {
       w.client.on('GET /v1/direct-messages', () => body);
       expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
     }
+    // the same answer for the person asked for is read
+    w.client.on('GET /v1/direct-messages', () => ({ ...head, messages: [] }));
+    expect((await loadThread(w.context, w.org, w.bob.id)).total).toBe(1);
     const base = { id: 'i', org: 'o', from: 'f', author: 'a', to: 't', reply_to: null, created_at: 'c', read_at: null };
     // a field the hub never sends (like a text in the clear) makes the row out of form, as in the list of conversations
     for (const patch of [{ reply_to: 5 }, { read_at: 5 }, { from: '' }, { text: 'hi' }, { extra: null }]) {
-      w.client.on('GET /v1/direct-messages', () => ({
-        unread: 0,
-        total: 1,
-        next_before: null,
-        messages: [{ ...base, ...patch }],
-      }));
+      w.client.on('GET /v1/direct-messages', () => ({ ...head, messages: [{ ...base, ...patch }] }));
       expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
     }
     expect(await codeOf(() => loadThread(w.context, 'unknown-org', w.bob.id))).toBe('log_empty');
@@ -312,7 +322,8 @@ describe('the shared fixtures of the hub (contracts/fixtures/api/direct-messages
       [listBasic, 1, null],
       [listReply, 2, listReply.next_before],
     ] as const) {
-      w.client.on('GET /v1/direct-messages', () => body);
+      // the answer as for this org (the org the client asked for); its rows keep the fixture's org
+      w.client.on('GET /v1/direct-messages', () => ({ ...body, org: w.org }));
       const thread = await loadThread(w.context, w.org, body.with);
       expect([thread.total, thread.unread, thread.nextBefore]).toEqual([total, body.unread, next]);
       expect(thread.messages.map((m) => [m.id, m.status, m.text])).toEqual(
@@ -360,30 +371,30 @@ describe('sending', () => {
   });
 
   it('sends the sealed message and returns the hub answer', async () => {
-    w.client.on('POST /v1/direct-messages', () => ({ id: 'm1', replayed: true, org: w.org }));
     const sealed = await sealDraft(w.context, draft());
-    expect(await sendSealed(w.context, draft(), sealed)).toEqual({ id: 'm1', replayed: true });
+    const id = sealed.header.id as string;
+    w.client.on('POST /v1/direct-messages', () => ({ id, replayed: true, org: w.org }));
+    expect(await sendSealed(w.context, draft(), sealed)).toEqual({ id, replayed: true });
     expect(w.client.calls[0]!.body).toEqual({ message: sealed });
-    w.client.on('POST /v1/direct-messages', () => ({ id: 'm1' }));
-    expect(await codeOf(() => sendSealed(w.context, draft(), sealed))).toBe('request_invalid');
+    // an answer without `replayed`, or one that names another message than the sealed one, is out of form
+    for (const answer of [{ id }, { id: await idOf('another message'), replayed: false }, { replayed: false }]) {
+      w.client.on('POST /v1/direct-messages', () => answer);
+      expect(await codeOf(() => sendSealed(w.context, draft(), sealed))).toBe('request_invalid');
+    }
   });
 
   it('reads the log once more and seals once more when the readers changed, and gives up after that', async () => {
-    const answers: unknown[] = [
-      new HubError('conflict', 409, { reason: 'readers_changed', readers: [] }),
-      { id: 'm2', replayed: false },
-    ];
-    w.client.on('POST /v1/direct-messages', () => {
+    const answers: unknown[] = [new HubError('conflict', 409, { reason: 'readers_changed', readers: [] })];
+    w.client.on('POST /v1/direct-messages', (body) => {
       const next = answers.shift();
       if (next instanceof HubError) throw next;
-      return next;
+      // the hub names the message it stored: the new seal
+      return { id: (body as { message: Sealed }).message.header.id, replayed: false };
     });
     const sealed = await sealDraft(w.context, draft());
     const seen: Sealed[] = [];
-    expect(await sendSealed(w.context, draft(), sealed, (again) => seen.push(again))).toEqual({
-      id: 'm2',
-      replayed: false,
-    });
+    const sent = await sendSealed(w.context, draft(), sealed, (again) => seen.push(again));
+    expect(sent).toEqual({ id: seen[0]!.header.id, replayed: false });
     expect(w.context.refreshLog).toHaveBeenCalledWith(w.org);
     expect(seen).toHaveLength(1);
     expect(seen[0]!.header.id).not.toBe(sealed.header.id);

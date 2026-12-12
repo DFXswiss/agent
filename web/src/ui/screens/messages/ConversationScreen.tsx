@@ -8,8 +8,9 @@
 // message it answers and its text; one that failed a check shows "Message could not be verified", never content. On the
 // landing page a text longer than one short line shows its beginning (`previewOf`) in the line of its sender, and the
 // whole text opens below that line on request (closed by default), so ten long messages keep the page short (ADR-796
-// C2, C6); the full list shows every text whole. While the page is visible, the newest unread message from the other person among the ten shown is marked
-// read (the hub counts). The composer (the shared `TextComposer`) sends to the other person while both are members
+// C2, C6); the full list shows every text whole. While the page is visible, the read position moves to the newest unread
+// message from the other person among the ten shown: the hub marks it and every older message of that person as read
+// (`until`, ADR-1050), also older ones the page does not show, and counts again. The composer (the shared `TextComposer`) sends to the other person while both are members
 // (Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it); a refused send
 // keeps the text, and the same text after a failure whose outcome is unknown sends the same sealed message again.
 import '../../../core/i18n/lazy/direct';
@@ -257,8 +258,10 @@ function Composer(props: {
 }
 
 /**
- * The newest unread message from `other` among the `shown` ones (the newest ten of the landing page), while the page
- * is visible, is marked read once; the hub's figures follow. An unread message the page does not show is not marked.
+ * The read position: while the page is visible, the newest unread message from `other` among the `shown` ones (the
+ * newest ten of the landing page) is sent once as `until`; the hub marks it and every older message of that person as
+ * read (a read position, not a set of messages), and the hub's figures follow. Without an unread message from `other`
+ * among the shown ones the position does not move.
  */
 function useMarkRead(org: string, other: string, shown: readonly DirectMessage[], reload: () => void): void {
   const { app } = useAppEnv();

@@ -286,7 +286,10 @@ async function readRow(
   }
 }
 
-/** One page of the conversation with `other`, newest first, every message verified and opened. */
+/**
+ * One page of the conversation with `other`, newest first, every message verified and opened (`request_invalid` for an
+ * answer out of form or one about another organization or person than asked for).
+ */
 export async function loadThread(
   context: TasksContext,
   org: string,
@@ -300,6 +303,8 @@ export async function loadThread(
   const body = await context.client.request('GET', `/v1/direct-messages?${query}`);
   if (
     !isRecord(body) ||
+    body.org !== org ||
+    body.with !== other ||
     !isCount(body.total) ||
     !isCount(body.unread) ||
     !Array.isArray(body.messages) ||
@@ -367,8 +372,11 @@ export interface Sent {
   readonly replayed: boolean;
 }
 
-function parseSent(body: unknown): Sent {
-  if (!isRecord(body) || !isText(body.id) || typeof body.replayed !== 'boolean') invalid();
+/** The hub's answer to the message `sealed` (`request_invalid` when it names another message). */
+function parseSent(body: unknown, sealed: Sealed): Sent {
+  if (!isRecord(body) || !isText(body.id) || body.id !== sealed.header.id || typeof body.replayed !== 'boolean') {
+    invalid();
+  }
   return { id: body.id, replayed: body.replayed };
 }
 
@@ -385,14 +393,14 @@ export async function sendSealed(
 ): Promise<Sent> {
   const post = (message: Sealed) => context.client.request('POST', '/v1/direct-messages', { body: { message } });
   try {
-    return parseSent(await post(sealed));
+    return parseSent(await post(sealed), sealed);
   } catch (error) {
     if (!readersChanged(error)) throw error;
   }
   await context.refreshLog(draft.org);
   const again = await sealDraft(context, draft);
   onSealed(again);
-  return parseSent(await post(again));
+  return parseSent(await post(again), again);
 }
 
 /** Marks the messages from `other` up to and including `until` as read; returns the hub's unread count after it. */
