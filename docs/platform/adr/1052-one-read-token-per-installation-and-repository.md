@@ -1,8 +1,10 @@
 # ADR-1052: GitHub quota - one read token per installation and repository, GraphQL for brief reads
 
-Status: Accepted (2026-12-12). Amends ADR-809 section 1 (its rejected alternative "sharing an App's answers across
-permission sets" is taken in the form of one read token) and section 3 (the round asks its query again while GitHub
-computes `mergeable`).
+Status: Accepted (2026-12-12). Amends [ADR-681](681-github-app-company-identity.md) section 2 (a token narrowed to
+exactly the permissions of its operation type's endpoints stays so for the operation's writes; its reads go with the
+read token of section 1) and [ADR-809](809-github-quota-installation-cache-inline-merges-graphql-rounds.md) section 1 (its rejected alternative
+"sharing an App's answers across permission sets" is taken in the form of one read token) and section 3 (the round
+asks its query again while GitHub computes `mergeable`).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -24,9 +26,12 @@ type's token made the first conditional read of every answer a counted `200` aga
 ### 1. One read token per installation and repository
 
 `app.AppTokens.reader` mints, next to the operation's own token, the read token of the scope's repository: operation
-type `app.READER_TYPE`, permissions `app.READER` - every permission an operation type uses (`app.READ_ALL`: the names
-of `WANTED`, `BRIEF`, `TEXT`, `REVIEW` and `ACTIONS_HEAD`, without the write-only `workflows`) at `read`, narrowed to
-what the installation grants. `ops.app_client` hands it to the client (`GitHubClient.read_with`): every `GET`, every
+type `app.READER_TYPE`, permissions `app.READER` - every repository permission an operation type reads with
+(`app.READ_ALL`: the names of `WANTED`, `BRIEF`, `TEXT`, `REVIEW` and `ACTIONS_HEAD`, `app.shared`) at `read`, narrowed
+to what the installation grants. Left out are the write-only `workflows`, every organization permission
+(`organization_*`, `app.ORGANIZATION`: `repositories: [<name>]` of a mint does not narrow it, so it would reach the
+whole organization) and `actions_variables` (`app.OWN_READS`: only `github.approval_gate` reads Actions variables, the
+shared reads never need them). `github.approval_gate`, which asks for both, reads with its own token as before. `ops.app_client` hands it to the client (`GitHubClient.read_with`): every `GET`, every
 GraphQL query (`graphql_read`) and every download goes with the read token and keeps its answers under its key; every
 write, every GraphQL mutation and the Git fetch go with the operation's own token, which is exactly as narrow as
 before. A `401` drops both tokens. A scope without a repository, or one that would read a permission outside
@@ -39,11 +44,12 @@ writes what its installation grants, never by that answer (`fork.app_writes_itse
 **Security.** ADR-809 rejected sharing answers across permission sets because GitHub's answer may depend on what the
 token may do. The read token keeps that rule: every read token of one key holds exactly the same permissions on exactly
 the same repository, so an answer only ever reaches a token GitHub would give it to. What changes is what an operation
-may read: any read permission the installation grants and some other operation type uses. That is no new reach: the
+may read: any repository read permission the installation grants and some other operation type uses. That is no new reach: the
 daemon holds the App's private key and mints a token of any of these permission sets for any operation type of the
 repository anyway, and every executor reads only the endpoints of its own path. What stays narrow is what matters for
-a mistake or an injected instruction: the read token writes nothing at all, it reaches one repository only, and a
-write of an operation never gains a permission.
+a mistake or an injected instruction: the read token writes nothing at all, it holds only repository permissions and
+reaches one repository only - nothing of the organization, not even its Actions variables - and a write of an operation
+never gains a permission.
 
 ### 2. A brief pull request with one GraphQL query
 

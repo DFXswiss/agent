@@ -62,9 +62,38 @@ def test_the_read_token_asks_for_every_read_permission_and_writes_nothing() -> N
     assert set(app.READER.values()) == {"read"}
     assert "workflows" not in app.READER
     for wants in app.WANTED.values():
-        assert set(wants) - app.WRITE_ONLY <= app.READ_ALL  # every type's permissions are read by it
+        assert app.shared(wants) <= app.READ_ALL  # every type's shared permissions are read by it
     assert app.BRIEF | app.TEXT | app.REVIEW <= app.READ_ALL
     assert app.wanted(app.READER_TYPE) == dict(app.READER)
+
+
+def test_the_read_token_holds_no_organization_permission() -> None:
+    """`repositories: [<name>]` of a mint narrows no organization permission: the read token of one repository would
+    reach the whole organization with one. `github.approval_gate` asks for the organization's Actions variables."""
+    assert "organization_actions_variables" in app.WANTED["github.approval_gate"]
+    assert not [name for name in app.READER if name.startswith("organization_")]
+    assert "actions_variables" not in app.READER  # read by `github.approval_gate` alone
+    assert set(app.READER) == {
+        "actions",
+        "checks",
+        "contents",
+        "issues",
+        "metadata",
+        "pull_requests",
+        "statuses",
+    }
+
+
+def test_the_approval_gate_reads_with_its_own_token(start_github: Any) -> None:
+    github = start_github(world=app_world())
+    context, found = context_of(github), the_app()
+
+    async def main() -> None:
+        tokens = app.tokens_for(context.github_settings)
+        async with ops.jwt_client(context, found) as signer:
+            assert await tokens.reader(signer, found, app.Scope("github.approval_gate", REPO), 0.0) is None
+
+    run(main)
 
 
 def test_a_client_reads_with_its_read_token_and_writes_with_its_own() -> None:

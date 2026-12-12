@@ -3441,7 +3441,13 @@ Pipeline for every `request_operation`:
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
    tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
    for any other commit or tree),
-   narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
+   narrowed to what the installation grants. These permissions decide what the operation writes; it reads (every
+   `GET`, GraphQL query and download of its client) with the read token of the installation and repository
+   (ADR-1052 section 1, `app.AppTokens.reader`, type `app.READER_TYPE`): every repository permission an operation
+   type reads with (`app.READ_ALL`) at `read`, narrowed to what the installation grants, never a write permission,
+   never an organization permission (`organization_*`: `repositories: [<name>]` does not narrow it) and never
+   `actions_variables` (`app.OWN_READS`); a scope without repository, or one that asks for a permission outside
+   `app.READ_ALL` (`github.approval_gate`), reads with its own token. A `403 Resource not accessible by integration` of such a token is a
    missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
    install the App - in the repository check, in a later read of a pre-check (`reach.forbidden` in `access.client`
    and the merge's gates) and in an executor alike, never the general "The repository could not be checked at
@@ -3515,9 +3521,13 @@ even part of the window (a session's own operation requests; background work for
 is a retryable `rate_limited` failure until the reset - for the fair share until the budget is on pace again - (held
 or waited by the pipeline, §12 step 3). The repository and the checks of a commit named by its SHA are answered from
 the kept answer for 5 min and 60 s (never for the gates of `github.merge`, never a repository answer without push
-permission), any write of the daemon to the repository ends that, and a `GET` already on its way for the same key and
-URL is joined; the key of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the
-installation, the repository and the permission set every token of that key shares (ADR-809 section 1). The branch
+permission - except a GitHub App's, which writes what its installation grants, never by that answer, so its read
+token's answer is kept whatever its `permissions.push` says: `quota.keeps` with `app`, ADR-1052 section 1), any write
+of the daemon to the repository ends that, and a `GET` already on its way for the same key and URL is joined; the key
+of the kept answers is the token's digest, for a GitHub App's installation tokens the App, the installation, the
+repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
+operation type the one permission set of the read token, so they share one key per installation and repository
+(ADR-1052 section 1). The branch
 keeper's and the conflict watch's rounds read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
