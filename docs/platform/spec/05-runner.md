@@ -4084,10 +4084,13 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
 ### 17.1 Flow
 
 1. The hub hints the runner (`session.orchestrator`, content-free); the hint wakes the reconcile run (§2.2), and
-   `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked",
+   `GET /v1/device/state` lists the work as `orchestrators:[{session_id, step:"keys"|"handover"|"revoked"|"restore",
    pairing_id}]` (`keys` only while the session has no live pairing at the hub: every such item gets fresh keys from
    the guest; `revoked` with the pairing the hub revoked while the session goes on: the runner ends its row, so the
-   relay stops, and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`).
+   relay stops, and asks the guest to end the orchestrator, `POST /v1/sessions/{id}/orchestrator/end`; `restore` with
+   the active pairing whose claim this device reported `missing` while it keeps the orchestrator's state (outbox item
+   `orchestrator_claim`): the runner puts the kept state into the session's VM, carried out by `moves.restore_ordered`,
+   see §17.7).
    The reconcile step `orchestrator` takes each session that runs here, is a main session (`depth` 0) that has not
    ended, whose organization is private in the verified log and whose device is a platform device; anything else is
    skipped with a log line.
@@ -4248,8 +4251,9 @@ whose session runs is its claim in the session's VM. A change goes to the hub as
 (`{session_id, pairing_id, claim, kept, outcome, at}`, once per change of `runner.orchestrator.claim` and
 `claim_outcome`): `claimed`, or `missing` - not claimed although this device saw the claim (it reported `claimed`, or
 keeps a state of the pairing), as on a new VM - with `kept`, whether a state of the pairing is kept here. While the
-hub holds the claim `missing` (`hub.agent.vm_claim`) it lists the item `restore` in `orchestrators`; the runner opens the
-kept state and the guest of the session's VM takes it (`.../orchestrator/import`: it serves the tool's MCP server and
+hub holds the claim `missing` (`hub.agent.vm_claim`) it lists the item `restore` in `orchestrators` (and hints the
+device, `session.orchestrator`, when a report makes it list one, so the restore does not wait for the next reconcile);
+the runner opens the kept state and the guest of the session's VM takes it (`.../orchestrator/import`: it serves the tool's MCP server and
 reloads the session's agent with it between turns, so the orchestrator's tools are back), then reports `claimed` with
 the outcome `restored`. The hosted orchestrator's status is `connecting`, not `running`, while the claim is `missing`.
 No state of the pairing here (`state_missing`), one that does not open (`state_invalid`) or one sealed under a

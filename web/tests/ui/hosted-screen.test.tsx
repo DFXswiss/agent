@@ -290,6 +290,47 @@ describe('OrchestratorScreen', () => {
     const start: Held = { held: status({ phase: 'starting', step: 'vm_assigning' }), resumed: false };
     expect(goesOn(start, status({ phase: 'starting', step: 'agent_starting' }))).toBe(false);
     expect(goesOn(start, status({ phase: 'connecting' }))).toBe(true);
+    // a reconnect held past the start goes on once the hub no longer says `claim_missing` (revoked: pair anew)
+    const back: Held = { held: status({ phase: 'connecting', reason: 'claim_missing' }), resumed: false };
+    expect(goesOn(back, status({ phase: 'connecting', reason: 'claim_missing' }))).toBe(false);
+    expect(goesOn(back, status({ phase: 'connecting' }))).toBe(true);
+    // a plain `connecting` held stays held while it stays so
+    expect(goesOn({ held: status({ phase: 'connecting' }), resumed: false }, status({ phase: 'connecting' }))).toBe(
+      false,
+    );
+  });
+
+  it('starts anew and pairs when a held reconnect ends in a revoked agent (11-agent-access, step 3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const missing = status({ phase: 'connecting', reason: 'claim_missing' });
+    mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+      // `reconnect` gave up after `START_MS`: the start ends held with `claim_missing`
+      progress('reconnect', TASK, missing);
+      return { held: missing, resumed: false } satisfies Held;
+    });
+    mocks.startHosted.mockImplementation(async (_env: unknown, progress: Progress) => {
+      progress('pairing', TASK, status({ phase: 'connecting' }));
+      return new Promise(() => undefined);
+    });
+    mocks.loadHosted
+      .mockResolvedValueOnce(entry(missing))
+      .mockResolvedValueOnce(entry(status({ phase: 'connecting' })));
+    await show();
+    await waitFor(() => expect(screen.getByTestId('hosted.held')).toBeVisible());
+    expect(screen.getByTestId('hosted.reason')).toHaveAttribute('data-reason', 'claim_missing');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    // still reconnecting: the page stays held
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('hosted.held')).toBeVisible();
+    // the hub revoked the agent (`connecting` without a reason): never stuck on "being connected", a new start pairs
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HELD_POLL_MS);
+    });
+    await waitFor(() => expect(mocks.startHosted).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'pairing'));
+    expect(screen.getByTestId('hosted.step')).toHaveTextContent('Der Orchestrator wird freigegeben');
   });
 
   it('has words for every reason the platform reports, in both languages', () => {

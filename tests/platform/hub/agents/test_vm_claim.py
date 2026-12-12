@@ -80,18 +80,24 @@ def restore(scene: Scene, agent: TestAgent) -> list[Json]:
     return [{"session_id": scene.session, "step": "restore", "pairing_id": str(agent.agent_id)}]
 
 
-def test_a_missing_claim_is_restored_on_the_hubs_order_and_the_status_follows(world: World, fleet: Fleet) -> None:
+def test_a_missing_claim_is_restored_on_the_hubs_order_and_the_status_follows(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     device = Device(scene)
     assert status_of(scene)["phase"] == "running"
     assert claim_of(scene, agent) == (None, None)
+    published.clear()
     assert device.claim(agent, "claimed")["status"] == "ok"
     assert claim_of(scene, agent) == ("claimed", None)
     assert state_work(scene) == []
+    assert hints(published, scene.device) == []  # nothing ordered: no hint
     # the session moved to another VM (golden switch, VM made anew, move for lack of room): the claim is missing
     assert device.claim(agent, "missing")["status"] == "ok"
     assert claim_of(scene, agent) == ("missing", None)
+    # the hub orders the restore and hints the device at once, so it does not wait for its next reconcile
+    assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
     reconnecting = status_of(scene)
     assert (reconnecting["phase"], reconnecting["reason"]) == ("connecting", "claim_missing")
     assert me_agent(scene)["state"] == "active"

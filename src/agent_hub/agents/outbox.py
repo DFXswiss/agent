@@ -4,7 +4,9 @@
   `403 forbidden`; ADR-320 section 4): what the device measured of the claim of the session's active orchestrator in
   the session's VM (`agents.orchestrator.report_claim`). A claim that is `lost` revokes the agent in the push: the
   streams of its key are closed and the device is hinted after the commit (the guest ends the orchestrator, step
-  `revoked`), as at the end of a session (`agent_hub.sessions.transitions`).
+  `revoked`), as at the end of a session (`agent_hub.sessions.transitions`). A report after which the device state
+  orders the restore (`missing` and kept, the session runs: step `restore` of `orchestrator.pending`) hints the device
+  too, so the restore does not wait for its next reconcile.
 """
 
 from __future__ import annotations
@@ -32,7 +34,16 @@ def orchestrator_claim(item: ItemContext, body: OrchestratorClaimBody) -> None:
     if revoked is not None:
         user, agent = revoked
         item.effects.close_keys(user, [key_id_of(agent)])
-        item.effects.hint(item.device, orchestrator.HINT, {"session_id": str(report.session_id)})
+    elif not _restore_ordered(item, report.session_id):
+        return
+    item.effects.hint(item.device, orchestrator.HINT, {"session_id": str(report.session_id)})
+
+
+def _restore_ordered(item: ItemContext, session_id: UUID) -> bool:
+    """Whether the device state now orders the restore of the session's orchestrator (`orchestrator.pending`, step
+    `restore`): the device is hinted, so the restore does not wait for its next reconcile."""
+    work = orchestrator.pending(item.connection, item.device, item.now)
+    return any(entry["session_id"] == str(session_id) and entry["step"] == "restore" for entry in work)
 
 
 HANDLERS: Mapping[str, Handler] = {"orchestrator_claim": orchestrator_claim}

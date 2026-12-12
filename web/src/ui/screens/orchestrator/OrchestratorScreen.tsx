@@ -8,7 +8,8 @@
 // `GET /v1/me/orchestrator`: starting with its real step and since when, paused with the reason in plain words, since
 // when and when it continues, ended, closed, being approved, running). A start that is held (paused and not resumable
 // now, still paused after the resume prompt, or a state that lasts longer than a start) shows the status and follows it
-// live (`HELD_POLL_MS`): once its phase changes, or it becomes resumable, the page goes on by itself, and "Continue now"
+// live (`HELD_POLL_MS`): once its phase changes, it becomes resumable, or a held reconnect (`claim_missing`) ends within
+// `connecting` (the hub revoked the agent: the new start pairs), the page goes on by itself, and "Continue now"
 // stands where a resume is possible; a prompt that already waits for the orchestrator is named and never sent again;
 // when the hub names another one meanwhile, the held start ends with the stop `changed`. A refusal shows its message and
 // "Try again", which starts again: whatever an earlier try stored, the hub names the one (get or create, never two). A
@@ -23,6 +24,7 @@ import {
   type HostedLocks,
   type HostedStatus,
   loadHosted,
+  reconnecting,
   type Step,
   type Stop,
   startHosted,
@@ -62,10 +64,15 @@ function useReasonText(): (reason: string) => string {
   };
 }
 
-/** Whether the held page goes on by itself: the status changed its phase, or it became resumable before the page sent
- * a prompt (after one, "Continue now" is the person's choice). */
+/** Whether the held page goes on by itself: the status changed its phase, it became resumable before the page sent
+ * a prompt (after one, "Continue now" is the person's choice), or a reconnect (`reconnecting`) that outlasted the start
+ * ended within `connecting` - the hub revoked the agent, so the new start pairs (11-agent-access.md, step 3). */
 export function goesOn(held: Held, next: HostedStatus): boolean {
-  return next.phase !== held.held.phase || (next.resumable && !held.resumed);
+  return (
+    next.phase !== held.held.phase ||
+    (next.resumable && !held.resumed) ||
+    (reconnecting(held.held) && !reconnecting(next))
+  );
 }
 
 function StatusLines({ status }: { readonly status: HostedStatus }) {
