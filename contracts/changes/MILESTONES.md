@@ -12,7 +12,8 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
     event}` -> `{milestone}`; the same ID with the same content answers the stored milestone, other content
     `409 id_conflict`;
   - `GET /v1/orgs/{org}/milestones` (`milestones`, read log `read.milestones`): `?state=open|ended&wg=&task=&limit=
-    &cursor=` -> `{items, counts {open, at_risk, overdue}, next_cursor, profiles}`;
+    &cursor=` -> `{items, counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within
+    the filters, the same for both states and every page; `live`, `ended` and `all` are the numbers of "Show all {n}");
   - `GET /v1/orgs/{org}/milestones/{milestone}` (`milestone`, read log `read.milestone`) -> `{milestone, prs, tasks,
     items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`;
   - `PUT /v1/orgs/{org}/milestones/{milestone}` (`milestone-put`): `{target?, responsible_id?, event?}` (at least one)
@@ -40,7 +41,9 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
 - `enums/event-kinds.json`, `events/kinds.json`, `common.json` (`event_kind`, `event_header_other`): `milestone.profile`
   and `milestone.item`, each in the org scope (author a user, right `org_member`, `wg` and `task` empty, `ref` set) and
   in the wg scope (right `wg_write`, `wg` = scope, `task` empty, `ref` set); not delivered to devices.
-  `POST /v1/events` refuses both: only the milestone routes take them, which check the manager's or contributor's right.
+  Only the milestone routes take them, which check the manager's or contributor's right: every other way into
+  `hub.event` refuses both as `kind_not_allowed` (`POST /v1/events` with `request_invalid` at the event's kind first),
+  also the events beside `POST /v1/orgs/{org}/log`.
 - `events/milestone.profile.json` (`body_milestone_profile {title, goal}`), `events/milestone.item.json`
   (`body_milestone_item {text}`) with fixtures; `vectors/log-events.json` regenerated;
   `vectors/features/kinds.json`: both kinds belong to `milestones`, and the web client names them in its pull after a

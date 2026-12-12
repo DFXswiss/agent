@@ -556,8 +556,11 @@ def states_of(connection: Connection, rows: Sequence[Row], now: datetime) -> dic
 
 
 def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Query, now: datetime) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/milestones` (ADR-1049 section 7): one page of the milestones the user reads, the counts of
-    the open ones by state and the newest profile of each listed one."""
+    """`GET /v1/orgs/{org}/milestones` (ADR-1049 section 7): one page of the milestones the user reads, the counts and
+    the newest profile of each listed one. `counts`, all within the filters (`wg`, `task`, the workgroups the user
+    reads) and independent of `state`, `limit` and `cursor`: `open`, `at_risk`, `overdue` - the milestones neither
+    reached nor cancelled by their state now -, `live` (all of those), `ended` (reached or cancelled) and `all`; the
+    numbers a page shows in "Show all {n}", so no client counts."""
     where, params = _scope_filter(connection, user, org_id, query)
     open_rows = [
         Row(*found)
@@ -566,6 +569,9 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     open_states = states_of(connection, open_rows, now)
     counts = {name: sum(1 for found in open_states.values() if found.state == name) for name in ("open", "at_risk")}
     counts["overdue"] = sum(1 for found in open_states.values() if found.state == rule.OVERDUE)
+    counts["live"] = len(open_rows)
+    counts["ended"] = _count(connection, f"SELECT count(*) FROM hub.milestone m WHERE {where} AND {_ENDED}", (*params,))
+    counts["all"] = counts["live"] + counts["ended"]
     if query.state == OPEN:
         page_where, order = f"{where} AND {_OPEN}", "m.due_at, m.id"
         if query.cursor is not None:
@@ -659,7 +665,7 @@ def _check_event(event: dict[str, Any], row_scope: tuple[str, UUID], kind: str, 
 
 
 def _store_event(connection: Connection, event: dict[str, Any], author: str, now: datetime, root_key: bytes) -> None:
-    append_events(connection, [event], author, now=now, root_key=root_key)
+    append_events(connection, [event], author, now=now, root_key=root_key, routed=True)  # the one route of the kinds
 
 
 def _lock(connection: Connection, milestone_id: UUID) -> Row:

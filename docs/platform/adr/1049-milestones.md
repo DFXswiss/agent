@@ -180,8 +180,13 @@ Two sealed event kinds, each in two scopes like the whiteboard kinds (04-crypto.
 The kind matrix (`agent_hub.log.events.KIND_RULES`, `contracts/enums/event-kinds.json`) holds what a reader can
 verify from the signed log: `org_member` in the org scope and `wg_write` in the wg scope. The finer rights of
 section 5 (a manager for the profile, at creation an admin) are checked by the hub, and only the milestone routes take
-the two kinds: `POST /v1/events` refuses them like `session.input` (`agent_hub.events.routes.ROUTED_ONLY`), so no
-member can overwrite a title through the generic route.
+the two kinds. The one way into `hub.event`, `agent_hub.events.store.append_events`, refuses them as
+`kind_not_allowed` before anything is stored or replayed unless its caller is the milestone service
+(`routed=True`, `agent_hub.events.store.ROUTED_KINDS`): `POST /v1/events` (which refuses them first with the pointer
+of the event, like `session.input`, `agent_hub.events.routes.ROUTED_ONLY`), the events beside an org log batch
+(`POST /v1/orgs/{org}/log`, which any member may post with an entry of their own, for example a `trust` of
+themselves), the org's creation, a device's outbox push and every area. So no member can overwrite a title, a goal or
+an item text through a generic way (Review 1 run 2 of the pull request found the org log path open).
 
 The newest verified event of a `ref` wins, as for `topic.profile`. The hub stores the events and never opens them; a
 reader who cannot open them sees the neutral label "Milestone" and the hub's figures (ADR-906 invariant 16). Not
@@ -354,7 +359,7 @@ the contract index knows bodies only for `POST` and `PUT`.
 | Route | Request | Answer |
 |---|---|---|
 | `POST /v1/orgs/{org}/milestones` | `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` (`event`: the sealed `milestone.profile`, stored in the same transaction) | `{milestone}`; the same ID with the same content again answers it, other content `409 id_conflict` |
-| `GET /v1/orgs/{org}/milestones` | `state=open\|ended` (default `open`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor` | `{items: [milestone], counts {open, at_risk, overdue}, next_cursor, profiles {<id>: <newest milestone.profile event>}}`; `open` ordered by `due_at` ascending then `id`, `ended` by `updated_at` descending then `id` descending; `counts` over the readable open milestones within the filters |
+| `GET /v1/orgs/{org}/milestones` | `state=open\|ended` (default `open`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor` | `{items: [milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles {<id>: <newest milestone.profile event>}}`; `open` ordered by `due_at` ascending then `id`, `ended` by `updated_at` descending then `id` descending; `counts` over the readable milestones within the filters (`wg`, `task`), the same for `state=open` and `state=ended` and for every page: `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts |
 | `GET /v1/orgs/{org}/milestones/{milestone}` | – | `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, missing {prs, items}, profiles, item_texts {<item>: <newest milestone.item event>}}`; `missing`: the IDs of the visible pull requests that are not merged and of the items not done, in list order (section 3) |
 | `PUT /v1/orgs/{org}/milestones/{milestone}` | `{target?, responsible_id?, event?}` (at least one) | `{milestone}` |
 | `POST /v1/orgs/{org}/milestones/{milestone}/cancel` | `{}` | `{milestone}` |
@@ -436,9 +441,9 @@ while the feature is off), the hub calls in `web/src/core/milestones/`, catalogs
 
 | Route | Page |
 |---|---|
-| `/o/:org/milestones` | The overview, the one place of the milestone list: the summary of the hub's `counts` (open, at risk, overdue; at most six figures, C14), then the open milestones by target, at most 10 with "Show all {n}" (C3); each row: sealed title, `StateLabel` of the state, `TimeLabel` of the target (relative and exact, C7), "3 of 7 pull requests merged, 1 of 2 checklist items done" from `figures`, the responsible person. "Create" for whoever may (section 5); controls a user may not use are not rendered. |
-| `/o/:org/milestones/all` | The full list (`FullListPage`, `WindowedList`, search over the opened titles, sort, filter `state=open\|ended` and workgroup as chips with "Reset", C4/C5). |
-| `/o/:org/milestones/:milestone` | The detail: summary (state with its reasons in words, target, responsible, pull requests merged of total, items done of total, tasks), then "What is missing" (the hub's `missing`, at most 10, "Show all"), then the three sections pull requests, tasks and checklist, each at most 10 with "Show all" and closed by default where it is not missing (`Disclosure`, C6). Actions in an `ActionGroup`; "Cancel milestone" apart from the others, with a confirmation (C13). IDs only behind a copy control (C9). |
+| `/o/:org/milestones` | The overview, the one place of the milestone list: the summary of the hub's `counts` (open, at risk, overdue; at most six figures, C14), then the open milestones by target, at most 10 with "Show all {n}", `{n}` the hub's `counts.live` (C3); each row: sealed title, `StateLabel` of the state, `TimeLabel` of the target (relative and exact, C7), "3 of 7 pull requests merged, 1 of 2 checklist items done" from `figures`, the responsible person. "Create" for whoever may (section 5); controls a user may not use are not rendered. |
+| `/o/:org/milestones/all` | The full list (`FullListPage`, `WindowedList`, search over the opened titles, sort, filter `state=open\|ended` and workgroup as chips with "Reset", C4/C5); the number of each state chip is the hub's `counts.live` or `counts.ended`. |
+| `/o/:org/milestones/:milestone` | The detail: summary (state with its reasons in words, target, responsible, pull requests merged of total, items done of total, tasks), then "What is missing" (the hub's `missing`, at most 10, "Show all"), then the three sections pull requests, tasks and checklist, each at most 10 with "Show all" and closed by default (what is missing of them stands once, in "What is missing", C6; `Disclosure`). Actions in an `ActionGroup`; "Cancel milestone" apart from the others, with a confirmation (C13). IDs only behind a copy control (C9). |
 | `/o/:org/milestones/:milestone/prs`, `…/tasks`, `…/items` | The full lists of the three sections (C4). |
 | `/o/:org/milestones/new`, `…/:milestone/edit` | The form: title, goal, workgroup (none: the organization), target day, optional time, zone (preset with the browser's), responsible person. |
 
@@ -446,7 +451,8 @@ while the feature is off), the hub calls in `web/src/core/milestones/`, catalogs
   {at_risk} at risk, {open} open" from the hub's `counts` of `GET …/milestones?limit=1`, linking to
   `/o/:org/milestones`; hidden while the feature is off or no milestone is open.
 - **The task page** names, as links, the milestones its task belongs to (`GET …/milestones?task=`), in the tab
-  "Details".
+  "Details": the open ones and the ended ones, at most 10 with "Show all {n}", `{n}` the hub's `counts.all` of that
+  query (open and ended; the page counts nothing itself).
 - **The notification list** shows the three kinds with the sealed title and a link to the detail page.
 - Every page shows the hub's answer only and reloads it with the data (`CONTRIBUTING.md`, "The frontend shows what
   the database holds"); the state words come from the catalogs (C8); every new page and link is entered in
