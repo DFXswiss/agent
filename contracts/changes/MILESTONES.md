@@ -39,11 +39,14 @@ Contract changes of milestones, behind the feature switch `milestones` (on in `d
 
 - `enums/event-kinds.json`, `events/kinds.json`, `common.json` (`event_kind`, `event_header_other`): `milestone.profile`
   and `milestone.item`, each in the org scope (author a user, right `org_member`, `wg` and `task` empty, `ref` set) and
-  in the wg scope (right `wg_write`, `wg` = scope, `task` and `session` empty, `ref` set); not delivered to devices.
+  in the wg scope (right `wg_write`, `wg` = scope, `task` empty, `ref` set); not delivered to devices.
   `POST /v1/events` refuses both: only the milestone routes take them, which check the manager's or contributor's right.
 - `events/milestone.profile.json` (`body_milestone_profile {title, goal}`), `events/milestone.item.json`
   (`body_milestone_item {text}`) with fixtures; `vectors/log-events.json` regenerated;
-  `vectors/features/kinds.json`: both kinds belong to `milestones`.
+  `vectors/features/kinds.json`: both kinds belong to `milestones`, and the web client names them in its pull after a
+  resync frame while the feature is on (`resync.on`), never while it is off.
+- `api/scope-events-get.request.json`: `kinds` names at most 64 kinds instead of 32 - with the two milestone kinds the
+  web client's pull after a resync frame names 34 (the hub's `agent_hub.events.routes.KINDS_MAX`).
 
 ## Audit (02-data-model.md section 2.9)
 

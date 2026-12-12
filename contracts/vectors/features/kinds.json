@@ -14,6 +14,8 @@
       "mac.state",
       "member.name",
       "member.profile",
+      "milestone.item",
+      "milestone.profile",
       "operation.params",
       "operation.result",
       "org.profile",

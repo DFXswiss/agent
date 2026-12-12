@@ -4895,7 +4895,6 @@
         ],
         "header": {
           "ref": "set",
-          "session": "empty",
           "task": "empty",
           "wg": "scope_id"
         },
@@ -4922,7 +4921,6 @@
         ],
         "header": {
           "ref": "set",
-          "session": "empty",
           "task": "empty",
           "wg": "scope_id"
         },

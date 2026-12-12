@@ -17,7 +17,8 @@
     },
     "kinds": {
       "type": "string",
-      "pattern": "^[a-z_]+(\\.[a-z_]+)?(,[a-z_]+(\\.[a-z_]+)?){0,31}$",
+      "description": "at most 64 kinds (the web client's pull after a resync frame names every kind it keeps, ADR-1049)",
+      "pattern": "^[a-z_]+(\\.[a-z_]+)?(,[a-z_]+(\\.[a-z_]+)?){0,63}$",
       "maxLength": 1024
     },
     "task": {

@@ -164,7 +164,6 @@
       "header": {
         "wg": "scope_id",
         "task": "empty",
-        "session": "empty",
         "ref": "set"
       }
     },
@@ -191,7 +190,6 @@
       "header": {
         "wg": "scope_id",
         "task": "empty",
-        "session": "empty",
         "ref": "set"
       }
     },

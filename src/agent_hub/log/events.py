@@ -135,9 +135,7 @@ KIND_RULES: tuple[KindRule, ...] = (
         for kind in ("milestone.profile", "milestone.item")
         for rule in (
             KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
-            KindRule(
-                kind, "wg", (USER,), WG_WRITE, {"wg": "scope_id", "task": "empty", "session": "empty", "ref": "set"}
-            ),
+            KindRule(kind, "wg", (USER,), WG_WRITE, {"wg": "scope_id", "task": "empty", "ref": "set"}),
         )
     ),
     *(
