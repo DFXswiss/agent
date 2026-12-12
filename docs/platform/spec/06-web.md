@@ -1125,7 +1125,9 @@ opened it: the signed author of its first `task.meta`, an agent read as its user
 rule of "Only my tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
 row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
 known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
-no device is no user or agent of the verified log, or only devices wrote them, or none is verified although its title
+no device is no user or agent of the verified log, or only devices wrote them (a task a person request captured) and
+the row's `owner_id` is no user or agent of the log either - otherwise that owner, an agent read as its user, is the
+opener, the person the hub counts it for -, or none is verified although its title
 event is unverifiable, or the row names no title event and every title page of the workgroup was read; an alert above
 the groups names these tasks by number (`tasks.group.person.unresolved`). A row that names a title event the browser
 does not hold yet (its `task.meta` arrives after the row, or a dropped live channel lost it) stays in "Loading …": once
@@ -1143,7 +1145,8 @@ row that passes is no group then, and a line says that the figures are not narro
 (`tasks.group.person.narrowed`). An answer without `people` or with an entry without a person is no
 figure: the dashboard says "The figures per person could not be read." (`tasks.group.person.failed`) and forms no
 group of it; more than 200 people say that the figures name the 200 with the most open tasks. List and table group so;
-the board keeps its four status columns and does not group by person, like every other grouping. A saved view keeps
+the board keeps its four status columns and does not group by person, like every other grouping, and reads no figures
+per person. A saved view keeps
 neither (no `view_group_by` value names it). This is not the start page's
 "By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
 this one every open task by its responsible person.

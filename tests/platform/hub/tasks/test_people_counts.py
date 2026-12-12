@@ -120,6 +120,22 @@ def test_an_agent_named_as_the_person_counts_for_its_user(desk: Desk) -> None:
     assert _by_person(_people(writer, f"/v1/orgs/{desk.org}/tasks/counts")) == {reader.id: (1, 0)}
 
 
+def test_a_task_whose_person_is_cleared_counts_for_its_owner(desk: Desk) -> None:
+    """The hub reads no signature of a `task.meta`: a task a person request captured (only a device signed its
+    `task.meta`, `agent_hub.tasks.requests`) counts, once its person is cleared, for its owner - the person the web
+    client attributes it to as well (Review 2 decision)."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    task = _capture(desk, writer, assignee_id=reader.id)
+    path = f"/v1/orgs/{desk.org}/tasks/counts"
+    assert _by_person(_people(writer, path)) == {reader.id: (1, 0)}
+    cleared = writer.browser.put(f"/v1/tasks/{task}/fields", json={"assignee_id": None})
+    assert cleared.status_code == 200, cleared.text
+    assert _by_person(_people(writer, path)) == {writer.id: (1, 0)}
+    # an owner that names an agent counts for the agent's user
+    desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", _agent(desk, reader.id), task)
+    assert _by_person(_people(writer, path)) == {reader.id: (1, 0)}
+
+
 def test_without_people_the_answer_is_the_counters_alone(desk: Desk) -> None:
     _scene(desk)
     plain = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/tasks/counts")

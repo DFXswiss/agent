@@ -3,7 +3,9 @@
 //
 // - The responsible person of a task is its person (`assignee_id`) when it has one, else the person who opened it: the
 //   signed author of its first `task.meta` (`selectOwner`), an agent read as its user through the row's verified org
-//   log (`OrgState.acting`) - the rule of "only mine". A captured task without an agent has its opener too, so every
+//   log (`OrgState.acting`) - the rule of "only mine"; when only devices wrote its `task.meta` (a task a person request
+//   captured), the row's `owner_id`, read the same way - the person the hub counts it for (coordinator decision of
+//   Review 2). A captured task without an agent has its opener too, so every
 //   task has a person; a row whose opener is not read yet waits in the group "not read yet" (`UNKNOWN`), never in a
 //   group "without a person". A row whose opener can never be known (`attributionOf`: `unresolvable`) is a defect: it
 //   stands in no group, and the screen names it in an alert.
@@ -13,6 +15,7 @@
 //   the client counts nothing). The rows below a group header are the loaded ones.
 // - An answer of another form, also an entry without a person, is `unavailable`: the screen shows that the counts
 //   failed instead of guessing a group.
+import { AGENT, DEVICE, USER } from '../log/state';
 import { isRecord } from '../registry';
 import { HubError } from '../net/signedFetch';
 import { orgEntry } from '../store/slices/orgs';
@@ -102,8 +105,9 @@ function titlesReadToStart(state: StoreState, org: string, wg: string): boolean 
 /**
  * The responsible person of `row` (module comment): its person, else the signed opener, each read through the row's
  * verified org log (an agent as its user). `pending` while the log or the opener is not read yet; `unresolvable` when
- * it can never be known: verified `task.meta` events of the task are read but none names a user or an agent of the log
- * as its first author (an author the log does not know, or devices only), or none is verified though its title event
+ * it can never be known: verified `task.meta` events of the task are read but their first author that is no device is
+ * no user or agent of the log, or only devices wrote them and the row's `owner_id` (the person the hub counts it for)
+ * is no user or agent of the log either, or none is verified though its title event
  * is unverifiable, or the row names no title event and every title page of the workgroup was read. A row that names a
  * title event the store does not hold yet stays `pending` (its `task.meta` may arrive after the row, or a dropped live
  * channel lost it): `pullOpeners` reads it.
@@ -113,7 +117,17 @@ export function attributionOf(state: StoreState, row: TaskRow): Attribution {
   if (log === null) return PENDING;
   const subject = taskAssignee(row) ?? selectOwner(row.org_id, row.wg_id, row.task_id)(state);
   if (subject !== null) return { kind: 'person', person: log.state.acting(subject) };
-  if (selectMetaAuthors(row.wg_id, row.task_id)(state).length > 0) return UNRESOLVABLE;
+  const authors = selectMetaAuthors(row.wg_id, row.task_id)(state);
+  if (authors.length > 0) {
+    // only devices wrote its `task.meta` (a task a person request captured, ADR-107): its opener is the row's
+    // `owner_id`, the person the hub counts it for (`agent_hub.tasks.people`), when the log knows it as a user or agent
+    const { principals } = log.state;
+    if (!authors.every((author) => principals.get(author)?.kind === DEVICE)) return UNRESOLVABLE;
+    const owner = principals.get(row.owner_id)?.kind;
+    return owner === USER || owner === AGENT
+      ? { kind: 'person', person: log.state.acting(row.owner_id) }
+      : UNRESOLVABLE;
+  }
   const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
   if (title.status === 'unverifiable') return UNRESOLVABLE;
   return row.title_event_id === null && titlesReadToStart(state, row.org_id, row.wg_id) ? UNRESOLVABLE : PENDING;

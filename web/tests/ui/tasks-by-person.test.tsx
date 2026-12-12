@@ -227,9 +227,20 @@ describe('the dashboard by responsible person', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
     expect(header(THIRD)).toHaveTextContent('Name not known yet: 3 open, 0 active now');
-    // the board does not group
+    // the board does not group, and reads no figures per person - also not after a reconnect
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     await waitFor(() => expect(screen.queryByTestId('tasks.group.by')).toBeNull());
+    const peopleCalls = () =>
+      targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).filter((target) => target.includes('people=1')).length;
+    const before = peopleCalls();
+    const counters = targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).length;
+    await act(async () => {
+      t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    // the counters were read again after the reconnect, the figures per person were not
+    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(counters);
+    expect(peopleCalls()).toBe(before);
     expect(screen.queryByTestId('tasks.group.person.failed')).toBeNull();
   });
 
@@ -392,6 +403,42 @@ describe('a title event the hub names after every title page was read', () => {
     act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
     await waitFor(() => expect(asked()).toEqual([G, G]));
     on.unmount();
+  });
+
+  it('reads an awaited task once, not again for a new array of the same rows, and a newly awaited one', async () => {
+    const t = await taskWorld();
+    setPage(t.store, pagesKey(titleList(t.org, t.wg)), { status: 'ready', before: null });
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    const late = taskRow(t, { task_id: G, title_event_id: 'late-meta' }) as TaskRow;
+    const later = taskRow(t, { task_id: F, title_event_id: 'later-meta' }) as TaskRow;
+    const app = { store: t.store, tasks: t.context } as never;
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        {children}
+      </AppEnvProvider>
+    );
+    const asked = (task: string) =>
+      t.client
+        .of(`GET /v1/scopes/${t.wg}/events`)
+        .filter((call) => new URLSearchParams(call.target.split('?')[1]).get('task') === task).length;
+    const hook = renderHook(({ rows }: { readonly rows: readonly TaskRow[] }) => useOpenerPulls(rows, true), {
+      wrapper,
+      initialProps: { rows: [late] },
+    });
+    await waitFor(() => expect(asked(G)).toBe(1));
+    // the list renders again (the clock, an attention record): new arrays of the same task - no further pull, though
+    // the task stays awaited (its pull brought nothing)
+    for (const rows of [[late], [{ ...late }], [{ ...late, last_activity_at: '2026-12-12T10:00:00.000Z' }]]) {
+      await act(async () => {
+        hook.rerender({ rows });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(asked(G)).toBe(1);
+    // a newly awaited task is read
+    hook.rerender({ rows: [late, later] });
+    await waitFor(() => expect(asked(F)).toBe(1));
+    hook.unmount();
   });
 });
 

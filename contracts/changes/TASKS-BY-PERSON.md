@@ -6,5 +6,6 @@ otherwise); an older client never sends it, and the hub answers `people` only to
 - `api/orgs-tasks-counts.request.json`, `api/me-tasks-counts.request.json`: optional `people` (`1`).
 - `api/objects.json` `task_counts`: optional `people` (`task_count_people`): `items` of `{person_id, open, active}` -
   the open tasks (status `todo` or `inProgress`) per responsible person (the task's person, else the person who opened
-  it, an agent read as its user) matching every other filter of the request, and those of them whose agent works now
+  it - the task's `owner_id`, also for a task a person request captured, whose `task.meta` only a device signed -,
+  an agent read as its user) matching every other filter of the request, and those of them whose agent works now
   (state `starting` or `working`) - the most open tasks first, then the person's ID, at most 200, and `complete`.

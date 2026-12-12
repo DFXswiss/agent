@@ -316,8 +316,9 @@ export function OverviewScreen() {
   const applied: Grouping = groupBy === grouping.by ? grouping : NO_GROUPING;
   const groupName = useGroupName(listOrgs, groupBy ?? '', fields, labelsBy);
   // by person the hub's open tasks per person over the counters' organizations and workgroups (`usePeopleCounts`)
+  // the board shows no groups: it reads no figures
   const people = usePeopleCounts(
-    groupBy === PERSON,
+    mode !== 'board' && groupBy === PERSON,
     countOrgs,
     key,
     scope.picked.map((item) => item.wg),

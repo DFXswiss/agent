@@ -6,7 +6,9 @@
   (`owner_id`: the user of the request of `POST /v1/tasks` or of the person request that captured it - a request of an
   agent acts as its user, `agent_hub.agents.keys`). An ID that names an agent of `hub.agent` counts for that agent's
   user (`PERSON_SQL`), as "only mine" of the clients reads an agent as its user (`OrgState.acting`). A task always has
-  an owner, so every task has a responsible person: there is no group without one.
+  an owner, so every task has a responsible person: there is no group without one. The hub never reads who signed the
+  task's `task.meta`: a task a person request captured (only a device signed its `task.meta`) counts for its owner once
+  its person is cleared, and the web client attributes such a row to the same owner.
 - `open`: the tasks of the person among the counted workgroups that match every filter of the request (state, status,
   urgency, person, topic, overview or situation and the query) and whose status is `todo` or `inProgress` - the open
   tasks, as `by_status` counts them; `active`: those of them whose agent works now (state `starting` or `working`).

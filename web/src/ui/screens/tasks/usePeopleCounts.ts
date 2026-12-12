@@ -2,7 +2,7 @@
 // 5.1a, `core/tasks/people.ts`): read over the same organizations and workgroups as the counters (`useTaskCounts`), and
 // read again whenever they are - a row that appears or changes, an attention record that changes, a reconnect - so the
 // figures never stay stale (owner rule 2026-12-10). Nothing is read while the dashboard is not grouped by person.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { countsPending, selectCountsSignature } from '../../../core/tasks/counts';
 import { awaitedOpeners, loadPeopleCounts, type PeopleCounts, pullOpeners } from '../../../core/tasks/people';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -24,7 +24,9 @@ const selectAttentionChanges = (state: StoreState): number => state.attention.ch
 /**
  * By person (`enabled`): reads the `task.meta` of the rows whose opener waits for a title event the hub names after
  * every title page was read (`awaitedOpeners`, `pullOpeners`) - when such a row appears and again after a reconnect of
- * the live channel, so an opener that can be known is never left "Loading …".
+ * the live channel, so an opener that can be known is never left "Loading …". The pull follows only the set of awaited
+ * tasks and the reconnect round: a new array of the same rows (a re-render, the clock, an attention record) pulls
+ * nothing again, and a row that stays awaited is not pulled over and over.
  */
 export function useOpenerPulls(rows: readonly TaskRow[], enabled: boolean): void {
   const { app } = useAppEnv();
@@ -40,9 +42,14 @@ export function useOpenerPulls(rows: readonly TaskRow[], enabled: boolean): void
   const awaited = useStore(select, app.store);
   const [round, setRound] = useState(0);
   useLiveReload(app.store, () => setRound((value) => value + 1));
+  // the newest rows, read when the pull runs (they are no dependency of it)
+  const latest = useRef(rows);
   useEffect(() => {
-    if (awaited !== '') void pullOpeners(app.tasks, rows);
-  }, [app, rows, awaited, round]);
+    latest.current = rows;
+  });
+  useEffect(() => {
+    if (awaited !== '') void pullOpeners(app.tasks, latest.current);
+  }, [app, awaited, round]);
 }
 
 /**

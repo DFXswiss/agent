@@ -154,9 +154,31 @@ describe('a row whose opener can never be known', () => {
     // the task.meta is read: its author is no member of the log, or only a device wrote one
     putEvents(t.store, t.wg, [meta(t, 1, 'stranger', P3), meta(t, 2, 'device', dev1!.id)]);
     expect(responsibleOf(state(), row(t, 'stranger'))).toEqual(UNRESOLVABLE);
-    expect(responsibleOf(state(), row(t, 'device'))).toEqual(UNRESOLVABLE);
     expect(groupKeys(state(), row(t, 'stranger'), PERSON)).toEqual([]);
-    expect(groupKeys(state(), row(t, 'device'), PERSON)).toEqual([]);
+    // only a device wrote it (a task a person request captured) and nobody is its person: its owner, the person the
+    // hub counts it for (Review 2 decision) - an owner the log does not know leaves it unresolvable
+    expect(responsibleOf(state(), row(t, 'device', { assignee_id: null }))).toEqual(person(t.me.id));
+    expect(groupKeys(state(), row(t, 'device'), PERSON)).toEqual([t.me.id]);
+    expect(responsibleOf(state(), row(t, 'device', { owner_id: P2 }))).toEqual(UNRESOLVABLE);
+    expect(groupKeys(state(), row(t, 'device', { owner_id: P2 }), PERSON)).toEqual([]);
+    // a device first and then an author the log does not know: never
+    putEvents(t.store, t.wg, [meta(t, 4, 'device', P3)]);
+    expect(responsibleOf(state(), row(t, 'device'))).toEqual(UNRESOLVABLE);
+    putEvents(t.store, t.wg, [meta(t, 5, 'device-only', dev1!.id)]);
+    // an owner that is an agent counts for its user
+    const bot = await actor('device owner bot');
+    const pub = bot.identity.public();
+    const cert = await signCert(
+      t.me.identity.sig.privateKey,
+      { agent: bot.id, pub, user: t.me.id, gen: 1 },
+      CERT_VERSION_REPLACING,
+    );
+    t.world.add(bot);
+    await t.world.batch(bot, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }], {
+      keys: t.world.ring(t.me.id),
+    });
+    setLog(t.store, t.org, t.world.log!);
+    expect(responsibleOf(state(), row(t, 'device-only', { owner_id: bot.id }))).toEqual(person(t.me.id));
     // a person given to the task still names it
     expect(responsibleOf(state(), row(t, 'device', { assignee_id: P1 }))).toEqual(person(P1));
     // nothing read of it yet: not read yet, "Loading …"
