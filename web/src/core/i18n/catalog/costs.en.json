@@ -54,7 +54,7 @@
   "kind.label.computed": "computed",
   "kind.label.real": "real",
   "refused.period": "The hub does not take this period. Choose another one.",
-  "refused.from": "The hub does not take this start: it must be a time before the end, at most 92 days back.",
+  "refused.from": "The hub does not take this start. Enter a valid start time for the period.",
   "refused.to": "The hub does not take this end: it must lie after the start, at most 92 days after it.",
   "refused.bucket": "Hours can only be shown for a period of at most 7 days. Choose Day or a shorter period.",
   "sort.computed_desc": "Computed costs, highest first",

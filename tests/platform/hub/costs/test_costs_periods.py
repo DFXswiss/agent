@@ -114,8 +114,8 @@ def test_the_start_of_an_hour() -> None:
 
 
 def test_a_cost_lands_in_the_bucket_of_its_hour(bill: Bill) -> None:
-    """Rows at the edges of the span and of the days of a half-hour zone (ADR-1010: a day holds the hours whose start
-    lies in it)."""
+    """Rows and a charge at the edges of the span and of the days of a half-hour zone (ADR-1010: a day holds the hours
+    whose start lies in it; a charge belongs to the hour it was booked in)."""
     costs = Costs(bill)
     _task, session = costs.session()
     with costs.hub.pool.connection() as connection, connection.transaction():
@@ -127,12 +127,17 @@ def test_a_cost_lands_in_the_bucket_of_its_hour(bill: Bill) -> None:
             ("2026-11-21T12:00:00Z", 16),  # the hour of now: in the span
         ):
             record.add(connection, session, _at(hour), "tokens", 1, value=value)
-    kolkata = costs.overview(period="7d", tz="Asia/Kolkata")
+    # 00:15 in Kolkata, but its UTC hour starts at 23:30 there: a charge counts by the start of its UTC hour
+    costs.charge_tokens(session, 32, at=_at("2026-11-20T18:45:00Z"))
+    kolkata = costs.overview(period="7d", tz="Asia/Kolkata", bucket="day")
     assert kolkata["totals"]["computed"]["tokens_micro_usd"] == 30
     days = dict(zip(kolkata["series"]["buckets"], kolkata["series"]["computed"]["tokens"], strict=True))
     assert days["2026-11-13T18:30:00.000Z"] == 2  # 14 Nov 17:30 local
     assert days["2026-11-19T18:30:00.000Z"] == 4
     assert days["2026-11-20T18:30:00.000Z"] == 8 + 16
+    real = dict(zip(kolkata["series"]["buckets"], kolkata["series"]["real"]["tokens"], strict=True))
+    assert real["2026-11-19T18:30:00.000Z"] == 32  # the day of its 18:00 hour row, not the one from 18:30 UTC on
+    assert real["2026-11-20T18:30:00.000Z"] == 0
     assert kolkata["time_zone"] == "Asia/Kolkata"
     hours = costs.overview(period="range", **{"from": "2026-11-20T18:30:00.000Z", "to": "2026-11-20T20:00:00.000Z"})
     assert hours["from"] == "2026-11-20T18:00:00.000Z"

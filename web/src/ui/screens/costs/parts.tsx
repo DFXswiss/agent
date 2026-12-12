@@ -512,7 +512,8 @@ export function useModelColumns(): Column<ModelRow>[] {
 export const modelKey = (row: ModelRow): string => row.modelId ?? '';
 
 /** The split by model of the token costs: the hub's rows, the first `MODELS_SHOWN`, then "Show all {n}" (n: the
- *  hub's `models_count`, the models with a cost in the span) to the full list `allTo`. */
+ *  hub's `models_count`, the models with tokens or a charge in the span, before the hub's cut) to the full list
+ *  `allTo`. */
 function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
   const { t } = useI18n();
   const columns = useModelColumns();

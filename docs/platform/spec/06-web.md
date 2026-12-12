@@ -2832,34 +2832,39 @@ task by its number and, where the caller reads it, its title.
 - **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), compact:
   the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link). From
-  top to bottom: 1, 4 and 5 side by side where there is room, then 2 and 3:
+  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
      `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
      `without_task.real_micro_usd` once, as one quiet line under the real figure when it is not 0 ("Charged without a
-     task") - never as a person and never in the person lists.
-  2. "By cost type": two compact rows of `UsageBar` segments - computed: tokens, vCPU, memory, disk, Mac, egress; real:
-     tokens, runtime; the resources in the words of the price list (`billing.market.resource.*`: "Dedicated Mac",
-     "Network egress"), the tokens and the runtime in the page's own - each segment the hub's `share`, with amount and
-     percent in a `ResponsiveTable` below (type,
-     amount, share, quantity with unit; "without a price" for `unpriced_quantity`). The hub lists only the types with a
-     quantity or an amount in the span (`by_type`); a type it leaves out is not shown. Tokens open "By model" in a
-     `Disclosure` (the hub's `models`, the first five rows, then "Show all {n}" with n = the hub's `models_count`, the
-     models with tokens or a charge in the span before the hub's cut, to `/o/:org/costs/models`; on the page of one person the same
-     with the person's `models_count`, to `/o/:org/costs/people/:user/models`).
+     task") - never as a person and never in the person lists. Under the computed figure one quiet line names the
+     hub's `totals.tokens` ("{tokens} tokens", `formatCompact`).
+  2. "By cost type": two lists, "Computed costs" (tokens, vCPU, memory, disk, Mac, egress) and "Real costs" (tokens,
+     runtime), each with one row per type the hub lists: the type's name - the resources in the words of the price list
+     (`billing.market.resource.*`: "Dedicated Mac", "Network egress"), the tokens and the runtime in the page's own -
+     with an (i) of its formula and rates (below), its own `UsageBar` of the hub's `share` with the percent, and its
+     amount. The hub lists only the types with a quantity or an amount in the span (`by_type`); a type it leaves out is
+     not shown. Below them two `Disclosure`s, closed by default: "Tokens by model" (`?models=1`; the hub's `models`
+     in a `ResponsiveTable` - model, computed amount, the hub's share as a `UsageBar`, real amount, tokens - the first
+     five rows, then "Show all {n}" with n = the hub's `models_count`, the models with tokens or a charge in the span
+     before the hub's cut, to `/o/:org/costs/models`; on the page of one person the same with the person's
+     `models_count`, to `/o/:org/costs/people/:user/models`) and "Quantities" (`?quantities=1`; a `ResponsiveTable`
+     of every type of both kinds with the columns type - "{type} (computed)" / "{type} (real)" -, amount and quantity
+     with its unit, under it "{quantity} {unit} without a price" where `unpriced_quantity` is above 0; no share).
   3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours,
-     and below it one of the real costs (tokens, runtime) - the chart conventions of the subscription charts (`Chart`
-     with legend, tooltip, data table toggle and sparkline on a phone, `RangeSwitch`-like period above,
-     `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of
-     `web/src/ui/subscriptions/` is the model, ADR-103, ADR-896).
+     and below it one of the real costs (tokens, runtime), each with the (i) of its headline figure - the chart
+     conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
+     `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
+     model, ADR-103, ADR-896); the period is the page's switch above.
   4. "By person": the first five of the hub's `by_person` (the hub sends at most 10; five keep the overview within the
-     calm page height, criterion C2 of §12.3c), each with name, real and computed amount, their shares as a
-     `UsageBar`, the number of tasks; a row opens the person's page. "Show all {n}" (n = the hub's
-     `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
+     calm page height, criterion C2 of §12.3c), each with name, the number of tasks, real and computed amount and the
+     hub's share of the computed costs (`computed_share`) as a `UsageBar`; the name opens the person's page. "Show all
+     {n}" (n = the hub's `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
   5. "Most expensive tasks": the first five of the hub's `top_tasks` (C2 as above), each with number, title where
      readable, the responsible person, real and computed amount, linking to the task's tab Consumption
      (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task #N · not
-     readable for you", without a title and without a link. "Show all" leads to `/o/:org/costs/tasks`.
+     readable for you", without a title and without a link. "Show all {n}" (n = the hub's `totals.tasks`) leads to
+     `/o/:org/costs/tasks`.
 - **Search and order of the full lists** (C4 of §12.3c). The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
   tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; `models_sort` of the
