@@ -91,7 +91,7 @@ Exemptions, each named in the check:
 ### 3. The conversion
 
 `scripts/reflow_markdown.py` converted every tracked Markdown file once, and it is the tool for every later reflow.
-It changes line breaks only:
+It changes line breaks, and the prefix of lazy continuation lines, only:
 
 1. A table that breaks `table-prose` or `line-length` and is no kept table becomes a list as rule 3 describes.
    An escaped pipe `\|` of a cell becomes `|`, as the table showed it.
@@ -99,11 +99,15 @@ It changes line breaks only:
 2. A prose line with a sentence boundary is split there; the new line keeps the block quote markers and the indentation of the list item's content.
 3. A prose line still longer than the bound is split at the last clause boundary that fits: after `;`, `:` or `,`, before an en or em dash between spaces, at a space, and as the last resort at a space inside a code span (a line break inside a code span renders as a space).
    It never splits inside a link destination or an HTML tag and never where the next line would start a block of its own.
+4. A lazy continuation line (a line of the paragraph of a list item or block quote without that container's indentation or markers) gets the prefix of its paragraph's continuation lines, unless it would then become a setext underline or a table's delimiter row.
+   It renders the same.
+   The first conversion read every list item numbered 2 or higher after the paragraph of the item before as that paragraph's continuation and left the lines it split there without indentation; 3,276 such lines in 340 files got their indentation afterwards, and a reflow of an older version of a file now gives the lines of the converted file, which `--resolve` (section 4) needs.
 
 The conversion was verified file by file, with the results in the pull request:
 the text with every run of whitespace as one space is identical before and after (for a converted table: identical after the table's own conversion), and the converter is idempotent;
 independently of the converter, the token sequence of every line behind its block quote markers is identical for every file without a converted table, and for a file with one every token of the old file is in the new one;
 the HTML of `markdown-it-py` (CommonMark with tables) is identical modulo whitespace for every file but the seven whose tables held the 99 rows with a pipe inside a code span, which now show the text GitHub dropped.
+Every later reflow of the pull request (the lines the corrected check found, the indentation of point 4) was verified the same way: the text and the HTML of every changed file are identical modulo whitespace.
 
 ### 4. Branches older than the conversion
 
