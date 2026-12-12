@@ -27,7 +27,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.ci.github import GitHubUnavailable
+from agent_runner.ci.github import APP_PENDING, GitHubUnavailable
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.github import budgets
 
@@ -53,8 +53,12 @@ class Budgets:
     """The time limit of one report's call to the runner (`REPORT_TIMEOUT_S`)."""
 
     def body(self) -> tuple[dict[str, Any], list[budgets.Taken]]:
-        """The report and what it took of each budget."""
-        items, taken = budgets.collect(self.github.gates)
+        """The report and what it took of each budget. The JWT's gate `APP_PENDING` is never reported: its key names no
+        App, so the hub would digest it to the same identity for every controller whose App ID is not known yet and
+        merge their budgets; left out of the report, it gets no view of the hub either (`take` keeps views only for
+        what a report took). Its counts stay on the gate and move with it to `app:<numeric App ID>`."""
+        gates = {key: gate for key, gate in self.github.gates.items() if key != APP_PENDING}
+        items, taken = budgets.collect(gates)
         slug, events = getattr(self.github, "slug", None), getattr(self.github, "events", None)
         apps = [] if slug is None or events is None else [{"slug": slug, "events": list(events)}]
         return {"budgets": items, "apps": apps, "owners": self.github.owners()}, taken

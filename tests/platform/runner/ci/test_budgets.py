@@ -161,6 +161,28 @@ def test_the_report_goes_through_the_runner_and_the_view_is_kept() -> None:
     assert lines == []
 
 
+def test_the_pending_app_gate_is_never_reported_and_gets_no_view_of_the_hub() -> None:
+    """`APP_PENDING` names no App: as `key:<digest>` it would be the same identity for every controller whose App ID is
+    not known yet, and the hub would merge their budgets and hand the mixed view back. It is left out of the report,
+    a view the hub names for its digest is not kept, and its counts stay on the gate (they move to the numeric key)."""
+    found, link, _lines, installation = reporter(ANSWER)
+    pending = found.github.gates.setdefault(APP_PENDING, RateGate()).budget("core")
+    seen(pending)
+    pending.spend(CI_KIND, None, "write")
+    digest = github_budgets.identity_of(APP_PENDING)
+    assert digest.startswith("key:")  # what the hub would have merged
+    answer: dict[str, Any] = dict(ANSWER)
+    answer["budgets"] = [*answer["budgets"], {**answer["budgets"][0], "identity": digest}]
+    found.link = Link(answer)
+    asyncio.run(found.report())
+    ((_op, body),) = found.link.calls
+    assert [item["identity"] for item in body["budgets"]] == ["installation:11"]
+    assert pending.shared is None
+    assert pending.counted == {"write": 1}
+    assert installation.shared is not None
+    assert link.calls == []
+
+
 @pytest.mark.parametrize(
     ("failure", "code"), [(LinkRefused("unknown_op"), "unknown_op"), (LinkDown("FileNotFoundError"), "link_down")]
 )
