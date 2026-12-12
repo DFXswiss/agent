@@ -110,9 +110,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   the branch keeper's round, whose failures the hub never sees - once the current conflict key is untold for
   `TELL_AFTER_S` or while a notice waits for it (`_tell`). A report says why it did not read the link or did not tell
   its conflict (`Item.reason`, kept as `pr_link_watch.reason`). A link of an open task whose current conflict no session
-  of the watching task was told of, or that no report read, for `BOUND_S`, is `untold` `{since, reason}` (`untold`,
-  shown with the link) with the hub's own reason first - no sealed body, no main session, a session on no device or on
-  a device that is not online, a session that ended while the conflict waits - then the device's; the job
+  of the watching task was told of, or that no report read, for `BOUND_S`, is `untold` `{since, basis, reason}`
+  (`untold`, shown with the link; `basis` says what `since` is) with the hub's own reason first - no sealed body, no
+  main session, a session on no device or on a device that is not online, a session that ended while the conflict
+  waits - then the device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
 """
 
@@ -944,8 +945,8 @@ def untold(
     connection: Connection, wg_id: UUID, links: list[tuple[int, str]], *, now: datetime, online_seconds: int
 ) -> dict[tuple[int, str], Any]:
     """`untold` of each link `(epoch, tag)` of the workgroup past the bound (module docstring, "Bound"): `{since,
-    reason}`, shown with the link (`GET /v1/workgroups/{wg}/pr-links`, the single link read and the involvement
-    answer's `link`); a link within the bound, told, settled or of a closed task is not in the answer."""
+    basis, reason}` (`_untold`), shown with the link (`GET /v1/workgroups/{wg}/pr-links`, the single link read and the
+    involvement answer's `link`); a link within the bound, told, settled or of a closed task is not in the answer."""
     if not links:
         return {}
     scope = "l.wg_id = %(wg)s AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
@@ -989,6 +990,36 @@ _AUDITED = (
 their reason since the time they count from: one query for the whole pass, under the audit lock."""
 
 
+def _lock_audit(connection: Connection) -> None:
+    """The audit lock of `untold_pass`, taken after its scan (a seam the tests use to commit a report in between)."""
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+
+
+_SCANNED = "SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[])"
+
+
+def _reread(
+    connection: Connection, scanned: list[tuple[UUID, int, str]], *, now: datetime, online: datetime
+) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
+    """The links the scan of `untold_pass` named, read again under the audit lock with their watch rows held
+    `FOR SHARE` (`untold_pass`): `(row, untold)` of those still past the bound, in the order of the links."""
+    keys = {
+        "wgs": [key[0] for key in scanned],
+        "epochs": [key[1] for key in scanned],
+        "tags": [key[2] for key in scanned],
+        "online": online,
+    }
+    connection.execute(
+        f"SELECT 1 FROM hub.pr_link_watch WHERE (wg_id, epoch, tag) IN ({_SCANNED})"
+        ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR SHARE',
+        keys,
+    ).fetchall()
+    scope = f"(l.wg_id, l.epoch, l.tag) IN ({_SCANNED})"
+    rows = connection.execute(_UNTOLD.format(scope=scope), keys).fetchall()
+    fresh = [(row, shown) for row in rows if (shown := _untold(row, now)) is not None]
+    return sorted(fresh, key=lambda found: (str(found[0][0]), found[0][1], found[0][2]))
+
+
 def untold_pass(
     connection: Connection, *, now: datetime, online_seconds: int, effects: Effects
 ) -> tuple[int, list[UUID]]:
@@ -1000,25 +1031,32 @@ def untold_pass(
     `pr_watch` frame (`link_frame`, `effects`), so an open page shows the reason as the bound passes. The hub tells no
     session itself: it cannot read the notice.
 
-    The audit lock is taken only after the links were read and their frames prepared, and under it one query
-    (`_AUDITED`) finds the candidates audited already; the check stays exact because the lock is held from that query
-    to the commit, so a concurrent pass sees these audits."""
-    rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": load.online_after(now, online_seconds)})
+    The scan over every link runs before the audit lock and only names the links past the bound. Under the lock, their
+    watch rows are held `FOR SHARE` and the links are read again (`_UNTOLD` for just these keys, then their `watch`):
+    a report that told a session, or settled the link, between the scan and the lock has committed by then (a report
+    with a conflict item takes the audit lock first, every report locks the watch row it writes), so the pass never
+    audits `untold` after `told` and never sends a frame with a reason after the report's frame that cleared it; a
+    report that comes later waits for the commit, and its frame follows this one. One query (`_AUDITED`) then finds the
+    links audited already; the check stays exact because the lock is held from that query to the commit, so a
+    concurrent pass sees these audits."""
+    online = load.online_after(now, online_seconds)
+    rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online})
     tasks = [
         cast(UUID, row[0])
         for row in connection.execute(
             "SELECT task_id FROM hub.task_attention WHERE category = 'blocked' AND reason = 'conflict_untold'"
         ).fetchall()
     ]
-    candidates = [(row, shown) for row in rows.fetchall() if (shown := _untold(row, now)) is not None]
-    if not candidates:
+    scanned = sorted({(row[0], row[1], row[2]) for row in rows.fetchall() if _untold(row, now) is not None})
+    if not scanned:
         return 0, tasks
+    _lock_audit(connection)
+    candidates = _reread(connection, scanned, now=now, online=online)
     kept: dict[tuple[str, int, str], Any] = {}
     for wg_id in dict.fromkeys(cast(UUID, row[0]) for row, _shown in candidates):
         keys = [(row[1], row[2]) for row, _shown in candidates if row[0] == wg_id]
         found = watches(connection, wg_id, keys, now=now)
         kept.update({(str(wg_id), epoch, tag): found.get((epoch, tag)) for epoch, tag in keys})
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     columns = (
         [row[14] for row, _shown in candidates],
         [row[2] for row, _shown in candidates],

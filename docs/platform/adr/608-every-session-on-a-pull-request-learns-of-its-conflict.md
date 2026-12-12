@@ -319,7 +319,7 @@ The decision is now:
    `github` or `failed`. A conflict not told carries `handed`, `waiting`, `in_turn` or `keeper`. The hub keeps it with
    the state (`pr_link_watch.reason`).
 4. **The bound, visible.** A link of an open task whose current conflict no session of the watching task was told of,
-   or that no report read, for 15 minutes (`BOUND_S`) is `untold` `{since, reason}`. It is shown in `GET
+   or that no report read, for 15 minutes (`BOUND_S`) is `untold` `{since, basis, reason}`. It is shown in `GET
    /v1/workgroups/{wg}/pr-links`, in the single link read and in `pr list` and `pr show`. The hub's own reasons come
    first: `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` (the notice waits: a person's stop, a
    failure a person must change, HOT-51 gave up, or the restart for a notice was used). Then comes the device's reason,
@@ -331,9 +331,11 @@ The decision is now:
    it and decides nothing (KONZEPT E-58). The stream frame `pr_watch` carries `untold` next to `watch`: a report sends
    it when either changes - also a session told or another reason, which leave the kept state as it was - and the job
    sends it for every link it audits, so an open page shows the reason as the bound passes and drops it once the
-   conflict is told; a client sets or clears both from the frame. The job reads the links first and takes the audit
-   lock only for one query that finds the candidates audited already and for the new audits; the lock stays until the
-   commit, so a concurrent pass still audits each reason once.
+   conflict is told; a client sets or clears both from the frame. The job scans every link first without the audit
+   lock; under the lock it holds the watch rows of the links past the bound `FOR SHARE`, reads just these links again
+   and decides on that fresh read, so a report that told a session between the scan and the lock is seen and no
+   `untold` follows its `told`. One query then finds the links audited already, and the lock stays until the commit,
+   so a concurrent pass still audits each reason once.
 5. **The task and its owner see it.** After its audits, the job derives the attention record of each task it names
    again (ADR-076). An idle task with a link in a stored `conflict` past the bound is `blocked/conflict_untold` (ref:
    its main session), before `needs_decision/merge`. That record names a merge conflict, so a link no report read past

@@ -474,6 +474,38 @@ def test_the_live_frame_carries_untold_and_clears_it(
     assert (told["watch"]["state"], told["untold"]) == ("conflict", None)
 
 
+def test_a_report_between_the_jobs_scan_and_its_lock_wins(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of the bound, round 3, defect 1: the job read its candidates and their `watch` before it took the
+    audit lock, so a report that told the session and committed in between was followed by an `untold` audit and by a
+    frame with the old reason after the report's frame that cleared it. The job now reads the links again under the
+    lock and decides on that read: no `untold` after `told`, and the last frame the page gets clears the reason."""
+    desk = checkpoints.outbox.desk
+    context = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=checkpoints.outbox.hub.clock)
+    context.config = SimpleNamespace(device_online_seconds=120)
+    online(checkpoints)
+    _task, session = scene(checkpoints)
+    assert report(checkpoints, item(reason="keeper"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    assert untold(checkpoints)["reason"] == "keeper"  # the job's scan sees it past the bound
+    published.clear()
+    lock = hub_watch._lock_audit
+
+    def told_in_between(connection: Any) -> None:
+        # the device tells the session and its report commits after the job's scan, before the job's lock
+        assert report(checkpoints, item(told_session_id=session))[0] == 200
+        lock(connection)
+
+    monkeypatch.setattr(hub_watch, "_lock_audit", told_in_between)
+    assert jobs.pr_watch_untold(context) == 0
+    events = [row[3]["event"] for row in audit_rows(desk, "pr.conflict")]
+    assert events == ["detected", "told"]  # no `untold` after `told`
+    shown = [dict(entry.data)["untold"] for entry in published.items() if entry.frame == hub_watch.FRAME]
+    assert shown == [None]  # only the report's frame, which cleared the reason
+    assert untold(checkpoints) is None
+
+
 def test_a_closed_tasks_link_is_watched_for_the_open_task_that_works_on_it(checkpoints: Checkpoints) -> None:
     """Cause d: a pull request's link belongs to the task that opened it (ADR-084 section 1), and the watch assigned
     only the links of open tasks - so once that task was closed, nobody watched the pull request, also while another
