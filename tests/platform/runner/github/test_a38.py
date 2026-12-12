@@ -20,14 +20,14 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import a38
+from agent_runner.github import a38, a38_models
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
-from .comment_texts import FIRST_RUN, SECOND_RUN, example
+from .comment_texts import EXAMPLE_MODELS, FIRST_RUN, SECOND_RUN, example
 
 SCHEMAS = SchemaSet(CONTRACTS)
 HEAD = "a" * 40
@@ -283,10 +283,28 @@ def test_the_worked_examples_are_counted_by_the_guard(store_dsn: str) -> None:
     # ADR-382: the comments of examples/a38-review-comments.md pass the gate and the guard's check
     github = GitHub()
 
+    def verified(title: str) -> OperationContext:
+        # the pre-check's verified model texts of the example (KONZEPT E-80, `a38_models`)
+        found = context_for(env_box[0], params(example(title, head=HEAD)))
+        names = a38_models.expected(EXAMPLE_MODELS[title])
+        assert names is not None
+        return OperationContext(
+            context=found.context,
+            operation=found.operation,
+            session=found.session,
+            params=found.params,
+            data={a38_models.DATA_KEY: sorted(names.values())},
+            attempt=1,
+            env=None,
+        )
+
+    env_box: list[Env] = []
+
     async def body(env: Env) -> None:
-        first = await EXECUTORS["github.comment"](context_for(env, params(example(FIRST_RUN, head=HEAD))))
+        env_box.append(env)
+        first = await EXECUTORS["github.comment"](verified(FIRST_RUN))
         assert first["a38"]["run"] == "first"
-        second = await EXECUTORS["github.comment"](context_for(env, params(example(SECOND_RUN, head=HEAD))))
+        second = await EXECUTORS["github.comment"](verified(SECOND_RUN))
         assert (second["a38"]["run"], second["a38"]["signal"]) == ("second", "clear")
         assert github.posted == [example(FIRST_RUN, head=HEAD), example(SECOND_RUN, head=HEAD)]
 

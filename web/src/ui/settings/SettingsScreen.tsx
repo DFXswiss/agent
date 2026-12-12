@@ -9,7 +9,8 @@
 // view once it is on the page, also after lazy sections rendered (`useHashScroll`).
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { settingsSections, type SettingsSection } from '../registries/settings-sections';
+import { featureCheck } from '../../core/work/features';
+import { settingsSections, shownSections, type SettingsSection } from '../registries/settings-sections';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
@@ -34,7 +35,8 @@ export function SettingsScreen({
   useHashScroll(main, hash);
   const former = page === 'account' && hash.length > 1 ? formerTarget(hash.slice(1), sections, org) : null;
   if (former !== null) return <Navigate to={former} replace />;
-  const shown = sections.filter((section) => section.page === page);
+  // a section of a feature this hub has switched off is not on its page (ADR-906 section 11)
+  const shown = shownSections(sections, page, featureCheck(app.config));
   const signOut = async () => {
     setLeaving(true);
     await signOutHere(app);
