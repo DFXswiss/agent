@@ -219,6 +219,9 @@ REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", 
 MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
 RULE_REFUSED = "Repository rule violations found\n\nMerge method {method} is not allowed by the rules of this branch.\n"
 """The `405` of a merge whose method a rule of the base branch does not allow (`Repo.branch_rules`)."""
+SETTING_REFUSED = "Merge method {method} is not allowed on this repository"
+"""The `405` of a merge whose method the repository's settings switch off (`Repo.merge_settings`)."""
+SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
 
 
 def merge_methods_of(rules: list[dict[str, Any]]) -> frozenset[str]:
@@ -2086,6 +2089,8 @@ class _Handler(DoubleHandler):
         method = body.get("merge_method", "merge")
         if method not in MERGE_METHODS:
             raise invalid("PullRequest", "merge_method")
+        if not repo.merge_settings.get(SETTING_OF[method], True):
+            raise Reply(405, render.error_body(405, SETTING_REFUSED.format(method=method)))
         if method not in merge_methods_of(repo.branch_rules.get(pull.base, [])):
             raise Reply(405, render.error_body(405, RULE_REFUSED.format(method=method)))
         head, base = repo.head_of(pull), repo.branch(pull.base)
