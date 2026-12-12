@@ -1887,6 +1887,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+- **Seit 2026-12-12 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich bis auf
+  eine Auslassung `[...]` für den Namen der Organisation: „feature pr erfolgen immer nach develop, grundsätzlich soll
+  bei einem feature pr immer alle tests laufen gelassen werden, welche durch den pr berührt werden. [...] release pr
+  staging to main soll per default die vollständige testsuite haben inkl vollem ci test, e2e test und co. diese
+  schweren tests sollen jeweils manuell aktiviert werden müssen [...] und sollten immer stattfinden bevor wir nach main
+  mergen. auch ein pr review sollte stattfinden und ein cloudeflar security review [...] das ist das setup wie ich es
+  für alle [...] core repos haben möchte.“; Korrektur des Owners am selben Tag: das Protokoll ergänzt die bestehenden
+  Regeln und ersetzt keine): Das Test- und Review-Protokoll von A38 (`docs/a38.md`, Abschnitt „Test and review
+  protocol“) gilt für jedes Kern-Repository. Ein Feature-Pull-Request geht nach `develop`; die leichten Prüfungen nach
+  dem Review-1-Kommentar seines Heads führen jeden leichten Test aus, den die Änderung berührt (Auswahl fail-closed);
+  ein berührter aufwendiger Test startet weiter nur von Hand. Der Release-Pull-Request `develop` → `staging` hat nur
+  die leichten Prüfungen. Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
+  Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden. Keine Regel dieses Abschnitts wird
+  dadurch aufgehoben oder abgeschwächt.
 
 <a id="e-60"></a>
 

@@ -6,7 +6,7 @@ Status: Accepted (2026-12-12, decision of the owner, with the owner's correction
 cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites-only-by-manual-start.md) and
 [ADR-889](889-one-ci-start-rule.md).
 
-- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
 - Summary: One protocol of three stages holds for every core repository of DFX. It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules. A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed. The release pull request `develop` -> `staging` runs only the light checks. Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each still started by hand, has passed on exactly its head, together with a release review and the Cloudflare security review of the released range. A core repository without `staging` gets the release review and the Cloudflare security review before every merge of its release pull request `develop` -> `main`.
 
@@ -55,8 +55,8 @@ as before, and runs at the latest in stage 3.
 
 ### 3. Stage 2: release pull request `develop` -> `staging`
 
-Only the light checks, from the push run of its head (ADR-957), without review comments and without a heavy suite:
-unchanged.
+Only the light checks as today: in `DFXswiss/agent` from the push run of its head (ADR-957), in the other repositories
+from the release pull request's own run. No review comments and no heavy suite: unchanged.
 
 ### 4. Stage 3: release pull request into `main`
 
@@ -104,6 +104,7 @@ Each conflict in one line, with the reading that keeps both rules:
 
 - Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
+- Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
 - Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3.
 
 ## Consequences
