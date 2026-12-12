@@ -1,0 +1,11 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "web.request",
+  "params": {
+    "item": "0193002d-0000-7000-8000-0000000000c3",
+    "url": "https://api.example.com/v1/files",
+    "method": "PUT",
+    "body_bytes": 5,
+    "body_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+  }
+}

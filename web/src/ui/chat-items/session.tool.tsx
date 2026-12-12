@@ -1,7 +1,10 @@
-// Chat item `session.tool` (06-web.md section 5.2): a collapsed row "Read src/app.py"; expanded: the input and result
-// summaries, the error flag and the duration. The expanded part is rendered only while open and each summary at most
-// `CLIP_CHARS` characters at a time (HOT-05: tool calls with large inputs or outputs).
+// Chat item `session.tool` (06-web.md section 5.2): a collapsed row "Read src/app.py"; expanded: the input facts and
+// the result, the error flag and the duration. An event keeps no result text of a successful call since the owner's
+// decision of 2026-12-12 (ADR-025 addendum), only its line count ("12 lines"); an event stored before shows its text.
+// The expanded part is rendered only while open and each summary at most `CLIP_CHARS` characters at a time (HOT-05).
 import { useState } from 'react';
+import { resultLines } from '../../core/chat/claude';
+import { formatNumber } from '../../core/i18n';
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
@@ -19,11 +22,16 @@ const line = (value: string): string => (value.length > LINE_CHARS ? `${value.sl
 
 function Tool({ item }: ChatItemProps) {
   const { at, body } = item as TimelineItem;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const seconds = useSeconds();
   const [open, setOpen] = useState(false);
   const failed = isRecord(body) && body.is_error === true;
   const duration = isRecord(body) && typeof body.duration_ms === 'number' ? body.duration_ms : null;
+  const count = resultLines(body);
+  const form = count !== null && new Intl.PluralRules(locale).select(count) === 'one' ? 'one' : 'other';
+  const result =
+    text(body, 'result_summary') ||
+    (count === null ? '' : t(`task.chat.tool.lines.${form}`, { count: formatNumber(count, locale) }));
   return (
     <details
       className="rounded border border-gray-200 text-sm"
@@ -56,7 +64,7 @@ function Tool({ item }: ChatItemProps) {
           />
           <h4 className="text-xs font-semibold">{t('task.chat.tool.result')}</h4>
           <Clipped
-            text={text(body, 'result_summary')}
+            text={result}
             className="max-h-64 overflow-auto whitespace-pre-wrap break-all text-xs"
             testId="chat.tool.result"
             controls="chat"

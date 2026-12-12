@@ -8,6 +8,10 @@
 // named there did not fail: its device was short of room, cut its turn that waited for a work VM and ended it, and this
 // session repeats that turn after a move. That is reported as `cut`, so the task page shows the move (`TaskMoveNote`)
 // instead of a device failure. Only the value true counts; anything else, also from older hubs, is a device failure.
+// With `model_outdated` true next to `failover_of` (ADR-641 section 2 as amended, contracts/changes/
+// TASK-MODEL-PLACEMENT.md) the session named there did not fail either: it waited to start on a device that does not
+// run the task's chosen model when the model was chosen, the hub ended it, and this session continues on a device that
+// runs the model. Only the value true counts, as for `cut`.
 import { isUuid7 } from '../encoding/ids';
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
@@ -20,6 +24,8 @@ export interface DeviceFailure {
   readonly failoverOf: string | null;
   /** `failoverOf` names a session whose turn was cut for a move (ADR-631), not one lost to a device failure. */
   readonly cut: boolean;
+  /** `failoverOf` names a session ended on a device that does not run the task's chosen model, no device failure. */
+  readonly modelOutdated: boolean;
 }
 
 function time(value: unknown): number | null {
@@ -37,5 +43,6 @@ export function deviceFailure(entry: SessionEntry | null | undefined): DeviceFai
   const interruptedAt = time(row.interrupted_at);
   const failoverOf = isUuid7(row.failover_of) ? row.failover_of : null;
   const cut = failoverOf !== null && row.cut === true;
-  return interruptedAt === null && failoverOf === null ? null : { interruptedAt, failoverOf, cut };
+  const modelOutdated = failoverOf !== null && row.model_outdated === true;
+  return interruptedAt === null && failoverOf === null ? null : { interruptedAt, failoverOf, cut, modelOutdated };
 }

@@ -114,7 +114,6 @@ def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | N
             model_id,
             now=now,
             catalog=context.config.model_catalog,
-            root_key=context.config.platform_root_key,
         )
         if effects.frames:  # the model changed (an unchanged one announces nothing)
             occasions.task(

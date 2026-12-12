@@ -806,6 +806,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.usage.hours",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },

@@ -20,7 +20,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, merge, pulls, quota, repos, text_gate
+from agent_runner.github import branches, comments, merge, pullquery, pulls, quota, repos, text_gate
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -702,6 +702,29 @@ def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store
         assert result["checks"]["state"] in ("success", "failure", "pending", "none")
         journal = github.journal()
         assert not any("/files" in line or "/comments" in line for line in journal)
+        # the pull request and its head's checks with one GraphQL query (`pullquery`), no REST read of them
+        assert any(line.startswith("POST /graphql") for line in journal)
+        assert not any("/pulls/1" in line or "/check-runs" in line for line in journal)
+        assert not any(line.partition("?")[0].endswith("/status") for line in journal)
+
+    with_env(store_dsn, github, body)
+
+
+def test_a_brief_pull_request_without_its_query_reads_with_rest(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the query cannot answer (`pullquery.brief` None), the brief answer reads the pull request and the head's
+    check runs and combined status with REST, as before."""
+
+    async def no_query(*_args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(pullquery, "brief", no_query)
+
+    async def body(env: Env) -> None:
+        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1})
+        assert (result["mergeable"], result["mergeable_state"], result["brief"]) == (True, "clean", True)
+        journal = github.journal()
         assert any("/check-runs" in line for line in journal)
         # the combined status, asked with `per_page` (ADR-871)
         assert any(line.partition("?")[0].endswith("/status") for line in journal)
@@ -723,8 +746,16 @@ def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github
     head = str(hello.refs["refs/heads/feature"])
     hello.check_runs.append(CheckRun(902, "ci", head, "completed", "failure"))
     params = {"repo": REPO, "number": 1, "brief": True}
+    query = pullquery.brief
+
+    async def no_query(*_args: Any) -> None:
+        return None
 
     async def body(env: Env) -> None:
+        result = await execute(env, "github.get_pull_request", params)  # the query names the failed run
+        assert (result["head"]["sha"], result["checks"], result["truncated"]) == (head, {"state": "failure"}, False)
+        assert query is pullquery.brief
+        monkeypatch.setattr(pullquery, "brief", no_query)  # the REST reads of the checks from here on
         result = await execute(env, "github.get_pull_request", params)
         assert (result["head"]["sha"], result["checks"], result["truncated"]) == (head, {"state": "failure"}, False)
         github.clock.now += quota.FRESH_CHECKS_S  # ADR-798: the kept checks answer ends, the next read asks GitHub

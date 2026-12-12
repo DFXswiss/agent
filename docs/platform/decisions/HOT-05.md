@@ -49,6 +49,8 @@ event grew with the length of the chat (quadratic in total); the tab hung and fi
    15 s), frame gap below 500 ms during the burst, long-task share of the burst below 50 %, at most 300 ms of long
    tasks in a quiet 2 s window afterwards, the composer shows typed text within 2 s and the page scrolls. Measured
    values: package report.
+   *Status 2026-12-12:* a new `session.file` carries no patch ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md)
+   addendum); the scenario's files are its path, digest and size, and only a stored older event shows a patch.
 9. **Review findings not changed (low):** focus after a "show more" button disappears falls back to the page; a
    single file row that becomes a group, or a group whose first file the store evicted, remounts and closes an open
    patch; buttons "Show files"/"Show changes" carry no path in their accessible name (the path is the text right
@@ -64,7 +66,11 @@ event grew with the length of the chat (quadratic in total); the tab hung and fi
     output, 1 000 subagent messages, and one tool call at the contract's maximum of 64 KiB, opened in the browser and
     clipped) runs on desktop and phone; its bounds are 9 000 elements (up to 150 Markdown rows of ~45 elements plus the
     shell) and 1 000 ms frame gap (see item 11), with the same 50 %
-    burst share and 2 s input bound. Browser find-in-page reaches only what is rendered: rows in the window, open tool
+    burst share and 2 s input bound.
+    *Status 2026-12-12:* a new `session.tool` carries no input text beyond its facts and no output, only the line count
+    of its result ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum), so a new tool row has no
+    long text and no "Show more"; the 8 KB and 64 KiB inputs and outputs above describe the decision as it was, and
+    only a stored older event still shows its text clipped. Browser find-in-page reaches only what is rendered: rows in the window, open tool
     rows and patches, the first 20 000 characters of long text (a closed tool row no longer holds its input and output
     in the DOM). Not covered here (follow-up KOR-35): the Operations tab renders every loaded and every live operation
     row (50 per page, unbounded with "More" and live rows), the Sessions tab renders the whole session tree (breadth
