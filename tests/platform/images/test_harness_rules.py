@@ -161,7 +161,8 @@ MANDATORY = [
     "Files that must survive belong in your workspace",
     # ADR-080: tests, lint and formatting go through `test.run`; everything else stays free in the work VM
     "Run tests, lint and formatting checks with the operation `test.run`",
-    "its result, complete log and exit code are kept and visible to the user.",
+    "its state, summary, exit code and complete log are kept and visible to the user (the tail",
+    "of its output reaches only you).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"

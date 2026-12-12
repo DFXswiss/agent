@@ -64,7 +64,8 @@ function Run({ item }: ChatItemProps) {
           {resources.text}
         </Branch>
       )}
-      {run.output === undefined ? (
+      {/* the output is said not to be stored only once the run ended (while it runs it simply has none yet) */}
+      {run.output === undefined && run.state === 'running' ? null : run.output === undefined ? (
         <Branch first={false} color={CLAUDE.inactive} testId="chat.workvm.run.not-stored">
           {t('workvm.run.output.not_stored')}
         </Branch>

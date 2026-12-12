@@ -929,7 +929,7 @@ business (addendum 1).
   to the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
-  duration, start time, tail; an event written since the owner decision of 2026-12-12 has no tail and says "Output not stored:
+  duration, start time, tail; an event written since the owner decision of 2026-12-12 has no tail and, once the run ended, says "Output not stored:
   the platform keeps no file contents, and the session got the output.", as a `workvm.run` without `output`,
   06-web.md §5.4a) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
   full log; the session's chat lists its runs (ADR-642). The log viewer fetches chunks on demand (`GET

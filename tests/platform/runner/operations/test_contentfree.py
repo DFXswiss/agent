@@ -207,9 +207,19 @@ def test_pull_request_files_lose_their_patches() -> None:
         "number": 1,
         "files": [{"path": "a.py", "status": "modified", "additions": 1, "deletions": 0}, "not a file"],
         "body": "the description",
+        "truncated": True,  # the patches were left out
     }
     assert "file content" not in json.dumps(found)
     assert contentfree.result("github.get_pull_request", {"number": 1, "files": None}) == {"number": 1, "files": None}
+    # files without patches (binary, or a brief read): nothing left out, nothing marked
+    plain = {"number": 1, "files": [{"path": "a.png", "status": "added", "additions": 0, "deletions": 0}]}
+    assert contentfree.result("github.get_pull_request", {**plain, "truncated": False}) == {**plain, "truncated": False}
+    # an answer from the stored form says that patches are missing
+    answered = contentfree.answer("github.get_pull_request", found)
+    assert (answered["truncated"], answered["files"][0]) == (
+        True,
+        {"path": "a.py", "status": "modified", "additions": 1, "deletions": 0},
+    )
 
 
 def test_job_logs_lose_their_excerpts_and_keep_their_count() -> None:
@@ -266,7 +276,12 @@ def test_an_answer_from_a_stored_result_fits_the_type_contract() -> None:
     web = contentfree.answer("web.request", {"status": 200, "body_sha256": "a"})
     assert web == {"status": 200, "body": "", "truncated": True}
     assert contentfree.answer("web.request", {"body": "x"}) == {"body": "x"}
-    assert contentfree.answer("host.file", {"action": "read", "content_sha256": "a"}) == {"action": "read"}
+    # a read answered from its stored form: the content is empty while `bytes` keeps the size that was read
+    read = contentfree.answer("host.file", {"action": "read", "path": "~/a", "bytes": 5, "content_sha256": "a"})
+    assert read == {"action": "read", "path": "~/a", "bytes": 5, "content": ""}
+    assert contentfree.answer("host.file", {"action": "read", "content": "x"}) == {"action": "read", "content": "x"}
+    written = {"action": "write", "path": "~/a", "bytes": 5}
+    assert contentfree.answer("host.file", written) == written
 
 
 def test_answers_from_stored_fixtures_fit_the_result_contract() -> None:

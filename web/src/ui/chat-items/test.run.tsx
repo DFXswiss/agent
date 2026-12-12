@@ -117,7 +117,8 @@ export function TestRunView({
           {t('testrun.reason', { reason: t(`testrun.reason.${shown.reason}`) })}
         </p>
       )}
-      {run.tail === undefined ? (
+      {/* the output is said not to be stored only once the run ended (while it runs it simply has none yet) */}
+      {run.tail === undefined && run.state === 'running' ? null : run.tail === undefined ? (
         <p className="text-xs text-gray-500" data-testid="chat.test.run.not-stored">
           {t('testrun.tail.not_stored')}
         </p>

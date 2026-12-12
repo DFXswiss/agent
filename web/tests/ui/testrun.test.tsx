@@ -167,6 +167,20 @@ describe('chat item test.run', () => {
     expect(screen.queryByTestId('chat.test.run.no-tail')).toBeNull();
   });
 
+  it('says nothing about the output of a run that still runs', () => {
+    const { tail: _, ...running } = testRun({
+      state: 'running',
+      exit_code: null,
+      ended_at: null,
+      summary: null,
+      log: null,
+    });
+    renderAlone(testItem, running);
+    expect(screen.queryByTestId('chat.test.run.not-stored')).toBeNull();
+    expect(screen.queryByTestId('chat.test.run.no-tail')).toBeNull();
+    expect(screen.queryByTestId('chat.test.run.tail')).toBeNull();
+  });
+
   it('shows a neutral row for a body that does not follow the contract', () => {
     renderAlone(testItem, { ...testRun(), extra: 1 });
     expect(screen.getByTestId('chat.workvm.invalid')).toBeInTheDocument();

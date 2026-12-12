@@ -1,7 +1,7 @@
 # ADR-904: A hosted session with the capabilities of the owner's local session – what exists, what changes, what stays impossible
 
 Status: Accepted (2026-12-10, decision of the owner: "ja, starte die Umsetzung" - every recommendation of section 7
-is accepted as written; the stages of section 6 are ordered, the laptop bridge last). The owner's rule of 2026-12-10 is
+is accepted as written; the stages of section 6 are ordered, the laptop bridge last; addendum 2026-12-12: the hub stores no content of the bridge or of `web.request`). The owner's rule of 2026-12-10 is
 [E-74](../KONZEPT.md#e-74). With the answers of section 7 this decision amends:
 [E-32](../KONZEPT.md#e-32) twice - its last clause ("Dienste auf dem Rechner, die nicht aus dem Repository agent
 stammen, … werden weder aufgenommen noch umgezogen") for the owner's mailbox, tracker, Telegram and browser tools
@@ -195,15 +195,17 @@ that lists the row, or the question the row names); **no** – not possible, wit
   ("genau nicht auf meinem gerät") stays true for the session: the session runs on the platform, the laptop only answers
   its operations while the owner lets it.
 - **Built in stage S4a (2026-12-12): the bridge core with `host.exec` and `host.file`.** The session's device asks the
-  hub (`POST /v1/device/host/request`) without the parameters; the hub decides every use (the owner's task, the
+  hub (`POST /v1/device/host/request`) without the parameters (since the addendum of 2026-12-12 below: its first ask carries them
+  sealed by the device, held only in the hub's memory); the hub decides every use (the owner's task, the
   release of `PUT /v1/workgroups/{wg}/host`, decision 13 at the release and at each use, decision 5: an own device of
   the private organization, the bridge connected) and holds the request for the bridge's long poll; the bridge reads
-  the parameters from the session's sealed `operation.params` event (verified as the session device's), asks the owner
+  the parameters from the session's sealed `operation.params` event (verified as the session device's; since the addendum of 2026-12-12 below it
+  takes the device's sealed parameters with the request and runs them only when their stored form is that event's), asks the owner
   (on by default) unless a standing permission of the task and category covers it, runs the operation and answers with
   the result sealed under the workgroup key (an envelope in the event format, kind `host.answer`, signed by the
   owner's agent), which only the session's device opens after it verified the author as the task owner's agent; a
   refusal is a reason of a closed list, never a laptop text. The existing primitives sealed what they could: the hub
-  stores the envelope and content-free audit rows (`host.use`: type, outcome, duration), never a command, path or
+  stored the envelope (since the addendum of 2026-12-12 below it holds it only in memory until the device takes it) and content-free audit rows (`host.use`: type, outcome, duration), never a command, path or
   output; the runner of the own device sees both in plaintext until P7, as decision 5 accepts. The stage adds the
   operation error code `host_offline` and no new waiting code: a session waits only within its own `wait_seconds`, and
   the owner's push notification while it waits (above) follows with stage S4b, together with `host.applescript` and

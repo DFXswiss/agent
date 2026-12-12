@@ -127,6 +127,8 @@ def _pull_request(result: Mapping[str, Any]) -> dict[str, Any]:
             {key: value for key, value in entry.items() if key != "patch"} if isinstance(entry, Mapping) else entry
             for entry in files
         ]
+        if any(isinstance(entry, Mapping) and "patch" in entry for entry in files):
+            found["truncated"] = True  # the patches were left out: a result answered from it says so (`answer`)
     return found
 
 
@@ -214,8 +216,11 @@ def _answered_job(job: Any) -> Any:
 def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
     """A result for the session's answer from a result another device stored (a run handed back, ADR-631 section 8,
     or the original of a duplicate): the stored form of `result` turned back into the type's result contract - the
-    digests left out, a missing content empty and marked `truncated` (a `test.run`'s tail says `ELSEWHERE`, a job's
-    excerpts are empty and `cut`). A whole result (written before 2026-12-12) stays as it is."""
+    digests left out and every missing content marked: an output or a body empty and `truncated`, a `test.run`'s tail
+    `ELSEWHERE`, a job's excerpts empty and `cut`, a pull request whose patches were left out `truncated` (the stored
+    form sets it, `_pull_request`), a `host.file` read's content empty while `bytes` keeps the size that was read - the
+    contract of `result_host_file` has no other marker, and a non-empty file with an empty content is that marker. A
+    whole result (written before 2026-12-12) stays as it is."""
     out = {key: value for key, value in found.items() if key not in _DIGESTS}
     if op_type == "test.run" and "tail" not in out:
         out["tail"] = ELSEWHERE
@@ -225,4 +230,6 @@ def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
         out.update(stdout="", stderr="", truncated=True)
     elif op_type == "web.request" and "body" not in out:
         out.update(body="", truncated=True)
+    elif op_type == "host.file" and "content_sha256" in found and "content" not in out:
+        out["content"] = ""
     return out

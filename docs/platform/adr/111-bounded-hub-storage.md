@@ -125,8 +125,8 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
 `hub.<table>_removed`; nothing is deleted.
 - **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
   `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
-  transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
-  (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
+  transcript, its workspace and git. **`workvm.run`** kept the first 2048 and the last characters of a job's output
+  (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
   newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
@@ -484,8 +484,9 @@ code or of a file's content in any form, also not sealed. What the hub needs to 
 3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
    through the hub's memory only.
 4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on
-   another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form (the content
-   empty and marked `truncated`, a `tail` that says the output stayed on the device that ran it). An operation that a
+   another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form with every missing content marked (an output or a body empty and `truncated`, a
+   pull request whose patches were left out `truncated`, a job's excerpts empty and `cut`, a `host.file` read's
+   content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that ran it). An operation that a
    central executor runs (ADR-538 step P4, not yet taken by the runners) would reach its session only through the
    hub: before that step its content needs a path through the hub's memory like the bridge's.
 5. **Nothing stored is deleted** (E-66): events and rows written before keep their content; the contracts accept both
