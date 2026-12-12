@@ -9,13 +9,15 @@
 // when it is not today, and the time to it from the page's clock: `release` of `texts.ts`), "already now" for a mark it
 // holds at the start of the preview, "not within 7 days" for one it does not reach in the preview (the hub's
 // `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
-// table named by the line, with the colour and the dashes of its line in the chart.
+// table named by the line, with the colour and the dashes of its line in the chart. The tables are closed behind the
+// line "When free again – without further use" (a `Disclosure`, owner 2026-12-11, ADR-796 section 8).
 import { logTime } from '../../core/calm/time';
 import { localTimeZone } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
 import { centred, type Preview } from '../../core/subscriptions/summary';
+import { Disclosure } from '../calm/Disclosure';
 import { Chart } from '../charts/Chart';
-import { colorOf } from '../charts/types';
+import { seriesColor, useChartColors } from '../charts/colors';
 import { useUnits } from '../screens/monitoring/units';
 import { useTexts } from './texts';
 
@@ -87,23 +89,26 @@ export function PreviewMilestones({
   readonly now: number;
 }) {
   const { t, release, freeText } = useTexts();
+  // the colour of each line as the chart draws it in the page's theme
+  const colors = useChartColors();
   const shown = [...preview.lines.keys()].flatMap((line, index) => {
     // every line of the preview has its milestones (`parseSummary` keeps both together)
     const found = preview.milestones.get(line)!;
     return found === null ? [] : [{ line, index, found }];
   });
   if (shown.length === 0) return null;
+  // folded behind its line (owner, 2026-12-11, ADR-796 section 8): the charts and the subscriptions that need an action
+  // fit the first screen and a half; the tables open in place
   return (
-    <section className="flex flex-col gap-2" data-testid="subscriptions.preview.milestones">
-      <h3 className="font-medium">{t('subscriptions.preview.title')}</h3>
-      <div className="flex flex-wrap gap-x-8 gap-y-2">
+    <Disclosure summary={t('subscriptions.preview.title')} testId="subscriptions.preview.milestones">
+      <div className="flex flex-wrap gap-x-8 gap-y-2" data-testid="subscriptions.preview.milestones.tables">
         {shown.map(({ line, index, found }) => (
           <table key={line} className="text-sm" data-testid="subscriptions.preview.line" data-line={line}>
             <caption className="text-left font-medium">
               <span
                 aria-hidden="true"
                 className="mr-2 inline-block w-5 border-t-2 border-dashed align-middle"
-                style={{ borderColor: colorOf(index) }}
+                style={{ borderColor: seriesColor(colors, index) }}
               />
               {labels[index]}
             </caption>
@@ -126,6 +131,6 @@ export function PreviewMilestones({
           </table>
         ))}
       </div>
-    </section>
+    </Disclosure>
   );
 }

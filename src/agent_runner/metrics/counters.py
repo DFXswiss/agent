@@ -27,6 +27,8 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
 | `agent_runner_device_self_restarts_total{reason}` | `SelfCheck.restarts[<reason>]`, kept in the store across daemons |
 
+The restarts count also the reasons `metrics_stalled` and `metrics_stuck` the `metrics` watchdog asks for.
+
 Session counters come from the guest's `GET /v1/metrics` (cgroup and journal counts of the guest, contracts/changes/
 RUN-15.md); a counter the guest does not send is left out for that session.
 
@@ -275,7 +277,7 @@ DEVICE_COUNTERS = (
             _self_check(selfcheck.restarts, reason),
             (("reason", reason),),
         )
-        for reason in selfcheck.REASONS
+        for reason in selfcheck.COUNTED_REASONS
     ),
 )
 

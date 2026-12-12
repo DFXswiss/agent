@@ -44,6 +44,15 @@ that fails one point is no candidate, whatever its score:
    devices that are alike keep their order. The targets of ADR-631 (`agent_hub.capacity.room.eligible`: a move, a
    child, a handed run) judge without this point: their own room test (`agent_hub.capacity.room.has_room`) already
    asks for the RAM the start needs, and this point must not take a strained device with that room from them.
+8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
+   device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
+   candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
+   eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
+
+**An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
+device the failed start was on is left out of the devices the whole judgment (points 1-8 over all candidates) found
+eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
+eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
 Nothing eligible: `device_offline` without an online device; `credit_exhausted` when an online device was skipped for
 the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
@@ -84,6 +93,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
+
+from agent_hub.scheduler.health import FAILING_THRESHOLD
 
 ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
@@ -433,6 +444,8 @@ class Candidate:
     """A platform device while the org's credit is used up (KOR-31, ADR-062): never chosen."""
     load: Load | None = None
     """The device's newest stored load measurement; None for a device that never reported one."""
+    start_failures: int = 0
+    """Start failures on the device in the window of `agent_hub.scheduler.health` (point 8)."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -524,7 +537,8 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
     `strained(<strains>)` (its work would wait while another device that passed the points before has room for it,
     point 7 of the module docstring, ADR-910; the strains joined by `+`). Without `strain` (the targets of ADR-631,
-    `agent_hub.capacity.room.eligible`) that point is left out: their own room test decides."""
+    `agent_hub.capacity.room.eligible`) that point is left out: their own room test decides. Then `failing(<n>)` (point
+    8, with and without `strain`)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -552,6 +566,13 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
             if strains[item.device_id]
         )
         eligible = [row for row in eligible if not strains[row[1].device_id]]
+    # a device with repeated start failures only while every device that passed the points before fails (point 8)
+    failing = {row[1].device_id for row in eligible if row[1].start_failures >= FAILING_THRESHOLD}
+    if failing and len(failing) < len(eligible):
+        others.extend(
+            (item, f"failing({item.start_failures})") for _score, item, _fit in eligible if item.device_id in failing
+        )
+        eligible = [row for row in eligible if row[1].device_id not in failing]
     # the whole order: the lowest stored score, then the smallest device ID (ADR-819 section 4)
     eligible.sort(key=lambda row: (row[0], row[1].device_id))
     return Judged(tuple(eligible), tuple(others))
@@ -594,10 +615,15 @@ def _reason(items: list[Candidate], now: datetime) -> str:
     return CAPACITY_EXHAUSTED
 
 
-def choose(candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None) -> Decision:
+def choose(
+    candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
+) -> Decision:
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
     it is eligible among all candidates, else the eligible device with the lowest stored score, the smallest device ID
-    among equal scores."""
+    among equal scores; `avoid`: a device the session's failed start was on, left out of the devices the whole
+    judgment found eligible while another one is (module docstring): points 7 and 8 are judged over all candidates
+    first, so avoiding a device never makes a strained or failing one eligible. An eligible chosen device is taken
+    before `avoid` applies (the attempt of a task an operator placed stays on that device)."""
     items = list(candidates)
     left = ""
     if any(item.device_id == preferred for item in items):
@@ -615,7 +641,14 @@ def choose(candidates: Iterable[Candidate], *, now: datetime, preferred: str | N
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)
+    note = ""
+    rest = tuple(row for row in judged.eligible if row[1].device_id != avoid)
+    if avoid is not None and rest and len(rest) < len(judged.eligible):
+        judged = replace(judged, eligible=rest)
+        note = f" avoided={avoid}"
     _score, item, fit = judged.eligible[0]
     return Placement(
-        device_id=item.device_id, estimate_ms=item.estimate_ms(fit), detail=_placed(judged, pinned=False, left=left)
+        device_id=item.device_id,
+        estimate_ms=item.estimate_ms(fit),
+        detail=_placed(judged, pinned=False, left=left) + note,
     )

@@ -72,6 +72,11 @@
 # runner.workvm admission_wait (or runner.vm.slot_refused) names the reason
 # and its numbers (Release 44).
 #
+# agent-hub-device-start-failing (warning, 0m). A device has 3 or more start
+# failures (sessions or work VMs that did not come up) within 30 minutes
+# (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
+# hub gives no new work there while another device can take it.
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -115,7 +120,10 @@
 # the runner with exit 75 and launchd starts it again (log lines runner.alert
 # pass_failing area=selfcheck and runner.alert self_restart); threads_in_system,
 # open_files_in_system and processes are limits outside the process and only
-# raise the alert.
+# raise the alert. The watchdog of the runner's sampling round restarts it the
+# same way (reasons metrics_stuck: a round that did not end 10 s after its
+# cancel; metrics_stalled: three rounds in a row cut after 60 s; log lines
+# runner.alert metrics_stuck / metrics_restart name where the round waited).
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -1026,7 +1034,7 @@ groups:
                   type: query
 
       - uid: agent-runner-self-check-failed
-        title: Agent runner process refused threads, files or processes
+        title: Agent runner process refused threads, files or processes, or its sampling round hung
         condition: C
         execErrState: OK
         noDataState: OK
@@ -1035,7 +1043,7 @@ groups:
           severity: critical
           component: agent-platform
         annotations:
-          summary: The runner process could not start a thread, open a file or start a process
+          summary: The runner process could not start a thread, open a file or start a process, or restarted for a hung sampling round
           description: >-
             agent_runner_device_self_check_failures_total or
             agent_runner_device_self_restarts_total rose within the last 15
@@ -1048,9 +1056,14 @@ groups:
             process that could no longer write its metrics. The runner log
             lines runner.alert pass_failing area=selfcheck and self_restart
             name the reason (threads, threads_in_system, open_files,
-            open_files_in_system, processes, memory); threads_in_system,
-            open_files_in_system and processes are limits outside the process
-            and only raise this alert.
+            open_files_in_system, processes, memory, metrics_stalled,
+            metrics_stuck); threads_in_system, open_files_in_system and
+            processes are limits outside the process and only raise this
+            alert. metrics_stuck and metrics_stalled are restarts the watchdog
+            of the sampling round asked for (a round that did not end 10 s
+            after its cancel, or three rounds in a row cut after 60 s): the
+            runner log lines runner.alert metrics_stalled, metrics_stuck and
+            metrics_restart name where the round waited.
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }
@@ -2142,3 +2155,54 @@ groups:
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
                   type: query
+      - uid: agent-hub-device-start-failing
+        title: Starts keep failing on a device
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Starts keep failing on a device; it takes no new work
+          description: >-
+            agent_hub_device_start_failures of a device is 3 or more: sessions
+            or work VMs failed to start there within 30 minutes. The hub gives
+            the attempts to other devices and places no new work there while
+            another device can take it (rule E-78 point 6). Look at the device;
+            it takes work again by itself once its failures leave the window.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, device) (agent_hub_device_start_failures)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2] }
+                  operator: { type: and }
+                  query: { params: [C] }

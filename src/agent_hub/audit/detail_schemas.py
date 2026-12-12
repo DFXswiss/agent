@@ -2674,6 +2674,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "locale": [{"type": "string", "enum": ["de", "en"]}],
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],
+            "theme": [{"type": "string", "enum": ["system", "light", "dark"]}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -3074,7 +3075,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["login", "api_key", "mailbox", "ssh_key", "totp", "certificate", "secure_note"],
+                    "enum": [
+                        "login",
+                        "api_key",
+                        "mailbox",
+                        "ssh_key",
+                        "totp",
+                        "certificate",
+                        "secure_note",
+                        "telegram_account",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -3085,7 +3095,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "wgs": [{"type": "integer", "minimum": 0, "maximum": 50}],
             "tasks": [{"type": "integer", "minimum": 0, "maximum": 100}, {"type": "null"}],
-            "tools": [{"type": "string", "pattern": "^([a-z_]{1,16}(,[a-z_]{1,16}){0,7})?$"}, {"type": "null"}],
+            "tools": [{"type": "string", "pattern": "^([a-z_]{1,16}(,[a-z_]{1,16}){0,8})?$"}, {"type": "null"}],
         },
         "required": ["wgs", "tasks", "tools"],
     },
@@ -3094,7 +3104,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["login", "api_key", "mailbox", "ssh_key", "totp", "certificate", "secure_note"],
+                    "enum": [
+                        "login",
+                        "api_key",
+                        "mailbox",
+                        "ssh_key",
+                        "totp",
+                        "certificate",
+                        "secure_note",
+                        "telegram_account",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -3105,22 +3124,108 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "released": [{"type": "boolean"}],
             "minutes": [{"type": "integer", "minimum": 1, "maximum": 480}, {"type": "null"}],
+            "confirm": [{"type": "boolean"}, {"type": "null"}],
         },
         "required": ["released", "minutes"],
+    },
+    "vault.confirm": {
+        "properties": {
+            "sessions": [{"type": "integer", "minimum": 1, "maximum": 16}],
+            "confirm": [{"type": "boolean"}],
+        },
+        "required": ["sessions", "confirm"],
     },
     "vault.use": {
         "properties": {
             "tool": [
                 {
                     "type": "string",
-                    "enum": ["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file"],
+                    "enum": [
+                        "browser",
+                        "mail",
+                        "web_request",
+                        "ssh",
+                        "totp",
+                        "test_env",
+                        "work_env",
+                        "vm_file",
+                        "telegram",
+                    ],
                 }
             ],
             "reason": [
-                {"type": "string", "enum": ["revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind"]}
+                {
+                    "type": "string",
+                    "enum": [
+                        "revoked",
+                        "expired",
+                        "workgroup",
+                        "task",
+                        "tool",
+                        "owner",
+                        "vm",
+                        "kind",
+                        "confirm",
+                        "declined",
+                        "unconfirmed",
+                        "rate",
+                    ],
+                }
             ],
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "held": [{"type": "boolean"}],
         },
         "required": ["tool"],
+    },
+    "vault.send": {"properties": {"confirm": [{"type": "boolean"}]}, "required": ["confirm"]},
+    "vault.decision": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "allow": [{"type": "boolean"}],
+        },
+        "required": ["operation_id", "allow"],
+    },
+    "vault.telegram": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "scope": [{"type": "string", "enum": ["cred", "wg", "org"]}],
+            "action": [{"type": "string", "enum": ["find", "send"]}],
+            "count": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "params_invalid",
+                        "rights_denied",
+                        "not_found",
+                        "limit_exceeded",
+                        "upstream_error",
+                        "timeout",
+                    ],
+                }
+            ],
+        },
+        "required": ["operation_id", "scope", "action", "count", "result"],
+    },
+    "read.me.vault_confirmations": {"properties": {}, "required": []},
+    "vault.ssh": {
+        "properties": {
+            "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}],
+            "scope": [{"type": "string", "enum": ["cred", "wg", "org"]}],
+            "hosts": [{"type": "integer", "minimum": 0, "maximum": 64}],
+            "connections": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "signatures": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "result": [{"type": "string", "enum": ["ended", "stopped", "not_started", "refused", "broken"]}],
+        },
+        "required": ["job_id", "scope", "hosts", "connections", "signatures", "refused", "result"],
     },
     "vault.web_request": {
         "properties": {

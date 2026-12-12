@@ -80,10 +80,14 @@ waives the author-report gate of a public target with the reason `public reposit
 
 The key is opt-in, so every adopter that has not set it keeps its gate, and no existing configuration changes meaning.
 A guard refuses a configuration key it does not know: an adopter can set the key only once its guard workflow is pinned
-to a revision that contains this change. This repository therefore does it in a follow-up after the merge, in one
-reviewed change: move the pin of `.github/workflows/a38-guard.yml` to the merged revision and set
-`public_ci_on_github`. Until then today's A38 rules apply here, and the author report keeps enforcing
-`platform-static`. `platform-runner` (`combine`) is already required for Ready of every pull request into `develop`
+to a revision that contains this change, and the guard of the default branch checks a proposed `.github/pr-guard.json`
+with its own loader. This repository therefore does it in two reviewed changes after the merge, the pin first, then
+the key: the first moves the pin of `.github/workflows/a38-guard.yml` to `4893350b5f6317a3f04a7a2607b44e03187acc10`
+and passes `attribution_patterns` from the Actions variable `A38_ATTRIBUTION_PATTERNS`, which every revision with this
+change requires; this first step is still open: #935 (task 01a25f9c, 11 December) changed only the docs and tests,
+and the workflow change needs a maintainer's approval and that variable; the second sets `public_ci_on_github`. Until the key is set, today's A38
+rules apply here, and the author report keeps enforcing `platform-static`. `platform-runner` (`combine`) is already
+required for Ready of every pull request into `develop`
 next to `test` (`pytest`), which every pull request requires: `test` in `lifecycle.required_workflows`,
 `platform-runner` in `lifecycle.conditional_workflows` for the target branch `develop` (the only one it runs for), and
 both checks in `required_checks` of `.github/pr-guard.json` (since 4 December, Consequences).
@@ -92,7 +96,8 @@ every pull request: a required workflow that a path filter skips would hold ever
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push. The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
-Once the pin of its guard workflow has moved (#935), this repository sets `"public_ci_on_github": true` in its
+Once a reviewed change has moved the pin of its guard workflow (not yet: the workflow still uses `a38-guard@3528240c`,
+and #935 changed only the docs and tests), this repository sets `"public_ci_on_github": true` in its
 trusted `.github/pr-guard.json` (task 01a25f9c); its pull requests then need no author report, and their GitHub
 checks stay the Ready gate. Until then the key stays unset (#954).
 

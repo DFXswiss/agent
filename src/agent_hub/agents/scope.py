@@ -59,6 +59,8 @@ ORCHESTRATION_WRITES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/sessions/{session}/control"),
         ("PUT", "/v1/tasks/{task}/modes/{mode}"),
         ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
+        ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+        ("POST", "/v1/workgroups/{wg}/attachments/{object}/commit"),
     }
 )
 """The only writes of the hosted orchestrator's agent (ADR-320 section 3, the owner's decision of 2026-12-01: it
@@ -67,6 +69,13 @@ instruction, an answer, an approval, the resume or the new start of its session)
 close a task, stop or interrupt a session, and the working modes of a task (a field of the task it captures, E-49: what
 its person does in the web). The mode routes then judge as for every session agent (ADR-098 section 3): off is open,
 on only for a mode the agent's own task passes on (`way: inherited`), anything else is `403 mode_needs_instruction`.
+Since ADR-908 (the owner's decision of D-835-2, option F1, and the owner's refinement of 2026-12-10: a picture sent
+over Telegram becomes an attachment of the task the orchestrator creates for it) the two writes of a prompt's
+attachments are admitted as well - upload a sealed chunk and commit the object (ADR-109 §3, `task:write` of the
+workgroup, checked by their handlers as for the user): a prompt it may write may name files, and its tool attaches only
+the files the user sent it (a Telegram file) or that a prompt it can read carries (`--attach`), never a file of its VM
+(`agent_platform.relay.PATH_OPTIONS` refuses `--file` in session mode). The objects count toward the organisation's
+attachment bytes like every other upload.
 Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user; the client
 end of a VNC tunnel is closed by its handler to every agent with its own identity (`agent_hub.vnc.routes`). The
 agent's own routes (class `agent`) stay open as for every agent."""

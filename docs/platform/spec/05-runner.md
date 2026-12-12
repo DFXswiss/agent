@@ -99,7 +99,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
   every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
   (`threads_in_system`, `open_files_in_system`, `processes`) and any other failure only raise the alarm and never
-  restart the daemon (HOT-59). The restart counts once it is stored; one whose record failed (`runner.selfcheck
+  restart the daemon (HOT-59), with one exception: the watchdog of the task `metrics` (08-monitoring.md section 2)
+  asks the same check for a restart (reasons `metrics_stuck`: a sampling round that did not end 10 s after its cancel;
+  `metrics_stalled`: three rounds in a row cut after 60 s, whose worker threads may still hold the shared executor),
+  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes); it
+  takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
+  per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s). The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon. When the daemon fails after it decided to end,
   its exit watchdog stays armed. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
@@ -3141,7 +3146,8 @@ behind the others in the hub's order.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
-candidate; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+candidate, or one with an open attempt whose outcome the hub has not taken yet (also of an ended pull request or a closed
+task, ADR-695 §10 point 2); an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
 attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
@@ -3409,8 +3415,8 @@ Pipeline for every `request_operation`:
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48); with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | name rule (ADR-657; `github.vendor_names`) | pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written: a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection. Backstop: `GitHubClient.request` refuses every `POST`/`PATCH`/`PUT`/`DELETE` whose body carries such a text (`vendor_names.OUTGOING`: pull requests, reviews, review comment replies, issues, labels, milestones, comments, git commits, tags, releases, statuses, check runs, commit comments, file commits and deletions through the contents endpoint, branch merges, the replacement of an issue's labels, the change, dismissal and submission of a review, the repository's description, and the query and the variables of a GraphQL request except its node IDs (`clientMutationId` is a free text and is judged), judged by the path of GraphQL's absolute URL; a path that is not in the list is not judged; tests compare the list with every write request to GitHub whose path is written in the call (below `/repos/` from all of `agent_runner`, any path from `agent_runner/github` and `agent_runner/ci`) and with every write request of `agent_runner/github` and `agent_runner/ci` whose path is held in a name) before it is sent - `client.TextRefused` (`unprocessable`, not retryable), which `ops.failure` makes `params_invalid` with the same message; blobs, trees and refs are not judged. The keeper names a pull request by number in its merge message and skips a round whose message the rule refuses (`reason=vendor_names`) before anything is uploaded |
-| comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule; after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
-| `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
+| comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check and the name rule, `github.text_gate`) | first, for an A38 review comment with a pass lane, its model (KONZEPT E-80, `github.a38_models`): `GET /v1/device/tasks/{task}` of the session's own task at the hub (`device_api.session_models`: the `model_id` of every subagent session) → every pass lane's `model_number` one of them, `model` its label in the packaged model catalog, `provider` its family's provider (`PROVIDERS`), else `params_invalid` `a38_models: …`; a hub that cannot be read `upstream_error`; the three checked texts go to the name rule (`vendor_names.masked`, only in the record's title, lane and machine-block lines) and to the executor in the pre-check data (`a38_models`), which `comments.comment` sets as `vendor_names.PERMITTED` for its one `POST`; then a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`; the markers read from the raw text, also inside code, as the guard reads them, KONZEPT E-80): report and review in one comment `review_mixed`, A38 review shape (also a line that starts with a review record's title `First review with`, `Second review with`, `Erster Review mit`, `Zweiter Review mit`, whatever follows, `text_rules.titled`, KONZEPT E-80) or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block, a review record's title or review results is refused with `review_unmarked`, one with a local CI report marker with `local_ci_report_invalid` (`text_rules.pull_shape`, KONZEPT E-80) before its visible rule, and a given `title` of `github.create_pull_request` or `github.update_pull_request` is judged by `pull_shape` as well (pointer `/params/title`); after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702: `section_unknown`, `section_repeated`, `section_too_long`). Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
+| `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner); for every body with the local CI report marker anywhere, also inside code, or the name `DFX-LOCAL-CI` (`text_rules.kind` `report`, the guard's `looks_like_report`; KONZEPT E-80, `github.a38_report`) first the posting account as above and, in a worker thread, the A38 guard's own report gate: `fetch_pull`, the poster must be the pull request's author, `_active_policy` (the trusted `.github/a38.json` of the base; none: the guard's `not_configured` sentence), `readme_only.list_pull_files`, `_report_body_outcome` and, in enforce mode, the order to the defect-free Review 1 of the head (`review_rules_bound`, `_head_committed_at`, `first_review_on_head_at` with the comments, `report_review_order_reason`): posted only when it passes, else `params_invalid` with the guard's reasons; every unreadable fact or error of the guard's code refuses, a transient GitHub failure stays a retryable failure; nothing is posted before the check passed |
 | `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`, MCP status `duplicate` - unless the session opened it itself: the identity's own account is its author and GitHub's `created_at` lies in the span of an operation of the session that may have sent its `POST` without the answer, then without `existing`; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05), `github.pulls`) → else `POST /repos/{r}/pulls` (a `422` "already exists": the same lookup); CI counts only a result without `existing`, of the runner's own records the newest (spec 16 §17.3) |
 | `github.list_issues` | `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header) |
 | `github.get_issue` | `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`); cut to 200 KiB (newest comments of the page first, then the body; `truncated`) |
@@ -3636,6 +3642,99 @@ the owner's release of the item for this task (reason `vm`).
   (`403`, `vm.WORDS.central`) and nothing is placed; on a device of an organization (ADR-538 section 6) that device
   places them, and its runner process holds the plain value in memory while it does - the residual of ADR-101
   section S1c.
+
+### 12.3d SSH keys forwarded into a work VM job (ADR-904 stage S1d, decision 9; ADR-101 section S1d)
+
+`workvm_exec` takes `ssh_keys` = 1 to 4 distinct items of kind `ssh_key` (13-work-vm.md sections 3 and 5). The keys
+never go to the VM: the device opens them in its memory and answers the SSH agent protocol for the job's agent socket.
+- **Checks**: `SSH_AUTH_SOCK` not also in `env` or `vault` (`manager.SSH_CLASH`, `params_invalid`, before any VM is
+  used); `target: "mac"` takes none (`mac.manager.NO_SSH`); the journal's rule bounds the list (`journal.MAX_SSH_KEYS`).
+- **When**: right before the job starts, after the VM's helper answered `version` with at least `jobs.SSH_HELPER` (7;
+  else `unavailable` with `manager.OLD_SSH_HELPER`), each key is asked from the hub with the tool `ssh` through the use
+  route of §12.3b and opened (`vaultuse.ssh.open_keys`, the sentences `ssh.WORDS`; a key that is encrypted or not
+  Ed25519, ECDSA P-256/384/521 or RSA, or host entries that are not known_hosts lines: `params_invalid`), then
+  `workvm-job agent <job>` starts as a long-lived process over the slot's `limactl shell` (`Deps.spawn`) and must answer
+  its ready frame within `sshagent.READY_SECONDS` (10 s; else `unavailable` with `manager.SSH_RELAY`); the job's spec
+  names `ssh_agent`. A job that then does not start ends its forwarding at once (`not_started`). When the hub's answer
+  says `session_vm_only` (the release asks for a confirmation per session), the keys go only into a work VM of scope
+  `session` of the calling session; otherwise the call is `forbidden` with `ssh.SESSION_VM` before the relay starts
+  (the device carries out the hub's answer, rule E-76).
+- **Serving** (`workvm.sshagent.Forwarding`): each frame of the relay is one agent message of one connection, answered
+  by that connection's `ssh.Agent` (identities, signatures, `session-bind@openssh.com` with session IDs of at most
+  `ssh.MAX_SESSION_ID` = 128 bytes; every other request `FAILURE`). At most `sshagent.MAX_CHANNELS` (64) connections
+  are open at once; a further one is closed at once without asking the hub. Each answer of the hub says how long its
+  decision holds (`valid_seconds`, 5 s; without it the key is refused, `decision_missing`); before any message of a
+  connection - a new one or an open one - is answered after that time, the device asks the hub again for each key (rule
+  E-76): a refusal drops the key before it signs again, for the rest of the job, no key left ends the forwarding
+  (`refused`), a hub out of reach closes that connection and holds: until the hub's `Retry-After` of a `429` or `5xx`
+  has passed (`vaultuse.item.Unreachable`), else the transport backoff `sync.backoff.Backoff` (1 s doubling to 30 s,
+  ADR-820 section 3.2), new connections and messages that need a fresh decision are closed without asking the hub; an
+  answer that now says `session_vm_only` drops the key
+  unless the job runs in a work VM of scope `session` of its session (`ssh.still_allowed`, code `session_vm`). At most
+  `sshagent.MAX_PER_VM` (8) forwardings run in one VM; a further job with SSH keys is `unavailable` (`manager.SSH_FULL`)
+  before the hub is asked. A key whose item
+  names `hosts` signs only for an authentication request of a session bound, at every hop, to one of those host keys;
+  a `hosts` field that names no host fails closed (the key is refused, `HOSTS_EMPTY`) - only an item without the field
+  signs for any host.
+  The device decides no host and no kind: it carries out the hub's answer and the owner's entries in the item.
+- **The end**: the relay's stream ends by itself - `ended` when the job's state, asked from the VM
+  (`WorkVms._job_over`, `workvm-job wait` without waiting), is final, `stopped` when the job still runs or the VM no
+  longer answers (it went, its channel broke) -, or the device ends it (`not_started`; `stopped` at its
+  shutdown, `workvm.shutdown.stop_ssh`), the hub refused every key (`refused`) or the relay broke its protocol
+  (`broken`). Each end kills the process, drops every key from memory, writes `vault.ssh` per key through the outbox
+  (job, scope, host entries, connections, signatures, refusals, result; never a key, a host or a command) and logs
+  `runner.workvm ssh_agent_ended` with counts.
+- **Rule E-62**: as in §12.3c - on a platform device the hub refuses the runner the item (`ssh.WORDS.central`); on a
+  device of an organization (ADR-538 section 6) that device holds the key in its runner process while the job runs -
+  the residual of ADR-101 section S1d.
+
+### 12.3e The owner's Telegram account: `telegram.find`, `telegram.send` (ADR-904 stage S2b, decisions 8 and 13)
+
+`agent_runner.vaultuse.executors` (`telegram_find`, `telegram_send`), `vaultuse.telegram` (the client),
+`vaultuse.telegramform` (the forms, without the client library):
+- **Which item**: `item` names a vault item of kind `telegram_account` (the app's `api_id`, `api_hash` and a signed-in
+  MTProto session). **The hub decides** (rule E-76): the device asks the use route of §12.3b with the tool `telegram`
+  and the operation (`operation_id`) - refusals as there (`rights_denied` with the reason's sentence, `not_found`,
+  `hub_unreachable` retryable; `rate` is `limit_exceeded`); while the answer names `held_until` the device sends
+  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
+  an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
+  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+- **Where it runs**: the client code (`vaultuse.telegram`, with the library) is imported only when such an operation
+  runs, so a device without the library loads every other executor; there the operation fails `upstream_error`
+  (`executors.NO_LIBRARY`). The central executor installs the library with the package and runs these operations for
+  every session on a platform device (rule E-62); the macOS package of an own device does not carry it, so an own
+  device does not run them (a decision of stage S2b, not a gap: an account of the vault belongs at the central
+  executor).
+- **Every connection checked, no move**: every connection of the client, to any data centre, checks its address with
+  the same public-address rule first (`vaultuse.telegram.CheckedConnection`, `rights_denied` otherwise); the client never
+  moves to another data centre (`USER_MIGRATE` and the like end `upstream_error`, `MIGRATED`), so no address of
+  Telegram's own configuration is reached, and each client keeps its configuration in a class of its own.
+- **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
+  decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
+  all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
+  (`web.public`, as a web request; `rights_denied` otherwise).
+- **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
+  (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
+  by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service
+  messages left out, texts cut to 4096 UTF-16 code units, `truncated`); a send is one plain-text message without
+  formatting or link preview.
+- **Failures**: a signed-out or revoked session `rights_denied` (the owner signs in again with `agent-platform vault
+  telegram --id`), a chat the account may not read or write `rights_denied`, an unknown chat `not_found`, Telegram's
+  flood wait `limit_exceeded` (its seconds named), a text Telegram refuses `params_invalid`, any other refusal
+  `upstream_error` with Telegram's error code; no connection `timeout` (retryable: nothing left the device, for a
+  find also any end of the connection); a transport error code of Telegram or a failure of the protocol below its
+  answers (`vaultuse.telegram.PROTOCOL_ERRORS`, Telethon's `InvalidBufferError`, `AuthKeyNotFound`, a bad checksum,
+  message or type, `bad_msg_notification`) before the request left, and for a find: -404 `rights_denied` (the session's
+  key unknown, sign in again if it stays), -429 `limit_exceeded`, any other `upstream_error` retryable; any other
+  exception of the client before the request left `upstream_error` without a retry (`CLIENT_FAILED`); for a send, every
+  end of the transport after the request left - a reset, a clean close (`EOFError`, `asyncio.IncompleteReadError`), a
+  time that ran out - `timeout` without a retry ("it may have been sent"), every transport error code, protocol failure
+  or other exception of the client that is no refusal of Telegram `upstream_error` without a retry (the same sentence),
+  and Telegram's own failure (500, `-503`) `upstream_error` without a retry (it may have been carried out; before the
+  request left, and for a find, it is retryable), and a `telegram.send` found `executing` after a restart ends
+  `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit**: the outbox item `audit` `vault.telegram` (target the item) with `{operation_id, scope, action, count,
+  result}` for every outcome after the item was opened - never a chat, a name, a username, a phone number or a text.
 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
@@ -3972,7 +4071,12 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
    `{session_id, pairing_id, pub, pop, fp, device_sig}` (signed by the device) with
    `device_sig = b64u(Ed25519_device(P‖"orchestrator-key\0"‖canonical({"fp","pairing_id","session"})))`, `P` =
    `agent.dfx.swiss/v1/`. The hub answers `{pairing_id, expires_at}`. The runner stores the pairing
-   (`runner.orchestrator`, `registered`).
+   (`runner.orchestrator`, `registered`). A registration whose outcome nobody can tell (a timeout, a lost or unsigned
+   answer, as at a restart of the hub: `HubTransportError`) stores it all the same (`register_unknown`): the hub may
+   hold the pairing, and without the row step 4 refused its handover (`not_ours`), the pairing expired unclaimed and
+   every Telegram text to the orchestrator waited for it (production 2026-12-11). Should the hub not hold it, it still
+   lists `keys`, and the next registration replaces the row; a refusal of the hub (`HubRefusal`, nothing stored)
+   stores nothing.
 4. The user approves in the browser (the hub's and the web's part) and the browser stores the handover; the work list
    then names the session with `step` `handover`. The runner fetches `GET /v1/device/sessions/{id}/orchestrator` →
    `{session_id, user_id, requested_at, requested, pairing:{pairing_id, state, expires_at, handover:{ct, sig}|null}}`.
@@ -4062,8 +4166,10 @@ only the session that is the **claimed** orchestrator (any other session `404 no
 claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
-long-running server), and refuses every option that writes a path (`--output`, `--config`): the session cannot make the
-account overwrite its own key store.
+long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
+`--file`; also abbreviated, as the parser takes any unambiguous prefix, `relay.path_option`): the session cannot make the
+account overwrite its own key store, nor attach it to a prompt. It passes files on only with `--attach`, which names an
+attachment of a prompt (`tasks.attached`).
 
 ### 17.6 No context checkpoint, no idle suspend, the end
 
@@ -4127,7 +4233,8 @@ webhook – the runner has no inbound port; it asks only for the update kinds `m
 `parse_mode` `HTML`, ADR-706 §11; no link preview: `link_preview_options` `{"is_disabled": true}`), `sendChatAction` (`typing` only, item 4), `setMessageReaction` (the receipt, ADR-706 §12),
 `setMyCommands` (the command menu, ADR-706 §12),
 `deleteWebhook` (`drop_pending_updates` false: only to remove
-a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835), `getFile` - and the
+a webhook set for the bot elsewhere, item 5; it never sets one) and, for a voice message (ADR-835) or a picture or a
+file (ADR-908), `getFile` - and the
 download of a path `getFile` named (`GET <API>/file/bot<token>/<path>`, the path of plain segments only, read with a
 hard cap of `client.FILE_MAX_BYTES` = 20 MiB, Telegram's own download bound: a larger answer is `FileTooLarge`, its
 bytes not kept - one whose `Content-Length` names more is refused before any of its body is read). `split_text` cuts a longer text into parts of at most 4096 UTF-16 code
@@ -4255,11 +4362,20 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (`client.DOWNLOAD_MAX_S`, 180 s, bounded as a whole), the hand-over (`guestlink.client.VOICE_TIMEOUT_S`, 580 s,
      bounded as a whole) and the fixed text after it (`sendMessage`, 30 s, bounded per phase of the request - connect,
      write, each read - not as a whole); the store's writes and the hub's status come on top. Every
-     other answer is that of a text. A document, a photo or an audio file of a linked account gets the fixed text that
-     files are not accepted yet (the sealed upload waits for the owner's decision D-835-2), once per album
-     (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`). A sticker,
+     other answer is that of a text. A document, a photo or an audio file of a linked account (ADR-908, the owner's
+     decision of D-835-2) takes the voice message's path - its size checked by what Telegram names, the download right
+     before each hand-over, the same holds and bounds, the hub asked again after it - to the guest route
+     `POST /v1/sessions/{id}/orchestrator/telegram/file` `{data, name, type, caption, album, prompt_id}` (the hand-over
+     bounded as a whole by `guestlink.client.FILE_TIMEOUT_S`, 610 s, so a file holds the batch behind it for about
+     850 s in the worst case), whose tool
+     attaches it to a prompt of the orchestrator's task (the caption after a fixed first line); its texts for a file
+     too large, not fetched or refused by the tool are `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_NOT_FETCHED` and
+     `ATTACHMENT_REFUSED`. A guest without the change `ADR-908` gets the fixed text that files are not accepted yet,
+     once per album (`media_group_id`; the albums answered live in the daemon's memory, at most `inbound.ALBUMS_MAX`).
+     A sticker,
      an animation (which Telegram sends with a `document` field too), a video, an edited message, a forwarded message (`forward_origin`) or any other message without text of a linked
-     account gets the fixed text that only text and voice messages reach the orchestrator, once per album too (an
+     account gets the fixed text that only text and voice messages, pictures and files reach the orchestrator, once
+     per album too (an
      album of videos); a service message in
      that chat (a message pinned, a setting changed: `inbound.SERVICE_FIELDS`) is settled without an answer and not
      counted `refused`, as nobody wrote it.
@@ -4304,10 +4420,39 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      and the update `held`. The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
      session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
      terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
-     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; starting or resuming (after a
-     resume that went through, until its agent is ready), running while its
-     orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
-     `guest_features.Change("ADR-706")`) → `held`; running → the
+     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; paused or running without a
+     `runner.orchestrator` row, or with a row whose keys are only `registered` → the runner first asks the hub how the
+     orchestrator's connection stands (`GET /v1/device/sessions/{id}/orchestrator`: `requested`, or the session's live
+     `pairing` with its ID and state) - only the owner's browser connects an orchestrator (the page "Orchestrator",
+     ADR-082 §6), so a main session started without that page has none. Where waiting cannot connect it, the chat gets
+     its fixed text at once ("may not have arrived" after an unknown outcome) and the session is not resumed for it
+     (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after 60
+     silent passes), and `/status` says the same (`inbound._judge`): the hub names neither a request nor a live pairing
+     → `texts.NOT_CONNECTED` (reason `orchestrator_not_connected` without a row; `pairing_expired` with one: its
+     pairing expired unapproved or unclaimed, and only the page asks for new keys); a live pairing without a row here
+     (`pairing_without_row`) or another one than the row's (`pairing_mismatch`) → `texts.NOT_CONNECTED`: this device
+     registered no such keys, never hands that pairing over (§17.1 step 4, `not_ours`) and never relays for it (§17.2),
+     and it does not restore a row from the hub's word - the hub is untrusted and its device view carries no proof that
+     this device registered the pairing; the cause, a registration whose answer was lost, is removed in §17.1 step 3;
+     the row's own pairing `open` → `texts.NOT_APPROVED` (the connection waits for the owner's approval in the page
+     "Orchestrator"). A running one whose connection runs - a request that waits for keys (`orchestrator_connecting`),
+     the row's pairing `confirmed` with its handover to come (`pairing_confirmed`, claimed within the hub's 120 s or
+     closed and then answered) - or whose answer did not come is `held` with the log line `held ... reason=`
+     (`hub_unreachable`, `hub_<code>`, `hub_response_invalid` for an answer that is no view of this session or a pairing
+     without its ID or with another state, `no_runtime`); the row's pairing `active` goes on to the hand-over. When the
+     hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
+     came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
+     `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
+     as its owed text, without that line). A session waiting in its terminal (`prompt_delivering` without a prompt on
+     its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
+     `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
+     `not_running`) and only a prompt of the web client makes it run; one whose first prompt is on its way - open in the
+     runner's queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`queue.unrouted_recent`, as a
+     wake gives way to it) - is `held` with the reason `first_prompt_delivering`;
+     starting or resuming (after a resume that went through, until its agent is ready), no running VM, or a guest
+     without the change `ADR-706` (an older golden, no Telegram route; `guest_features.Change("ADR-706")`) → `held`;
+     every hand-over is logged with its outcome (`handed_over ... event_id=`, `handover_refused ... error= cause=`, the
+     guest's checked codes, never the text); running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
      /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
      derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
@@ -4326,7 +4471,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `prompt_taken` (the hub holds the prompt: handed over before, by this device after a lost answer or by another
      device that served the bot) →
      `accepted` with that ID, nothing sent; a refusal `not_orchestrator` (`409
-     state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; any other `409
+     state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; a `409
+     state_conflict` without a cause (its orchestrator is not claimed in the VM) → the hub is asked as above
+     (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or a live pairing
+     that is not the row's - the fixed text goes at once; any other `409
      state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example
      during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
@@ -4392,12 +4540,15 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
-   `/status` reads the session's local state. A prompt or voice message the guest took gets the receipt 👀
-   (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
+   `/status` reads the session's local state; a session waiting in its terminal without a prompt on its way answers the
+   first-message text, and only for a paused or running session without a `runner.orchestrator` row, or with a
+   `registered` one, it asks the hub once (`inbound._hub_word`) and answers the text a message would get where waiting
+   cannot connect the orchestrator (not connected, waits for approval; §17.8 item 3, ADR-706 §4). A prompt, a voice message or a picture or file (ADR-908; each message of
+   an album on its own) the guest took gets the receipt 👀 (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
-   pass the pause ended); best effort, the marks in the daemon's memory. A prompt that replies to a message carries the
-   quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
-   characters; nothing for a forwarded message).
+   pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
+   the quoted part, or that message's text or caption, in one line before it (`inbound.with_reply`, cut at 4096
+   characters; nothing for a forwarded message, and nothing for the caption of a picture or a file, ADR-908).
 5. Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: none
    of them calls Telegram meanwhile (the client's shared pause, in memory, one per owner and bot); `401` → state
    `token_revoked` (a `401` the mirror got with a former record's token sets no state on the row of a newer record,
@@ -4465,18 +4616,29 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages the user writes
-or speaks reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
+files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
+for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
+(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
+orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
+and send the message again (`NOT_CONNECTED`, §17.8 item 3); the orchestrator's connection waits for the owner's
+approval, so the message was not passed on - open the page "Orchestrator" to approve it and send the message again
+(`NOT_APPROVED`); the orchestrator has started but waits for its first message in the web client - write to it there
+once, open the page "Orchestrator" to connect it and send the message again (`FIRST_MESSAGE`); the end-to-end notice;
+the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
-ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, until the owner's decision D-835-2), the voice
+ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its
+change), the voice
 message is too large - Telegram lets the bot download at most 20 MB (`FILE_TOO_LARGE`), the voice message is too long -
 at most 10 minutes are transcribed (`VOICE_TOO_LONG`), the voice message could not be transcribed
 (`UNTRANSCRIBABLE`), and the voice message could not be fetched from Telegram - send it again (`NOT_FETCHED`). The runner tables hold IDs, offsets, states and counters, never a token, a text, audio or a
 transcript;
-Telegram texts are ordinary task events with the task's retention. The bridge adds no right: the profile
-`orchestrator`, `relay_allowed` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8).
+Telegram texts are ordinary task events with the task's retention. The bridge adds no right but one: the profile
+`orchestrator` and `relay.SESSION_ALLOWED` are unchanged (ADR-706 §8), and since ADR-908 `relay_allowed` (with the
+hub's `ORCHESTRATION_WRITES`) admits the upload and the commit of a prompt's attachments, so a Telegram picture or file
+reaches the orchestrator and goes on to the task it creates; `--file` stays refused in session mode.
 
 ## 18. Local sessions (removed from the runner; ADR-308 second revision; removed entirely by ADR-484)
 

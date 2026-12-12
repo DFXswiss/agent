@@ -16,7 +16,7 @@ import html
 import json
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -380,6 +380,24 @@ def world() -> World:
     return found
 
 
+REQUESTED_AT = "2026-11-25T10:00:00.000Z"
+
+
+def connection(sid: str = MAIN, *, requested: bool = False, pairing: str | None = None, state: str = "open") -> Json:
+    """The hub's answer of `GET /v1/device/sessions/{id}/orchestrator` (`device_view`): whether a request of the owner's
+    browser waits for keys, and the session's live pairing (`pairing`: its ID, None for none)."""
+    live = None
+    if pairing is not None:
+        live = {"pairing_id": pairing, "state": state, "expires_at": REQUESTED_AT, "handover": None}
+    return {
+        "session_id": sid,
+        "user_id": ALICE,
+        "requested_at": REQUESTED_AT if requested or pairing is not None else None,
+        "requested": requested,
+        "pairing": live,
+    }
+
+
 class TelegramHub(CredHub):
     """The credential hub with `PUT /v1/device/telegram/{owner}` (ADR-706 section 6): `statuses` the taken reports
     without their session, `bot_id` and record, `sessions` the session, `confirmed` the `bot_id` and `checked_records`
@@ -401,33 +419,60 @@ class TelegramHub(CredHub):
     """The `(record_id, record_version)` of every report; a report of another record or another version than the
     stored one is `409 version_conflict` (`record_outdated`) whatever its state, as the hub answers it."""
     serving: str | None
+    orchestrator_views: dict[str, Json]
+    """Per session the answer of `GET /v1/device/sessions/{id}/orchestrator` (`connection`; checked against its
+    contract); a session without one is `404 not_found`."""
+    view_refusals: list[tuple[int, Json]]
+    """Answers of that route before the stored one, in order; a status 0 is an answer that does not verify (a transport
+    error for the runner), as `CredHub.get_refusals`."""
 
     def setup(self) -> None:
         super().setup()
         self.statuses, self.status_refusals, self.sessions, self.serving = [], [], [], None
         self.confirmed, self.routed, self.checked_records = [], [], []
+        self.orchestrator_views, self.view_refusals = {}, []
 
     def route(self, method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
         self.routed.append((method, urlsplit(target).path))
         parts = urlsplit(target).path.strip("/").split("/")
         if parts[:3] == ["v1", "device", "telegram"] and len(parts) == 4 and method == "PUT":
-            self.check("api/device-telegram-put.request.json", body)
-            self.sessions.append(body["session_id"])
-            self.confirmed.append(body.get("bot_id"))
-            self.checked_records.append((body.get("record_id"), body.get("record_version")))
-            if self.status_refusals:
-                return self.status_refusals.pop(0)
-            if self.serving is not None and body["session_id"] != self.serving:
-                return 403, {"error": "device_not_assigned"}
-            if parts[3] not in self.bot_ids:  # the serving device of an owner without a `telegram_bot` record
-                return 404, {"error": "not_found"}
-            refused = self._status_refused(parts[3], body)
-            if refused is not None:
-                return refused
-            kept = {key: value for key, value in body.items() if key not in ("session_id", *CONFIRMED)}
-            self.statuses.append((parts[3], kept))
-            return 200, {}
+            return self._telegram_status(parts[3], body)
+        if parts[:3] == ["v1", "device", "sessions"] and parts[4:] == ["orchestrator"] and method == "GET":
+            return self._orchestrator_view(parts[3])
         return super().route(method, target, body)
+
+    def _telegram_status(self, owner: str, body: Any) -> tuple[int, dict[str, Any]]:
+        """`PUT /v1/device/telegram/{owner}` (the class docstring)."""
+        self.check("api/device-telegram-put.request.json", body)
+        self.sessions.append(body["session_id"])
+        self.confirmed.append(body.get("bot_id"))
+        self.checked_records.append((body.get("record_id"), body.get("record_version")))
+        if self.status_refusals:
+            return self.status_refusals.pop(0)
+        if self.serving is not None and body["session_id"] != self.serving:
+            return 403, {"error": "device_not_assigned"}
+        if owner not in self.bot_ids:  # the serving device of an owner without a `telegram_bot` record
+            return 404, {"error": "not_found"}
+        refused = self._status_refused(owner, body)
+        if refused is not None:
+            return refused
+        kept = {key: value for key, value in body.items() if key not in ("session_id", *CONFIRMED)}
+        self.statuses.append((owner, kept))
+        return 200, {}
+
+    def _orchestrator_view(self, sid: str) -> tuple[int, dict[str, Any]]:
+        """`GET /v1/device/sessions/{id}/orchestrator`: the next of `view_refusals`, else the stored answer."""
+        if self.view_refusals:
+            refused = self.view_refusals.pop(0)
+            if refused[0] == 0:
+                self.tamper.insert(0, "bad_signature")
+                return 200, {}
+            return refused
+        found = self.orchestrator_views.get(sid)
+        if found is None:
+            return 404, {"error": "not_found"}
+        self.check("api/device-session-orchestrator-get.response.json", found)
+        return 200, found
 
     def _status_refused(self, owner: str, body: Json) -> tuple[int, dict[str, Any]] | None:
         """The hub's answer to a status it does not take: of another record or another version than the stored one,
@@ -517,8 +562,9 @@ class Rig:
                 created_at=created or datetime(2026, 11, 25, tzinfo=UTC),
             )
             await records.update(conn, sid, state=state, vm_id=VM)
-            if claimed:
+            if claimed:  # registered and handed over, as `orchestrator.work.handover` leaves a claimed one
                 await orchestrator_store.register(conn, sid, pairing_of(sid), datetime(2026, 11, 25, tzinfo=UTC))
+                await orchestrator_store.handed_over(conn, sid, datetime(2026, 11, 25, tzinfo=UTC))
             found = await profiles._section(conn)
             listed = dict(found["sessions"]) if found is not None else {}
             listed[sid] = profile
@@ -641,6 +687,15 @@ class Guest:
             raise self.env.failures.pop(0)
         return {"event_id": self.env.event_id, "scope_seq": len(self.env.voices), "session_id": session_id}
 
+    async def orchestrator_telegram_file(
+        self, session_id: str, data: bytes, described: Mapping[str, Any], prompt_id: str
+    ) -> dict[str, Any]:
+        self.env.files.append((session_id, data, dict(described)))
+        self.env.prompt_ids.append(prompt_id)
+        if self.env.failures:
+            raise self.env.failures.pop(0)
+        return {"event_id": self.env.event_id, "scope_seq": len(self.env.files), "session_id": session_id}
+
 
 class GuestEnv:
     """`SessionEnv`'s parts: the store's transaction, a guest client per VM, and what `billing.pause.deferred` reads (no
@@ -654,6 +709,9 @@ class GuestEnv:
         self.handed: list[tuple[str, str]] = []
         self.voices: list[tuple[str, bytes]] = []
         """The voice messages handed to the guest's voice route (ADR-835), with their audio."""
+        self.files: list[tuple[str, bytes, dict[str, Any]]] = []
+        """The pictures and files handed to the guest's file route (ADR-908): their bytes and `{name, type, caption,
+        album}`."""
         self.prompt_ids: list[str] = []
         self.failures: list[BaseException] = []
         self.during_voice: list[Callable[[], None]] = []
@@ -730,11 +788,13 @@ def guest(
     vm: bool = True,
     current: bool | None = True,
     voice: bool | None = None,
+    files: bool | None = None,
     **options: Any,
 ) -> Deliverer:
     """Install the delivery's doubles for the inbound path; `vm=False`: the session's VM does not run; `current`: the
     VM's golden has the guest change `ADR-706` (None: the real check, which takes the unknown VM of these tests for an
-    older guest); `voice`: it has the change `ADR-835` too (None: as `current`)."""
+    older guest); `voice`: it has the change `ADR-835` too (None: as `current`); `files`: it has the change `ADR-908`
+    too (None: as `current`)."""
     env = GuestEnv(rig.env.pool)
     found = Deliverer(env, rig, **options)
     monkeypatch.setattr(inbound, "deliverer_for", lambda _context: found)
@@ -746,9 +806,11 @@ def guest(
     if current is not None:
 
         async def current_guest(_db: Any, _vm_id: str | None, version: Any) -> bool:
-            assert version in (inbound.GUEST, inbound.VOICE_GUEST)
+            assert version in (inbound.GUEST, inbound.VOICE_GUEST, inbound.FILES_GUEST)
             if version == inbound.VOICE_GUEST and voice is not None:
                 return voice
+            if version == inbound.FILES_GUEST and files is not None:
+                return files
             return current
 
         monkeypatch.setattr(guest_features, "current_guest", current_guest)

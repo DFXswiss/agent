@@ -202,13 +202,28 @@ score:
    no free slot after its pending sessions' new VMs and no ready pool VM, or its free or promisable RAM is short) is
    not a candidate while a device that passed points 1-7 is not strained; when every such device is strained, all stay
    candidates. The order is unchanged.
+9. **Its starts do not keep failing while another device's do not** (added by the addendum of 2026-12-11 of
+   [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), rule E-78 point 6; for every placement, also the targets
+   of ADR-631, `core.judge` with and without strain): a device with three or more sessions whose start failed in the
+   last 30 minutes - a start cause the runner reports (also `delivery_failed` of the first prompt) or a start the
+   hub's watchdog ended `stalled`, before the
+   session ever worked, or a work VM request that failed `upstream_error` (`agent_hub.scheduler.health`; `03-api.md` §4.6.2 point 8) - is not
+   a candidate while a device that
+   passed the points before has fewer than three; when every such device has three or more, all stay candidates. The
+   order is unchanged.
+
+**An attempt after a failed start** (the same addendum): the platform's attempt of ADR-371 whose session failed to
+start avoids that session's device - it is left out of the devices points 1-9 found eligible while another of them
+remains (`core.choose(avoid=...)`) - and takes it again only when none remains. A chosen device (below) that is
+eligible is taken before the avoided device is left out.
 
 **A chosen device** (`placement`, a pinned task): it is taken while it is eligible among all candidates (strain counts against it while another device is not strained); its score is logged
 and decides nothing. With a chosen VM only that VM's room counts. Otherwise the decision is made among all candidates
 as without a choice (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond).
 
 Points 5 to 7 and the chosen device are simplifications this ADR decides; each is listed under the open decisions.
-There are no further exceptions (point 8 is the owner's decision recorded in ADR-910).
+There are no further exceptions (point 8 is the owner's decision recorded in ADR-910, point 9 and the attempt after
+a failed start are rule E-78 point 6 recorded in the addendum of 2026-12-11 of ADR-371).
 
 **No candidate.** The reasons of today stay (`device_offline`, `placement_offline`, `credit_exhausted`,
 `keys_pending`, `capacity_exhausted`, `placement_full`, `no_device`, `platform_access_required`). One is added,
@@ -421,7 +436,9 @@ scheduler.placed session=<id> device=<id> score=<n> new_vm=yes|no pinned=yes|no 
   first, then device ID); the first one is the chosen device. `-` never occurs here: a placement has at least one.
 - `not_eligible`: every other device of the workgroup with the first reason it failed on, in the order of section 5:
   `offline`, `keys`, `unpaid`, `stale(<seconds>)`, `none` (never reported a score), `full`, `refused`,
-  `strained(<strains joined by +>)` (point 8, ADR-910); `-` for none.
+  `strained(<strains joined by +>)` (point 8, ADR-910), `failing(<start failures>)` (point 9, ADR-371 addendum of
+  2026-12-11); `-` for none. An attempt that avoided the device its session failed to start on ends the line with
+  `avoided=<device>`.
 - It replaces `level=`, `cpu=<reported>+<starts_pct>/<bound>`, `starting=`, `memory_free_mib=` and
   `passed_over=<device>:<key>`, and with them `KEY_NAMES`, `_cpu_text` and `explain` in their present form.
 - A session that is not placed changes the task's waiting reason as today; when the reason is `load_unknown` the hub

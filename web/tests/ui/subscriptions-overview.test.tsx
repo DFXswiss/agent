@@ -130,6 +130,10 @@ describe('My subscriptions: the landing page', () => {
     const { router } = mount(t, PAGES, '/subscriptions');
     const figures = await screen.findByTestId('subscriptions.overview.figures');
     expect(figures.children).toHaveLength(6);
+    // "Fable" stands in the head of the page, on the row of "Who used how much" (owner, 2026-12-11)
+    const usage = screen.getByTestId('subscriptions.usage.link');
+    expect(screen.getByTestId('subscriptions.fable').closest('header')).toBe(usage.closest('header'));
+    expect(usage.parentElement).toContainElement(screen.getByTestId('subscriptions.fable'));
     // the charts open at once, without a click and without a parameter (owner, 2026-12-11)
     const charts = screen.getByTestId('subscriptions.charts');
     expect(screen.getByRole('region', { name: 'Net free over time and token use per hour' })).toBe(charts);
@@ -145,6 +149,13 @@ describe('My subscriptions: the landing page', () => {
     expect(screen.queryByTestId('subscriptions.list')).toBeNull();
     expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
     expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveAttribute('href', '/subscriptions/all');
+    // "Add subscription" stands on the row of the closed list, beside "Show all" (owner, 2026-12-11: the page keeps
+    // the calm height with three open rows that need an action), not on a line of its own
+    const more = screen.getByTestId('subscriptions.more');
+    expect(more).toContainElement(screen.getByTestId('subscriptions.add'));
+    expect(more).toContainElement(screen.getByTestId('subscriptions.overview.show-all'));
+    expect(screen.getByTestId('subscriptions.add').parentElement).toBe(more);
+    expect(screen.getAllByTestId('subscriptions.add')).toHaveLength(1);
     expect(address(router)).toBe('/subscriptions');
     // one click opens it, in the address
     fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
@@ -318,23 +329,25 @@ describe('My subscriptions: the landing page', () => {
       ),
     );
     const { router } = mount(t, PAGES, '/subscriptions');
-    // the ones that offer a login or a check stand in the open, below the charts, each once; the others closed
+    // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
+    // charts, each once; the others closed
     const acting = await screen.findByTestId('subscriptions.acting');
     expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent('Waiting for your login or check');
     expect(within(acting).getByRole('list', { name: 'Waiting for your login or check' })).toBe(
       screen.getByTestId('subscriptions.acting.list'),
     );
-    expect(new Set(keys('subscriptions.acting.list'))).toEqual(new Set([id(3), id(7)]));
+    // only the one the figure "Action needed" counts; the further one without a token keeps its button in the list
+    expect(keys('subscriptions.acting.list')).toEqual([id(3)]);
     expect(inOrder(screen.getByTestId('subscriptions.charts'), acting, screen.getByTestId('subscriptions.rows'))).toBe(
       true,
     );
-    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (6)');
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (7)');
     expect(screen.queryByTestId('subscriptions.list')).toBeNull();
     fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
     expect(address(router)).toBe('/subscriptions?list=1');
-    expect(keys()).toHaveLength(6);
+    expect(keys()).toHaveLength(7);
     expect(keys()).not.toContain(id(3));
-    expect(keys()).not.toContain(id(7));
+    expect(keys()).toContain(id(7));
     const state = (n: number) => within(row(id(n))).getByTestId('subscriptions.row.state');
     expect(state(1)).toHaveTextContent(/^view only$/);
     expect(state(1)).toHaveAttribute('data-tone', 'neutral');
@@ -374,24 +387,21 @@ describe('My subscriptions: the landing page', () => {
   it('shows at most three that need an action in the open, the further ones in the closed list', async () => {
     const t = await world();
     const numbers = [1, 2, 3, 4, 5];
-    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n)) }));
-    // five further subscriptions without a token: each offers "Log in now"
-    for (const n of numbers) {
-      const record = await storedRecord(
-        t,
-        KIND,
-        { kind: 'setup_token', email: null, name: `Out ${n}`, use: POOL },
-        { id: id(n) },
-      );
-      t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record }));
-    }
-    const subs = numbers.map((n) => sub(id(n)));
+    // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"
+    const need = { cause: 'token_expired', blocker: 'mailbox_missing', since: iso(NOW - 13 * H) };
+    t.client.on(LIST, () => ({ subscriptions: numbers.map((n) => item(n, { need })) }));
+    for (const n of numbers) await serve(t, n, `Expired ${n}`);
+    const subs = numbers.map((n) => sub(id(n), { measured_at: iso(FRESH), unreadable: true }));
     t.client.on(SUMMARY, () =>
       answer(
         NOW,
         variant(NOW, subs, {
           sections: [
-            section('workspace', numbers.map((n) => part(id(n), null, 'unmeasured')), { counted: 5, usable: 0 }),
+            section(
+              'workspace',
+              numbers.map((n) => part(id(n), null, 'unmeasured')),
+              { counted: 5, usable: 0 },
+            ),
           ],
         }),
       ),
@@ -400,6 +410,8 @@ describe('My subscriptions: the landing page', () => {
     await screen.findByTestId('subscriptions.acting');
     const open = keys('subscriptions.acting.list');
     expect(open).toHaveLength(3);
+    // the figure counts every one
+    expect(figureOf('asking')).toHaveTextContent('Action needed5');
     expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (2)');
     fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
     expect(address(router)).toBe('/subscriptions?list=1');

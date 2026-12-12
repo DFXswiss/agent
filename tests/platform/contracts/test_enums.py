@@ -150,6 +150,8 @@ SPEC_OUTBOX_AUDIT = (
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
     " vault.web_request"  # ADR-904 stage S1b (contracts/changes/ADR-904.md)
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
+    " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
+    " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -304,6 +306,12 @@ ADR904_AUDIT = "vault.put vault.policy vault.revoke vault.use vault.web_request"
 seeing, the web request."""
 ADR904_S1C_AUDIT = "vault.vm"
 """ADR-904 stage S1c (contracts/changes/ADR-904.md): the owner's release of a vault item into the VMs of a task."""
+ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
+"""ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
+forwarding of an SSH key into a work VM job."""
+ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
+"""ADR-904 stage S2b (contracts/changes/ADR-904.md): reading and sending with the owner's Telegram account, the owner's
+confirmation per message switched on or off, and the owner's decision on a held send."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (

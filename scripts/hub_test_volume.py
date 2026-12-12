@@ -116,11 +116,15 @@ COUNTS: dict[str, int] = {
     "fleet_devices": 4,
     "fleet_vms": 235,
     "fleet_orgs": 6,
+    "vault_items": 24,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
 with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7). The
-subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20)."""
+subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20). `vault_items`:
+the items of the joined user's personal vault collection (ADR-904 S1e), more than the landing page and the first window
+of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
+own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0

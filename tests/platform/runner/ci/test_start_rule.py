@@ -1066,8 +1066,8 @@ def test_a_newer_head_cancels_the_checks_of_the_older_one_at_once(tmp_path: Path
 
 
 def test_a_head_with_heavy_checks_only_is_followed_without_a_run(tmp_path: Path) -> None:
-    """A definition without `kind` (every check heavy, as DFXswiss/tools has it): the head is followed, nothing runs and
-    no status is written until a person orders a check."""
+    """A definition without `kind` (every check heavy, as a private tools repository has it): the head is followed,
+    nothing runs and no status is written until a person orders a check."""
     control, link, github, _clock, logs, orders = _mixed(tmp_path)
     github.files["develop"] = json.dumps({"checks": [{"name": "suite", "command": "pytest"}]}).encode()
     github.open = [Pull(7, SHA, "develop")]

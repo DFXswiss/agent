@@ -8,7 +8,14 @@
 | `PUT /v1/vault/items/{id}/policy` | `user`: the policy of an item the caller writes (`store.set_policy`) |
 | `POST /v1/vault/items/{id}/revoke` | `user`: the revocation of an item the caller writes (`store.revoke`) |
 | `PUT /v1/vault/items/{id}/vm` | `user`: an item the caller writes into the VMs of an own task (`store.set_vm`) |
+| `PUT /v1/vault/items/{id}/vm/sessions/{session}` | `user`: a session confirmed for SSH (`store.confirm_session`) |
 | `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
+| `PUT /v1/vault/items/{id}/send` | `user`: a writer switches the confirmation per message (`telegram.set_send`) |
+| `GET /v1/me/vault-confirmations` | `user`: the sends held for the caller (`telegram.confirmations_for`) |
+| `PUT /v1/vault/items/{id}/confirmations/{operation}` | `user`: confirm or decline a held send (`telegram.confirm`) |
+
+The last three and the tool `telegram` of the use are those of ADR-904 stage S2b (`agent_hub.vault.telegram`); the use
+answer of the tool `telegram` carries `held_until` and `retry_after_seconds` (both null: act now).
 
 `device:session` of the use follows rule E-62 (`store.session`): for a session on a platform device the central
 executor that serves its workgroup asks, never the runner device; for one on a device of an organization that device.
@@ -37,14 +44,14 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.vault import store
+from agent_hub.vault import store, telegram
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
 UUID7 = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 Uuid = Annotated[str, Field(pattern=UUID7)]
 Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
-Tool = Literal["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file"]
+Tool = Literal["browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file", "telegram"]
 
 
 class PutBody(BaseModel):
@@ -81,6 +88,8 @@ class VmBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     task_id: Uuid | None
     minutes: int = Field(default=store.MAX_VM_MINUTES, strict=True, ge=1, le=store.MAX_VM_MINUTES)
+    confirm: bool = Field(default=False, strict=True)
+    """The owner's confirmation per session of the tool `ssh` (ADR-904 decision 9): off unless the owner sets it."""
 
 
 class UseBody(BaseModel):
@@ -89,6 +98,8 @@ class UseBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: Uuid
     tool: Tool
+    operation_id: Uuid | None = None
+    """The operation of the tool `telegram` (ADR-904 stage S2b; required there, `store.use`)."""
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -200,8 +211,24 @@ async def put_vm(context: Context, principal: CurrentPrincipal, id: str, body: V
 
     def work(connection: Any) -> dict[str, Any] | None:
         item = store.writable(connection, user, item_id)
-        release = store.set_vm(connection, item, task_id, minutes=body.minutes, user=user, now=now)
+        release = store.set_vm(
+            connection, item, task_id, minutes=body.minutes, user=user, now=now, confirm=body.confirm
+        )
         return None if release is None else release.json()
+
+    return {"vm": await _in_transaction(context, work)}
+
+
+@router.put("/v1/vault/items/{id}/vm/sessions/{session}", auth="browser", right="user")
+async def put_vm_session(
+    context: Context, principal: CurrentPrincipal, id: str, session: str, body: EmptyBody
+) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    session_id = _path(session)
+
+    def work(connection: Any) -> dict[str, Any]:
+        item = store.writable(connection, user, item_id)
+        return store.confirm_session(connection, item, session_id, user=user, now=now).json()
 
     return {"vm": await _in_transaction(context, work)}
 
@@ -211,7 +238,7 @@ async def post_use(context: Context, principal: ActiveDevice, id: str, body: Use
     device, item_id, now = device_id(principal), _path(id), context.clock()
     root_key = context.config.platform_root_key
 
-    def work(connection: Any) -> tuple[store.Item, str | None]:
+    def work(connection: Any) -> store.Use:
         return store.use(
             connection,
             item_id,
@@ -221,10 +248,68 @@ async def post_use(context: Context, principal: ActiveDevice, id: str, body: Use
             tool=body.tool,
             now=now,
             root_key=root_key,
+            operation_id=body.operation_id,
         )
 
-    item, reason = await _in_transaction(context, work)
-    if reason is not None:
-        raise HubError("forbidden", detail={"reason": reason})
+    found = await _in_transaction(context, work)
+    if found.reason is not None:
+        raise HubError("forbidden", detail={"reason": found.reason})
+    item = found.item
     meta = item.meta()
-    return {key: meta[key] for key in ("id", "scope", "scope_id", "kind", "version", "record")}
+    answer = {key: meta[key] for key in ("id", "scope", "scope_id", "kind", "version", "record")}
+    if body.tool == store.SSH_TOOL:  # ADR-904 decision 9: a confirmed key serves only a VM of the session alone
+        answer["session_vm_only"] = store.session_vm_only(item)
+        answer["valid_seconds"] = store.SSH_VALID_SECONDS
+    if body.tool == store.TELEGRAM_TOOL:  # ADR-904 decision 8: a send held for the owner's confirmation
+        held = found.held_until
+        answer["held_until"] = None if held is None else format_time(held)
+        answer["retry_after_seconds"] = None if held is None else telegram.ASK_AGAIN_SECONDS
+    return answer
+
+
+# --- the owner's Telegram account (ADR-904 stage S2b) ---
+
+
+class SendBody(BaseModel):
+    """Body of `PUT /v1/vault/items/{id}/send`."""
+
+    model_config = ConfigDict(extra="forbid")
+    confirm: bool = Field(strict=True)
+
+
+class ConfirmBody(BaseModel):
+    """Body of `PUT /v1/vault/items/{id}/confirmations/{operation}`."""
+
+    model_config = ConfigDict(extra="forbid")
+    allow: bool = Field(strict=True)
+
+
+@router.put("/v1/vault/items/{id}/send", auth="browser", right="user")
+async def put_send(context: Context, principal: CurrentPrincipal, id: str, body: SendBody) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        item = store.writable(connection, user, item_id)
+        return store.send_json(telegram.set_send(connection, item, body.confirm, user=user, now=now))
+
+    return {"send": await _in_transaction(context, work)}
+
+
+@router.get("/v1/me/vault-confirmations", auth="browser", right="user", read_resource="me.vault_confirmations")
+async def get_confirmations(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    user, now = user_id(principal), context.clock()
+    return {"confirmations": await _in_transaction(context, lambda c: telegram.confirmations_for(c, user, now))}
+
+
+@router.put("/v1/vault/items/{id}/confirmations/{operation}", auth="browser", right="user")
+async def put_confirmation(
+    context: Context, principal: CurrentPrincipal, id: str, operation: str, body: ConfirmBody
+) -> dict[str, Any]:
+    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    operation_id = _path(operation)
+
+    def work(connection: Any) -> dict[str, Any]:
+        store.writable(connection, user, item_id)
+        return telegram.confirm(connection, item_id, operation_id, user=user, allow=body.allow, now=now)
+
+    return {"confirmation": await _in_transaction(context, work)}

@@ -88,6 +88,7 @@ def dev(
     keys: bool = True,
     unpaid: bool = False,
     pinned_vm: str | None = None,
+    start_failures: int = 0,
     **capacity: Any,
 ) -> Candidate:
     """A candidate with the stored score `load` (None: it never reported one), measured `age` seconds ago."""
@@ -103,6 +104,7 @@ def dev(
         unpaid=unpaid,
         pinned_vm=pinned_vm,
         load=None if load is None else measured(load, age),
+        start_failures=start_failures,
     )
 
 

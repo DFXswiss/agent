@@ -20,8 +20,10 @@ settled without an answer and counts neither as a wrong code nor `refused`; any 
 links nothing (a wrong code, which still counts as a miss of that sender, a barred sender, no open request) is settled
 without an answer and not counted `refused` either. A linked account gets the end-to-end notice once (`_linked`). A
 voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, whose text the guest transcribes
-(`VOICE`); a document, a photo or an audio file (`FILES`) gets the fixed text that files are not accepted yet (the
-owner's decision D-835-2 is open), once per album (`media_group_id`, `_once_per_album`). An authorized private message
+(`VOICE`); a document, a photo or an audio file (`FILES`, ADR-908: the owner's decision of D-835-2, option F1) is a
+prompt too, whose text is its caption and to which the guest's tool attaches the file (`media.file_of`) - a guest
+without the change `ADR-908` (`FILES_GUEST`) answers it with the fixed text that files are not accepted yet, once per
+album (`media_group_id`, `_once_per_album`). An authorized private message
 of another kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
 message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer, also once per
 album (an album of videos); a service
@@ -34,11 +36,12 @@ person, a group or supergroup, a `channel_post`, a bot, no `from`, any other upd
 The bridge's own commands and the reply context (ADR-706 section 12, the owner's order of 2026-12-10, as OpenClaw and
 nanobot do): `/help` and `/status` alone (`command`; with `@<name>` only for the bot's username of the record) of a
 linked account are answered with a fixed text (`texts.HELP`; `_status`: the session's state as this device holds it)
-and never handed over; with more text, or for another bot, they are prompts like any other text. The text of a prompt
-that replies to a message carries the part quoted, or that message's text or caption, in one line before it
-(`with_reply`) - not of a forwarded message, which another person wrote. A prompt or voice message the orchestrator
-took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off once the next
-answer reached the chat.
+and never handed over; with more text, or for another bot, they are prompts like any other text. The text of a text
+prompt that replies to a message carries the part quoted, or that message's text or caption, in one line before it
+(`with_reply`) - not of a forwarded message, which another person wrote, and not the caption of a picture or a file,
+which goes as it is (ADR-908). A prompt, a voice message or a picture or file (each message of an album on its own) the
+orchestrator took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off
+once the next answer reached the chat.
 
 `handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
 `LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
@@ -47,11 +50,27 @@ offers it again):
 
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
   on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
-  text, nothing is started. Paused (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
+  text, nothing is started. Paused or running without a `runner.orchestrator` row, or with a row whose keys are only
+  `registered`: the hub is asked how its orchestrator's connection stands (`_connection`,
+  `GET /v1/device/sessions/{id}/orchestrator`: a request of the owner's browser that waits for keys, or the session's
+  live pairing with its state) - only the owner's browser connects one (the page "Orchestrator", ADR-082 section 6),
+  so a main session started without that page has none. Where waiting cannot connect it (`_judge`) the fixed text
+  goes at once and the session is not resumed for it (production 2026-12-11: such a session was woken for every text
+  and each text ended "not delivered" after `MAX_HOLDS` silent passes): `texts.NOT_CONNECTED` when the hub names
+  neither (nobody connected it, or the row's pairing expired), and for a live pairing this device has no row of or
+  another one than the row's (it never hands that pairing over); `texts.NOT_APPROVED` for the row's own pairing still
+  `open` (only the owner's browser approves it). A running one whose connection runs (keys on their way, the row's
+  pairing `confirmed` with its handover to come), or whose answer did not come, is kept with a `held ... reason=` line;
+  the row's pairing `active` goes on to the hand-over. A session waiting in its terminal (`prompt_delivering` without
+  a prompt on its way, KONZEPT E-56) gets `texts.FIRST_MESSAGE` at once: its orchestrator cannot be connected before a
+  prompt of the web client makes it run (`_first_prompt`); one whose first prompt is on its way - open in the runner's
+  queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`_prompt_open`) - is kept with its
+  reason. Each such text is logged once settled (`not_connected`, `not_approved`, `first_message` with `reason=`).
+  Paused
+  (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
   `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
-  failed attempt for it, `_resume`) and kept. Starting, or running while its orchestrator's keys are
-  not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
+  failed attempt for it, `_resume`) and kept. Starting: kept. Running on a guest without the
   change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
   with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
   (`guestlink.orchestrator_telegram`, ADR-706 section 4) - `prompt_id(bot, update)` at the first hand-over, the stored
@@ -62,10 +81,13 @@ offers it again):
   device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
   `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
-  at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
-  will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
-  outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
-  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above).
+  at once; a `state_conflict` without a cause (the orchestrator is not claimed in the VM) asks the hub as above
+  (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired unclaimed,
+  or a live pairing that is not the row's -; any other `state_conflict` or `not_found` keeps it; `request_invalid`
+  (nothing was sent, and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an
+  unreachable guest, `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the
+  same event ID: the hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once (but for
+  the residual risk above).
 - **voice** (ADR-835): the same path as a prompt, with three differences. A voice message longer than
   `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once ("too
   long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
@@ -111,6 +133,14 @@ offers it again):
   an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
   arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
   linked), never counted `refused`.
+- **file** (ADR-908): the voice message's path, with these differences. Only the size Telegram names is checked before
+  the download (`texts.ATTACHMENT_TOO_LARGE`); its texts for a file too large or not fetched are
+  `texts.ATTACHMENT_TOO_LARGE` and `texts.ATTACHMENT_NOT_FETCHED`; only a guest with the change `ADR-908` takes it (the
+  route `.../orchestrator/telegram/file`, with the file's bytes, its name and media type, its caption and its album),
+  an older golden gets `texts.FILES_NOT_YET` once per album; the guest's `request_invalid` (the tool would not attach
+  it, nothing was sent) gets `texts.ATTACHMENT_REFUSED`. No transcription runs, so the guest never answers
+  `voice_in_progress`, `transcriber_busy` or `transcriber_unavailable` for it. Each item of an album is a message and a
+  prompt of its own that names the album: the orchestrator keeps them together (one task with every file).
 - the fixed texts go at most once: the update's state is stored first, then the text is sent (`_fixed`). A text that
   fails otherwise is logged and not tried again (a `403` counts a blocked chat; a timeout or a server error may have
   delivered it), and a `401` raises `Revoked` (the poller stops until the record changes). The bot's pause after a
@@ -118,6 +148,9 @@ offers it again):
   (`WAIT`, `held`, nothing stored as settled), and a text Telegram refused with `429`, or refused before any request
   for a pause the mirror set meanwhile, was not delivered - the update goes back to `held` and gets its text at a pass
   after the pause.
+
+Every hand-over is logged with its outcome: `handed_over ... event_id=` once the guest took it, `handover_refused ...
+error= cause=` with the guest's checked codes when it refused it (`_handover_ids`).
 
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """
@@ -140,11 +173,15 @@ from agent_runner.guestlink.client import VOICE_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
+from agent_runner.prompts import queue
+from agent_runner.prompts.deliver import HOLD_S as PROMPT_HOLD_S
 from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
 from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import linking, media, receipts, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import (
@@ -160,13 +197,14 @@ from agent_runner.vm import records as vm_records
 
 REFUSE, TEXT_ONLY, START, PROMPT, IGNORE = "refuse", "text_only", "start", "prompt", "ignore"
 VOICE, FILES = "voice", "files"
-"""A voice message (a prompt whose text the guest transcribes) and a file (not accepted yet; ADR-835)."""
+"""A voice message (a prompt whose text the guest transcribes) and a picture or a file (a prompt with the file attached,
+ADR-908; a guest without that change answers it with the fixed text that files are not accepted yet, ADR-835)."""
 HELP, STATUS = "help", "status"
 """The bridge's own commands of a linked account (ADR-706 section 12): answered with a fixed text, never handed over."""
 _COMMAND_RE = re.compile(r"^/(help|status)(?:@([A-Za-z0-9_]{1,64}))?\s*$")
 WORKING = frozenset({"prompt_delivering", "working"})
 """The session states of a turn in progress (`/status`)."""
-HANDED = frozenset({PROMPT, VOICE})
+HANDED = frozenset({PROMPT, VOICE, FILES})
 """The verdicts whose update is handed over to the orchestrator."""
 TRANSCRIBER_UNAVAILABLE = "transcriber_unavailable"
 """`detail.cause` of the guest's `503 unavailable` when the transcription's call failed (the unit could not be run, did
@@ -179,6 +217,9 @@ for a voice message: the text route never transcribes, so there the cause is a t
 REFUSED_VOICE = {"untranscribable": texts.UNTRANSCRIBABLE, "voice_too_long": texts.VOICE_TOO_LONG}
 """`detail.cause` of the guest's `request_invalid` for a voice message that is not transcribed (nothing was sent), with
 its fixed text."""
+FILES_GUEST = guest_features.Change("ADR-908")
+"""The guest change that brings the route `.../orchestrator/telegram/file` (`contract_changes/ADR-908.json`): a picture
+or a file is handed over only to a guest with it; an older golden answers it with `texts.FILES_NOT_YET`, as before."""
 TOO_BIG = "too big"
 """What Telegram's description of a `400` of `getFile` says for a file over its download bound ("file is too big")."""
 NOT_FOUND = 404
@@ -278,6 +319,30 @@ VOICE_GUEST = guest_features.Change("ADR-835")
 (`contract_changes/ADR-835.json`): an older golden gets no voice message."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
+CONNECTING, NOT_CONNECTED = "orchestrator_connecting", "orchestrator_not_connected"
+"""What the hub says of the connection of an orchestrator not handed over here (`_connection`): a request of the
+owner's browser waits for keys, or nothing is on its way and no pairing of the session is live (no person connected
+it - a main session the page "Orchestrator" never opened -, or its pairing expired or was revoked)."""
+LIVE = {"open": "pairing_open", "confirmed": "pairing_confirmed", "active": "pairing_active"}
+"""The word of each state of a live pairing the hub names in its device view (`_connection`,
+`contracts/api/device-session-orchestrator-get.response.json`)."""
+OPEN, CONFIRMED, ACTIVE = LIVE["open"], LIVE["confirmed"], LIVE["active"]
+NO_ROW, OTHER_PAIRING, EXPIRED = "pairing_without_row", "pairing_mismatch", "pairing_expired"
+"""The reasons of `texts.NOT_CONNECTED` beside `NOT_CONNECTED` (`_judge`): a live pairing at the hub without a
+`runner.orchestrator` row here, one that is not the row's, and a row whose pairing is no longer live at the hub."""
+REGISTERED = "registered"
+"""The state of a `runner.orchestrator` row whose keys are registered and not handed over yet."""
+TERMINAL = "prompt_delivering"
+"""The session state of a start whose agent is up and waits for its first prompt: in its terminal when no prompt is
+open for it (KONZEPT E-56, `_first_prompt`)."""
+FIRST_PROMPT, NO_PROMPT = "first_prompt_delivering", "waiting_in_terminal"
+"""The reasons of a session in `TERMINAL` (`_first_prompt`): its first prompt is on its way, or none is."""
+OUTCOMES = {
+    texts.NOT_CONNECTED: "not_connected",
+    texts.NOT_APPROVED: "not_approved",
+    texts.FIRST_MESSAGE: "first_message",
+}
+"""The word of the log line of each text that settles an update whose orchestrator cannot take it (`_unconnected`)."""
 
 
 @dataclass(frozen=True)
@@ -291,10 +356,18 @@ class Verdict:
     """The voice message of a `VOICE` verdict."""
     album: str | None = None
     """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
-    files, or videos): its fixed text goes once per album (`_once_per_album`)."""
+    files, or videos): its fixed text goes once per album (`_once_per_album`), and a handed-over file names it, so the
+    orchestrator keeps the files of one album together (ADR-908)."""
     message_id: int = 0
-    """The Telegram message of a `PROMPT` or `VOICE` verdict (0 when it names none): it gets the receipt reaction once
-    the orchestrator took it (`receipts.mark`)."""
+    """The Telegram message of a `PROMPT`, `VOICE` or `FILES` verdict (0 when it names none): it gets the receipt
+    reaction once the orchestrator took it (`receipts.mark`)."""
+    file: media.File | None = None
+    """The picture or file of a `FILES` verdict (its caption is `text`, never in a `repr`)."""
+
+    @property
+    def download(self) -> media.Voice | media.File | None:
+        """What is downloaded right before each hand-over: the voice message or the file (None for a text)."""
+        return self.voice if self.voice is not None else self.file
 
 
 @dataclass(frozen=True)
@@ -516,8 +589,9 @@ def _of_account(
     voice = media.voice_of(message)
     if voice is not None:
         return Verdict(VOICE, user_id, chat_id, voice=voice, message_id=message_id)
-    if media.has_file(message):
-        return Verdict(FILES, user_id, chat_id, album=album)
+    if media.has_file(message):  # `file` None: a file of a form Telegram does not send, nothing to download (`_act`)
+        caption, file = media.caption_of(message), media.file_of(message)
+        return Verdict(FILES, user_id, chat_id, caption, album=album, message_id=message_id, file=file)
     if not isinstance(text, str) or not text.strip():  # a video, a sticker, ...: a video album gets one answer
         return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
     own = command(text, username)  # the bridge's own command, else a prompt with the message it replies to
@@ -713,27 +787,215 @@ async def _prompt(item: _Item) -> bool:
     if waiting is not None:
         return waiting
     row = await vm_running(deliverer.env, current)
-    change = GUEST if item.verdict.voice is None else VOICE_GUEST
-    if row is None or not await guest_features.current_guest(item.context.pool, current.vm_id, change):
+    if row is None:
         return await _hold(item)
+    if not await guest_features.current_guest(item.context.pool, current.vm_id, _change(item.verdict)):
+        return await _older_guest(item)
     return await _hand_over(item, deliverer.env, row)
+
+
+async def _older_guest(item: _Item) -> bool:
+    """A running guest without the change the update needs (an older golden): a text or a voice message is kept, a file
+    gets the fixed text of ADR-835 once per album, as before ADR-908 ("may not have arrived" after an unknown outcome
+    of a hand-over to a guest that had it)."""
+    if item.verdict.file is None:
+        return await _hold(item)
+    return await (_uncertain(item) if item.unknown else _once_per_album(item, texts.FILES_NOT_YET))
+
+
+def _change(verdict: Verdict) -> guest_features.Change:
+    """The guest change the hand-over of `verdict` needs: a text, a voice message (ADR-835) or a file (ADR-908)."""
+    if verdict.voice is not None:
+        return VOICE_GUEST
+    return GUEST if verdict.file is None else FILES_GUEST
 
 
 async def _not_ready(
     item: _Item, deliverer: Deliverer, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
 ) -> bool | None:
-    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None.
+    """The outcome for a session that cannot take the prompt now (not connected, paused, starting, not relaying), else
+    None.
 
-    A paused session (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept
-    meanwhile."""
+    A session waiting in its terminal is answered or kept by `_first_prompt`. A paused or running session without a
+    `runner.orchestrator` row, or with a row whose keys are only `registered`, first asks the hub how its
+    orchestrator's connection stands (`_hub_word`, `_judge`): one that waiting cannot connect - nothing on its way, a
+    pairing that expired, a live pairing that is not this device's, or one that waits for the owner's approval - gets
+    its fixed text at once and is not resumed for it; one whose connection runs (keys on their way, a confirmed
+    pairing whose handover comes), or whose answer did not come, is kept with that reason in the log (a paused one is
+    resumed); a pairing the hub names `active` for the row goes on to the hand-over. A paused session
+    (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
+    if current.state == TERMINAL and pairing is None:
+        return await _first_prompt(item, current)
+    if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
+        judged, pairing = await _judged(item, current, pairing)
+        if judged is not None:
+            return judged
     if current.state in RESUMABLE:
         await _resume(item, deliverer)
         return await _hold(item)
-    if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
+    if current.state not in RUNNING or pairing is None:  # starting (a running one without a row was asked above)
         return await _hold(item)
     if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
         return await _final(item, texts.NOT_RUNNING)
     return None
+
+
+async def _connection(context: Any, session_id: str) -> tuple[str, str | None]:
+    """What the hub says of the connection of the session's orchestrator, which only the owner's browser makes (ADR-082
+    section 6: the request, the keys, the approval and the handover of the page "Orchestrator"; ADR-320 section 2), with
+    the ID of the live pairing it names (`GET /v1/device/sessions/{id}/orchestrator`): `CONNECTING` while it names a
+    request the device has to answer with keys (`requested`), the word of the state of the session's live pairing
+    (`LIVE`: `open`, `confirmed`, `active`) with its `pairing_id`, `NOT_CONNECTED` when its view of this session names
+    neither; or why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal, `hub_response_invalid` for an
+    answer that is no view of this session - another `session_id`, `requested` no boolean, no `pairing`, a pairing
+    without its ID or with another state -, `no_runtime` without an enrolled device): only the hub's own word settles
+    a text."""
+    sync = runtime(context)
+    if sync is None:
+        return "no_runtime", None
+    try:
+        view = await sync.client.request("GET", f"/v1/device/sessions/{session_id}/orchestrator")
+    except HubRefusal as refusal:
+        return f"hub_{refusal.code}", None
+    except HubTransportError:
+        return "hub_unreachable", None
+    return _word_of(view, session_id)
+
+
+def _word_of(view: Mapping[str, Any], session_id: str) -> tuple[str, str | None]:
+    """The hub's word in its device view of the session (`_connection`); `hub_response_invalid` for an answer that is
+    no view of this session: kept, never taken for "not connected"."""
+    requested, live = view.get("requested"), view.get("pairing")
+    if view.get("session_id") != session_id or not isinstance(requested, bool) or "pairing" not in view:
+        return "hub_response_invalid", None
+    if requested:
+        return CONNECTING, None
+    if live is None:
+        return NOT_CONNECTED, None
+    found = live.get("pairing_id") if isinstance(live, Mapping) else None
+    state = live.get("state") if isinstance(live, Mapping) else None
+    word = LIVE.get(state) if isinstance(state, str) else None
+    if not isinstance(found, str) or word is None:
+        return "hub_response_invalid", None
+    return word, found
+
+
+Row = orchestrator_store.Pairing | None
+"""The session's `runner.orchestrator` row (None without one)."""
+
+
+async def _hub_word(item: _Item, row: Row) -> tuple[str | None, str, Row]:
+    """The fixed text and the reason for the session's orchestrator by the hub's word (`_connection`, `_judge`) and the
+    session's `runner.orchestrator` row, with the row judged - read again when the hub names a live pairing that is not
+    the row's, because a registration whose answer came while the hub was asked writes its row only then
+    (`orchestrator.work._register`)."""
+    word, live = await _connection(item.context, item.poll.session_id)
+    if live is not None and (row is None or row.pairing_id != live):
+        async with session(item.context.pool) as conn:
+            row = await orchestrator_store.get(conn, item.poll.session_id)
+    text, reason = _judge(word, live, row)
+    return text, reason, row
+
+
+async def _judged(item: _Item, current: records.LocalSession, row: Row) -> tuple[bool | None, Row]:
+    """The outcome by the hub's word (`_hub_word`) for a paused or running session whose orchestrator is not handed over
+    here, with the row judged: its fixed text at once where waiting cannot connect it (`_unconnected`), a running one
+    kept with the reason in the log while its connection runs or the hub could not tell; None to go on (`_not_ready`:
+    the row's pairing `active` is handed over, a paused session resumed)."""
+    text, reason, row = await _hub_word(item, row)
+    if text is not None:
+        return await _unconnected(item, text, reason), row
+    if reason == ACTIVE or current.state not in RUNNING:
+        return None, row
+    _hold_line(item, reason)
+    return await _hold(item), row
+
+
+def _judge(word: str, live: str | None, row: orchestrator_store.Pairing | None) -> tuple[str | None, str]:
+    """`(text, reason)` for a text to a session whose orchestrator is not handed over here, by the hub's word on its
+    connection (`_connection`: `word`, and `live`, the ID of the live pairing it names) and the session's
+    `runner.orchestrator` row; `text` None when waiting can still connect it (the reason is logged with the hold) or,
+    for `ACTIVE` of the row's own pairing, when the hand-over may go on:
+
+    - nothing on its way and no live pairing (`NOT_CONNECTED`): `texts.NOT_CONNECTED` - nobody connected it, or the
+      row's pairing expired unapproved or unclaimed (`EXPIRED`): only the page "Orchestrator" asks for new keys;
+    - a request that waits for keys (`CONNECTING`), or no word of the hub: kept;
+    - a live pairing without a row here (`NO_ROW`) or another than the row's (`OTHER_PAIRING`): `texts.NOT_CONNECTED`
+      - this device registered no such keys, so it never hands that pairing over (`orchestrator.work.handover`,
+      `not_ours`) and never relays for it; the row is not restored from the hub's word (the hub is untrusted, and its
+      device view carries no proof that this device registered the pairing), and the page connects the orchestrator
+      anew once that pairing is no longer live;
+    - the row's own pairing `open` (`OPEN`): `texts.NOT_APPROVED` - only the owner's browser approves it;
+    - `confirmed` (`CONFIRMED`): kept - the owner approved it and its handover comes (claimed within
+      `ORCHESTRATOR_CLAIM_SECONDS` of the hub, else it is closed and answered `EXPIRED`);
+    - `active` (`ACTIVE`): the hand-over goes on (the guest is the judge)."""
+    if word == NOT_CONNECTED:
+        return texts.NOT_CONNECTED, NOT_CONNECTED if row is None else EXPIRED
+    if live is None:  # keys on their way, or the hub could not tell
+        return None, word
+    if row is None:
+        return texts.NOT_CONNECTED, NO_ROW
+    if row.pairing_id != live:
+        return texts.NOT_CONNECTED, OTHER_PAIRING
+    return (texts.NOT_APPROVED, OPEN) if word == OPEN else (None, word)
+
+
+async def _prompt_open(item: _Item, current: records.LocalSession) -> bool:
+    """Whether a first prompt is on its way to the session: a prompt of the runner's queue open for it (`queue.OPEN`),
+    or one of its task stored within `deliver.HOLD_S` whose routing is still on its way (`queue.unrouted_recent`, as a
+    wake and the platform's notices give way to it)."""
+    async with session(item.context.pool) as conn:
+        if item.poll.session_id in await queue.sessions_with_open_rows(conn):
+            return True
+        return await queue.unrouted_recent(conn, current.task_id, PROMPT_HOLD_S)
+
+
+async def _first_prompt(item: _Item, current: records.LocalSession) -> bool:
+    """A session in `TERMINAL` without a row: kept while its first prompt is on its way (`FIRST_PROMPT`, a short step of
+    its start, logged; `_prompt_open`); without one it waits in its terminal (`NO_PROMPT`, KONZEPT E-56) - its
+    orchestrator cannot be connected before it runs (`orchestrator.work.fit`, the hub's `not_running`), nothing makes it
+    run but a prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once instead of
+    "not delivered" after `MAX_HOLDS` silent passes."""
+    if await _prompt_open(item, current):
+        _hold_line(item, FIRST_PROMPT)
+        return await _hold(item)
+    return await _unconnected(item, texts.FIRST_MESSAGE, NO_PROMPT)
+
+
+async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = False) -> bool:
+    """The orchestrator of the session cannot take a text and waiting cannot change that (`_judge`, `_first_prompt`): no
+    text can become a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `text` at once - what to do
+    - instead of "not delivered" after `MAX_HOLDS` passes, and the session is not woken for it ("may not have arrived"
+    after an unknown outcome, `_final`, which logs its own `uncertain` line; `handed`: after a hand-over,
+    `_final_handed`). Logged once settled with that text (`OUTCOMES`) and the reason; a voice message's or a file's
+    text kept for the bot's pause goes at a later pass as its owed text (`_voice_text`), without this line."""
+    settled = await (_final_handed(item, text) if handed else _final(item, text))
+    if settled and not item.unknown:
+        log_line(
+            item.context,
+            f"{OUTCOMES[text]} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+            f" attempts={item.attempts + 1} reason={reason}",
+        )
+    return settled
+
+
+async def _unclaimed(item: _Item) -> bool | None:
+    """The guest refused a hand-over with `state_conflict` and no cause (its orchestrator is not claimed): the outcome
+    when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's row expired or is not
+    this device's), else None (kept as before, `KEEP`)."""
+    async with session(item.context.pool) as conn:
+        row = await orchestrator_store.get(conn, item.poll.session_id)
+    text, reason, _row = await _hub_word(item, row)
+    return None if text is None else await _unconnected(item, text, reason, handed=True)
+
+
+def _hold_line(item: _Item, reason: str) -> None:
+    """The log line of a text kept because its orchestrator is not connected yet (`_not_ready`), with the reason."""
+    log_line(
+        item.context,
+        f"held owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+        f" attempt={item.attempts + 1} reason={reason}",
+    )
 
 
 async def _resume(item: _Item, deliverer: Deliverer) -> None:
@@ -772,11 +1034,11 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     message is downloaded first and handed over for its transcription - not before the `_VoiceWait.next_at` of a former
     hand-over the guest still transcribes (kept without a download meanwhile), and only once this pass is counted in
     the stored `attempts` (`_count_pass`)."""
-    voice = item.verdict.voice
+    voice, downloaded = item.verdict.voice, item.verdict.download
     audio = b""
     waiting = _voice_waits(item.context).get(_voice_key(item))
-    if voice is not None:
-        item, fetched = await _voice_audio(item, voice, waiting)
+    if downloaded is not None:
+        item, fetched = await _voice_audio(item, downloaded, waiting)
         if isinstance(fetched, bool):
             return fetched
         audio = fetched
@@ -785,11 +1047,10 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
     session_id = item.poll.session_id
     try:
         async with await env.client(row) as guest:
-            if voice is None:
-                answer = await guest.orchestrator_telegram(session_id, item.verdict.text, item.prompt_id)
-            else:
-                answer = await guest.orchestrator_telegram_voice(session_id, audio, item.prompt_id)
+            answer = await _send(guest, item, session_id, audio)
     except GuestRefused as refused:
+        cause = "" if refused.cause is None else f" cause={refused.cause}"
+        log_line(item.context, f"handover_refused {_handover_ids(item)} error={refused.error}{cause}")
         busy = refused.error == "state_conflict" and refused.cause in (VOICE_IN_PROGRESS, TRANSCRIBER_BUSY)
         if voice is not None and busy:
             return await _voice_busy(item, waiting, unknown=refused.cause == VOICE_IN_PROGRESS)
@@ -801,11 +1062,36 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
         return await _hold_handed(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
+    log_line(item.context, f"handed_over {_handover_ids(item)} event_id={_event_id(answer)}")
     await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
     return True
 
 
-async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | None) -> tuple[_Item, bytes | bool]:
+def _handover_ids(item: _Item) -> str:
+    """The IDs of a hand-over's log lines (`handed_over`, `handover_refused`): owner, update, session and pass - the
+    guest's refusal adds its checked codes (`GuestRefused`), never a text."""
+    return (
+        f"owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id} attempt={item.attempts + 1}"
+    )
+
+
+async def _send(guest: Any, item: _Item, session_id: str, data: bytes) -> dict[str, Any]:
+    """The guest's answer to the hand-over of a text, a voice message (`data`: its audio) or a picture or file (`data`:
+    its bytes, with its name, media type, caption and album, ADR-908)."""
+    verdict = item.verdict
+    if verdict.voice is not None:
+        return cast(dict[str, Any], await guest.orchestrator_telegram_voice(session_id, data, item.prompt_id))
+    if verdict.file is not None:
+        found = verdict.file
+        album = media.album_label(verdict.album)
+        described = {"name": found.name, "type": found.type, "caption": verdict.text, "album": album}
+        return cast(dict[str, Any], await guest.orchestrator_telegram_file(session_id, data, described, item.prompt_id))
+    return cast(dict[str, Any], await guest.orchestrator_telegram(session_id, verdict.text, item.prompt_id))
+
+
+async def _voice_audio(
+    item: _Item, voice: media.Voice | media.File, waiting: _VoiceWait | None
+) -> tuple[_Item, bytes | bool]:
     """The item of this pass and the audio for a hand-over of a voice message (`_audio`), or the update's outcome: kept
     without a download while its wait lasts (`_VoiceWait.next_at`: a hold after a hand-over, or after a download that
     did not reach Telegram or ran out of time) and while the bot's pause after a `429` holds (the client would ask
@@ -824,7 +1110,15 @@ async def _voice_audio(item: _Item, voice: media.Voice, waiting: _VoiceWait | No
     return item, fetched
 
 
-async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
+def _fetch_texts(item: _Item) -> tuple[str, str]:
+    """The "too large" and "could not be fetched" texts of the update: a voice message's, or a file's (ADR-908; its
+    failed downloads are logged as `file_download_failed`, a voice message's as `voice_download_failed`)."""
+    if item.verdict.file is not None:
+        return texts.ATTACHMENT_TOO_LARGE, texts.ATTACHMENT_NOT_FETCHED
+    return texts.FILE_TOO_LARGE, texts.NOT_FETCHED
+
+
+async def _audio(item: _Item, voice: media.Voice | media.File) -> bytes | bool:
     """The audio of a voice message (`media.fetch`), or the outcome of the update when it cannot be had (module
     docstring): nothing was handed over for this attempt, so a failure keeps the update without an unknown outcome -
     one that did not reach Telegram or ran out of time (`unreachable`, which may have taken the download's whole
@@ -833,23 +1127,25 @@ async def _audio(item: _Item, voice: media.Voice) -> bytes | bool:
     failed download hands nothing over, so it keeps the count of `TRANSCRIBER_UNAVAILABLE` answers in a row the wait
     carries (`_unavailable`) - `unreachable` as a server error or a `429`. A fixed text kept for the bot's pause is owed
     (`_voice_text`): no new download for it."""
+    too_large, not_fetched = _fetch_texts(item)
+    label = "voice_download_failed" if item.verdict.voice is not None else "file_download_failed"
     try:
         return await media.fetch(item.client, voice)
     except FileTooLarge:
-        return await _voice_text(item, texts.FILE_TOO_LARGE)
+        return await _voice_text(item, too_large)
     except FileUnavailable:  # Telegram names no file to download: asking again gives the same answer
-        log_line(item.context, f"voice_download_failed owner={item.owner} kind=file_unavailable")
-        return await _voice_text(item, texts.NOT_FETCHED)
+        log_line(item.context, f"{label} owner={item.owner} kind=file_unavailable")
+        return await _voice_text(item, not_fetched)
     except TelegramError as error:
         if error.kind == "unauthorized":
             raise Revoked from None
-        log_line(item.context, f"voice_download_failed owner={item.owner} kind={error.kind}")
+        log_line(item.context, f"{label} owner={item.owner} kind={error.kind}")
         if error.kind == "bad_request" or error.status == NOT_FOUND:
             too_big = TOO_BIG in (error.description or "").lower()
-            return await _voice_text(item, texts.FILE_TOO_LARGE if too_big else texts.NOT_FETCHED)
+            return await _voice_text(item, too_large if too_big else not_fetched)
         former = _voice_waits(item.context).get(_voice_key(item))
         failed = former.unavailable if former is not None else 0  # handed nothing over: the count in a row goes on
-        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=texts.NOT_FETCHED, unavailable=failed)
+        return await _hold_voice(item, spaced=error.kind == UNREACHABLE, final=not_fetched, unavailable=failed)
 
 
 async def _voice_busy(item: _Item, former: _VoiceWait | None, *, unknown: bool) -> bool:
@@ -929,15 +1225,16 @@ async def _hold_handed(item: _Item, *, unknown: bool = False) -> bool:
     other update, by `MAX_HOLDS`, but neither downloaded nor handed over again before `VOICE_HOLD_S` (`_hold_voice`),
     so up to 20 MiB are not downloaded every `bridge.HOLD_S`: after a refusal of `KEEP` and an outcome nobody can tell
     (`unknown`). (The guest's `TRANSCRIBER_UNAVAILABLE` is held by `_hold_voice` directly, with its count in a row,
-    `_refused`.)"""
-    if item.verdict.voice is not None:
+    `_refused`.) A picture or a file (ADR-908) is held as a voice message: it is downloaded for each hand-over too."""
+    if item.verdict.download is not None:
         return await _hold_voice(item, unknown=unknown, spaced=True)
     return await _hold(item, unknown=unknown)
 
 
 async def _final_handed(item: _Item, text: str) -> bool:
-    """`_final` after a hand-over; a voice message's text kept for the bot's pause is owed (`_voice_text`)."""
-    if item.verdict.voice is not None:
+    """`_final` after a hand-over; the text of a voice message or a file kept for the bot's pause is owed
+    (`_voice_text`)."""
+    if item.verdict.download is not None:
         return await _voice_text(item, text)
     return await _final(item, text)
 
@@ -953,13 +1250,23 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
         await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
         return True
     if refused.error in KEEP:
-        return await _hold_handed(item)
+        # not claimed in the VM (`state_conflict` without a cause): the hub's word tells whether it still can be
+        unclaimed = await _unclaimed(item) if refused.error == "state_conflict" and refused.cause is None else None
+        return unclaimed if unclaimed is not None else await _hold_handed(item)
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
     if refused.error == "request_invalid":  # nothing was sent now, and this text never will be
-        return await _final_handed(item, REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED))
+        return await _final_handed(item, _refused_text(item, refused))
     return await _hold_handed(item, unknown=True)
+
+
+def _refused_text(item: _Item, refused: GuestRefused) -> str:
+    """The fixed text of the guest's `request_invalid` (nothing was sent): a file the tool would not attach (ADR-908),
+    a voice message without a transcript by its cause (`REFUSED_VOICE`), else "not delivered"."""
+    if item.verdict.file is not None:
+        return texts.ATTACHMENT_REFUSED
+    return REFUSED_VOICE.get(refused.cause or "", texts.NOT_DELIVERED)
 
 
 async def _unavailable(item: _Item, former: _VoiceWait | None) -> bool:
@@ -1059,22 +1366,33 @@ async def _act(item: _Item, bot: Bot) -> bool:
     action = item.verdict.action
     if action == REFUSE:
         return await _settle(item.context, item.owner, item.update_id, store.REFUSED, refused=1)
-    if action in (TEXT_ONLY, FILES):  # a file: the sealed upload waits for the owner's decision D-835-2 (ADR-835)
-        return await _once_per_album(item, texts.TEXT_ONLY if action == TEXT_ONLY else texts.FILES_NOT_YET)
+    if action == TEXT_ONLY:
+        return await _once_per_album(item, texts.TEXT_ONLY)
     if action == IGNORE:  # a service message: nobody wrote it, so no answer and not counted `refused`
         return await _settle(item.context, item.owner, item.update_id, store.ANSWERED)
     if action in (HELP, STATUS):
         return await _answer(item, texts.HELP if action == HELP else await _status(item))
-    voice = item.verdict.voice
-    if voice is None:
-        return await _prompt(item)
-    return await _voice_prompt(item, voice)
+    if item.verdict.download is None:  # a file of a form Telegram does not send has nothing to download
+        return await (_once_per_album(item, texts.ATTACHMENT_NOT_FETCHED) if action == FILES else _prompt(item))
+    # a voice message, or a picture or a file (ADR-908) handed over as one
+    return await _voice_prompt(item, _early(item.verdict))
+
+
+def _early(verdict: Verdict) -> str | None:
+    """The fixed text of a voice message or a file by what Telegram names, before any download (None: download it)."""
+    if verdict.voice is not None:
+        return media.too_long_or_large(verdict.voice)
+    return media.file_too_large(cast(media.File, verdict.file))
 
 
 async def _status(item: _Item) -> str:
-    """The text of `/status`: the state of the orchestrator's session as this device holds it (no hub request) - not
+    """The text of `/status`: the state of the orchestrator's session as this device holds it - not
     running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
-    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting."""
+    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. As a
+    text to it would be answered: a session waiting in its terminal without a prompt on its way is `texts.FIRST_MESSAGE`
+    (`_first_prompt`), and a paused or running session without a `runner.orchestrator` row, or with a `registered`
+    one, whose orchestrator the hub's word says waiting cannot connect (`_hub_word`, the only hub request of
+    `/status`) gets that text (`texts.NOT_CONNECTED`, `texts.NOT_APPROVED`)."""
     async with session(item.context.pool) as conn:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
@@ -1082,6 +1400,9 @@ async def _status(item: _Item) -> str:
         return texts.NOT_RUNNING
     if pairing is not None and pairing.state not in orchestrator_store.RELAYING:
         return texts.NOT_RUNNING
+    unconnected = await _status_unconnected(item, current, pairing)
+    if unconnected is not None:
+        return unconnected
     if current.state in RESUMABLE:
         return texts.STATUS_PAUSED
     if pairing is None or current.state not in RUNNING | WORKING:
@@ -1089,14 +1410,29 @@ async def _status(item: _Item) -> str:
     return texts.STATUS_WORKING if current.state in WORKING else texts.STATUS_WAITING
 
 
-async def _voice_prompt(item: _Item, voice: media.Voice) -> bool:
+async def _status_unconnected(
+    item: _Item, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
+) -> str | None:
+    """The text `/status` shares with a text to the session (`_status`): `texts.FIRST_MESSAGE` for a session waiting in
+    its terminal without a prompt on its way (`_prompt_open`), the text of the hub's word for a paused or running one
+    whose orchestrator is not handed over here (`_hub_word`); else None."""
+    if current.state == TERMINAL and pairing is None:
+        return None if await _prompt_open(item, current) else texts.FIRST_MESSAGE
+    if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
+        text, _reason, _row = await _hub_word(item, pairing)
+        return text
+    return None
+
+
+async def _voice_prompt(item: _Item, early: str | None) -> bool:
     """Hand a voice message over (`_prompt`): one too long or too large gets its fixed text at once, and one whose
     fixed text was kept for the bot's pause only that text (`_VoiceWait.owed`), without a new download or hand-over.
     Without a wait in memory - after a restart, which forgets the waits and an owed text - an update whose stored
     passes reached `MAX_VOICE_HOLDS` is settled with "not delivered" ("may not have arrived" after an unknown outcome)
     without a download: the stored passes bound the repeats across restarts, also of a daemon that crashes in each
-    pass during the download or the hand-over (`_count_pass` counts the pass before them)."""
-    early = media.too_long_or_large(voice)
+    pass during the download or the hand-over (`_count_pass` counts the pass before them). `early` is the fixed text by
+    what Telegram names (`media.too_long_or_large`, `media.file_too_large`), None when it may be downloaded; a picture
+    or a file (ADR-908) takes this path as well."""
     if early is not None:
         return await _final(item, early)
     waiting = _voice_waits(item.context).get(_voice_key(item))

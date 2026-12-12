@@ -297,6 +297,23 @@ tests:
         alertname: agent-runner-self-check-failed
         exp_alerts: []
 
+  # 2026-12-11: a restart the watchdog of the sampling round asked for (reason metrics_stuck) raises the same alert,
+  # also without any refused probe.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_self_check_failures_total{server="watchdog-device",reason="threads"}'
+        values: '0x158'
+      - series: 'agent_runner_device_self_restarts_total{server="watchdog-device",reason="metrics_stuck"}'
+        values: '0x20 1x138'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: watchdog-device }
+
   # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
   - interval: 15s
     input_series:
@@ -595,6 +612,27 @@ tests:
               subscription: 01930099-0000-7000-8000-0000000000c1
               cause: token_expired
               blocker: human_check
+
+  # Start failures of a device (rule E-78 point 6): 3 fire at once, 2 never.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_device_start_failures{server="hub-host", device="failing-device"}'
+        values: '3x40'
+      - series: 'agent_hub_device_start_failures{server="hub-host", device="flaky-device"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-device-start-failing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, device: failing-device }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_device_start_failures{server="hub-host", device="flaky-device"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-device-start-failing
+        exp_alerts: []
 
   # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
   # never fires.

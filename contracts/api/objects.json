@@ -135,6 +135,10 @@
         "fallback": {
           "$ref": "#/$defs/fallback_settings",
           "description": "always sent by a hub of KOR-50 or later; absent from an older hub (the defaults apply)"
+        },
+        "theme": {
+          "$ref": "#/$defs/theme",
+          "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
         }
       },
       "required": [
@@ -143,6 +147,15 @@
         "locale"
       ],
       "additionalProperties": false
+    },
+    "theme": {
+      "type": "string",
+      "description": "the theme a person chose for the web client (ADR-906 section 10, WM-04): system follows the device and is the value of a person who chose nothing",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
     },
     "task_link": {
       "type": "object",
@@ -5924,7 +5937,7 @@
                 "$ref": "../common.json#/$defs/vault_tool"
               },
               "minItems": 0,
-              "maxItems": 8
+              "maxItems": 9
             },
             {
               "type": "null"
@@ -5941,7 +5954,7 @@
     },
     "vault_vm_release": {
       "type": "object",
-      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task",
+      "description": "the owner's release of a vault item into the work and test VMs of one task until `until` (at most 8 hours after it was set; ADR-904 decision 3); set_by the owner of the task; confirm the owner's optional confirmation per session of the tool ssh and sessions the sessions confirmed since, the newest last (ADR-904 decision 9, stage S1d)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -5951,18 +5964,31 @@
         },
         "set_by": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
         }
       },
       "required": [
         "task_id",
         "until",
-        "set_by"
+        "set_by",
+        "confirm",
+        "sessions"
       ],
       "additionalProperties": false
     },
     "vault_item": {
       "type": "object",
-      "description": "an item of the agent vault: the routing metadata the hub sees (ADR-003) and the sealed record (04-crypto.md section 4.4a); name, purpose, tags and fields stay inside the record",
+      "description": "an item of the agent vault: the routing metadata the hub sees (ADR-003) and the sealed record (04-crypto.md section 4.4a); name, purpose, tags and fields stay inside the record; send: the owner's confirmation per message of an item that sends messages (ADR-904 stage S2b; sent by the hub since that stage)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6042,6 +6068,9 @@
         },
         "record": {
           "$ref": "../common.json#/$defs/vault_record"
+        },
+        "send": {
+          "$ref": "#/$defs/vault_send"
         }
       },
       "required": [
@@ -6131,7 +6160,7 @@
     },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open and the hub has not stopped or merged it), the state (null before the first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the hub's ordered merge is open with the workgroup switch on and a merge account, until the device's outcome of it is taken; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
@@ -6483,7 +6512,7 @@
     },
     "auto_merge_answer": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (null when the link is no candidate any more) and the merge the hub orders now (null otherwise)",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an answer item of POST /v1/device/pr-watch: the link's state after the report, its reason (workgroup_off or no_merge_account while the workgroup switch holds a link its setting or its task's mode wants; null when nothing wants the link any more or its pull request ended without the hub's merge) and the merge the hub orders now (null otherwise)",
       "properties": {
         "state": {
           "type": "string",
@@ -6706,6 +6735,93 @@
         "truncated",
         "tasks",
         "tasks_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "vault_send": {
+      "type": "object",
+      "description": "the setting of an item that sends messages as its owner (kind telegram_account, ADR-904 stage S2b, decision 8): confirm - every telegram.send with the item waits for the confirmation of the user who switched it on (set_by, null while it is off); optional, off by default (E-11)",
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "set_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "confirm",
+        "set_by"
+      ],
+      "additionalProperties": false
+    },
+    "vault_confirmation": {
+      "type": "object",
+      "description": "a telegram.send the hub holds for the confirmation of the user who switched the item's confirmation on (ADR-904 stage S2b, decision 8): the operation, the item, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
+      "properties": {
+        "operation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "item_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "asked_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "allow": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "item_id",
+        "task_id",
+        "session_id",
+        "org_id",
+        "wg_id",
+        "asked_at",
+        "until",
+        "allow",
+        "decided_at"
       ],
       "additionalProperties": false
     }

@@ -39,6 +39,8 @@ describe('chunk groups', () => {
     // the same for the section "Telegram"
     expect(screens.test(`${web}/src/ui/settings/sections/telegram/TelegramView.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/settings/sections/telegram/index.tsx`)).toBe(true);
+    expect(screens.test(`${web}/src/ui/settings/sections/vault/VaultView.tsx`)).toBe(false);
+    expect(screens.test(`${web}/src/ui/settings/sections/vault/index.tsx`)).toBe(true);
     // the same for the section "Push notifications"; the push code is loaded lazily by the first load as well
     expect(screens.test(`${web}/src/ui/settings/sections/push/PushView.tsx`)).toBe(false);
     expect(screens.test(`${web}/src/ui/settings/sections/push/index.tsx`)).toBe(true);

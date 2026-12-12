@@ -7,11 +7,11 @@ is named by its page, never by a URL.
 from __future__ import annotations
 
 TEXT_ONLY = (
-    "Only text and voice messages you write or speak reach your orchestrator. Videos, stickers, forwarded and edited"
-    " messages are not passed on."
+    "Only text and voice messages, pictures and files you send reach your orchestrator. Videos, stickers, forwarded"
+    " and edited messages are not passed on."
     "\n\n"
-    "Nur Text- und Sprachnachrichten, die du schreibst oder sprichst, erreichen deinen Orchestrator. Videos, Sticker,"
-    " weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
+    "Nur Text- und Sprachnachrichten, Bilder und Dateien, die du sendest, erreichen deinen Orchestrator. Videos,"
+    " Sticker, weitergeleitete und bearbeitete Nachrichten werden nicht weitergegeben."
 )
 FILES_NOT_YET = (
     "Files and pictures are not accepted yet. Please describe what you need as a text or voice message."
@@ -43,11 +43,63 @@ NOT_FETCHED = (
 """Telegram will not give the voice message's file: a `400` (other than "file is too big") or a `404` of `getFile` or
 of the download - an unknown or expired `file_id`, a path it no longer serves (`inbound._audio`). Not `NOT_DELIVERED`,
 which says the orchestrator could not take it in time; the person can only send it again."""
+ATTACHMENT_TOO_LARGE = (
+    "Your file is too large: Telegram lets the bot download at most 20 MB. Please send a smaller file."
+    "\n\n"
+    "Deine Datei ist zu gross: Telegram lässt den Bot höchstens 20 MB herunterladen. Bitte sende eine kleinere Datei."
+)
+ATTACHMENT_NOT_FETCHED = (
+    "Your file could not be fetched from Telegram. Please send it again."
+    "\n\n"
+    "Deine Datei konnte nicht von Telegram geholt werden. Bitte sende sie noch einmal."
+)
+"""`NOT_FETCHED` for a picture or a file (ADR-908): Telegram will not give its file."""
+ATTACHMENT_REFUSED = (
+    "Your file could not be passed on to your orchestrator. Please send it again, or upload it in the web client."
+    "\n\n"
+    "Deine Datei konnte nicht an deinen Orchestrator weitergegeben werden. Bitte sende sie noch einmal oder lade sie"
+    " im Web-Client hoch."
+)
+"""The guest refused a picture or a file (`request_invalid`: the tool would not attach it, nothing was sent)."""
 NOT_RUNNING = (
     'Your orchestrator is not running. Open the page "Orchestrator" in the web client to start it again.'
     "\n\n"
     'Dein Orchestrator läuft nicht. Öffne im Web-Client die Seite "Orchestrator", um ihn wieder zu starten.'
 )
+NOT_CONNECTED = (
+    'Your orchestrator is not connected yet, so your message was not passed on. Open the page "Orchestrator" in the'
+    " web client once to connect it, then send your message again."
+    "\n\n"
+    "Dein Orchestrator ist noch nicht verbunden, deshalb wurde deine Nachricht nicht weitergegeben. Öffne im Web-Client"
+    ' einmal die Seite "Orchestrator", um ihn zu verbinden, und sende deine Nachricht dann noch einmal.'
+)
+"""The orchestrator's session runs or is paused, but no person connected its orchestrator (the request, the keys, the
+approval and the handover of the page "Orchestrator", ADR-082 section 6) and the hub names nothing on its way: only the
+orchestrator's tool signs a prompt, so no text can reach it until then (`inbound._unconnected`). Also for a connection
+that ended without the orchestrator (its pairing expired or was replaced) or that this device cannot complete (a live
+pairing at the hub that is not the one this device registered, `inbound._judge`)."""
+NOT_APPROVED = (
+    "Your orchestrator's connection waits for your approval, so your message was not passed on. Open the page"
+    ' "Orchestrator" in the web client to approve it, then send your message again.'
+    "\n\n"
+    "Die Verbindung deines Orchestrators wartet auf deine Bestätigung, deshalb wurde deine Nachricht nicht"
+    ' weitergegeben. Öffne im Web-Client die Seite "Orchestrator", um sie zu bestätigen, und sende deine Nachricht'
+    " dann noch einmal."
+)
+"""The keys of the orchestrator are registered, but its pairing is still open at the hub: only the owner's browser
+approves it (the page "Orchestrator", ADR-082 section 6), so no text can reach it until then (`inbound._judge`)."""
+FIRST_MESSAGE = (
+    "Your orchestrator has started but waits for its first message in the web client, so your message was not passed"
+    ' on. Write to it once in the web client, then open the page "Orchestrator" to connect it and send your message'
+    " here again."
+    "\n\n"
+    "Dein Orchestrator ist gestartet, wartet aber auf seine erste Nachricht im Web-Client, deshalb wurde deine"
+    ' Nachricht nicht weitergegeben. Schreibe ihm dort einmal, öffne dann die Seite "Orchestrator", um ihn zu'
+    " verbinden, und sende deine Nachricht hier noch einmal."
+)
+"""The orchestrator's main session started without a prompt and waits in its terminal (`prompt_delivering` without a
+prompt on its way, KONZEPT E-56): its orchestrator cannot be connected before it runs, and only a prompt of the web
+client makes it run (`inbound._first_prompt`)."""
 NOTICE = (
     "This chat is linked to your orchestrator. Telegram bot chats are not end-to-end encrypted: do not send"
     " confidential content here."
@@ -115,6 +167,9 @@ ALL = (
     STATUS_STARTING,
     TEXT_ONLY,
     NOT_RUNNING,
+    NOT_CONNECTED,
+    NOT_APPROVED,
+    FIRST_MESSAGE,
     NOTICE,
     MAY_NOT_HAVE_ARRIVED,
     NOT_DELIVERED,
@@ -125,4 +180,7 @@ ALL = (
     VOICE_TOO_LONG,
     UNTRANSCRIBABLE,
     NOT_FETCHED,
+    ATTACHMENT_TOO_LARGE,
+    ATTACHMENT_NOT_FETCHED,
+    ATTACHMENT_REFUSED,
 )

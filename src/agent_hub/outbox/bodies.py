@@ -95,6 +95,8 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.skills",
     "vault.web_request",
     "session.context_fact",
+    "vault.ssh",
+    "vault.telegram",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -1035,6 +1037,32 @@ class VaultWebRequest(Strict):
     result: Literal["ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout"]
 
 
+class VaultSsh(Strict):
+    """`vault.ssh` (ADR-904 stage S1d): an SSH key of the agent vault was forwarded into a work VM job as an SSH agent
+    connection - the job, the item's scope, the count of the owner's host entries, the job's agent connections, the
+    signatures the key made and the ones refused, and how the forwarding ended; never the key, a host or a command."""
+
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")]
+    scope: Literal["cred", "wg", "org"]
+    hosts: Annotated[int, Field(ge=0, le=64)]
+    connections: Count
+    signatures: Count
+    refused: Count
+    result: Literal["ended", "stopped", "not_started", "refused", "broken"]
+
+
+class VaultTelegram(Strict):
+    """`vault.telegram` (ADR-904 stage S2b): a session read or sent with the owner's Telegram account - the item's
+    scope, find or send, the number of chats or messages answered or sent and the outcome; never a chat, a name, a
+    username, a phone number or a text."""
+
+    operation_id: Uuid7
+    scope: Literal["cred", "wg", "org"]
+    action: Literal["find", "send"]
+    count: Annotated[int, Field(ge=0, le=50)]
+    result: Literal["ok", "params_invalid", "rights_denied", "not_found", "limit_exceeded", "upstream_error", "timeout"]
+
+
 class Continued(Strict):
     """`session.continued` (HOT-28): the runner continued an interrupted turn itself; the person of that turn."""
 
@@ -1138,6 +1166,8 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
     "vault.web_request": VaultWebRequest,
+    "vault.ssh": VaultSsh,
+    "vault.telegram": VaultTelegram,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
@@ -1194,6 +1224,8 @@ class AuditBody(Strict):
         "session.skills",
         "vault.web_request",
         "session.context_fact",
+        "vault.ssh",
+        "vault.telegram",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

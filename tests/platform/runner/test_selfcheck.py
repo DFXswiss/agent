@@ -163,7 +163,7 @@ def test_a_minute_of_refusals_decides_one_restart() -> None:
     found = check.SelfCheck(
         log, clock, lambda: 10000.0, look_once=lambda: answers.pop(0), restarts={"threads": 2, "other": 9}
     )
-    assert found.restarts == {**dict.fromkeys(check.REASONS, 0), "threads": 2}
+    assert found.restarts == {**dict.fromkeys(check.COUNTED_REASONS, 0), "threads": 2}
     assert found.state() == {"restarts": found.restarts, "recent": []}  # nothing decided: the store keeps what it has
     seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105, 120, 135])
     # one passing round within the series (at 45 s, a thread that ended freed a place) does not end it
@@ -244,7 +244,7 @@ def test_three_passing_rounds_end_the_series_before_the_minute() -> None:
     assert found.due is None  # 45 s of the new series only
     assert found.own_since == 60.0
     assert found.alarm.failing == {check.PASS: "reason=threads"}  # raised again by the new series
-    assert found.restarts == dict.fromkeys(check.REASONS, 0)
+    assert found.restarts == dict.fromkeys(check.COUNTED_REASONS, 0)
 
 
 @pytest.mark.parametrize("reason", ["open_files_in_system", "processes"])
@@ -399,7 +399,7 @@ def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) ->
 
     restarts, stored, broken, exported = asyncio.run(body())
     assert restarts == ["threads", "threads"]
-    assert stored == ({**dict.fromkeys(check.REASONS, 0), "threads": 2}, [1000.0, 2000.0])
+    assert stored == ({**dict.fromkeys(check.COUNTED_REASONS, 0), "threads": 2}, [1000.0, 2000.0])
     assert broken == (({}, []),) * 4
     assert exported == 2
 
@@ -421,6 +421,71 @@ def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str
     restarts, text = asyncio.run(body())
     assert restarts == ["open_files"]
     assert "runner.selfcheck save_failed error=PoolClosed" in text
+
+
+def test_a_restart_the_metrics_watchdog_asks_for_is_stored_counted_and_bound(runner_dsn: str) -> None:
+    """2026-12-11: the watchdog of the `metrics` task restarts the daemon through the check, so its restarts are
+    logged, stored, exported and bound by three an hour like the check's own; one restart is asked for once."""
+    assert migrate(runner_dsn).status == "applied"
+
+    async def body() -> tuple[list[str], list[bool], tuple[dict[str, int], list[float]], str, bool]:
+        pool = await open_pool(runner_dsn)
+        try:
+            restarts: list[str] = []
+            context = Context(pool)
+            context.restart = restarts.append
+            asked = [await tasks.ask(context, "metrics_stalled", 180.0)]
+            asked.append(await tasks.ask(context, "metrics_stuck", 70.0))
+            stored = await tasks.load(pool)
+            # a fourth restart within the hour is held: the daemon goes on
+            full = Context(pool)
+            full.restart = restarts.append
+            busy = check.SelfCheck(full.log, lambda: 0.0, lambda: 500.0, recent=[1.0, 2.0, 3.0])
+            setattr(full, check.ATTRIBUTE, busy)
+            held = await tasks.ask(full, "metrics_stuck", 70.0)
+            return restarts, asked, stored, context.log.getvalue() + full.log.getvalue(), held
+        finally:
+            await pool.close()
+
+    restarts, asked, stored, text, held = asyncio.run(body())
+    assert restarts == ["metrics_stalled"]  # the second ask finds the restart on its way
+    assert asked == [True, True]
+    assert stored[0]["metrics_stalled"] == 1
+    assert "runner.alert self_restart reason=metrics_stalled failed_s=180" in text
+    assert held is False
+    assert "runner.alert self_restart_held reason=metrics_stuck restarts_1h=3" in text
+    assert check.ASKED_REASONS == ("metrics_stalled", "metrics_stuck")
+    assert set(check.COUNTED_REASONS) == {*check.REASONS, *check.ASKED_REASONS}
+
+
+def test_a_held_asked_restart_is_logged_once_per_reason_and_comes_when_the_hour_frees() -> None:
+    log = io.StringIO()
+    wall = [500.0]
+    found = check.SelfCheck(log, lambda: 0.0, lambda: wall[0], recent=[1.0, 2.0, 3.0])
+    assert [found.ask("metrics_stalled", 180.0) for _ in range(3)] == [False, False, False]
+    assert found.ask("metrics_stuck", 70.0) is False
+    lines = log.getvalue().splitlines()
+    assert lines == [
+        "runner.alert self_restart_held reason=metrics_stalled restarts_1h=3",
+        "runner.alert self_restart_held reason=metrics_stuck restarts_1h=3",
+    ]
+    wall[0] = 3601.5  # the first restart of the hour is an hour old: room again
+    assert found.ask("metrics_stalled", 240.0) is True
+    assert found.due == "metrics_stalled"
+    assert log.getvalue().splitlines()[-1] == "runner.alert self_restart reason=metrics_stalled failed_s=240"
+
+
+def test_the_check_is_built_once_also_when_another_task_built_it_meanwhile(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = Context()
+    other = check.SelfCheck(context.log, lambda: 0.0, lambda: 0.0)
+
+    async def load(_pool: Any) -> tuple[dict[str, int], list[float]]:
+        setattr(context, check.ATTRIBUTE, other)  # the other task finished building while this one read the store
+        return {}, []
+
+    monkeypatch.setattr(tasks, "load", load)
+    assert asyncio.run(tasks.check_for(context, thread_limit=no_limit)) is other
+    assert asyncio.run(tasks.check_for(context)) is other
 
 
 def test_without_a_store_or_a_supervisor_the_restart_is_only_logged() -> None:

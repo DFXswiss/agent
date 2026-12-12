@@ -323,7 +323,7 @@ charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time
   id_sig:bytes@logs id_invite_seq:number@logs
 user_settings: settings | user_id:uuid model_access:code model_id:code locale:code updated_at:time
-  fallback_own_to_dfx:flag fallback_operator_to_platform:flag
+  fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid

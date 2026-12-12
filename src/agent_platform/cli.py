@@ -45,6 +45,7 @@ from agent_platform import (
     tickets,
     trust,
     upkeep,
+    work,
 )
 from agent_platform.account import Account
 from agent_platform.commands import (
@@ -306,6 +307,12 @@ def cmd_setup_token(account: Account, args: argparse.Namespace, context: Context
 
 
 def cmd_settings_set(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`settings set`: `PUT /v1/me/settings` with the given options over the stored settings. `--theme` is the
+    theme of the web client (ADR-906 section 10, work package WM-04): it belongs to work management, so the hub is
+    asked for the switch first and the command ends with `work_management_off` before it writes anything; without the
+    option the body names no theme and the hub keeps the stored one."""
+    if args.theme is not None:
+        work.require(account)
     current = account.me().get("settings")
     settings = dict(current) if isinstance(current, dict) else {}
     body: dict[str, Any] = {
@@ -316,6 +323,8 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
     fallback = modelaccess.fallback_body(settings, args.fallback, args.fallback_platform)
     if fallback is not None:
         body["fallback"] = fallback
+    if args.theme is not None:
+        body["theme"] = args.theme
     return {"settings": account.call("PUT", "/v1/me/settings", body)}
 
 
@@ -470,6 +479,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             modes=automerge.with_auto_merge(args.mode, args.auto_merge),
             task=args.id,
             model_id=args.model,
+            blobs=tasks.attached(account, args.attach) if args.attach else None,
         )
     except PlatformError as error:
         return _created_before(account, args, error)
@@ -533,12 +543,13 @@ def cmd_topic_create(account: Account, args: argparse.Namespace, context: Contex
 
 def cmd_task_prompt(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.cancel is not None:
-        if args.text is not None or args.approve or args.decline or args.file:
+        if args.text is not None or args.approve or args.decline or args.file or args.attach:
             raise PlatformError("invalid_argument")
         return tasks.prompt_withdraw(account, args.task, args.cancel)
     decision = "approve" if args.approve else "decline" if args.decline else None
     text = None if args.text is None else text_argument(args, context)
-    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text), args.file)
+    blobs = tasks.attached(account, args.attach) if args.attach else None
+    return tasks.task_prompt(account, args.task, tasks.answer_text(decision, text), args.file, blobs)
 
 
 def cmd_task_attachment(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -687,8 +698,14 @@ def _account_commands(tree: Tree) -> None:
         example="agent-platform settings set --model-access subscription",
         words=(
             "einstellungen modell sprache abo ausweichen erschöpft dfx-zugang immer so preferences model language "
-            "locale configure fallback exhausted"
+            "locale configure fallback exhausted darstellung design hell dunkel dunkelmodus theme appearance light "
+            "dark mode"
         ),
+    )
+    sub.add_argument(
+        "--theme",
+        choices=["system", "light", "dark"],
+        help="the theme of the web client: light, dark, or system (follow the device; needs work management on)",
     )
     sub.add_argument("--model-access", choices=["auto", "subscription", "api_key", "platform"])
     sub.add_argument("--model", help="model ID ('' clears it)")
@@ -721,6 +738,18 @@ def _account_commands(tree: Tree) -> None:
         words="fehlersuche warum startet nicht problem hängt debug why stuck troubleshoot",
     )
     sub.add_argument("--task")
+
+
+def _attach_argument(sub: argparse.ArgumentParser) -> None:
+    """`--attach REF` of `task create` and `task prompt` (ADR-908, `tasks.attached`)."""
+    sub.add_argument(
+        "--attach",
+        action="append",
+        metavar="REF",
+        help="pass on a file attached to a prompt: its path attachments/<event_id>/<n>-<name> as the receiving session"
+        " sees it (default: of the hosted orchestrator's own task, e.g. a picture sent over Telegram), or"
+        " <task_id>:attachments/<event_id>/<n>; repeatable, at most 10 in all",
+    )
 
 
 def _task_commands(tree: Tree) -> None:
@@ -786,6 +815,7 @@ def _task_commands(tree: Tree) -> None:
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
     )
+    _attach_argument(sub)
     sub = tree.add(
         group,
         "prompt",
@@ -808,6 +838,7 @@ def _task_commands(tree: Tree) -> None:
         metavar="PATH",
         help="attach this file or image (repeatable, at most 10; sealed here before the prompt names it)",
     )
+    _attach_argument(sub)
     sub = tree.add(
         group,
         "attachment",

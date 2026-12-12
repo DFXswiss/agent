@@ -2,9 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-vault-item-use.response.json",
   "title": "POST /v1/device/vault/items/{id}/use response",
-  "description": "The item's collection, kind, version and sealed record.",
+  "description": "The item's collection, kind, version and sealed record; for the tool ssh also session_vm_only: the release asks for a confirmation per session, so the device forwards the key only into a work VM of scope session of the asking session (ADR-904 decision 9, stage S1d); and valid_seconds: how long this decision holds before the device asks again (a device refuses the key without it, decision_missing). For the tool telegram (ADR-904 stage S2b) also held_until and retry_after_seconds: both null - the device may act now; a time - the hub holds this telegram.send for the owner's confirmation until then, the device sends nothing and asks again after retry_after_seconds, the schedule the hub sets (rule E-76; a device refuses an answer of the tool telegram without held_until, or one that holds without retry_after_seconds, decision_missing) (decision 8).",
   "type": "object",
   "properties": {
+    "session_vm_only": {
+      "type": "boolean"
+    },
+    "valid_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60
+    },
     "id": {
       "$ref": "../common.json#/$defs/uuid"
     },
@@ -22,6 +30,28 @@
     },
     "record": {
       "$ref": "../common.json#/$defs/vault_record"
+    },
+    "held_until": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "retry_after_seconds": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
