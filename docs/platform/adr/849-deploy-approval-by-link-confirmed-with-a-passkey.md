@@ -213,9 +213,10 @@ releasing to production belongs with merging). `target` names one of the owner's
 label (`^[a-z0-9][a-z0-9-]{0,62}$`, section 4). Exactly one of `request` (the `<id>` of a request in the mailbox, as
 the release automation writes it after a merge; `^[a-z0-9][a-z0-9-]{0,62}$`, otherwise `params_invalid`) and
 `commit_sha` (40 lower-case hex digits; the executor then writes a new request, below; only for a record whose
-`artifact` is `source`, section 4, otherwise `params_invalid`). `approver` optional, a user ID of a member who reads the session's workgroup (default: the person
-whose instruction started the turn); `note` optional, 1–500 characters, shown on the page as the session's words.
-Dedupe fields: target, request or commit_sha, approver; window 24 h. As
+`artifact` is `source`, section 4, otherwise `params_invalid`). `approver` optional, a user ID of a member who reads
+the session's workgroup (default: the person whose instruction started the turn); `note` optional, 1–500
+characters, shown on the page as the session's words. Dedupe fields: target, request or commit_sha, approver; window
+24 h. As
 [ADR-012](012-operations-contracts-and-idempotency.md) says, the `succeeded` request holds its slot for the whole
 window, and a repetition is a `duplicate` that returns the original result, also after the request was decided. That
 result names the `request_id`, so the session reads the request's state from the continuation or the sealed
@@ -232,8 +233,9 @@ are the normal case: each gets a request of their own.
 - **Checks before anything is shown** (in this order, each with its text, E-05):
   1. The request: with `request`, the executor reads `requests/<environment>/<id>.txt` for the record's environment
      and parses it (above); missing is `not_found`. Its `repository`, `environment` and `target` must be those
-     of the record (`params_invalid` otherwise). Its artifact must be `source` or `npm`; `artifact image` is
-     `params_invalid` ("a passkey approval cannot confirm that an image was built from the commit", section 2).
+     of the record (`params_invalid` otherwise), and its artifact form that of the record's `artifact`. Its artifact
+     must be `source` or `npm`; `artifact image` is `params_invalid` ("a passkey approval cannot confirm that an image
+     was built from the commit", section 2), so a record whose `artifact` is `image` never gets a passkey request.
   2. GitHub, read with the owner's identity: the commit exists in the repository (`not_found`) and is on the branch the
      record names for the environment (the compare `<branch>...commit` answers `identical` or `behind`; otherwise
      `params_invalid`: "the commit is not on the branch of this environment").
@@ -256,7 +258,9 @@ are the normal case: each gets a request of their own.
   `requests/<environment>/<request_id>.txt` of the record's environment, through the write path of
   `deploy.approval_deliver` (below). `request_id` is derived from the operation ID, so a retry of the same operation
   finds the file it already wrote and reuses its text, with the same nonce and times, instead of writing a second
-  request; the text then passes the parser again like a mailbox request.
+  request. The mailbox is untrusted, so a reused text must pass the parser and the field checks of check 1 again and
+  name exactly the operation's `commit_sha` and `artifact source`; anything else is `params_invalid` ("the request in
+  the mailbox was changed") and nothing is written or stored.
 - **The request** is stored sealed under the workgroup key as an event of the task (`deploy.request`:
   `{request_id, operation_id, target, record_id, mailbox_request, text, namespace, commit_sha, deployed_sha, compare,
   status, blob_sha256, approver, note, expires}`), so the hub sees its metadata only
@@ -293,10 +297,10 @@ ADR-076 match `human.approval` only, so this decision amends five of them for `d
 **After the decision** the runner that serves the task's main session writes one content-free continuation prompt,
 through the same path as the wake of a working mode's driver ([18-working-modes.md](../spec/18-working-modes.md) §6):
 `credentials.acting.continuation` with a new cause `deploy`, added in step 6 to `CAUSES` and, by a new runner
-migration, to the database check `platform_prompt_cause_check` (as `0064_mode_wake` did for `mode`). It writes it when
-it receives the `deploy.decision` the hub accepted. The continuation carries the acting user of the turn that requested
-the approval, while `still_acting` keeps that person, so `deploy.approval_deliver` has the owner as its actor and passes
-the access check. When that person no longer acts in the workgroup, no continuation is written, and the task shows the
+migration, to the database check `platform_prompt_cause_check` (as `20261210102738_wait_wake` did for `wait`). It
+writes it when it receives the `deploy.decision` the hub accepted. The continuation carries the acting user of the
+turn that requested the approval, while `still_acting` keeps that person, so `deploy.approval_deliver` has the owner
+as its actor and passes the access check. When that person no longer acts in the workgroup, no continuation is written, and the task shows the
 decision. The prompt names only the request ID and the decision, and says what to do next: `deploy.approval_deliver`
 after an approval, nothing after a decline (the reason is in the sealed decision).
 
@@ -410,11 +414,12 @@ holds the same request and signature anyway.
 - **No deletion** ([E-66](../KONZEPT.md#e-66): the hub does not delete what it received). A record is never deleted and
   never overwritten by retiring. Retiring leaves the stored row (`hub.credential`: header, ciphertext, signature and
   version) as it is and only sets a mark outside the sealed body, `retired_at`, as `hub.passkey.removed_at` and
-  `hub.github_hook.retired_at` do today (a hub migration of step 3 adds the column). A later `CK` rotation re-encrypts
-  a retired record like every record of the owner and keeps its `retired_at`; replacing sealed credential content in a
-  rotation is an exception E-66 already lists ([Offene Abweichungen](../KONZEPT.md#d-offen), E-66 (a)). The executor refuses a retired record like a
-  missing one (`not_found`, naming the label). The agent tool and the web client never store a retired record again: a
-new record takes a new ID.
+  `hub.github_hook.retired_at` do today (a hub migration of step 3 adds the column). A later `CK` rotation that
+  includes a retired record re-encrypts it like every other record and keeps its `retired_at`; replacing sealed
+  credential content in a rotation is an exception E-66 already lists
+  ([Offene Abweichungen](../KONZEPT.md#d-offen), E-66 (a)). The executor refuses a retired record like a missing one
+  (`not_found`, naming the label). The agent tool and the web client never store a retired record again: a new record
+  takes a new ID.
 - **One label per target.** Sessions select a record by its `label`, so storing a record (agent tool, web client) is
   refused when its `label` equals the label of another record of the owner that is not retired (`params_invalid`,
   naming the record); a retired record's label may be used again. The executor re-checks it at every operation and
@@ -462,9 +467,9 @@ repository, not as part of this decision:
 - **T4** publishes after every run a status into the mailbox (`status/<environment>/<target>.status`), signed with a
   status key of its own (`ssh-keygen -Y sign`, namespace `dfx-deploy-status`; the private key never leaves the target),
   for which it holds write access to the mailbox (and only read access to the code): its repository, environment and
-  target, the deployed commit, the approvals held per open request with key fingerprint and principal, the targets marked dirty
-  (and their actions where it can), the rollout state with its reason, and the time. The status informs the person; it
-  decides nothing.
+  target, the deployed commit, the approvals held per open request with key fingerprint and principal, the targets
+  marked dirty (and their actions where it can), the rollout state with its reason, and the time. The status informs
+  the person; it decides nothing.
 - **T5** fetches the code itself, read-only from GitHub, and deploys a commit only when it is on the branch of the
   environment that it fetched itself.
 - **T6** verifies in the namespace `dfx-deploy-<environment>` and accepts only requests whose `repository`,
@@ -520,7 +525,8 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    sealed `deploy.request` with its registration metadata, the waiting `deploy.status`, the amendment of ADR-076 (rule
    3a, the open request kept across prompts, `task.attention` to the approver), rows of 15-prerequisites.md for every
    new refusal. Tests: `tests/platform/runner/deployapproval/test_request.py` (also: a `commit_sha` request whose
-   compare fails writes nothing into the mailbox; a retry after the write reuses the written request; `commit_sha` for
+   compare fails writes nothing into the mailbox; a retry after the write reuses the written request; a written request
+   replaced in the mailbox by one for another commit is refused on the retry; `commit_sha` for
    a record whose artifact is not `source` refused), `tests/platform/runner/deployapproval/test_status.py`, a hub
    test of the attention derivation next to the existing ones (an open request stays `needs_decision/approval` across a
    later human prompt and a subagent wake, and leaves it at decision and at expiry; with approver A's notice unread, a
