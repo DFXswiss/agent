@@ -279,7 +279,7 @@ false`, sealed under the organization key. Body `{name, shared, mode, filters, c
 group_by?, collapsed?, deleted?}` (`titles` column key → display name) (`group_by` `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<id>`; `collapsed` the
 keys of the collapsed groups – a code, an ID or `none`):
 `mode` `list`, `table` or `board`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
-urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "only mine",
+urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "My tasks" (`mine`: the tasks the reader created or is assigned to, applied by the hub; before 2026-12-11 "only mine", the owner alone in the client),
 title search (`search`; the web's search field, its table's title column and the agent tool's `--search` are this one
 filter; an older view's `title` is read as the search when the view has no `search`, ignored when it has one, and no
 client writes it any more), and the ranges of the table's number, created and last-activity columns as

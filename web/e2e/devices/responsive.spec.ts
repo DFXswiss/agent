@@ -50,16 +50,18 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
       body: {
         tool_use_id: 't1',
         name: 'Read',
+        // the long path in the input facts too, which the tool row's head shows: the long row stays in the check
         input_summary: 'src/a/very/long/path/to/some/module/with/a/long/name/component.tsx',
-        input: '{"file_path":"src/app.py"}',
-        result_summary: 'print("hi")',
+        input: '{"file_path":"src/a/very/long/path/to/some/module/with/a/long/name/component.tsx"}',
+        result_summary: '',
+        result_lines: 1,
         is_error: false,
         duration_ms: 1200,
       },
     },
     {
       kind: 'session.file',
-      body: { path: 'src/app.py', op: 'edit', sha256: 'a'.repeat(64), size: 12, patch: `-old\n+${'new '.repeat(40)}` },
+      body: { path: `src/${'a-long-directory/'.repeat(8)}app.py`, op: 'edit', sha256: 'a'.repeat(64), size: 12 },
     },
     { kind: 'session.hook', body: { event: 'PreToolUse', tool: 'Bash', decision: 'deny', reason: 'network' } },
   ]);

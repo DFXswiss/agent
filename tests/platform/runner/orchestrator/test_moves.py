@@ -1,26 +1,36 @@
 """U-RUN-orchestrator (the move to another VM, ADR-320 section 4; 05-runner.md section 17.7): the runner reads the
 claimed orchestrator's state from the guest, seals it under the task owner's newest credential key and keeps it only
-in its store; when the session runs on another VM, the new guest gets it back. A state copied to another session, a
-missing credential key or a refusing guest never reaches a VM; the golden switch moves a paused orchestrator session
-whose state is kept."""
+in its store, again whenever it changed; it measures the claim in the session's VM and reports each change to the hub
+(outbox item `orchestrator_claim`), and it restores the kept state only when the hub orders it. A state copied to
+another session, a missing credential key or a refusing guest never reaches a VM; the golden switch moves a paused
+orchestrator session only when its state is kept, and holds every other one whatever another hook says.
+
+The scenarios at the end run the whole path of the runner with its real store and a guest double per VM: claimed on
+one VM -> the golden switch's pause, its final read and the new VM (and the same for a VM made anew after a failed
+restart and for a move for lack of room) -> the session runs on the new VM -> the runner reports the claim missing ->
+the hub's order `restore` -> the new guest takes the state -> the runner reports it claimed."""
 
 from __future__ import annotations
 
 import dataclasses
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.orchestrator import moves, store, vm_retire
+from agent_runner.orchestrator import moves, reconcile, store, vm_retire
 from agent_runner.orchestrator.env import install
 from agent_runner.orgs.keys import store_scope_key
+from agent_runner.sessions import records
+from agent_runner.vm.extensions import MISSING, Retire, RetireHook
 from tests.platform.runner.orchestrator.kit import OTHER_VM, OWNER, VM, Kit, run
 
 CK = bytes(range(32))
 CK2 = bytes(range(1, 33))
+EXPORTED = {"files": {"agent.key": "a2V5"}}
+UNKNOWN = "00000000-0000-7000-8000-00000000000a"
 
 
 async def _ck(k: Kit, epoch: int = 1, key: bytes = CK) -> None:
@@ -37,10 +47,39 @@ async def _claimed(k: Kit, n: int = 1, *, state: str = "idle", vm: str = VM) -> 
 
 
 async def _session(k: Kit, sid: str) -> Any:
-    from agent_runner.sessions import records  # noqa: PLC0415
-
     async with k.env.sessions.transaction() as conn:
         return await records.get(conn, sid)
+
+
+async def _row(k: Kit, sid: str) -> store.Pairing:
+    async with k.env.sessions.transaction() as conn:
+        found = await store.get(conn, sid)
+    assert found is not None
+    return found
+
+
+async def _exec(k: Kit, sql: str, *params: object) -> None:
+    async with k.env.sessions.transaction() as conn:
+        await conn.execute(sql, params or None)
+
+
+async def _move(k: Kit, sid: str, vm: str, state: str = "idle") -> None:
+    async with k.env.sessions.transaction() as conn:
+        await records.update(conn, sid, vm_id=vm, state=state)
+
+
+def _claims(k: Kit) -> list[tuple[str, bool, str | None]]:
+    return [(item["claim"], item["kept"], item["outcome"]) for item in k.outbox.of(moves.ITEM)]
+
+
+def _restore_order(sid: str, pairing: str) -> Any:
+    return {"orchestrators": [{"session_id": sid, "step": "restore", "pairing_id": pairing}]}
+
+
+async def _reconcile(k: Kit, desired: Any) -> None:
+    context = SimpleNamespace()
+    install(context, k.env)
+    await reconcile.step(cast(Any, SimpleNamespace(desired=desired, context=context)))
 
 
 def test_the_state_is_sealed_under_the_credential_key_and_bound_to_its_session() -> None:
@@ -53,14 +92,18 @@ def test_the_state_is_sealed_under_the_credential_key_and_bound_to_its_session()
             moves.open_state(CK, blob, **args)
     with pytest.raises(CryptoError):
         moves.open_state(CK2, blob, session_id="s", pairing_id="p", owner_id="o", epoch=2)
+    assert moves.state_sha256(state) == moves.state_sha256({"files": {"a": "b"}, "pairing_id": "p"})
+    assert moves.state_sha256(state) != moves.state_sha256({**state, "files": {}})
 
 
-def test_save_then_restore_on_another_vm(store_dsn: str) -> None:
+def test_the_measure_keeps_a_changed_state_and_reports_each_change_of_the_claim(store_dsn: str) -> None:
     async def body(k: Kit) -> None:
         await k.add_vm()
-        await k.add_vm(OTHER_VM)
         sid = await _claimed(k)
+        # without a credential key nothing is kept, but the claim is reported
         assert await moves.step(k.env) == ["cred_key_missing"]
+        assert _claims(k) == [("claimed", False, None)]
+        assert await moves.saved_state(k.env, sid) is None
         await _ck(k, 1)
         await _ck(k, 2, CK2)
         assert await moves.step(k.env) == ["saved"]
@@ -72,30 +115,67 @@ def test_save_then_restore_on_another_vm(store_dsn: str) -> None:
             2,
             VM,
         )
-        exported = {"pairing_id": k.guest.pairing_id, "files": {"agent.key": "a2V5"}}
+        exported = {"pairing_id": k.guest.pairing_id, **EXPORTED}
+        assert saved["sha256"] == moves.state_sha256(exported)
         opened = moves.open_state(
             CK2, saved["ct"], session_id=sid, pairing_id=k.guest.pairing_id, owner_id=OWNER, epoch=2
         )
         assert opened == exported
-        # nothing to do while the session stays on its VM
-        assert await moves.step(k.env) == []
-        # the session runs on another VM: the new guest gets the state back
-        async with k.env.sessions.transaction() as conn:
-            from agent_runner.sessions import records  # noqa: PLC0415
+        # the same state again: nothing is kept anew, and the unchanged claim is not reported again
+        assert await moves.step(k.env) == ["unchanged"]
+        assert _claims(k) == [("claimed", False, None)]
+        # the guest's state changed after the claim (its tool wrote): the new state is kept, never the claim's
+        k.guest.exported = {"pairing_id": k.guest.pairing_id, "files": {"agent.key": "a2V5", "state.json": "e30"}}
+        assert await moves.step(k.env) == ["saved"]
+        assert (await moves.saved_state(k.env, sid))["sha256"] == moves.state_sha256(k.guest.exported)  # type: ignore[index]
+        # a row kept before the digest existed is kept again at the next read
+        await _exec(k, "UPDATE runner.orchestrator_state SET state_sha256 = NULL")
+        assert await moves.step(k.env) == ["saved"]
+        assert any("orchestrator_state saved" in line for line in k.lines)
+        # a read that fails is no measurement
+        k.guest.fail["export"] = GuestUnreachable("orchestrator")
+        assert await moves.step(k.env) == ["save_failed"]
+        k.guest.exported = {"pairing_id": "another", "files": {}}
+        assert await moves.step(k.env) == ["save_invalid"]
+        assert _claims(k) == [("claimed", False, None)]
 
-            await records.update(conn, sid, vm_id=OTHER_VM)
-        assert await moves.step(k.env) == ["restored"]
-        assert k.guest.of("import") == [(sid, exported)]
-        assert (await moves.saved_state(k.env, sid))["vm_id"] == OTHER_VM  # type: ignore[index]
-        assert any("orchestrator_state restored" in line for line in k.lines)
-        # the golden switch is told that the paused session's state is kept
-        async with k.env.sessions.transaction() as conn:
-            assert await moves.vouches(conn, [sid, "00000000-0000-7000-8000-000000000000"]) == {sid}
-            assert await moves.vouches(conn, []) == set()
-        # the row goes with the orchestrator row
-        async with k.env.sessions.transaction() as conn:
-            await store.forget(conn, sid)
-        assert await moves.saved_state(k.env, sid) is None
+    run(store_dsn, body)
+
+
+def test_a_claim_this_device_never_saw_is_not_reported_missing(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        sid = await _claimed(k)
+        # the guest claims in the background after the handover: no claim yet, nothing seen, nothing reported
+        k.guest.fail["export"] = GuestRefused("orchestrator", 409, "state_conflict")
+        assert await moves.step(k.env) == ["not_claimed"]
+        assert k.outbox.items == []
+        # a session that does not run on a running VM is not read at all
+        await _move(k, sid, VM, "suspended")
+        assert await moves.step(k.env) == []
+        assert k.guest.of("export") == [sid]
+
+    run(store_dsn, body)
+
+
+def test_a_kept_state_whose_claim_was_never_reported_is_reported_missing(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        # a device updated while the claim was already lost: the state of the pairing kept here proves the claim
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        k.guest.claimed_on = {VM}
+        sid = await _claimed(k)
+        assert await moves.step(k.env) == ["saved"]
+        await _exec(k, "UPDATE runner.orchestrator SET claim = NULL, claim_outcome = NULL")
+        await _move(k, sid, OTHER_VM)
+        assert await moves.step(k.env) == ["not_claimed"]
+        assert _claims(k)[-1] == ("missing", True, None)
+        assert (await _row(k, sid)).claim == "missing"
+        # still missing: not reported again
+        assert await moves.step(k.env) == ["not_claimed"]
+        assert len(_claims(k)) == 2
 
     run(store_dsn, body)
 
@@ -103,10 +183,11 @@ def test_save_then_restore_on_another_vm(store_dsn: str) -> None:
 def test_save_waits_for_the_claim_and_refuses_what_does_not_fit(store_dsn: str) -> None:
     async def body(k: Kit) -> None:
         await k.add_vm()
-        await _ck(k)
         sid = await _claimed(k)
         session = await _session(k, sid)
         row = store.Pairing(sid, k.guest.pairing_id, "handed_over")
+        assert await moves.save(k.env, session, row) == "cred_key_missing"
+        await _ck(k)
         k.guest.fail["export"] = GuestRefused("orchestrator", 409, "state_conflict")
         assert await moves.save(k.env, session, row) == "not_claimed"
         k.guest.fail["export"] = GuestRefused("orchestrator", 503, "unavailable")
@@ -125,6 +206,8 @@ def test_save_waits_for_the_claim_and_refuses_what_does_not_fit(store_dsn: str) 
         stopped = await k.add_session(3, state="idle", vm_id=OTHER_VM)
         assert await moves.save(k.env, await _session(k, stopped), row) == "not_running"
         assert k.guest.of("export") == [sid] * 5
+        k.guest.exported = None
+        assert await moves.save(k.env, session, row) == "saved"
 
     run(store_dsn, body)
 
@@ -146,39 +229,207 @@ def test_restore_refuses_a_state_that_does_not_open(store_dsn: str) -> None:
         assert await moves.restore(k.env, moved, saved) == "restore_failed error=GuestUnreachable"
         paused = dataclasses.replace(session, state="suspended")
         assert await moves.restore(k.env, paused, saved) == "not_running"
-        assert k.guest.of("import") == [(sid, {"pairing_id": k.guest.pairing_id, "files": {"agent.key": "a2V5"}})]
-        # a new pairing of the session is saved anew
+        assert await moves.restore(k.env, moved, saved) == "restored"
+        assert k.guest.of("import") == [(sid, {"pairing_id": k.guest.pairing_id, **EXPORTED})] * 2
+        assert (await moves.saved_state(k.env, sid))["vm_id"] == OTHER_VM  # type: ignore[index]
+        # a new pairing of the session is kept anew, and its claim starts unreported
         k.guest.pairing_id = "01a22cdd-9c7d-7aaa-b550-000000000001"
         async with k.env.sessions.transaction() as conn:
             await store.register(conn, sid, k.guest.pairing_id, k.env.now())
+            assert (await store.get(conn, sid)).claim is None  # type: ignore[union-attr]
             await store.handed_over(conn, sid, k.env.now())
         assert await moves.step(k.env) == ["saved"]
         # a row of a session this device does not know is left alone
-        unknown, pairing = "00000000-0000-7000-8000-00000000000a", "01a22cdd-9c7d-7aaa-b550-0000000000aa"
+        pairing = "01a22cdd-9c7d-7aaa-b550-0000000000aa"
         async with k.env.sessions.transaction() as conn:
-            await store.register(conn, unknown, pairing, k.env.now())
-            await store.handed_over(conn, unknown, k.env.now())
-        assert await moves.step(k.env) == []
+            await store.register(conn, UNKNOWN, pairing, k.env.now())
+            await store.handed_over(conn, UNKNOWN, k.env.now())
+        assert await moves.step(k.env) == ["unchanged"]
+        # the golden switch is told whose state is kept, and the row goes with the orchestrator row
+        async with k.env.sessions.transaction() as conn:
+            assert await moves.vouches(conn, [sid, UNKNOWN]) == {sid}
+            assert await moves.vouches(conn, []) == set()
+            await store.forget(conn, sid)
+        assert await moves.saved_state(k.env, sid) is None
 
     run(store_dsn, body)
 
 
-def test_the_retire_hook_saves_before_the_vm_goes_and_vouches_for_kept_states(store_dsn: str) -> None:
+def test_the_restore_is_carried_out_only_as_the_hub_orders_and_reported(store_dsn: str) -> None:
     async def body(k: Kit) -> None:
         await k.add_vm()
+        await k.add_vm(OTHER_VM)
         await _ck(k)
+        k.guest.claimed_on = {VM}
+        sid = await _claimed(k)
+        pairing = k.guest.pairing_id
+        # an order for a pairing this device does not hold, or a session without a row, changes nothing
+        assert await moves.restore_ordered(k.env, sid, "01a22cdd-9c7d-7aaa-b550-0000000000bb") == "not_ours"
+        assert await moves.restore_ordered(k.env, UNKNOWN, pairing) == "not_ours"
+        # nothing kept for the pairing: the claim is reported missing with nothing kept
+        assert await moves.restore_ordered(k.env, sid, pairing) == "state_missing"
+        assert _claims(k) == [("missing", False, "state_missing")]
+        assert await moves.step(k.env) == ["saved"]
+        assert _claims(k)[-1] == ("claimed", True, "state_missing")
+        await _move(k, sid, OTHER_VM)
+        # the runner does not restore by itself: it measures and reports
+        assert await moves.step(k.env) == ["not_claimed"]
+        assert k.guest.of("import") == []
+        assert _claims(k)[-1] == ("missing", True, None)
+        # a restore that fails keeps the claim missing and the state kept, reported once per outcome
+        k.guest.fail["import"] = GuestUnreachable("orchestrator")
+        assert await moves.restore_ordered(k.env, sid, pairing) == "restore_failed"
+        assert _claims(k)[-1] == ("missing", True, "restore_failed")
+        count = len(_claims(k))
+        k.guest.fail["import"] = GuestUnreachable("orchestrator")
+        assert await moves.restore_ordered(k.env, sid, pairing) == "restore_failed"
+        assert len(_claims(k)) == count
+        # a session that does not run takes no restore and reports nothing
+        await _move(k, sid, OTHER_VM, "suspended")
+        assert await moves.restore_ordered(k.env, sid, pairing) == "not_running"
+        assert len(_claims(k)) == count
+        await _move(k, sid, OTHER_VM)
+        assert await moves.restore_ordered(k.env, sid, pairing) == "restored"
+        assert _claims(k)[-1] == ("claimed", True, "restored")
+        assert k.guest.claimed_on == {VM, OTHER_VM}
+        assert await moves.step(k.env) == ["unchanged"]
+        assert any("orchestrator_restore restored" in line for line in k.lines)
+        # a kept state that no longer opens is a claim nothing can restore: one sealed under a credential key epoch
+        # this device does not hold is nothing kept either (the hub marks it lost instead of ordering it forever)
+        await _exec(k, "UPDATE runner.orchestrator_state SET epoch = 9")
+        assert await moves.restore_ordered(k.env, sid, pairing) == "cred_key_missing"
+        assert _claims(k)[-1] == ("missing", False, "cred_key_missing")
+        await _exec(k, "UPDATE runner.orchestrator_state SET epoch = 1, ct = %s", b"\x00" * 40)
+        assert await moves.restore_ordered(k.env, sid, pairing) == "state_invalid"
+        assert _claims(k)[-1] == ("missing", False, "state_invalid")
+        # a session this device no longer knows
+        await _exec(k, "DELETE FROM runner.session WHERE id = %s", sid)
+        assert await moves.restore_ordered(k.env, sid, pairing) == "state_missing"
+        assert _claims(k)[-1] == ("missing", False, "state_missing")
+
+    run(store_dsn, body)
+
+
+def test_the_retire_hook_keeps_the_state_before_the_pause_and_holds_what_is_not_kept(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        await k.add_vm()
         sid = await _claimed(k)
         row = await k.vm()
         context = SimpleNamespace()
         # without an enrolled device nothing happens
         assert await vm_retire.checkpoints(None, row, [sid]) == {}
+        assert await vm_retire.pause(None, row, [sid]) == {}
         await vm_retire.flush(None, row)
         assert await vm_retire.pending(context, row) is False
         install(context, k.env)
-        assert await vm_retire.checkpoints(context, row, [sid]) == {}
-        await vm_retire.flush(context, row)
+        # no state kept: the session is held, and the hold binds
+        assert await vm_retire.checkpoints(context, row, [sid, UNKNOWN]) == {sid: MISSING}
+        await _ck(k)
+        # the golden switch's pause: the state is kept while the session still runs; the hook pauses nobody
+        assert await vm_retire.pause(context, row, [sid, UNKNOWN]) == {}
         assert await vm_retire.checkpoints(context, row, [sid]) == {sid: None}
-        assert any("orchestrator_state saved" in line for line in k.lines)
-        assert vm_retire.RETIRE_HOOKS[0].name == "orchestrator.state"
+        await _move(k, sid, VM, "suspended")
+        # the final read before the stop finds a paused session: nothing new, the kept state stays
+        await vm_retire.flush(context, row)
+        assert any(f"orchestrator_state not_running session_id={sid}" in line for line in k.lines)
+        assert await vm_retire.checkpoints(context, row, [sid]) == {sid: None}
+        await _move(k, sid, VM)
+        await vm_retire.flush(context, row)
+        assert k.guest.of("export") == [sid, sid]
+        hook = vm_retire.RETIRE_HOOKS[0]
+        assert (hook.name, hook.binds, hook.pause) == ("orchestrator.state", True, vm_retire.pause)
+
+    run(store_dsn, body)
+
+
+# -- the scenarios: a claimed orchestrator through a move of its VM -------------------------------------------------
+
+
+async def _vouching(_context: Any, _row: Any, session_ids: list[str]) -> dict[str, str | None]:
+    """A hook that vouches for every session (as the context hook does for a session that never worked)."""
+    return dict.fromkeys(session_ids)
+
+
+async def _nothing(_context: Any, _row: Any) -> None:
+    return None
+
+
+async def _keeps(_context: Any, _row: Any) -> bool:
+    return False
+
+
+async def _to_the_new_vm(k: Kit, sid: str, pairing: str) -> None:
+    """The session runs on the new VM: measured missing, the hub orders the restore, the new guest takes the state."""
+    await _move(k, sid, OTHER_VM)
+    await _reconcile(k, {"orchestrators": []})
+    assert _claims(k)[-1] == ("missing", True, None)
+    assert k.guest.of("import") == []
+    await _reconcile(k, _restore_order(sid, pairing))
+    assert k.guest.of("import") == [(sid, {"pairing_id": pairing, **EXPORTED})]
+    assert _claims(k)[-1] == ("claimed", True, "restored")
+    assert k.guest.claimed_on == {VM, OTHER_VM}
+    # the hub's order may come once more before it has the report: the guest takes the same state unchanged
+    await _reconcile(k, _restore_order(sid, pairing))
+    assert _claims(k)[-1] == ("claimed", True, "restored")
+
+
+def test_scenario_golden_switch(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        k.guest.claimed_on = {VM}
+        sid = await _claimed(k)
+        pairing = k.guest.pairing_id
+        context = SimpleNamespace()
+        install(context, k.env)
+        await _reconcile(k, {"orchestrators": []})
+        assert _claims(k) == [("claimed", True, None)]
+        # the golden switch pauses the idle session (the orchestrator hook keeps its state first), the session is
+        # suspended, its VM is stopped (final read: nothing new) and the session is vouched for and moves
+        k.guest.exported = {"pairing_id": pairing, **EXPORTED}
+        retire = Retire(context, [RetireHook("a.vouch", _nothing, _keeps, _vouching), *vm_retire.RETIRE_HOOKS])
+        assert await retire.pause(await k.vm(), [sid]) == {sid: False}
+        await _move(k, sid, VM, "suspended")
+        await retire.flush(await k.vm())
+        assert await retire.checkpoints(await k.vm(), [sid]) == {sid: None}
+        await _to_the_new_vm(k, sid, pairing)
+
+    run(store_dsn, body)
+
+
+def test_scenario_vm_made_anew_after_a_failed_restart(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        k.guest.claimed_on = {VM}
+        sid = await _claimed(k)
+        await _reconcile(k, {"orchestrators": []})
+        # the VM fails to start again and is set aside: no hook runs, the session resumes on a new VM
+        await _exec(k, "UPDATE runner.vm SET state = 'stopped' WHERE id = %s", VM)
+        await _to_the_new_vm(k, sid, k.guest.pairing_id)
+
+    run(store_dsn, body)
+
+
+def test_scenario_move_for_lack_of_room(store_dsn: str) -> None:
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        k.guest.claimed_on = {VM}
+        sid = await _claimed(k)
+        context = SimpleNamespace()
+        install(context, k.env)
+        await _move(k, sid, VM, "suspended")
+        retire = Retire(context, [RetireHook("a.vouch", _nothing, _keeps, _vouching), *vm_retire.RETIRE_HOOKS])
+        # its state was never kept (no credential key): the hold binds, no other hook's vouch moves it
+        assert await retire.checkpoints(await k.vm(), [sid]) == {sid: MISSING}
+        await _ck(k)
+        await _move(k, sid, VM)
+        await _reconcile(k, {"orchestrators": []})
+        await _move(k, sid, VM, "suspended")
+        assert await retire.checkpoints(await k.vm(), [sid]) == {sid: None}
+        await _to_the_new_vm(k, sid, k.guest.pairing_id)
 
     run(store_dsn, body)

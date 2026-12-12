@@ -101,7 +101,7 @@ function AddLink({
   // of the tasks searched and "Search further"
   const number = /^#?(\d+)$/.exec(text.trim())?.[1] ?? null;
   const query = useMemo(
-    () => ({ org: row.org_id, wgs, state: null, mine: null, search: number === null ? text : '' }),
+    () => ({ org: row.org_id, wgs, state: null, search: number === null ? text : '' }),
     [row.org_id, wgs, text, number],
   );
   const select = useMemo(() => selectOverview(query), [query]);

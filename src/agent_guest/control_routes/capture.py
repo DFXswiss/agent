@@ -280,7 +280,6 @@ class Capture:
         """Register the started scanner's capture and its jobs (``ensure_scanner``); refused once the process stops."""
         with self._lock:
             if self.closed:
-                scanner.release()
                 raise StateError("not_found")
             capture = SessionCapture(session, scanner, wait=self.reconcile_seconds)
             self.sessions[session.id] = capture
@@ -486,7 +485,6 @@ class Capture:
             with self.walks.turn(urgent=True):
                 self.scans.cancel(capture)  # waits for that pass (not when the pass itself ends the session)
                 _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
-            capture.scanner.release()
         finally:
             with self._lock:
                 del self._starting[session_id]  # nothing replaces it: every other owner waits for it first

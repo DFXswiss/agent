@@ -11,19 +11,28 @@ primary record of the session's owner (own sessions) or a further record whose u
 organization or the pool (ADR-090 section 3); anything else - a record that is gone, of another person, or not shared
 with that organization - is dropped without an error, so a device can neither refuse nor misplace an item by naming
 a wrong record. An item without `subscription_id` (an older runner, an access that is no subscription record) records
-nothing here.
+nothing in `hub.subscription_usage`.
+
+Every item, with or without `subscription_id` and whether its record is kept or not, also adds its delta to the token
+use of its session in `hub.token_usage` - the same slot and person, its access kind and model
+(`agent_hub.subscriptions.tokens.record`, ADR-896 section 8) -, from which the token use per hour of a workspace is
+read.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from uuid import UUID
 
 from agent_hub.billing.outbox import attributed, measured
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import UsageBody
+from agent_hub.subscriptions import tokens
 
 SLOT = timedelta(minutes=5)
+SESSION = "SELECT task_id, org_id, owner_id, model_access, model_id FROM hub.session WHERE id = %s"
+"""The session of an item: its task (who wrote a prompt of it), organization, owner, access kind and model."""
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 _ADD = ", ".join(f"{name} = hub.subscription_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
 UPSERT = (
@@ -45,17 +54,23 @@ def slot_of(at: datetime) -> datetime:
 
 
 def record_usage(item: ItemContext, body: UsageBody) -> None:
-    """Add the item's tokens to its subscription (module docstring)."""
+    """Add the item's tokens to its subscription and, whatever served it, to the token use of its session
+    (`agent_hub.subscriptions.tokens`, ADR-896 section 8) (module docstring)."""
+    row = item.connection.execute(SESSION, (body.session_id,)).fetchone()
+    assert row is not None  # the base handler refused an unknown session
+    task, org, owner, session_access, session_model = row
+    person = attributed(item, task, body.triggered_by)
+    slot = slot_of(measured(item, body.at))
+    session = (UUID(body.session_id), org, owner, session_access, session_model)
+    tokens.record(item.connection, slot=slot, session=session, person=person, body=body)
     if body.subscription_id is None:
         return
-    row = item.connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (body.session_id,)).fetchone()
-    assert row is not None  # the base handler refused an unknown session
     delta = body.delta
     item.connection.execute(
         UPSERT,
         {
-            "person": attributed(item, row[0], body.triggered_by),
-            "slot": slot_of(measured(item, body.at)),
+            "person": person,
+            "slot": slot,
             "session": body.session_id,
             "subscription": body.subscription_id,
             **{name: getattr(delta, name) for name in COUNTS},
