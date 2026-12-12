@@ -229,3 +229,7 @@ release of production (the summary, sections 2 and 3 and the Consequences, as fa
 - The workflow `agent-core-prd.yaml` stays disabled.
 - Open: no tool for the two device approvals exists yet. Until it does, a production release is a manual step of an
   operator after the two approvals.
+- Open: the body the release automation writes for the release pull request `staging` -> `main`
+  (`.github/workflows/auto-release-pr.yaml`) still says that merging releases to production, which follows `main` by
+  itself. That workflow is pinned (`tests/platform/test_ci_start_rule.py`), so its text changes in a pull request of
+  its own with the owner's review and a new pin; until then the amendment above is what holds.
