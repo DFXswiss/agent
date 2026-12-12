@@ -38,7 +38,7 @@ permission: nothing of it is set up on a device anew or extended.
   head and base branch), which runs under the fixed task without the Review 1 hold.
 - Organisations in scope: the DFX organisations on GitHub, each with its own installation of the CI app (§4). The
   exact list of organisations, repositories and labels is the inventory of stage 0 (§12) and is kept in [OPS].
-- Public repositories documented with self-hosted CI in [OPS] include `DFXswiss/backend` and `DFXswiss/realunit-app`
+- Repositories documented with self-hosted CI in [OPS] include a private product repository and `DFXswiss/realunit-app`
   (where the golden tests of the latter run today is open, §8.5, D-17); their current runners and fork-PR settings are
   part of the stage 0 inventory ([OPS]). `DFXswiss/agent` itself uses GitHub-hosted runners only
   (`.github/workflows/platform-runner.yml:17,32-33,68`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
@@ -326,7 +326,7 @@ beste ist es, wenn der ci job nur läuft, wenn der pr auch über agent gestartet
 es gibt einen task, der task ist auf einen pr verknüpft, die ci läufe hängen dann an diesem pr“. Confirmed with it:
 
 - A push to develop/main after the merge belongs to the merged pull request and so to its task.
-- Scheduled runs and deploys run under a fixed task per repository (e.g. "CI DFXswiss/api") in the repository's
+- Scheduled runs and deploys run under a fixed task per repository (e.g. "CI <repository>") in the repository's
   workgroup.
 - A pull request a person opens directly on GitHub does not run on agent.dfx.swiss. **Extended 2026-12-06** (§18.2):
   the release pull request a release rule of the repository names (the repository's own branch, exactly a configured
@@ -477,7 +477,7 @@ unchecked. If the budget is exceeded in operation, admission stops **new** CI VM
 | large | 8 / 16 GiB / 100 GiB | same |
 | xlarge | 16 / 32 GiB / 200 GiB | same |
 
-- The heaviest documented test run, the full backend test, needs about 6 GiB per Jest worker - measured [OPS]
+- The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest worker - measured [OPS]
   (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with `--maxWorkers=2` 12.7 GiB in 458 s,
   `test:gate:cov` with `--maxWorkers=4` 27.0 GiB in 348 s; the operator's budget plans about 44 GiB for 8 workers
   (`infrastructure/dfx02/README.md`). With 2-4 workers the job fits the profiles large (16 GiB, 2 workers) to xlarge
@@ -669,7 +669,7 @@ The recommendation flips (research 2 §7):
 - Runner groups limit the damage.
 - Fork approvals that wait more than 30 days expire [GH-FORK-APPROVE].
 - Public fork PRs: not self-hosted, only after A38 approval in class U, or all in class U – decision D-6. Whether the
-  former way (fork PRs of the backend on GitHub-hosted runners [OPS]) is still allowed under DFX's "no hosted" rule is
+  former way (fork PRs of the private product repository on GitHub-hosted runners [OPS]) is still allowed under DFX's "no hosted" rule is
   part of D-6.
 
 ### 9.2 Fork PRs and the A38 guard
@@ -959,8 +959,8 @@ Present: 15 s sampling and textfile (`05-runner.md` §14, sinks in `08-monitorin
 | 2 | Shadow operation: copy of a light check (e.g. Dockerfile lint) with a new label, not required, trusted triggers only; M-19 and M-20 on a device with agent VMs of a test workgroup | Switch the workflow off |
 | Gate U (recommendation) | D-7 and D-20 put to the client; if ordered: interface boundary, `hostLoopback: false`, M-6 and M-21 passed, M-18 for macOS guests (§9.3) | No class U job on the device |
 | 3 | Light PR checks (class U; proposed default: not before D-20 is decided, §9.3); at least 5 runs per load class [OPS] | Label back |
-| 4 | Pool B (A38 guard), then `DFXswiss/backend` medium jobs | Label back |
-| 5 | Script tests after separating the macOS parts; heavy backend jobs after the size decision (D-11) | Label back, while the old runner service still exists |
+| 4 | Pool B (A38 guard), then medium jobs of the private product repository | Label back |
+| 5 | Script tests after separating the macOS parts; its heavy jobs after the size decision (D-11) | Label back, while the old runner service still exists |
 | 6 | Image builds with short-lived registry credentials | Label back, while the old runner service still exists |
 | 7 | Infrastructure plans/applies and tunnel tokens only after remote state and a credential concept | Manual way |
 | Never | Host-bound jobs (§1.3) | – |
@@ -1915,7 +1915,7 @@ executor gives the `review` answer instead of the runner, note in §18.1): the r
 else, at most once per `poll_seconds`, the pull request's issue comments through the app (Pull requests: read). A
 comment on GitHub releases the checks of a head only when **all** of these hold (decided by the orchestrator on
 2026-12-05 under the owner's order to finish the work without him - in translation: "Report when CI runs in the
-backend, do everything on your own!"):
+[private product repository], do everything on your own!"):
 
 1. it was posted by the same account as the pull request's author, compared by the numeric GitHub user ID (the
    comment's `user.id` against `user.id` of `GET /repos/{repo}/pulls/{number}`), never by the login;

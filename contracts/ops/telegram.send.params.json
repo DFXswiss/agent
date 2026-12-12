@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/telegram.send.params.json",
+  "title": "operation telegram.send params",
+  "description": "Parameters of the operation type telegram.send (03-api.md section 9, ADR-904 stage S2b): send one plain-text message to a chat as the owner with the owner's account from the agent vault; additionalProperties false, integers without booleans.",
+  "$ref": "objects.json#/$defs/params_telegram_send"
+}

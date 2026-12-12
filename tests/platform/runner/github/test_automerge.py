@@ -11,7 +11,7 @@ import asyncio
 import base64
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -1518,7 +1518,6 @@ HOLD = a38_guard.DraftHold(actor_id=5, login="person", created_at="2026-12-11T10
     ("status_word", "hold", "first_head", "first_at", "expected"),
     [
         ("unavailable", None, "", "", "unavailable"),
-        ("pending", None, "", "", "pending"),
         ("broken", None, "", "", "unavailable"),
         ("ok", None, "", "", "none"),
         ("ok", HOLD, "", "", "held"),
@@ -1534,9 +1533,22 @@ HOLD = a38_guard.DraftHold(actor_id=5, login="person", created_at="2026-12-11T10
 def test_the_draft_hold_as_lifecycle_reconciliation_classifies_it(
     status_word: str, hold: Any, first_head: str, first_at: str, expected: str
 ) -> None:
-    """A hold is released only by a first-run review comment on exactly the head that is newer than the hold."""
-    found = automerge.hold_state(status_word, hold, head=HEAD, first_head=first_head, first_created_at=first_at)
-    assert found == expected
+    """A hold is released only by a first-run review comment on exactly the head that is newer than the hold; whether
+    the pull request is a draft changes none of that."""
+    found = {
+        automerge.hold_state(
+            status_word, hold, draft=draft, head=HEAD, first_head=first_head, first_created_at=first_at
+        )
+        for draft in (False, True)
+    }
+    assert found == {expected}
+
+
+@pytest.mark.parametrize(("draft", "expected"), [(True, "pending"), (False, "none")])
+def test_a_pending_hold_holds_only_a_draft(draft: bool, expected: str) -> None:
+    """`pending` (no person's hold, the timeline ends on a Ready) holds while the pull request is a draft, as lifecycle
+    reconciliation holds it; a ready pull request it leaves unheld (DFXswiss/agent#965 waited forever on it)."""
+    assert automerge.hold_state("pending", None, draft=draft, head=HEAD, first_head="", first_created_at="") == expected
 
 
 def second_run(defects: Any) -> dict[str, Any]:
@@ -1698,6 +1710,73 @@ def test_the_guards_readers_fail_closed_without_their_own_user(monkeypatch: pyte
     guard_world(monkeypatch)
     api: Any = StubApi(GuardError("guard identity unavailable"))
     assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("unavailable", "missing", None, None)
+
+
+LOAD_DRAFT_HOLD = a38_guard.load_draft_hold
+"""The guard's own timeline reader (`guard_world` replaces it; the timeline tests below put it back)."""
+GUARD_ID = 11
+"""The merge account's own user (`StubApi`), the guard user `load_draft_hold` skips."""
+
+
+class TimelineApi(StubApi):
+    """`StubApi` with the pull request's issue timeline as GitHub lists it, newest first (`events`), or a failure."""
+
+    def __init__(self, events: Any) -> None:
+        super().__init__()
+        self.events = events
+
+    def iter_pages_newest_first(self, path: str, **_kwargs: Any) -> Iterator[Any]:
+        assert path == f"/repos/{REPO}/issues/5/timeline"
+        if isinstance(self.events, BaseException):
+            raise self.events
+        yield from self.events
+
+
+def timeline_event(kind: str, at: str, *, login: str = "person", ident: int = 5, kind_of: str = "User") -> Any:
+    """One draft or ready event of the issue timeline (`actor.type` `kind_of`)."""
+    return {"event": kind, "id": 900, "created_at": at, "actor": {"id": ident, "login": login, "type": kind_of}}
+
+
+BOT_READY = timeline_event("ready_for_review", "2026-12-11T17:29:54Z", login="dfx-agent[bot]", ident=99, kind_of="Bot")
+"""DFXswiss/agent#965: opened as a draft, made ready by the agent's App, never set back to draft."""
+PERSON_READY = timeline_event("ready_for_review", "2026-12-11T17:29:54Z")
+PERSON_DRAFT_AFTER_REVIEW = timeline_event("convert_to_draft", "2026-12-11T12:00:00Z")
+"""Newer than the first run of `guard_world` (11:00) on the head: it holds."""
+PERSON_DRAFT_BEFORE_REVIEW = timeline_event("convert_to_draft", "2026-12-11T10:00:00Z")
+"""Older than the first run of `guard_world` (11:00) on the head: that first run released it."""
+GUARD_DRAFT = timeline_event("convert_to_draft", "2026-12-11T12:00:00Z", login="merger", ident=GUARD_ID)
+COMMENTED = {"event": "commented", "id": 901, "created_at": "2026-12-11T18:00:00Z"}
+
+
+@pytest.mark.parametrize(
+    ("events", "draft", "expected"),
+    [
+        ([COMMENTED, BOT_READY], False, "none"),  # #965: only a bot's Ready, the pull request is ready
+        ([PERSON_READY], False, "none"),
+        ([PERSON_READY, PERSON_DRAFT_AFTER_REVIEW], False, "none"),  # a person's Ready releases an older hold
+        ([PERSON_DRAFT_AFTER_REVIEW, BOT_READY], False, "held"),
+        ([BOT_READY, PERSON_DRAFT_AFTER_REVIEW], False, "held"),  # a bot's Ready releases no person's hold
+        ([PERSON_DRAFT_AFTER_REVIEW], True, "held"),
+        ([PERSON_DRAFT_BEFORE_REVIEW], True, "none"),  # released by the newer first run on the head, as today
+        ([GUARD_DRAFT, BOT_READY], True, "none"),  # the guard's own draft holds nothing
+        ([], False, "none"),
+        ([BOT_READY], True, "pending"),  # draft while the timeline still ends on Ready: it has not caught up
+        ([PERSON_READY], True, "pending"),
+        (["not an event", BOT_READY], False, "unavailable"),
+        ([{"event": "convert_to_draft", "id": 902, "created_at": "2026-12-11T12:00:00Z"}], False, "unavailable"),
+        (GuardError("GitHub API denied (403): GET timeline"), False, "unavailable"),
+    ],
+)
+def test_the_draft_hold_of_the_real_timeline_reader(
+    monkeypatch: pytest.MonkeyPatch, events: Any, draft: bool, expected: str
+) -> None:
+    """`load_draft_hold` itself on a timeline: a Ready pull request without a person's hold is not held (#965, whose
+    only draft/ready event is the App's Ready); a person's draft newer than the first run on the head holds; a timeline
+    that does not read is `unavailable`, which the hub refuses like a hold."""
+    guard_world(monkeypatch, fetch_pull=replace(SNAP, draft=draft))
+    monkeypatch.setattr(a38_guard, "load_draft_hold", LOAD_DRAFT_HOLD)
+    api: Any = TimelineApi(events)
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).draft_hold == expected
 
 
 @pytest.mark.parametrize("where", ["fetch_pull", "collect_comments", "hold"])

@@ -13,7 +13,10 @@
   the caller, or its end (`task_id` null); every body kept in `vm_puts`; with `confirm` (S1d) and no confirmed
   session;
 - `PUT /v1/vault/items/{id}/vm/sessions/{session}` (ADR-904 S1d): the session confirmed (`409` without a release); every
-  call kept in `confirms`.
+  call kept in `confirms`;
+- ADR-904 S2b: `PUT /v1/vault/items/{id}/send` (the setting on the item, every body in `sends`), `GET
+  /v1/me/vault-confirmations` (the undecided entries of `held`) and `PUT /v1/vault/items/{id}/confirmations/{operation}`
+  (decides one of `held`, else `404`).
 
 `conflicts` answers the next PUTs of a record `409 version_conflict` regardless; `refuse_put` answers them
 `403 forbidden`.
@@ -41,6 +44,10 @@ class Vault:
     lists: list[dict[str, str]] = field(default_factory=list)
     vm_puts: list[Json] = field(default_factory=list)
     confirms: list[tuple[str, str]] = field(default_factory=list)
+    sends: list[Json] = field(default_factory=list)
+    """ADR-904 stage S2b: every body of `PUT /v1/vault/items/{id}/send`."""
+    held: list[Json] = field(default_factory=list)
+    """ADR-904 stage S2b: the held sends (`vault_confirmation` objects); the list answers the undecided ones."""
 
 
 def state_of(hub: HubFake) -> Vault:
@@ -136,6 +143,34 @@ def confirm_route(found: Vault) -> Any:
     return confirm
 
 
+def install_telegram(hub: HubFake, found: Vault, path: str) -> None:
+    """ADR-904 stage S2b (module docstring): the confirmation per message and the held sends."""
+
+    def send(request: Request, body: Json, item_id: str) -> tuple[int, Any]:
+        item = found.items.get(item_id)
+        if item is None:
+            return 404, {"error": "not_found"}
+        found.sends.append(body)
+        item["send"] = {"confirm": body["confirm"], "set_by": request.user if body["confirm"] else None}
+        return 200, {"send": item["send"]}
+
+    def confirmations(request: Request, body: Any) -> tuple[int, Any]:
+        return 200, {"confirmations": [dict(entry) for entry in found.held if entry["allow"] is None]}
+
+    def decide(request: Request, body: Json, item_id: str, operation: str) -> tuple[int, Any]:
+        entry = next(
+            (entry for entry in found.held if (entry["item_id"], entry["operation_id"]) == (item_id, operation)), None
+        )
+        if entry is None:
+            return 404, {"error": "not_found"}
+        entry.update(allow=body["allow"], decided_at=now_ms_text())
+        return 200, {"confirmation": dict(entry)}
+
+    hub.add_route("PUT", path + "/send", send)
+    hub.add_route("GET", r"/v1/me/vault-confirmations", confirmations)
+    hub.add_route("PUT", path + r"/confirmations/(?P<operation>[0-9a-f-]+)", decide)
+
+
 def install(hub: HubFake) -> None:
     found = state_of(hub)
 
@@ -202,6 +237,7 @@ def install(hub: HubFake) -> None:
         return 200, {"revoked_at": item["revoked_at"]}
 
     path = r"/v1/vault/items/(?P<item_id>[0-9a-f-]+)"
+    install_telegram(hub, found, path)
     hub.add_route("PUT", path + "/vm", release_route(found))
     hub.add_route("PUT", path + r"/vm/sessions/(?P<session_id>[0-9a-f-]+)", confirm_route(found))
     hub.add_route("GET", r"/v1/vault/items", listing)

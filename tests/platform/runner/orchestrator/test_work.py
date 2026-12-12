@@ -210,7 +210,6 @@ def test_keys_the_guest_answers_wrongly_are_not_registered(store_dsn: str, chang
         ("guest", GuestUnreachable("orchestrator")),
         ("guest", GuestRefused("orchestrator", 409, "state_conflict")),
         ("hub", HubRefusal(409, "orchestrator_unavailable", {}, None)),
-        ("hub", HubTransportError("hub_unreachable")),
     ],
 )
 def test_keys_failures_are_logged_and_store_nothing(store_dsn: str, failure: tuple[str, Exception]) -> None:
@@ -224,6 +223,47 @@ def test_keys_failures_are_logged_and_store_nothing(store_dsn: str, failure: tup
         assert await work.keys(k.env, sid) == "keys_failed"
         assert f"error={type(error).__name__}" in k.lines[-1]
         assert await k.rows("SELECT 1 FROM runner.orchestrator") == []
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("reason", ["hub_unreachable", "response_unsigned"])
+def test_a_registration_whose_answer_was_lost_keeps_its_row(store_dsn: str, reason: str) -> None:
+    """The hub took the registration, but its answer never verified here (a timeout, or an unsigned answer while the hub
+    restarted: `HubTransportError`). Before, no row was written: the hub's pairing had none on this device, its
+    handover was refused `not_ours`, it expired unclaimed, and every Telegram text to the orchestrator waited for it.
+    Now the row is written all the same (`register_unknown`), so the owner's handover of that pairing goes into the
+    VM."""
+
+    async def body(k: Kit) -> None:
+        sid = await ready(k)
+        k.hub.fail[work.REGISTER] = HubTransportError(reason)
+        assert await work.keys(k.env, sid) == "register_unknown"
+        assert f"register_unknown reason={reason} session_id={sid}" in k.lines[-1]
+        [registered] = k.hub.registered()  # the request reached the hub
+        pairing = k.guest.pairing_id
+        assert registered["pairing_id"] == pairing
+        assert await k.rows("SELECT pairing_id::text, state FROM runner.orchestrator") == [(pairing, "registered")]
+        k.hub.views[view_target(sid)] = k.signed_view(sid, pairing)
+        assert await work.handover(k.env, sid, pairing) == "handed_over"
+        assert len(k.guest.of("handover")) == 1
+
+    run(store_dsn, body)
+
+
+def test_a_lost_registration_the_hub_never_stored_is_replaced(store_dsn: str) -> None:
+    """Should the lost registration not have reached the hub, the hub still names its request, the next `keys` item
+    draws new keys and their registration replaces the row: nothing is deleted."""
+
+    async def body(k: Kit) -> None:
+        sid = await ready(k)
+        k.hub.fail[work.REGISTER] = HubTransportError("hub_unreachable")
+        assert await work.keys(k.env, sid) == "register_unknown"
+        k.guest.pairing_id = session_id(8)
+        assert await work.keys(k.env, sid) == "registered"
+        assert await k.rows("SELECT pairing_id::text, state FROM runner.orchestrator") == [
+            (session_id(8), "registered")
+        ]
 
     run(store_dsn, body)
 

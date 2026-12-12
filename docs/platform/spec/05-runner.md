@@ -3690,6 +3690,54 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   device of an organization (ADR-538 section 6) that device holds the key in its runner process while the job runs -
   the residual of ADR-101 section S1d.
 
+### 12.3e The owner's Telegram account: `telegram.find`, `telegram.send` (ADR-904 stage S2b, decisions 8 and 13)
+
+`agent_runner.vaultuse.executors` (`telegram_find`, `telegram_send`), `vaultuse.telegram` (the client),
+`vaultuse.telegramform` (the forms, without the client library):
+- **Which item**: `item` names a vault item of kind `telegram_account` (the app's `api_id`, `api_hash` and a signed-in
+  MTProto session). **The hub decides** (rule E-76): the device asks the use route of §12.3b with the tool `telegram`
+  and the operation (`operation_id`) - refusals as there (`rights_denied` with the reason's sentence, `not_found`,
+  `hub_unreachable` retryable; `rate` is `limit_exceeded`); while the answer names `held_until` the device sends
+  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
+  an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
+  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+- **Where it runs**: the client code (`vaultuse.telegram`, with the library) is imported only when such an operation
+  runs, so a device without the library loads every other executor; there the operation fails `upstream_error`
+  (`executors.NO_LIBRARY`). The central executor installs the library with the package and runs these operations for
+  every session on a platform device (rule E-62); the macOS package of an own device does not carry it, so an own
+  device does not run them (a decision of stage S2b, not a gap: an account of the vault belongs at the central
+  executor).
+- **Every connection checked, no move**: every connection of the client, to any data centre, checks its address with
+  the same public-address rule first (`vaultuse.telegram.CheckedConnection`, `rights_denied` otherwise); the client never
+  moves to another data centre (`USER_MIGRATE` and the like end `upstream_error`, `MIGRATED`), so no address of
+  Telegram's own configuration is reached, and each client keeps its configuration in a class of its own.
+- **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
+  decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
+  all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
+  (`web.public`, as a web request; `rights_denied` otherwise).
+- **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
+  (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
+  by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service
+  messages left out, texts cut to 4096 UTF-16 code units, `truncated`); a send is one plain-text message without
+  formatting or link preview.
+- **Failures**: a signed-out or revoked session `rights_denied` (the owner signs in again with `agent-platform vault
+  telegram --id`), a chat the account may not read or write `rights_denied`, an unknown chat `not_found`, Telegram's
+  flood wait `limit_exceeded` (its seconds named), a text Telegram refuses `params_invalid`, any other refusal
+  `upstream_error` with Telegram's error code; no connection `timeout` (retryable: nothing left the device, for a
+  find also any end of the connection); a transport error code of Telegram or a failure of the protocol below its
+  answers (`vaultuse.telegram.PROTOCOL_ERRORS`, Telethon's `InvalidBufferError`, `AuthKeyNotFound`, a bad checksum,
+  message or type, `bad_msg_notification`) before the request left, and for a find: -404 `rights_denied` (the session's
+  key unknown, sign in again if it stays), -429 `limit_exceeded`, any other `upstream_error` retryable; any other
+  exception of the client before the request left `upstream_error` without a retry (`CLIENT_FAILED`); for a send, every
+  end of the transport after the request left - a reset, a clean close (`EOFError`, `asyncio.IncompleteReadError`), a
+  time that ran out - `timeout` without a retry ("it may have been sent"), every transport error code, protocol failure
+  or other exception of the client that is no refusal of Telegram `upstream_error` without a retry (the same sentence),
+  and Telegram's own failure (500, `-503`) `upstream_error` without a retry (it may have been carried out; before the
+  request left, and for a find, it is retryable), and a `telegram.send` found `executing` after a restart ends
+  `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit**: the outbox item `audit` `vault.telegram` (target the item) with `{operation_id, scope, action, count,
+  result}` for every outcome after the item was opened - never a chat, a name, a username, a phone number or a text.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:
@@ -4025,7 +4073,12 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
    `{session_id, pairing_id, pub, pop, fp, device_sig}` (signed by the device) with
    `device_sig = b64u(Ed25519_device(P‖"orchestrator-key\0"‖canonical({"fp","pairing_id","session"})))`, `P` =
    `agent.dfx.swiss/v1/`. The hub answers `{pairing_id, expires_at}`. The runner stores the pairing
-   (`runner.orchestrator`, `registered`).
+   (`runner.orchestrator`, `registered`). A registration whose outcome nobody can tell (a timeout, a lost or unsigned
+   answer, as at a restart of the hub: `HubTransportError`) stores it all the same (`register_unknown`): the hub may
+   hold the pairing, and without the row step 4 refused its handover (`not_ours`), the pairing expired unclaimed and
+   every Telegram text to the orchestrator waited for it (production 2026-12-11). Should the hub not hold it, it still
+   lists `keys`, and the next registration replaces the row; a refusal of the hub (`HubRefusal`, nothing stored)
+   stores nothing.
 4. The user approves in the browser (the hub's and the web's part) and the browser stores the handover; the work list
    then names the session with `step` `handover`. The runner fetches `GET /v1/device/sessions/{id}/orchestrator` →
    `{session_id, user_id, requested_at, requested, pairing:{pairing_id, state, expires_at, handover:{ct, sig}|null}}`.
@@ -4369,10 +4422,39 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      and the update `held`. The resume carries the reason `telegram_wake` (`records.TELEGRAM_WAKE`, kept as the
      session's `resume_reason`): no prompt of the runner's queue follows it, so - as for a session woken for a
      terminal (`terminal_wake`) - the journal makes the session `idle` once its guest reports the resumed agent ready
-     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; starting or resuming (after a
-     resume that went through, until its agent is ready), running while its
-     orchestrator's keys are not registered yet (no `runner.orchestrator` row), no running VM, or a guest without the change `ADR-706` (an older golden, no Telegram route;
-     `guest_features.Change("ADR-706")`) → `held`; running → the
+     (`prompt_delivering`, `sessions.journal`), and a later pass hands the text over; paused or running without a
+     `runner.orchestrator` row, or with a row whose keys are only `registered` → the runner first asks the hub how the
+     orchestrator's connection stands (`GET /v1/device/sessions/{id}/orchestrator`: `requested`, or the session's live
+     `pairing` with its ID and state) - only the owner's browser connects an orchestrator (the page "Orchestrator",
+     ADR-082 §6), so a main session started without that page has none. Where waiting cannot connect it, the chat gets
+     its fixed text at once ("may not have arrived" after an unknown outcome) and the session is not resumed for it
+     (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after 60
+     silent passes), and `/status` says the same (`inbound._judge`): the hub names neither a request nor a live pairing
+     → `texts.NOT_CONNECTED` (reason `orchestrator_not_connected` without a row; `pairing_expired` with one: its
+     pairing expired unapproved or unclaimed, and only the page asks for new keys); a live pairing without a row here
+     (`pairing_without_row`) or another one than the row's (`pairing_mismatch`) → `texts.NOT_CONNECTED`: this device
+     registered no such keys, never hands that pairing over (§17.1 step 4, `not_ours`) and never relays for it (§17.2),
+     and it does not restore a row from the hub's word - the hub is untrusted and its device view carries no proof that
+     this device registered the pairing; the cause, a registration whose answer was lost, is removed in §17.1 step 3;
+     the row's own pairing `open` → `texts.NOT_APPROVED` (the connection waits for the owner's approval in the page
+     "Orchestrator"). A running one whose connection runs - a request that waits for keys (`orchestrator_connecting`),
+     the row's pairing `confirmed` with its handover to come (`pairing_confirmed`, claimed within the hub's 120 s or
+     closed and then answered) - or whose answer did not come is `held` with the log line `held ... reason=`
+     (`hub_unreachable`, `hub_<code>`, `hub_response_invalid` for an answer that is no view of this session or a pairing
+     without its ID or with another state, `no_runtime`); the row's pairing `active` goes on to the hand-over. When the
+     hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
+     came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
+     `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
+     as its owed text, without that line). A session waiting in its terminal (`prompt_delivering` without a prompt on
+     its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
+     `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
+     `not_running`) and only a prompt of the web client makes it run; one whose first prompt is on its way - open in the
+     runner's queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`queue.unrouted_recent`, as a
+     wake gives way to it) - is `held` with the reason `first_prompt_delivering`;
+     starting or resuming (after a resume that went through, until its agent is ready), no running VM, or a guest
+     without the change `ADR-706` (an older golden, no Telegram route; `guest_features.Change("ADR-706")`) → `held`;
+     every hand-over is logged with its outcome (`handed_over ... event_id=`, `handover_refused ... error= cause=`, the
+     guest's checked codes, never the text); running → the
      update is stored `delivering` with its event ID and handed to the guest (`POST
      /v1/sessions/{id}/orchestrator/telegram`, §17.3) with that ID as `prompt_id` - at the first hand-over a UUIDv7
      derived from the bot and the update, at every later one the stored ID (also after a new token of the same bot) (millisecond part the message's `date`, random part
@@ -4391,7 +4473,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `prompt_taken` (the hub holds the prompt: handed over before, by this device after a lost answer or by another
      device that served the bot) →
      `accepted` with that ID, nothing sent; a refusal `not_orchestrator` (`409
-     state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; any other `409
+     state_conflict` with `detail.cause` `not_orchestrator`) → the fixed "not running" text at once; a `409
+     state_conflict` without a cause (its orchestrator is not claimed in the VM) → the hub is asked as above
+     (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or a live pairing
+     that is not the row's - the fixed text goes at once; any other `409
      state_conflict` or `404 not_found` (the session is not, or not yet, the claimed running orchestrator, for example
      during a paused or connecting transition) → `held` and offered again up to the hold limit; `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
@@ -4457,7 +4542,10 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    command menu (`setMyCommands`: `/status`, `/help`, the default and German) once per record version and start of
    the owner's bridge (`bridge._command_menu`; a failure logged, a `429` the pause, a `401` `token_revoked`). A linked
    account's `/help` or `/status` alone (`inbound.command`) is answered with a fixed text and never handed over;
-   `/status` reads the session's local state. A prompt, a voice message or a picture or file (ADR-908; each message of
+   `/status` reads the session's local state; a session waiting in its terminal without a prompt on its way answers the
+   first-message text, and only for a paused or running session without a `runner.orchestrator` row, or with a
+   `registered` one, it asks the hub once (`inbound._hub_word`) and answers the text a message would get where waiting
+   cannot connect the orchestrator (not connected, waits for approval; §17.8 item 3, ADR-706 §4). A prompt, a voice message or a picture or file (ADR-908; each message of
    an album on its own) the guest took gets the receipt 👀 (`setMessageReaction`, `receipts.mark`); when the mirror delivers a message to that chat (not one blocked or failed) the marks until then are
    owed to come off (`receipts.answered`), and every pass takes off what is owed (`receipts.clear_owed`, also after a
    pass the pause ended); best effort, the marks in the daemon's memory. A text prompt that replies to a message carries
@@ -4533,7 +4621,13 @@ The fixed texts (`telegram.texts`) are the only texts the platform itself sends 
 German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
 files the user sends reach the orchestrator (forwarded and edited ones do not; `TEXT_ONLY`); the three texts of ADR-908
 for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
-(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the end-to-end notice; the message
+(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
+orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
+and send the message again (`NOT_CONNECTED`, §17.8 item 3); the orchestrator's connection waits for the owner's
+approval, so the message was not passed on - open the page "Orchestrator" to approve it and send the message again
+(`NOT_APPROVED`); the orchestrator has started but waits for its first message in the web client - write to it there
+once, open the page "Orchestrator" to connect it and send the message again (`FIRST_MESSAGE`); the end-to-end notice;
+the message
 may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of

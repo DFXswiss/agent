@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-send-put.response.json",
+  "title": "PUT /v1/vault/items/{id}/send response",
+  "description": "The setting now.",
+  "type": "object",
+  "properties": {
+    "send": {
+      "$ref": "objects.json#/$defs/vault_send"
+    }
+  },
+  "required": [
+    "send"
+  ],
+  "additionalProperties": false
+}
