@@ -7,7 +7,9 @@ provisioning replaces an older one) until the API process takes it on the sessio
 
 * ``PUT /v1/sessions/{id}/credential`` - body ``guest/session-credential.request.json`` -> ``{}``; unknown or
   inactive session ``404 not_found``; rules the schema cannot state (reserved or repeated extra header names,
-  user information, query or fragment in the upstream URL) ``400 request_invalid`` with the pointer. After the
+  user information, query or fragment in the upstream URL) ``400 request_invalid`` with the pointer; a plaintext
+  provider credential for a session of a relay-only program (``relay.refuse_plaintext``, ADR-1027) ``400
+  request_invalid`` with ``/auth_value``, never stored. After the
   hand-off slot is filled, ``sessions.credential_provisioned`` starts the agent of a session that waits in
   ``sandbox_ready`` (05 section 6.1 step 5, GST-05); for a running session it does nothing (refresh).
 * op ``credential.take {session_id} -> {credential: body | null, active: [session IDs]}`` - removes and returns the
@@ -23,7 +25,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from agent_guest import sessions
+from agent_guest import relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.gateway_credentials import CredentialInvalid, parse_credential
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
@@ -73,6 +75,12 @@ def provision(context: ControlContext, request: Request) -> Response:
     session_id = request.params["id"]
     if session_id not in _active(context):
         raise HttpError("not_found")
+    try:
+        family = sessions.session_program(context, session_id).family
+        relay.refuse_plaintext(family, request.data)
+    except relay.RelayError:
+        # ADR-1027, E-62: a provider key of a relay-only family never enters the VM, not even as a refused body kept
+        raise HttpError("request_invalid", detail=["/auth_value"]) from None
     try:
         parse_credential(request.data)
     except CredentialInvalid as error:

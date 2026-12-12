@@ -209,6 +209,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
     TableRule("wg_vm_policy", WG_ROWS),
+    TableRule("wg_agent_default", WG_ROWS),  # the default combination of new tasks (ADR-1027)
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -234,6 +235,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
+    # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
+    TableRule("task_combination", TASK_ROWS),
     # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
     TableRule("hosted_orchestrator", TASK_ROWS),
     # the user's hosted orchestrators with their numbers whose tasks are the org's (ADR-432 section 7)
@@ -343,6 +346,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("vault_send", ORG_ROWS),
     # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
     TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
+    # the model-access records of the org's users sealed only to the central executor (ADR-1027): ciphertext and
+    # metadata, removed ones kept (E-66)
+    TableRule("central_credential", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,

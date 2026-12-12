@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-devices.request.json",
   "title": "GET /v1/me/devices request",
-  "description": "query parameters: purpose - the hub orders the devices for this purpose and names the preferred one (03-api.md section 4.1, E-58; credential_check: credential.check and mailbox.check, served by every device, and like every purpose but request taken by a central executor in place of a platform device, ADR-538 step P1); org - only the devices of this organization; wg - the workgroup the devices are preferred in (required for pull_status); task - the task whose main session's device comes first; org, wg and task only together with purpose",
+  "description": "query parameters: purpose - the hub orders the devices for this purpose and names the preferred one (03-api.md section 4.1, E-58; credential_check: credential.check and mailbox.check, served by every device, and like every purpose but request taken by a central executor in place of a platform device, ADR-538 step P1; model_access: model.check and model.login, served by central executors only, ADR-1027); org - only the devices of this organization; wg - the workgroup the devices are preferred in (required for pull_status); task - the task whose main session's device comes first; org, wg and task only together with purpose",
   "type": "object",
   "properties": {
     "purpose": {
@@ -15,7 +15,8 @@
         "subscription_parallel",
         "subscription_screen",
         "pull_status",
-        "credential_check"
+        "credential_check",
+        "model_access"
       ]
     },
     "org": {

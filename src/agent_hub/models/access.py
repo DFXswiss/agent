@@ -79,6 +79,21 @@ free waits for a release there and never crosses to the other family, and a chil
 takes its parent's binding. The hub sets the binding with its decision (`bind`): the first order with an access for a
 runner that carries it out; the device gets it as `sessions[].binding`.
 
+**The task's pinned combination** (ADR-1027, `agent_hub.agents.pinning`). A session of a task pinned to a combination
+runs exactly its program, family and access kind, whatever its owner's preference, fallback settings and the task's
+consent say (`Facts.pinned`, `facts_of`): the walk takes the pinned access kind as the preference and the pinned family
+as the binding, so it never reaches a step of another kind or family - `subscription` walks the owner's own
+subscription and the organization's subscriptions (both of the kind `subscription`), `api_key` and `platform` only
+themselves. Where such a walk finds nothing and nothing to wait for, the session gets no access with
+`combination_unavailable` and the detail `credential` (`_pinned_order`) instead of `model_access_unavailable`. A task
+pinned to a relayed family (`openai`, `google`) walks no step at all: its access is the central relay of ADR-538
+section 3 (`agent_hub.agents.relay`), never a record a runner could open. Its owner needs a usable record of the pinned
+kind, sealed to a central executor (`relay.has_record`), else the session gets no access with `combination_unavailable`
+and the detail `credential`; while no relay is there it gets none with the detail `relay`. While the feature
+`multi_agent` is off a task pinned to the first agent program decides as before, and one pinned to another program
+gets no access with the detail `feature_off`. The detail stands in the order's `cause` (`cause_of`) and in the
+decision log.
+
 Nothing free is left (`order_of`): with a release time among the skipped accesses the session **waits**
 (`wait_until` = the earliest release, `dfx_choice` = a DFX access is barred only by the crossing rule, never while the
 organization's credit is used up, and - for a first order that binds the session to the family of the access it waits
@@ -125,6 +140,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import combinations, pinning, relay
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.config import ModelCatalog
@@ -132,6 +148,7 @@ from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.features import OFF
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import dfx, limits, moves, quotas
 from agent_hub.models.families import FAMILIES
@@ -395,6 +412,9 @@ class Order:
     wait_until: datetime | None = None
     dfx_choice: bool = False
     reason: str | None = None
+    detail: str | None = None
+    """Why the task's pinned combination cannot run (`combinations.DETAILS`) with the reason
+    `combination_unavailable`; None otherwise."""
 
     def wait(self) -> dict[str, Any] | None:
         """`wait` of the order: `{until, dfx_choice}`, None when the session does not wait."""
@@ -763,6 +783,15 @@ class Facts:
     logs: bool = False
     """The session's task has read production logs (`LOGS_READ`): its accesses stay with Anthropic (ADR-775 section
     3, `walk` with `logs`)."""
+    pinned: combinations.Combination | None = None
+    """The combination the session's task is pinned to while it holds (ADR-1027, `pinning.effective`): its access
+    kind is the preference and its family the binding (`facts_of`). None for a task without a pin and for one pinned
+    to the first program while the feature is off."""
+    unavailable: str | None = None
+    """The detail the session fails with whatever is free (`pinning.Effective.unavailable`: `feature_off`)."""
+    relay_record: bool = False
+    """For a task pinned to a relayed family: its owner holds a usable record of the pinned kind, sealed to a central
+    executor (`relay.has_record`, the credential store's `has_usable`); False for every other session."""
 
 
 LOGS_READ = (
@@ -794,13 +823,17 @@ whatever the task and the owner name now (ADR-791: a session never changes its m
 section 2): the model its `subagent.request` asked for, else the task's - both required -, else the owner's default,
 a preference. (Not `MODEL`: that is the trigger of a decision made again for a task's model.)"""
 BINDING_JOINS = " LEFT JOIN hub.session f ON f.id = s.failover_of LEFT JOIN hub.session p ON p.id = s.parent_session_id"
+PINNED_JOIN = " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+"""The combination of the session's task (ADR-1027): every session of the task - a restart, a successor, a recovery
+attempt, a subagent - reads the same row."""
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
-    " " + LOGS_READ + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
-    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
+    " " + LOGS_READ + ", c.agent_program, c.provider_family, c.access_kind"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
+    " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
 MODEL_OF = (
     "SELECT " + DECIDED_MODEL + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
@@ -852,13 +885,17 @@ def facts_of(
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
     read = verified or (lambda held: platform_state(held, root_key))
     platform = read(connection) if row[10] else None
+    known = bound.access()
+    held = pinning.effective(combinations.find(row[18], row[19], row[20]), OFF if known is None else known.features)
+    pinned = held.combination
     return Facts(
         session=UUID(str(session_id)),
         org=row[0],
         owner=row[1],
         device=row[2],
         depth=row[3],
-        preference=row[4],
+        # a pinned task's access kind and family hold whatever the owner's preference says (ADR-1027)
+        preference=row[4] if pinned is None else pinned.kind,
         model=row[5],
         required=bool(row[6]),
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
@@ -868,10 +905,13 @@ def facts_of(
         obeys=bool(row[11]),
         task=row[12],
         running=row[13],
-        family=row[14],
+        family=row[14] if pinned is None else pinned.family,
         bound=bool(row[15]),
         waiting=None if row[16] is None else parse_time(row[16]),
         logs=bool(row[17]),
+        pinned=pinned,
+        unavailable=held.unavailable,
+        relay_record=pinned is not None and pinned.relayed and relay.has_record(connection, row[1], pinned, root_key),
     )
 
 
@@ -1119,6 +1159,8 @@ def cause_of(trigger: str, order: Order, former: moves.Former | None) -> dict[st
     session that ran on an access before - `former`: that access, why the session leaves it and until when it is
     used up, the fields the runner renders the continuation sentence from (ADR-081 section 5)."""
     cause: dict[str, Any] = {"trigger": trigger, "reason": order.reason}
+    if order.detail is not None:
+        cause["detail"] = order.detail
     if former is not None:
         cause["former"] = former.as_json()
     return cause
@@ -1292,6 +1334,38 @@ def _judge(
         locked=locked,
         gateway=_gateway(connection, facts),
     )
+    order = _fixed(facts) or _walked(connection, facts, reader, hosted, runs)
+    if current is not None and _holds(current, order, reader):
+        return Judged(order, reader, since, holds=True, changed=False)
+    decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
+    return Judged(order, reader, since, holds=False, changed=current is None or tuple(current) != decided)
+
+
+def _fixed(facts: Facts) -> Order | None:
+    """The order of a session whose pinned combination decides it without a walk (module docstring, ADR-1027): no
+    access with `combination_unavailable` - `feature_off` while the feature is off for a task pinned to another
+    program, for a relayed family `credential` while its owner holds no usable record of the pinned kind
+    (`Facts.relay_record`) and else `relay` while no relay serves it (`relay.deployed`: the relay is the only access
+    such a session ever gets, never a record a runner could open). None for every other session: the walk decides."""
+    if facts.unavailable is not None:
+        return Order(reason=combinations.UNAVAILABLE, detail=facts.unavailable)
+    if facts.pinned is None or not facts.pinned.relayed:
+        return None
+    if not facts.relay_record:
+        return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
+    # no relay is deployed yet (`agent_hub.agents.relay`): the session fails visibly, nothing else is tried
+    assert not relay.deployed(facts.pinned)
+    return Order(reason=combinations.UNAVAILABLE, detail=combinations.RELAY)
+
+
+def _walked(
+    connection: Connection,
+    facts: Facts,
+    reader: Reader,
+    hosted: UUID | None,
+    runs: Sequence[Any] | None,
+) -> Order:
+    """The order the walk of the session's steps gives (module docstring)."""
     if hosted is not None:
         out = pooled(reader.serves, reader.look)
     else:
@@ -1309,10 +1383,16 @@ def _judge(
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted, binds=facts.obeys and not facts.bound)
-    if current is not None and _holds(current, order, reader):
-        return Judged(order, reader, since, holds=True, changed=False)
-    decided = (order.kind, order.source, order.key, order.wait(), applies(facts, order))
-    return Judged(order, reader, since, holds=False, changed=current is None or tuple(current) != decided)
+    return _pinned_order(facts, order)
+
+
+def _pinned_order(facts: Facts, order: Order) -> Order:
+    """A pinned session that gets no access and has nothing to wait for fails with `combination_unavailable` and the
+    detail `credential` (module docstring): its access kind has no record it could run on, and no other kind is tried.
+    Every other order stays as the walk gave it."""
+    if facts.pinned is None or order.kind is not None or order.wait_until is not None or order.reason != UNAVAILABLE:
+        return order
+    return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
 
 
 def changes(connection: Connection, session_id: UUID | str, now: datetime, verified: Verified | None = None) -> bool:

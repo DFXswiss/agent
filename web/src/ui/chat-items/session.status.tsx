@@ -5,7 +5,8 @@
 // refused and at which field, the saved state the start restored): a sentence in the reader's language follows the
 // reason, so the cause of a failed start is readable at the task and not only the closed code (`sandbox_failed`). A
 // `skills` event (ADR-433 section 5) names the organization's skill source of this start and the commit it was pinned
-// to, or the error that stopped the start.
+// to, or the error that stopped the start. A failure `combination_unavailable` (ADR-1027) is named here by its title
+// only: what is missing for the task's agent has its one place in the card of the task page (`TaskCombination`, E-61).
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';

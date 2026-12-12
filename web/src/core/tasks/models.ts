@@ -9,7 +9,8 @@
 //   (`not_offered`, `no_access`, `quota_used_up` with `until`, `not_preferred`: the person's access setting does not
 //   use that access, `dfx_setting`: the person's settings for DFX access bar it), the hub's result for a picker (`state`, `until`,
 //   `selectable`), and the models the provider withholds with their reason (`verified_organizations_only`,
-//   `retired`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
+//   `retired`). A model may name its provider family (`provider_family`, ADR-1027), which the composer's agent field
+//   uses to offer only the models of the chosen family (`core/tasks/combination.ts`). A malformed model or withheld row is left out; an answer without the three parts is `unavailable` (a
 //   hub of an older release has no such route and answers `not_found`).
 // - `modelState` and `selectable`: what the pickers say of a model and whether it may be chosen, as the hub names them
 //   (KONZEPT E-58: the client computes none of it) - `available`; `quota_used_up` with the earliest release, which may
@@ -62,6 +63,8 @@ export interface OfferedModel {
   readonly until: number | null;
   readonly selectable: boolean;
   readonly access: readonly ModelAccess[];
+  /** The provider family the hub names for the model (`provider_family`, ADR-1027); absent from an older hub. */
+  readonly family?: string;
 }
 
 export interface WithheldModel {
@@ -110,7 +113,17 @@ export function offeredModel(value: unknown): OfferedModel | null {
   const access = value.access.map(modelAccess);
   if (!access.every((item) => item !== null)) return null;
   const { model_id: modelId, label, available, state, selectable } = value;
-  return { modelId, label, retires, available, state, until, selectable, access };
+  return {
+    modelId,
+    label,
+    retires,
+    available,
+    state,
+    until,
+    selectable,
+    access,
+    ...(isText(value.provider_family) && { family: value.provider_family }),
+  };
 }
 
 /** One withheld model, or null when it is malformed. */
@@ -170,6 +183,8 @@ export async function setTaskModel(context: RequestsContext, task: string, model
   if (!isRecord(answer)) throw new HubError('unavailable', 200);
   const row = context.store.getState().tasks.tasks[task];
   if (row !== undefined && context.store.generation === generation) {
-    putTasks(context.store, [{ ...row, model_id: modelId }]);
+    // the pinned combination names the model as well (ADR-1027): it follows the change
+    const pinned = isRecord(row.combination) ? { combination: { ...row.combination, model_id: modelId } } : {};
+    putTasks(context.store, [{ ...row, model_id: modelId, ...pinned }]);
   }
 }

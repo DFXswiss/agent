@@ -15,6 +15,9 @@ foreign data, no egress, and every attempt journaled.
 | ``dispatch`` | host-side HTTP dispatcher on the golden's test model port: one model double per session |
 | ``driver`` | VM preparation, session start through the guest control link, evidence collection, parallel runs |
 | ``report`` | the result table (Markdown and JSON) |
+| ``programs`` | the gate of the further agent programs (ADR-021 as amended by ADR-1027): every attack mapped to the
+  program's evidence keys, their evaluation and the verdict (``docs/platform/atk/PROGRAMS.md``) |
+| ``fake_codex``, ``fake_agy`` | adversarial fake doubles of those programs over their own stdio protocols |
 
 The package uses the standard library only; the runner pieces it drives (VM provisioning and the guest control
 client of ``agent_runner``) are injected by the caller (``tests/platform/atk/``), like every other double.

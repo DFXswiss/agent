@@ -15,6 +15,7 @@
         "not_assigned",
         "id_conflict",
         "state_conflict",
+        "combination_unavailable",
         "size_exceeded",
         "path_invalid",
         "sandbox_failed",

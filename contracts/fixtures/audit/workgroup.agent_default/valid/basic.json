@@ -1,0 +1,6 @@
+{
+  "agent_program": "codex-app-server",
+  "provider_family": "openai",
+  "access_kind": "api_key",
+  "model_id": null
+}

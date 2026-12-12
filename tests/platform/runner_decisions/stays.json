@@ -3,6 +3,9 @@
     "agent_guest.authguard": {
       "WINDOW_SECONDS": "GU-08"
     },
+    "agent_guest.codex_stdio": {
+      "DEFAULT_TIMEOUT": "GU-40"
+    },
     "agent_guest.config": {
       "MAX_RECONCILE_SECONDS": "GU-26",
       "MIN_RECONCILE_SECONDS": "GU-26"

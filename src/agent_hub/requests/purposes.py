@@ -33,6 +33,10 @@ last live-channel connection (`agent_hub.device.features`):
   place of a platform device, also when no device was preferred. A device of an organization that would be preferred
   keeps its place (the recorded exception of ADR-538 section 6 until D-538-1). Without such an executor nothing
   changes.
+- `model_access` (ADR-1027, rule E-62): the check and the subscription login of the model-access records that never go
+  through a runner device (`model.check`, `model.login`) - only the rows of central executors that take device
+  requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any other
+  device, `agent_hub.requests.store.require_central`).
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -58,8 +62,11 @@ SUBSCRIPTION_SCREEN = "subscription_screen"
 REQUEST = "request"
 PULL_STATUS = "pull_status"
 CREDENTIAL_CHECK = "credential_check"
+MODEL_ACCESS = "model_access"
+"""The check and the subscription login of the model-access records only the central executor opens (`model.check`,
+`model.login`; ADR-1027): served by central executors only (`choose`)."""
 CAPABILITIES = (GITHUB_SIGN_IN, GITHUB_OAUTH_APP, SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN)
-PURPOSES = frozenset({REQUEST, PULL_STATUS, CREDENTIAL_CHECK, *CAPABILITIES})
+PURPOSES = frozenset({REQUEST, PULL_STATUS, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
 CENTRAL_PURPOSES = frozenset({PULL_STATUS, CREDENTIAL_CHECK, *CAPABILITIES})
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
 WAYS = "github.ways"
@@ -124,6 +131,16 @@ def _central(
     ], taker
 
 
+def _central_only(kept: list[dict[str, Any]], central: frozenset[str]) -> tuple[list[dict[str, Any]], str | None]:
+    """`model_access` (ADR-1027): only the central executors that take device requests, online ones first, then by
+    device ID; `preferred` the first online one or null - never a runner device, also when none is there."""
+    rows = sorted(
+        (item for item in kept if item["device_id"] in central),
+        key=lambda item: (not item["online"], item["device_id"]),
+    )
+    return rows, next((item["device_id"] for item in rows if item["online"]), None)
+
+
 def choose(
     items: list[dict[str, Any]],
     purpose: str,
@@ -136,7 +153,9 @@ def choose(
     """The rows of `GET /v1/me/devices` for `purpose` in the hub's order and the preferred device (module docstring);
     `items` carry `can` and `kind`, `central` names the central executors that take device requests."""
     kept = [item for item in items if org is None or item["org_id"] == org]
-    in_wg = {item["device_id"] for item in kept if wg is not None and wg in item["wg_ids"]}
+    if purpose == MODEL_ACCESS:
+        return _central_only(kept, central)
+    in_wg ={item["device_id"] for item in kept if wg is not None and wg in item["wg_ids"]}
 
     def serves(device: str, capable: list[str]) -> bool:
         if purpose in (REQUEST, CREDENTIAL_CHECK):

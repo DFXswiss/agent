@@ -3,8 +3,10 @@
 // mailbox of the automation. All records are encrypted and opened in the browser under the user's `CK`
 // (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own section (WEB-09).
 import { useCallback, useEffect, useState } from 'react';
+import { MULTI_AGENT } from '../../../../core/credentials/central';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { featureOn } from '../../../../core/work/features';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
@@ -17,12 +19,15 @@ import { CredentialList } from './CredentialList';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import { LoginFlow } from './LoginFlow';
 import { Mailbox } from './Mailbox';
+import { ModelAccess } from './ModelAccess';
 
 export function CredentialsSection() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const entries = useStore((state) => state.credentials.entries, app.store);
+  // ADR-1027: the parts of the families `openai` and `google` only while the hub has `multi_agent` on
+  const multiAgent = useStore((state) => featureOn(state.config.config, MULTI_AGENT), app.store);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [logging, setLogging] = useState(false);
   const [connected, setConnected] = useState<{ readonly email: string | null } | null>(null);
@@ -108,6 +113,7 @@ export function CredentialsSection() {
         {logging && <LoginFlow automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />}
       </div>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
+      {multiAgent && <ModelAccess />}
     </div>
   );
 }

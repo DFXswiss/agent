@@ -6,7 +6,9 @@
 // user edited it, a newer event shows the concurrent-edit warning: show the newer settings, or save the own ones
 // anyway. Readers see the values without any control (06-web.md section 1). A workgroup the user cannot read is "not
 // found" (existence is not revealed). Below the form: the workgroup's default GitHub identity (`GithubDefault.tsx`,
-// ADR-078), editable by the organization's admins and the writers of the workgroup, and for the same users the release
+// ADR-078), editable by the organization's admins and the writers of the workgroup; while the hub has `multi_agent` on,
+// the workgroup's default agent (`AgentDefaultSection.tsx`, ADR-1027), edited by the admins and shown to every other
+// reader; and for the same users as the GitHub default the release
 // of the workgroup to DFX support (`SupportSection.tsx`, ADR-096). For every reader the auto-merge switch and merge
 // account of the workgroup (`AutoMergeSection.tsx`, ADR-695), set by the organization's admins. Last, for every reader:
 // the release of the
@@ -34,6 +36,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { AgentDefaultSection } from './AgentDefaultSection';
 import { AutoMergeSection } from './AutoMergeSection';
 import { GithubDefault } from './GithubDefault';
 import { MergeFields } from './MergeFields';
@@ -317,6 +320,7 @@ export function WgSettingsScreen() {
         orgName={directory.orgName}
         editable={state.isAdmin(userId) || state.canWriteWg(userId, wg)}
       />
+      <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
       <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
       {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
       <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />

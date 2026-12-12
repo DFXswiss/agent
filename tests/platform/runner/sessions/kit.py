@@ -122,12 +122,12 @@ def wire(item: Desired) -> dict[str, Any]:
     """The desired session as `GET /v1/device/state` lists it (`resume_from` only when set; `model_required` only when
     true: the hub names the task's model so, ADR-641 section 2, and an older hub never sends the field; `access` as
     the hub sends an order, left out without one; the binding as `binding` only when the session is bound,
-    ADR-791)."""
+    ADR-791; `agent_program` only for a pinned task, ADR-1027)."""
     found = {
         key: value
         for key, value in item.__dict__.items()
         if (key != "model_required" or value)
-        and (key not in ("resume_from", "access") or value is not None)
+        and (key not in ("resume_from", "access", "agent_program") or value is not None)
         and key not in ("bound_family", "bound_model_id")
     }
     if item.access is not None:

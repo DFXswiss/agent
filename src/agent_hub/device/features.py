@@ -89,6 +89,13 @@ with the device): an older runner answers it `upstream_error` at once and never 
 the browser tools that act in a page to the right `browser.input`. The hub sends the built-in `orchestrator` with its
 read-only lookups only to such a device and without them to any other (`agent_hub.profiles.device_state.for_device`),
 whose older test ("the name and no operation type") would otherwise no longer find the hosted orchestrator.
+
+`agent.codex-app-server` and `agent.antigravity-cli` (ADR-1027 section 6): the device runs the agent program in its
+guests - announced only with an attested golden that contains the program. The hub places a session of a task pinned
+to such a program only on a device that announced the program's feature, on every path that places one
+(`agent_hub.agents.combinations.RUNTIME_FEATURES`, `agent_hub.scheduler.load.with_runtime`); without one the session
+waits with `combination_unavailable` (`device_runtime`). No device is asked for them while the switch `multi_agent` is
+off.
 """
 
 from __future__ import annotations
@@ -135,11 +142,16 @@ MODEL_ACCESS_ORDER = "model.access_order"
 """The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
 ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
 """The runner knows the hosted orchestrator's read-only lookups and the right `browser.input` (ADR-912)."""
+AGENT_CODEX = "agent.codex-app-server"
+"""The device runs the program `codex-app-server` (ADR-1027 section 6)."""
+AGENT_ANTIGRAVITY = "agent.antigravity-cli"
+"""The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
 MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 28 since `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912,
-after a CI area, ADR-631: the 24 of `agent_runner.sync.ws.FEATURES`, the three GitHub ways and `ci.checks`) and some
-more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full
-announcement whole."""
+"""Room for every token a runner announces (at most 30 since `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027: the 24 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and `orchestrator.lookups`, ADR-912, the
+three GitHub ways and `ci.checks` after a CI area, ADR-631, and the two runtime features of an attested golden) and
+some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
+runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

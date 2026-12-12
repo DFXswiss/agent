@@ -24,7 +24,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load
-from agent_hub.scheduler.core import Candidate, NoPlacement, Placement, choose
+from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement, choose
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
@@ -65,6 +65,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             ).fetchall()
             found = load.candidates(connection, wg, context.clock(), online_seconds)
             pins = {str(task_id): load.task_pin(connection, task_id) for _session, task_id in waiting}
+            runtimes = {str(task_id): load.runtime_of(connection, task_id) for _session, task_id in waiting}
         for session_id, task_id in waiting:
             effects = Effects()
             with transaction(context.pool) as connection:
@@ -73,14 +74,19 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 session = cast(SessionRow, lock_session(connection, session_id))
                 if task.state == "closed" or session.device_id is not None or session.state != "requested":
                     continue
-                pick, preferred = load.pinned(load.with_owner(connection, found, task.owner_id), pins[str(task_id)])
+                owned = load.with_owner(connection, found, task.owner_id)
+                # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
+                runtime = runtimes[str(task_id)]
+                running = load.with_runtime(connection, owned, runtime)
+                pick, preferred = load.pinned(running, pins[str(task_id)])
                 # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
                 avoid = health.avoided(connection, session_id)
-                decision = (
-                    choose(pick, now=now, preferred=preferred, avoid=avoid)
-                    if pick
-                    else load.without_device(connection, wg)
-                )
+                if owned and not running:
+                    decision: Decision = load.no_runtime(cast(str, runtime))
+                elif pick:
+                    decision = choose(pick, now=now, preferred=preferred, avoid=avoid)
+                else:
+                    decision = load.without_device(connection, wg)
                 if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
                     continue
                 place(connection, task, session_id, decision, now, actor=HUB, effects=effects)

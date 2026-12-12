@@ -1,0 +1,159 @@
+"""The allowed combinations of agent program, provider family and access kind (ADR-1027): the one table.
+
+A task runs one **agent program** (`claude-code`, `codex-app-server`, `antigravity-cli`) on one **provider family**
+(ADR-791: `claude`, `openrouter`, `openai`, `google`) with one **access kind** (`subscription`, `api_key`,
+`platform`). Only the rows of `ALLOWED` exist; every other code - the task's creation (`agent_hub.agents.pinning`),
+the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.scheduler.load`), the access decision
+(`agent_hub.models.access`) - asks this module, and `GET /v1/workgroups/{wg}` publishes the table as
+`agent_combinations` so that no client keeps a copy of it (KONZEPT E-71).
+
+- `RUNTIME_FEATURES`: the device feature a runner announces when its device can run the program (ADR-060 decision 6,
+  `agent_hub.device.features`); the first program needs none - every runner runs it.
+- `RELAYED_FAMILIES`: the families whose keys and logins never reach a runner device (KONZEPT E-62, the owner's
+  decision of 2026-12-12 on ADR-538): their sessions reach the model only through the central model relay of ADR-538
+  section 3 (`agent_hub.agents.relay`).
+- `model_allowed`: the model of a combination. A family of the first program takes a model the catalog allows for the
+  combination's access kind (`ModelCatalog.allowed`); a relayed family takes none yet - its program runs its own default
+  model (the catalog names no model of those families; ADR-1027 leaves the list to the relay).
+- `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
+  the program's runtime, no credential of the combination, no relay, or the feature switched off. Nothing falls back to
+  another combination (the owner's decision 6 of 2026-12-12): the session fails visibly.
+- `OPEN`: the subscription combinations of the relayed families, refused until the owner decides (`refuse_open`,
+  `409 combination_unavailable` with the reason `owner_decision_open`, ADR-1027 section 12).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from agent_hub.config import ModelCatalog
+from agent_hub.device.features import AGENT_ANTIGRAVITY, AGENT_CODEX
+from agent_hub.errors import HubError
+
+CLAUDE_CODE, CODEX, ANTIGRAVITY = "claude-code", "codex-app-server", "antigravity-cli"
+PROGRAMS = (CLAUDE_CODE, CODEX, ANTIGRAVITY)
+CLAUDE, OPENROUTER, OPENAI, GOOGLE = "claude", "openrouter", "openai", "google"
+FAMILIES = (CLAUDE, OPENROUTER, OPENAI, GOOGLE)
+SUBSCRIPTION, API_KEY, PLATFORM = "subscription", "api_key", "platform"
+ACCESS_KINDS = (SUBSCRIPTION, API_KEY, PLATFORM)
+RUNTIME_FEATURES = {CODEX: AGENT_CODEX, ANTIGRAVITY: AGENT_ANTIGRAVITY}
+"""The device feature of each program that not every runner runs (`agent_hub.scheduler.load.runtime_of`)."""
+RELAYED_FAMILIES = frozenset({OPENAI, GOOGLE})
+"""The families served only through the central model relay (module docstring): never a credential on a runner."""
+
+UNAVAILABLE = "combination_unavailable"
+"""The session failure reason and the scheduling reason of a combination that cannot run (module docstring)."""
+DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF = "device_runtime", "credential", "relay", "feature_off"
+DETAILS = (DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF)
+"""Why a combination cannot run: no device announces the program's runtime (`device_runtime`), the owner has no
+record of the access kind (`credential`), no relay is configured for a relayed family (`relay`), or the feature
+`multi_agent` is off while the task's program is not the first one (`feature_off`)."""
+
+
+@dataclass(frozen=True, order=True)
+class Combination:
+    """One row of `ALLOWED`: the agent program, the provider family and the access kind."""
+
+    program: str
+    family: str
+    kind: str
+
+    def as_json(self, model_id: str | None) -> dict[str, Any]:
+        """`combination` of a task answer and `agent_default` of a workgroup answer, with the model (null: the
+        program's default)."""
+        return {
+            "agent_program": self.program,
+            "provider_family": self.family,
+            "access_kind": self.kind,
+            "model_id": model_id,
+        }
+
+    @property
+    def runtime_feature(self) -> str | None:
+        """The device feature a device needs to run the program (`RUNTIME_FEATURES`), None for the first program."""
+        return RUNTIME_FEATURES.get(self.program)
+
+    @property
+    def relayed(self) -> bool:
+        """The family reaches its model only through the central relay (`RELAYED_FAMILIES`)."""
+        return self.family in RELAYED_FAMILIES
+
+
+ALLOWED = (
+    Combination(CLAUDE_CODE, CLAUDE, SUBSCRIPTION),
+    Combination(CLAUDE_CODE, CLAUDE, API_KEY),
+    Combination(CLAUDE_CODE, OPENROUTER, PLATFORM),
+    Combination(CODEX, OPENAI, SUBSCRIPTION),
+    Combination(CODEX, OPENAI, API_KEY),
+    Combination(ANTIGRAVITY, GOOGLE, SUBSCRIPTION),
+    Combination(ANTIGRAVITY, GOOGLE, API_KEY),
+)
+"""Every allowed combination (ADR-1027, the owner's decisions 2 to 5 of 2026-12-12), in the order clients list them."""
+OPEN = frozenset(item for item in ALLOWED if item.relayed and item.kind == SUBSCRIPTION)
+"""The combinations whose use waits for the owner (ADR-1027 section 12 b and c: a subscription login of a relayed
+family cannot reach its model through the relay without its token reaching the VM): a task pin, a workgroup default,
+a record and a login of them are refused with `UNAVAILABLE` and the reason `OWNER_DECISION_OPEN` (`refuse_open`)."""
+OWNER_DECISION_OPEN = "owner_decision_open"
+REASON = "reason"
+"""The one key of the detail of an error `409 combination_unavailable` of the hub's API (03-api.md section 4.6.7):
+`{"reason": "feature_off" | "owner_decision_open"}`; a session names its detail in `combination_detail`."""
+FIELDS = ("agent_program", "provider_family", "access_kind")
+"""The request fields of a combination, in the order of `Combination`."""
+
+
+def find(program: object, family: object, kind: object) -> Combination | None:
+    """The allowed combination of the three values, None for any other."""
+    return next((item for item in ALLOWED if (item.program, item.family, item.kind) == (program, family, kind)), None)
+
+
+def unavailable(reason: str) -> HubError:
+    """The error `409 combination_unavailable` with its detail (`REASON`)."""
+    return HubError(UNAVAILABLE, detail={REASON: reason})
+
+
+def refuse_open(combination: Combination) -> None:
+    """`409 combination_unavailable` with the reason `owner_decision_open` for a combination of `OPEN`."""
+    if combination in OPEN:
+        raise unavailable(OWNER_DECISION_OPEN)
+
+
+def pointers(program: object, family: object, kind: object, prefix: str = "") -> list[str]:
+    """The pointers of a combination that is not allowed (`400 request_invalid`): each value that is no known one,
+    else - three known values that are no row - the family and the kind, which follow from the program."""
+    named = zip(FIELDS, (program, family, kind), (PROGRAMS, FAMILIES, ACCESS_KINDS), strict=True)
+    unknown = [f"{prefix}/{name}" for name, value, known in named if value not in known]
+    if unknown:
+        return unknown
+    if find(program, family, kind) is not None:
+        return []
+    if not any(item.program == program and item.family == family for item in ALLOWED):
+        return [f"{prefix}/provider_family", f"{prefix}/access_kind"]
+    return [f"{prefix}/access_kind"]
+
+
+def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | None) -> bool:
+    """`model` may be the model of `combination` (module docstring): none always; a family of the first program a
+    model its catalog allows for the access kind; a relayed family none yet."""
+    if model is None:
+        return True
+    if combination.relayed:
+        return False
+    return model in catalog.allowed.get(combination.kind, ())
+
+
+def published() -> list[dict[str, Any]]:
+    """`agent_combinations` of `GET /v1/workgroups/{wg}`: every allowed combination with the device feature it needs,
+    whether it runs through the relay, and `held` - why it cannot be chosen now (`owner_decision_open` for a
+    combination of `OPEN`, else null): the client shows what the hub holds and keeps no list of its own."""
+    return [
+        {
+            "agent_program": item.program,
+            "provider_family": item.family,
+            "access_kind": item.kind,
+            "runtime_feature": item.runtime_feature,
+            "relayed": item.relayed,
+            "held": OWNER_DECISION_OPEN if item in OPEN else None,
+        }
+        for item in ALLOWED
+    ]

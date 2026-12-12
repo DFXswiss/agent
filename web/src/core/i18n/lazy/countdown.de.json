@@ -29,6 +29,7 @@
   "reason.load_unknown": "Kein Gerät meldet seine Auslastung – die Aufgabe startet, sobald eines eine aktuelle Messung sendet.",
   "reason.platform_access_required": "Diese Organisation hat noch kein Ausführungsgerät – DFX wurde benachrichtigt.",
   "reason.device_failed": "Unterbrochen: Gerät ausgefallen – die Aufgabe läuft weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
+  "reason.combination_unavailable": "Noch kein Gerät dieser Workgroup kann das Agentenprogramm dieses Tasks ausführen – die Aufgabe startet, sobald eines es kann.",
   "chosen-device": "Gerät",
   "assign-device": "Gerät zuweisen",
   "ask-admin": "Ein Admin der Organisation kann eines zuweisen.",

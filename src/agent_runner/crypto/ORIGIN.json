@@ -57,6 +57,12 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/central_credential.py",
+      "sha256": "7486ac31d2f3f4b9266b81ad8ca1a17d0538ccd74fa257eb14e9081520b688ac",
+      "source": "src/agent_hub/crypto/central_credential.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/context.py",
       "sha256": "1a41fc2caed2550573a42452748c8c9488c0849eb9f644a5b1f92ac22a3f46f2",
       "source": "src/agent_hub/crypto/context.py"
@@ -400,6 +406,12 @@
       "copy_sha256": "94eb4053d7d166a9e93d456ba94fe7902dbac1a475a25dcc01380252a2d69ea2",
       "sha256": "f9fd14a2b2d22e35a0f6cb711c309c99921c10c33166f46ed72b52db3a75f716",
       "source": "tests/platform/hub/crypto/test_central.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/test_central_credential.py",
+      "copy_sha256": "25f310c918b9b40bac3471cf0f5903d522c8de31f95ec4d0b57e6a77f840438a",
+      "sha256": "561032e901c90364bc56b887e02e50ef56c059c003090f22ec2165404f5b7b7e",
+      "source": "tests/platform/hub/crypto/test_central_credential.py"
     },
     {
       "copy": "tests/platform/runner/crypto/test_formats.py",

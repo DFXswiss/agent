@@ -1,0 +1,26 @@
+{
+  "record": {
+    "header": {
+      "v": 1,
+      "alg": "HPKE-A256GCM-HKDF",
+      "id": "01930050-0000-7000-8000-000000000050",
+      "owner": "0193000a-0000-7000-8000-00000000000a",
+      "kind": "openai_api_key",
+      "version": 1,
+      "author": "0193000a-0000-7000-8000-00000000000a",
+      "ts": "2026-12-12T12:00:00.000Z",
+      "recipients": [
+        {
+          "device": "0193002d-0000-7000-8000-000000000042",
+          "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+      "nonce": "FhYWFhYWFhYWFhYW",
+      "epoch": 1
+    },
+    "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+    "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+  },
+  "expected_version": 0
+}

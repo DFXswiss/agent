@@ -1,0 +1,7 @@
+{
+  "summary": "POST /v1/sessions takes agent_program (claude-code, codex-app-server, antigravity-cli; absent: claude-code) and runs exactly that program or answers 409 combination_unavailable with detail.cause relay or device_runtime (ADR-1027).",
+  "parts": [
+    "contracts/guest/sessions-create.request.json",
+    "contracts/guest/error.response.json"
+  ]
+}

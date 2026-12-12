@@ -10,7 +10,8 @@ conversation, null while nothing was reported; ADR-072 section 7). `github_ident
 for the session (ADR-078 section 3, null without a choice); a task row's `model_id` the model chosen for the task
 (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on and
 `binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
-its first transition that reported a model access);
+its first transition that reported a model access); `combination_detail`, only while its reason is
+`combination_unavailable`, names the missing part of its task's combination (ADR-1027 section 6, `SESSION_COLUMNS`);
 `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
 ADR-083 section 2). `interrupted_at` is set while the session's device has failed (ADR-087 section 2, null otherwise
@@ -139,13 +140,17 @@ TASK_COLUMNS = (
     " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
-    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    " (SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
+    " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id)"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always)."""
+merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), and
+the combination the task is pinned to (ADR-1027, `agent_hub.agents.pinning`; `combination` only for a pinned task:
+a task without a pin runs as before and names none)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -193,8 +198,14 @@ SESSION_COLUMNS = (
     " recovery_cause, recovery_attempt,"
     " CASE WHEN recovery_of IS NOT NULL AND device_id IS NULL AND state = 'requested' THEN not_before END,"
     " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"
-    " END"
+    " END,"
+    " CASE WHEN state_reason = 'combination_unavailable' THEN COALESCE((SELECT a.cause ->> 'detail'"
+    " FROM hub.session_access a WHERE a.session_id = hub.session.id), 'device_runtime') END"
 )
+"""The session columns: `SESSION_FIELDS`, then `combination_detail` (ADR-1027 section 6; only while the session's
+reason is `combination_unavailable`): the detail of the hub's access order that names the missing part (`relay`,
+`credential`, `feature_off`), else `device_runtime` - the session waits unplaced because no device announces the
+runtime of the task's program (`agent_hub.scheduler.load.no_runtime`), and has no order yet."""
 USAGE_FIELDS = (
     "requests",
     "input_tokens",
@@ -272,7 +283,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
-    device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended, combination = row[len(TASK_FIELDS) :]
+    if combination is not None:
+        found["combination"] = combination
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
@@ -318,8 +331,11 @@ def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list
     ids = [str(row[0]) for row in found_rows]
     effective = profiles.effective_many(connection, ids) if ids else {}
     result = []
-    for session_id, row in zip(ids, found_rows, strict=True):
+    for session_id, full in zip(ids, found_rows, strict=True):
+        row, detail = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS)]
         found = _zip(SESSION_FIELDS, row)
+        if detail is not None:
+            found["combination_detail"] = detail
         state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)
         found.update(session_facts(state))
         clock = state not in FINAL and state != SUSPENDED

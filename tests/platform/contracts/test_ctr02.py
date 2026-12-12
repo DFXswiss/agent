@@ -67,10 +67,10 @@ SPEC_GUEST = {
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
-        # contracts/changes/GUEST-FSCRYPT.md; boot_key of the answer:
-        # contracts/changes/ADR-538-P3-boot-key.md
-        "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile fs_key",
+        # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
+        # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md
+        "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
+        " initial_prompt limits profile fs_key",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -104,6 +104,11 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     # a voice message, transcribed by the guest (ADR-835)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
+    # a picture or a file (ADR-908)
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
+        "data name type caption album prompt_id",
+        "event_id scope_seq session_id",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (

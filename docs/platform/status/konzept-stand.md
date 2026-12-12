@@ -15,6 +15,9 @@
   Abschnitt 2.5 notiert. Wo Abschnitt 2.5 (E-39) und Abschnitt 4 (Kette 3) „ADR-101“ für die Fernsteuerung auf
   `ad5f2026-vnc` nennen, ist das die Nummer jenes Branches; auf `develop` ist 101 der Tresor, die Fernsteuerung braucht
   eine freie Nummer. Die Tabellen unten bleiben beim Stand vom 26.11.
+- **Nachtrag 2026-12-12 (ADR-1027):** Amended by ADR-1027 (owner decision 12.12.2026): [§4 P1](../KONZEPT.md#k-4-b1)
+  erlaubt neben Claude Code auch Codex und die Antigravity CLI `agy`. Für Claude Code bleibt der Punkt erledigt; die
+  neuen Programme sind in Arbeit (PR #1027) und nicht nachgewiesen. Die Zählung unten bleibt beim Stand `232b3fa7ce`.
 - **Produktion** (2026-11-26, 17 Uhr, Angabe des Auftraggebers): Hub und Weboberfläche auf `develop`-Commit
   `9273856bb`, Runner und Gast auf Release 34 (`682fc189`). Was danach auf `develop` kam, ist noch nicht live
   ([Abschnitt 5](#5-produktionsstand)).
@@ -99,7 +102,7 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
 | [§3 P6](../KONZEPT.md#k-3-b6) bereit in < 10 s | erledigt | R-3.10; ADR-009; PERF-01, PERF-02 in exklusiven Läufen (FINAL.md) | Restrisiko: Klon-Schritt 5,85–5,96 s von 6 s (FINAL.md). In Arbeit: ein warmer VM-Platz je Gerät über alle Arten (Änderung an ADR-009) | `ad5f2026-pool-one` | – | – |
 | [§3 P7](../KONZEPT.md#k-3-b7) Countdown, echter Status | erledigt | R-3.11, R-3.12; E2E-06, -07, -38 | – | – | – | – |
 | [§3 P8](../KONZEPT.md#k-3-b8) Serverzuordnung | erledigt | R-3.13 (Rollen Hub- und Runner-Gerät); E2E-32 | Kapazitätsteil durch E-35 ersetzt, dort blockiert | – | – | E-35 |
-| [§4 P1](../KONZEPT.md#k-4-b1) nur Claude Code | erledigt | R-4.1; E2E-06 | – | – | – | – |
+| [§4 P1](../KONZEPT.md#k-4-b1) nur Claude Code | erledigt | R-4.1; E2E-06 | Amended by [ADR-1027](../adr/1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): Codex und die Antigravity CLI `agy` (Gemini 4 Neon) als weitere Agentenprogramme, je Task fest gewählt, hinter dem Schalter `multi_agent` – in Arbeit, nicht nachgewiesen; lauffähig erst mit dem Relay-Teil von ADR-538 P3 | `feat/multi-agent-codex-gemini` (PR #1027) | L | Relay von ADR-538 P3; offene Punkte von ADR-1027 §12 |
 | [§4 P2](../KONZEPT.md#k-4-b2) eigenes Abo oder API-Key | erledigt | R-4.2, R-4.3; [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); E2E-27, -28 | – | – | – | – |
 | [§4 P3](../KONZEPT.md#k-4-b3) Mail-Login-Automatik wiederverwenden | teilweise | R-4.4; ADR-011; `src/agent_runner/login/requests.py`; E2E-28 (nur hermetisch) | Gegen die echten Anmeldeseiten nie live geprüft; dort fällt die Automatik auf das Weiterreichen des Setup-Tokens zurück (ACC-FINAL Entscheid 8, FINAL.md Restrisiken) | `ad5f2026-kor-73` (Anmeldung mit eigenem Postfach und Browser-Sandbox) | S | E-33, E-39; Live-Anmeldung durch eine Person |
 | [§4 P4](../KONZEPT.md#k-4-b4) OpenRouter, DeepSeek | erledigt | R-4.5, R-4.6; ADR-010; E2E-27, LIVE-01 | – | – | – | – |

@@ -1,0 +1,5 @@
+{
+  "step": "authorize",
+  "url": "https://auth.example.com/device",
+  "user_code": "ABCD-1234"
+}

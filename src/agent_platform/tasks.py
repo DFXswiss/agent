@@ -360,13 +360,18 @@ def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
     """Device, VM, state, the hub's `running`, the model it runs on (`model_id`, ADR-641) and its binding (`binding`,
     `sessions.binding_of`, ADR-791) of the task's main session (`main_session_id` among `sessions`), None without
-    one."""
+    one; `combination_detail` only while the hub names the missing part of the task's combination (ADR-1027)."""
     session = _main_row(answer)
     if session is None:
         return None
     keys = ("session_id", "state", "running", "device_id", "vm_id")
     found = {key: session.get(key) for key in keys}
-    return {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
+    shown = {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
+    # ADR-1027 section 6: the missing part of the task's combination, as the hub names it (only while it is missing)
+    detail = session.get("combination_detail")
+    if isinstance(detail, str):
+        shown["combination_detail"] = detail
+    return shown
 
 
 def _time(value: object) -> str | None:
@@ -672,6 +677,13 @@ def _opened(
     return events, len(items) - len(events)
 
 
+def combination_of(row: dict[str, Any]) -> dict[str, Any]:
+    """`combination` of `task show` (ADR-1027): the agent program, provider family, access kind and model the task is
+    pinned to, as the hub answers it - only for a pinned task (the hub names none for another)."""
+    found = row.get("combination")
+    return {"combination": found} if isinstance(found, dict) else {}
+
+
 def task_show(account: Account, task: str, limit: int | None = None, before: int | None = None) -> dict[str, Any]:
     """The task row and its chat - the newest `limit` (default `SHOW_DEFAULT`) chat events below the position
     `before` (default: the newest), opened and verified, with `next_before` for the older ones - and where its main
@@ -705,6 +717,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "task": {
             **{key: row.get(key) for key in keys},
             "model_id": model_of(row.get("model_id")),
+            **combination_of(row),
             **agent_fields(agents, row),
             **ticket,
         },

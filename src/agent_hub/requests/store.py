@@ -66,10 +66,11 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import hosted
+from agent_hub.agents import combinations, hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.central import store as central
 from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, is_eligible
 from agent_hub.credentials.records import device_key, identity_key
@@ -85,6 +86,13 @@ PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answere
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TELEGRAM_LINK = "telegram.link"
+MODEL_CHECK, MODEL_LOGIN = "model.check", "model.login"
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
+"""The kinds the hub offers only to a valid central executor (ADR-1027, ADR-538 section 2: "The hub offers these
+device requests only to a central executor"): the check and the subscription login of the model-access records that
+never go through a runner device (`agent_hub.model_credentials.store`). Until the owner decides ADR-1027 section 12 b
+and c, a `model.login` is refused at once with `409 combination_unavailable` and the reason `owner_decision_open`
+(`create_request`): its only purpose is a subscription login of a relayed family."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
 ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
@@ -105,6 +113,8 @@ REQUEST_KINDS = frozenset(
         "process.profile",
         "terminal.attach",
         TELEGRAM_LINK,
+        MODEL_CHECK,
+        MODEL_LOGIN,
     }
 )
 MAX_ENVELOPE_CT_CHARS = 349526
@@ -115,6 +125,7 @@ CREDENTIAL_KINDS = {
     "github.connect": frozenset({"github"}),
     "claude.login": frozenset({"claude_subscription"}),
     TELEGRAM_LINK: frozenset({"telegram_bot"}),
+    MODEL_LOGIN: frozenset({"openai_subscription", "google_subscription"}),
 }
 """The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1)."""
 
@@ -369,6 +380,26 @@ def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UU
     return user_id
 
 
+def require_central(connection: Connection, device_id: UUID, root_key: bytes) -> None:
+    """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2):
+    `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
+    device_not_assigned` for any other device - every runner device."""
+    if central.is_executor(connection, device_id, root_key):
+        return
+    if not central.executors(connection, root_key):
+        raise HubError("conflict", detail={"reason": "central_unavailable"})
+    raise HubError("device_not_assigned")
+
+
+def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
+    """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription logins of the
+    relayed families, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a
+    `model.check` goes to a valid central executor only (`require_central`)."""
+    if header["kind"] == MODEL_LOGIN:
+        raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
+    require_central(connection, UUID(cast(str, header["device"])), root_key)
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -378,11 +409,15 @@ def create_request(
     org_id: UUID | None = None,
     sender: UUID | None = None,
     slot: UUID | None = None,
+    root_key: bytes = b"",
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
-    a root; a `telegram.link` always takes the user)."""
+    a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
+    certificates of a kind of `CENTRAL_ONLY`."""
     header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
+    if header["kind"] in CENTRAL_ONLY:
+        _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
     _lock_user(connection, user_id)
     request_id = UUID(cast(str, header["id"]))
@@ -486,30 +521,41 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
     }
 
 
-def _addressed(connection: Connection, device_id: UUID, request_id: UUID) -> RequestRow:
-    """The request, locked after its root (the lock order of `end_chain`, so no deadlock with it)."""
+def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_key: bytes) -> RequestRow:
+    """The request, locked after its root (the lock order of `end_chain`, so no deadlock with it); a request of a kind
+    of `CENTRAL_ONLY` only while the device is still a valid central executor."""
     found = load(connection, request_id)
     if found is not None and found.follows:
         load(connection, found.root, lock=True)
     row = load(connection, request_id, lock=True)
     if row is None or row.device_id != device_id or not is_eligible(connection, device_id, row.user_id):
         raise HubError("not_found")
+    if row.kind in CENTRAL_ONLY and not central.is_executor(connection, device_id, root_key):
+        raise HubError("not_found")
     return row
 
 
-def device_fetch(connection: Connection, device_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
+def device_fetch(
+    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, root_key: bytes = b""
+) -> dict[str, Any]:
     """`GET /v1/device/requests/{id}`: the envelope for the addressed device; a pending request becomes `delivered`."""
-    row = _addressed(connection, device_id, request_id)
+    row = _addressed(connection, device_id, request_id, root_key)
     if row.state == PENDING and row.active(now):
         _set_state(connection, row, DELIVERED, now=now, actor=Actor("device", device_id))
     return {"envelope": json.loads(row.envelope)}
 
 
 def add_response(
-    connection: Connection, device_id: UUID, request_id: UUID, envelope: dict[str, Any], now: datetime
+    connection: Connection,
+    device_id: UUID,
+    request_id: UUID,
+    envelope: dict[str, Any],
+    now: datetime,
+    *,
+    root_key: bytes = b"",
 ) -> Responded:
     """`POST /v1/device/requests/{id}/responses` (module docstring)."""
-    row = _addressed(connection, device_id, request_id)
+    row = _addressed(connection, device_id, request_id, root_key)
     try:
         header = request_format.verify_response(envelope, device_key(connection, device_id))
     except CryptoError as error:

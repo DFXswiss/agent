@@ -1,0 +1,712 @@
+"""Bounded Codex app-server stdio protocol for an injected trusted transport (ADR-1027 section 9; carried over from
+#431 by joshuakrueger-dfx).
+
+``CodexStdioSession`` owns only the structured exchange with an already-running app-server process.  It never
+starts a process and never receives credentials.  ``sessions.SessionManager`` may inject the transport of the
+optional, capability-gated systemd unit; without the exact root-owned image attestation Claude remains the only
+enabled runtime.  Image and sandbox acceptance remain independent requirements under ADR-021.
+
+The protocol is one JSON object per UTF-8 line.  Initialization starts one thread with fixed provider, approval and
+sandbox selections.  Prompt text is used only as the text item of ``turn/start``; it cannot select a thread, model,
+provider or permission.  Server requests are never executed.  A representable request id receives one generic
+``Unsupported`` error without reflecting its method, parameters or diagnostics.
+
+Every public failure is a ``ProtocolFailure`` containing only a typed code.  In particular, app-server errors and
+``response.failed`` payloads are never forwarded.  Lines, messages, prompts, remembered prompt ids and normalized
+assistant output are bounded.  A prompt id is consumed before dispatch, so retrying it can never start a second
+turn, including after a write, read or protocol failure.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import math
+import os
+import re
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from enum import StrEnum
+from typing import Any, Protocol, TypeGuard
+
+from agent_guest.transcript import MAX_TEXT, Record, cut
+
+CLIENT_NAME = "agent-guest"
+CLIENT_VERSION = "1"
+MODEL_PROVIDER = "agent-gateway"
+APPROVAL_POLICY = "never"
+SANDBOX_MODE = "workspace-write"
+MAX_LINE = 1024 * 1024
+READ_CHUNK = 64 * 1024
+MAX_MESSAGES = 65536
+MAX_PROMPT = MAX_TEXT
+REMEMBERED_PROMPTS = 256
+"""Outcomes kept for the replay of a repeated prompt ID: a bound of memory, not of the session - the oldest outcome is
+forgotten for a new one, and no prompt is ever refused for the count."""
+MAX_REQUEST_ID = 9007199254740991
+DEFAULT_TIMEOUT = 30.0
+UNSUPPORTED_CODE = -32601
+UNSUPPORTED_MESSAGE = "Unsupported"
+
+_PROMPT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+_PROTOCOL_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,256}")
+_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}")
+
+
+class FailureCode(StrEnum):
+    """Stable failure categories; none contains app-server or transport detail."""
+
+    INVALID_CONFIGURATION = "invalid_configuration"
+    INVALID_PROMPT = "invalid_prompt"
+    PROMPT_CONFLICT = "prompt_conflict"
+    NOT_STARTED = "not_started"
+    ALREADY_RUNNING = "already_running"
+    NO_ACTIVE_TURN = "no_active_turn"
+    TURN_NOT_STARTED = "turn_not_started"
+    CLOSED = "closed"
+    TIMEOUT = "timeout"
+    PROCESS_EXITED = "process_exited"
+    PARTIAL_READ = "partial_read"
+    READ_FAILED = "read_failed"
+    WRITE_FAILED = "write_failed"
+    LINE_TOO_LARGE = "line_too_large"
+    INVALID_ENCODING = "invalid_encoding"
+    INVALID_MESSAGE = "invalid_message"
+    MESSAGE_LIMIT = "message_limit"
+    RESPONSE_FAILED = "response_failed"
+    PROTOCOL_ERROR = "protocol_error"
+    TURN_FAILED = "turn_failed"
+    INTERRUPTED = "interrupted"
+    CALLBACK_FAILED = "callback_failed"
+    TEARDOWN_FAILED = "teardown_failed"
+
+
+@dataclass(frozen=True)
+class ProtocolFailure:
+    code: FailureCode
+
+
+@dataclass(frozen=True)
+class ThreadConfig:
+    """Trusted per-unit selection.  Provider, approvals and sandbox are intentionally not fields."""
+
+    model_id: str
+    workspace: str
+    developer_instructions: str | None = None
+
+
+@dataclass(frozen=True)
+class OpenResult:
+    thread_id: str | None = None
+    failure: ProtocolFailure | None = None
+    replayed: bool = False
+
+
+@dataclass(frozen=True)
+class TurnResult:
+    prompt_id: str
+    thread_id: str | None = None
+    turn_id: str | None = None
+    record: Record | None = None
+    failure: ProtocolFailure | None = None
+    truncated: bool = False
+    replayed: bool = False
+
+
+@dataclass(frozen=True)
+class InterruptResult:
+    thread_id: str | None = None
+    turn_id: str | None = None
+    request_id: int | None = None
+    sent: bool = False
+    replayed: bool = False
+    failure: ProtocolFailure | None = None
+
+
+@dataclass(frozen=True)
+class TeardownResult:
+    already_closed: bool
+    failure: ProtocolFailure | None = None
+
+
+class StdioTransport(Protocol):
+    """The process holder's already-confined byte transport; ``read`` returns ``b\"\"`` at EOF."""
+
+    def write(self, data: bytes) -> None: ...
+
+    def read(self, size: int, timeout: float) -> bytes: ...
+
+    def close(self) -> None: ...
+
+
+@dataclass
+class _ActiveTurn:
+    thread_id: str
+    prompt_id: str
+    turn_index: int
+    turn_id: str | None = None
+    interrupt_request_id: int | None = None
+
+
+@dataclass
+class CodexStdioSession:
+    """One initialized app-server thread and its sequential turns."""
+
+    transport: StdioTransport
+    config: ThreadConfig
+    clock: Callable[[], float] = time.monotonic
+    timeout: float = DEFAULT_TIMEOUT
+    # ``None`` intentionally preserves the injected command timeout for hermetic callers and tests.  The guest
+    # session owner supplies its already-enforced unit lifetime for production turns.
+    turn_timeout: float | None = None
+    _state_lock: threading.RLock = field(default_factory=threading.RLock, init=False)
+    _call_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _write_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _buffer: bytearray = field(default_factory=bytearray, init=False)
+    _next_request_id: int = field(default=1, init=False)
+    _thread_id: str | None = field(default=None, init=False)
+    _opened: OpenResult | None = field(default=None, init=False)
+    _active: _ActiveTurn | None = field(default=None, init=False)
+    _prompts: dict[str, tuple[str, TurnResult]] = field(default_factory=dict, init=False)
+    _turns: int = field(default=0, init=False)
+    _turn_ids: set[str] = field(default_factory=set, init=False)
+    _terminal: ProtocolFailure | None = field(default=None, init=False)
+    _closed: bool = field(default=False, init=False)
+
+    def start(self) -> OpenResult:  # noqa: PLR0911
+        """Initialize the client and start exactly one stable app-server thread."""
+        with self._call_lock:
+            with self._state_lock:
+                if self._opened is not None:
+                    if self._opened.failure is None:
+                        unavailable = self._unavailable()
+                        if unavailable is not None:
+                            return OpenResult(failure=unavailable)
+                    return replace(self._opened, replayed=True)
+                unavailable = self._unavailable()
+                if unavailable is not None:
+                    return OpenResult(failure=unavailable)
+            invalid = self._configuration_failure()
+            if invalid is not None:
+                result = OpenResult(failure=invalid)
+                with self._state_lock:
+                    self._opened = result
+                return result
+            deadline = self.clock() + self.timeout
+            request_id = self._request(
+                "initialize",
+                {"clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION}},
+                deadline,
+            )
+            if isinstance(request_id, ProtocolFailure):
+                return self._open_failed(request_id)
+            response = self._await_response(request_id, deadline)
+            if isinstance(response, ProtocolFailure):
+                return self._open_failed(response)
+            failure = self._notify("initialized", deadline)
+            if failure is not None:
+                return self._open_failed(failure)
+            request_id = self._request("thread/start", self._thread_params(), deadline)
+            if isinstance(request_id, ProtocolFailure):
+                return self._open_failed(request_id)
+            response = self._await_response(request_id, deadline)
+            if isinstance(response, ProtocolFailure):
+                return self._open_failed(response)
+            thread = response.get("thread")
+            thread_id = thread.get("id") if isinstance(thread, dict) else None
+            if not self._protocol_id(thread_id):
+                return self._open_failed(ProtocolFailure(FailureCode.PROTOCOL_ERROR))
+            result = OpenResult(thread_id=thread_id)
+            with self._state_lock:
+                self._thread_id = thread_id
+                self._opened = result
+            return result
+
+    def turn(  # noqa: PLR0911, PLR0912
+        self,
+        prompt_id: object,
+        text: object,
+        on_text: Callable[[str], None] | None = None,
+    ) -> TurnResult:
+        """Run one prompt on the live thread; a repeated ``prompt_id`` only replays its recorded outcome."""
+        if not isinstance(prompt_id, str):
+            return TurnResult(prompt_id="", failure=ProtocolFailure(FailureCode.INVALID_PROMPT))
+        digest = self._prompt_digest(text)
+        with self._state_lock:
+            prior = self._prompts.get(prompt_id)
+            if prior is not None:
+                if digest is not None and prior[0] == digest:
+                    return replace(prior[1], replayed=True)
+                return TurnResult(
+                    prompt_id=prompt_id,
+                    thread_id=self._thread_id,
+                    failure=ProtocolFailure(FailureCode.PROMPT_CONFLICT),
+                    replayed=True,
+                )
+            invalid = self._prompt_failure(prompt_id, text, digest)
+            if invalid is not None:
+                result = TurnResult(prompt_id=prompt_id, thread_id=self._thread_id, failure=invalid)
+                if self._rememberable_prompt_id(prompt_id):
+                    self._remember(prompt_id, (digest or "", result))
+                return result
+            assert isinstance(text, str)  # established by _prompt_failure
+            assert digest is not None  # established by _prompt_failure
+            unavailable = self._unavailable()
+            if unavailable is not None:
+                result = TurnResult(prompt_id=prompt_id, thread_id=self._thread_id, failure=unavailable)
+                self._remember(prompt_id, (digest, result))
+                return result
+            if self._thread_id is None:
+                result = TurnResult(prompt_id=prompt_id, failure=ProtocolFailure(FailureCode.NOT_STARTED))
+                self._remember(prompt_id, (digest, result))
+                return result
+            if self._active is not None:
+                return TurnResult(
+                    prompt_id=prompt_id,
+                    thread_id=self._thread_id,
+                    failure=ProtocolFailure(FailureCode.ALREADY_RUNNING),
+                )
+            self._turns += 1
+            active = _ActiveTurn(self._thread_id, prompt_id, self._turns)
+            self._active = active
+            placeholder = TurnResult(prompt_id=prompt_id, thread_id=self._thread_id)
+            self._remember(prompt_id, (digest, placeholder))
+        if not self._call_lock.acquire(blocking=False):
+            return self._finish_turn(active, ProtocolFailure(FailureCode.ALREADY_RUNNING))
+        try:
+            deadline = self.clock() + self.timeout
+            turn_id = self._start_turn(active, text, deadline)
+            if isinstance(turn_id, ProtocolFailure):
+                return self._finish_turn(active, turn_id, terminal=True)
+            with self._state_lock:
+                unavailable = None
+                if self._active is not active:
+                    unavailable = self._unavailable() or ProtocolFailure(FailureCode.CLOSED)
+                duplicate = turn_id in self._turn_ids
+                if unavailable is None and not duplicate:
+                    self._turn_ids.add(turn_id)
+                    active.turn_id = turn_id
+            if unavailable is not None:
+                return self._finish_turn(active, unavailable)
+            if duplicate:
+                failure = ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+                return self._finish_turn(active, failure, terminal=True)
+            # One absolute budget for the accepted turn: unrelated, malformed or foreign packets never renew it.
+            turn_timeout = self.timeout if self.turn_timeout is None else self.turn_timeout
+            return self._run_turn(active, on_text, self.clock() + turn_timeout)
+        finally:
+            self._call_lock.release()
+
+    def _start_turn(self, active: _ActiveTurn, text: str, deadline: float) -> str | ProtocolFailure:
+        request_id = self._request(
+            "turn/start",
+            {
+                "threadId": active.thread_id,
+                "input": [{"type": "text", "text": text, "text_elements": []}],
+            },
+            deadline,
+        )
+        if isinstance(request_id, ProtocolFailure):
+            return request_id
+        response = self._await_response(request_id, deadline)
+        if isinstance(response, ProtocolFailure):
+            return response
+        turn = response.get("turn")
+        turn_id = turn.get("id") if isinstance(turn, dict) else None
+        if not self._protocol_id(turn_id):
+            return ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+        return turn_id
+
+    def interrupt(self) -> InterruptResult:
+        """Request interruption of the active turn once; the turn reader owns the response and completion event."""
+        with self._state_lock:
+            unavailable = self._unavailable()
+            if unavailable is not None:
+                return InterruptResult(failure=unavailable)
+            active = self._active
+            if active is None:
+                return InterruptResult(failure=ProtocolFailure(FailureCode.NO_ACTIVE_TURN))
+            if active.turn_id is None:
+                return InterruptResult(
+                    thread_id=active.thread_id,
+                    failure=ProtocolFailure(FailureCode.TURN_NOT_STARTED),
+                )
+            if active.interrupt_request_id is not None:
+                return InterruptResult(
+                    thread_id=active.thread_id,
+                    turn_id=active.turn_id,
+                    request_id=active.interrupt_request_id,
+                    sent=True,
+                    replayed=True,
+                )
+            request_id = self._take_request_id()
+            active.interrupt_request_id = request_id
+            thread_id, turn_id = active.thread_id, active.turn_id
+        failure = self._send(
+            {
+                "id": request_id,
+                "method": "turn/interrupt",
+                "params": {"threadId": thread_id, "turnId": turn_id},
+            },
+            self.clock() + self.timeout,
+        )
+        if failure is not None:
+            self._terminate(failure)
+            return InterruptResult(thread_id=thread_id, turn_id=turn_id, request_id=request_id, failure=failure)
+        return InterruptResult(thread_id=thread_id, turn_id=turn_id, request_id=request_id, sent=True)
+
+    def teardown(self) -> TeardownResult:
+        """Close only the injected transport; the trusted unit manager remains responsible for the process/unit."""
+        with self._state_lock:
+            if self._closed:
+                return TeardownResult(already_closed=True)
+            self._closed = True
+            self._active = None
+        try:
+            self.transport.close()
+        except Exception:
+            failure = ProtocolFailure(FailureCode.TEARDOWN_FAILED)
+            with self._state_lock:
+                self._terminal = failure
+            return TeardownResult(already_closed=False, failure=failure)
+        return TeardownResult(already_closed=False)
+
+    def _run_turn(  # noqa: PLR0911, PLR0912
+        self,
+        active: _ActiveTurn,
+        on_text: Callable[[str], None] | None,
+        deadline: float,
+    ) -> TurnResult:
+        parts: list[str] = []
+        size = 0
+        truncated = False
+        for _ in range(MAX_MESSAGES):
+            message = self._read_message(deadline)
+            if isinstance(message, ProtocolFailure):
+                return self._finish_turn(active, message, truncated=truncated, terminal=True)
+            failure = self._deny_server_request(message, deadline)
+            if failure is not None:
+                return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+            method = message.get("method")
+            if isinstance(method, str) and "id" in message:
+                continue  # server request; it was denied above and is never executed as a notification
+            params = message.get("params")
+            if method == "response.failed":
+                if isinstance(params, dict):
+                    turn = params.get("turn")
+                    nested_turn_id = turn.get("id") if isinstance(turn, dict) else None
+                    turn_id = params.get("turnId", nested_turn_id)
+                    if ("threadId" in params and params.get("threadId") != active.thread_id) or (
+                        ("turnId" in params or nested_turn_id is not None) and turn_id != active.turn_id
+                    ):
+                        continue
+                failure = ProtocolFailure(FailureCode.RESPONSE_FAILED)
+                return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+            if method == "item/agentMessage/delta":
+                if not self._matches(params, active):
+                    continue
+                delta = params.get("delta") if isinstance(params, dict) else None
+                if not isinstance(delta, str):
+                    failure = ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+                    return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+                normalized = delta.encode("utf-8", "replace").decode("utf-8")
+                accepted, cut_here = cut(normalized, max(0, MAX_TEXT - size))
+                truncated = truncated or cut_here
+                if accepted:
+                    parts.append(accepted)
+                    size += len(accepted.encode("utf-8"))
+                    if on_text is not None:
+                        try:
+                            on_text(accepted)
+                        except Exception:
+                            failure = ProtocolFailure(FailureCode.CALLBACK_FAILED)
+                            return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+                continue
+            if method == "turn/completed":
+                if not self._matches(params, active):
+                    continue
+                turn = params.get("turn") if isinstance(params, dict) else None
+                status = turn.get("status") if isinstance(turn, dict) else None
+                if status != "completed":
+                    code = FailureCode.INTERRUPTED if status == "interrupted" else FailureCode.TURN_FAILED
+                    return self._finish_turn(active, ProtocolFailure(code), truncated=truncated)
+                body: dict[str, Any] = {
+                    "message_id": active.turn_id,
+                    "role": "assistant",
+                    "text": "".join(parts),
+                    "turn": active.turn_index,
+                    "stop_reason": "completed",
+                }
+                if truncated:
+                    body["truncated"] = True
+                record = Record("session.output", body, active.turn_id or "")
+                return self._finish_turn(active, None, record=record, truncated=truncated)
+            # Responses to an interrupt, duplicate request responses, old completions and every unrelated
+            # notification are data for another exchange and have no effect on this turn.
+        failure = ProtocolFailure(FailureCode.MESSAGE_LIMIT)
+        return self._finish_turn(active, failure, truncated=truncated, terminal=True)
+
+    def _finish_turn(
+        self,
+        active: _ActiveTurn,
+        failure: ProtocolFailure | None,
+        *,
+        record: Record | None = None,
+        truncated: bool = False,
+        terminal: bool = False,
+    ) -> TurnResult:
+        result = TurnResult(
+            prompt_id=active.prompt_id,
+            thread_id=active.thread_id,
+            turn_id=active.turn_id,
+            record=record,
+            failure=failure,
+            truncated=truncated,
+        )
+        with self._state_lock:
+            remembered = self._prompts.get(active.prompt_id)
+            digest = "" if remembered is None else remembered[0]
+            self._prompts[active.prompt_id] = (digest, result)
+            if self._active is active:
+                self._active = None
+        if terminal and failure is not None:
+            self._terminate(failure)
+        return result
+
+    def _open_failed(self, failure: ProtocolFailure) -> OpenResult:
+        result = OpenResult(failure=failure)
+        with self._state_lock:
+            self._opened = result
+        self._terminate(failure)
+        return result
+
+    def _await_response(  # noqa: PLR0911
+        self, request_id: int, deadline: float
+    ) -> dict[str, Any] | ProtocolFailure:
+        for _ in range(MAX_MESSAGES):
+            message = self._read_message(deadline)
+            if isinstance(message, ProtocolFailure):
+                return message
+            failure = self._deny_server_request(message, deadline)
+            if failure is not None:
+                return failure
+            if isinstance(message.get("method"), str) and "id" in message:
+                continue  # a denied or unrepresentable server request is never also a response to our request
+            if message.get("method") == "response.failed":
+                params = message.get("params")
+                if isinstance(params, dict) and ("threadId" in params or "turnId" in params):
+                    continue  # a turn event for a different/not-yet-started thread
+                return ProtocolFailure(FailureCode.RESPONSE_FAILED)
+            found = message.get("id")
+            if isinstance(found, bool) or found != request_id:
+                continue
+            if "error" in message:
+                return ProtocolFailure(FailureCode.RESPONSE_FAILED)
+            result = message.get("result")
+            if not isinstance(result, dict):
+                return ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+            return result
+        return ProtocolFailure(FailureCode.MESSAGE_LIMIT)
+
+    def _read_message(self, deadline: float) -> dict[str, Any] | ProtocolFailure:  # noqa: PLR0911, PLR0912
+        while True:
+            newline = self._buffer.find(b"\n")
+            if newline >= 0:
+                raw = bytes(self._buffer[:newline])
+                del self._buffer[: newline + 1]
+                if len(raw) > MAX_LINE:
+                    return ProtocolFailure(FailureCode.LINE_TOO_LARGE)
+                if not raw.strip():
+                    continue
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    return ProtocolFailure(FailureCode.INVALID_ENCODING)
+                try:
+                    value: object = json.loads(text)
+                except (ValueError, RecursionError):
+                    return ProtocolFailure(FailureCode.INVALID_MESSAGE)
+                if not isinstance(value, dict):
+                    return ProtocolFailure(FailureCode.INVALID_MESSAGE)
+                return value
+            if len(self._buffer) > MAX_LINE:
+                return ProtocolFailure(FailureCode.LINE_TOO_LARGE)
+            remaining = deadline - self.clock()
+            if remaining <= 0:
+                return ProtocolFailure(FailureCode.TIMEOUT)
+            try:
+                chunk: object = self.transport.read(min(READ_CHUNK, MAX_LINE + 1 - len(self._buffer)), remaining)
+            except TimeoutError:
+                return ProtocolFailure(FailureCode.TIMEOUT)
+            except Exception:
+                return ProtocolFailure(FailureCode.READ_FAILED)
+            if not isinstance(chunk, bytes):
+                return ProtocolFailure(FailureCode.READ_FAILED)
+            if chunk == b"":
+                code = FailureCode.PARTIAL_READ if self._buffer else FailureCode.PROCESS_EXITED
+                return ProtocolFailure(code)
+            self._buffer.extend(chunk)
+
+    def _request(self, method: str, params: Mapping[str, Any], deadline: float) -> int | ProtocolFailure:
+        request_id = self._take_request_id()
+        failure = self._send({"id": request_id, "method": method, "params": dict(params)}, deadline)
+        return failure or request_id
+
+    def _notify(self, method: str, deadline: float) -> ProtocolFailure | None:
+        return self._send({"method": method}, deadline)
+
+    def _send(self, message: Mapping[str, Any], deadline: float) -> ProtocolFailure | None:
+        if deadline - self.clock() <= 0:
+            return ProtocolFailure(FailureCode.TIMEOUT)
+        try:
+            line = json.dumps(message, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError, UnicodeEncodeError, RecursionError):
+            return ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+        if len(line) > MAX_LINE:
+            return ProtocolFailure(FailureCode.LINE_TOO_LARGE)
+        try:
+            with self._write_lock:
+                self.transport.write(line + b"\n")
+        except Exception:
+            return ProtocolFailure(FailureCode.WRITE_FAILED)
+        return None
+
+    def _deny_server_request(self, message: Mapping[str, Any], deadline: float) -> ProtocolFailure | None:
+        if not isinstance(message.get("method"), str) or "id" not in message:
+            return None
+        request_id = message.get("id")
+        if not self._representable_request_id(request_id):
+            return None
+        return self._send(
+            {"id": request_id, "error": {"code": UNSUPPORTED_CODE, "message": UNSUPPORTED_MESSAGE}},
+            deadline,
+        )
+
+    @staticmethod
+    def _matches(params: object, active: _ActiveTurn) -> bool:
+        if not isinstance(params, dict):
+            return False
+        turn = params.get("turn")
+        nested_turn_id = turn.get("id") if isinstance(turn, dict) else None
+        turn_id = params.get("turnId", nested_turn_id)
+        return params.get("threadId") == active.thread_id and turn_id == active.turn_id
+
+    def _thread_params(self) -> dict[str, Any]:
+        params = {
+            "model": self.config.model_id,
+            "modelProvider": MODEL_PROVIDER,
+            "cwd": self.config.workspace,
+            "approvalPolicy": APPROVAL_POLICY,
+            "sandbox": SANDBOX_MODE,
+        }
+        if self.config.developer_instructions is not None:
+            params["developerInstructions"] = self.config.developer_instructions
+        return params
+
+    def _configuration_failure(self) -> ProtocolFailure | None:
+        workspace = self.config.workspace
+        safe_workspace = (
+            isinstance(workspace, str)
+            and os.path.isabs(workspace)
+            and "\x00" not in workspace
+            and os.path.normpath(workspace) == workspace
+        )
+        if (
+            not isinstance(self.timeout, int | float)
+            or isinstance(self.timeout, bool)
+            or not math.isfinite(self.timeout)
+            or self.timeout <= 0
+            or (
+                self.turn_timeout is not None
+                and (
+                    not isinstance(self.turn_timeout, int | float)
+                    or isinstance(self.turn_timeout, bool)
+                    or not math.isfinite(self.turn_timeout)
+                    or self.turn_timeout <= 0
+                )
+            )
+            or not isinstance(self.config.model_id, str)
+            or not _MODEL_RE.fullmatch(self.config.model_id)
+            or not safe_workspace
+            or (
+                self.config.developer_instructions is not None
+                and (
+                    not isinstance(self.config.developer_instructions, str)
+                    or not self.config.developer_instructions.strip()
+                    or "\x00" in self.config.developer_instructions
+                )
+            )
+        ):
+            return ProtocolFailure(FailureCode.INVALID_CONFIGURATION)
+        return None
+
+    def _prompt_failure(self, prompt_id: object, text: object, digest: str | None) -> ProtocolFailure | None:
+        if not self._rememberable_prompt_id(prompt_id) or not isinstance(text, str) or digest is None:
+            return ProtocolFailure(FailureCode.INVALID_PROMPT)
+        return None
+
+    def _remember(self, prompt_id: str, entry: tuple[str, TurnResult]) -> None:
+        """Keep the outcome of `prompt_id` for its replay; at `REMEMBERED_PROMPTS` the oldest other outcome is forgotten
+        first (never the running turn's)."""
+        if prompt_id not in self._prompts and len(self._prompts) >= REMEMBERED_PROMPTS:
+            running = None if self._active is None else self._active.prompt_id
+            oldest = next((key for key in self._prompts if key != running), None)
+            if oldest is not None:
+                del self._prompts[oldest]
+        self._prompts[prompt_id] = entry
+
+    @staticmethod
+    def _prompt_digest(text: object) -> str | None:
+        if not isinstance(text, str):
+            return None
+        try:
+            raw = text.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+        if not raw or len(raw) > MAX_PROMPT or "\x00" in text:
+            return None
+        return hashlib.sha256(raw).hexdigest()
+
+    @staticmethod
+    def _rememberable_prompt_id(prompt_id: object) -> TypeGuard[str]:
+        return isinstance(prompt_id, str) and _PROMPT_ID_RE.fullmatch(prompt_id) is not None
+
+    @staticmethod
+    def _protocol_id(value: object) -> TypeGuard[str]:
+        return isinstance(value, str) and _PROTOCOL_ID_RE.fullmatch(value) is not None
+
+    @staticmethod
+    def _representable_request_id(value: object) -> bool:
+        if isinstance(value, bool):
+            return False
+        if isinstance(value, int):
+            return -MAX_REQUEST_ID <= value <= MAX_REQUEST_ID
+        return isinstance(value, str) and _PROTOCOL_ID_RE.fullmatch(value) is not None
+
+    def _take_request_id(self) -> int:
+        with self._state_lock:
+            request_id = self._next_request_id
+            self._next_request_id += 1
+            return request_id
+
+    def _unavailable(self) -> ProtocolFailure | None:
+        if self._terminal is not None:
+            return self._terminal
+        if self._closed:
+            return ProtocolFailure(FailureCode.CLOSED)
+        return None
+
+    def _terminate(self, failure: ProtocolFailure) -> None:
+        with self._state_lock:
+            should_close = not self._closed
+            if self._terminal is None:
+                self._terminal = failure
+            self._closed = True
+            self._active = None
+        if not should_close:
+            return
+        with contextlib.suppress(Exception):
+            self.transport.close()

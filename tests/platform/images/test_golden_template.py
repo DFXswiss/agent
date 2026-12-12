@@ -24,6 +24,16 @@ VERSION_KEYS = {
     "claude_code_tarball_sha256",
     "claude_code_native_tarball_url",
     "claude_code_native_tarball_sha256",
+    "codex",
+    "codex_tarball_url",
+    "codex_tarball_sha256",
+    "codex_tarball_member",
+    "codex_tarball_member_size",
+    "agy",
+    "agy_tarball_url",
+    "agy_tarball_sha256",
+    "agy_tarball_member",
+    "agy_tarball_member_size",
     "node",
     "node_tarball_url",
     "node_tarball_sha256",
@@ -109,6 +119,31 @@ def test_whisper_pins_name_the_version_and_a_fixed_model_revision(versions: dict
         r"https://huggingface\.co/ggerganov/whisper\.cpp/resolve/[0-9a-f]{40}/ggml-small\.bin",
         versions["whisper_model_url"],
     )
+
+
+def test_codex_is_the_verified_official_arm64_musl_release(versions: dict[str, str]) -> None:
+    version = versions["codex"]
+    assert version == "0.166.0"
+    assert versions["codex_tarball_url"] == (
+        f"https://github.com/openai/codex/releases/download/rust-v{version}/codex-aarch64-unknown-linux-musl.tar.gz"
+    )
+    assert versions["codex_tarball_member"] == "codex-aarch64-unknown-linux-musl"
+    assert versions["codex_tarball_member_size"] == "277549176"
+    assert versions["codex_tarball_sha256"] == ("94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9")
+
+
+def test_the_third_program_is_the_verified_official_linux_arm64_release(versions: dict[str, str]) -> None:
+    """ADR-1027 section 9: the release the program's own installer names in its manifest for linux_arm64 (sha512
+    checked there; the sha256 here is of the same archive), with exactly one member, the binary."""
+    version = versions["agy"]
+    assert version == "1.5.30"
+    assert versions["agy_tarball_url"] == (
+        f"https://storage.googleapis.com/antigravity-public/antigravity-cli/{version}-6546581994995712/linux-arm/"
+        "cli_linux_arm64.tar.gz"
+    )
+    assert versions["agy_tarball_member"] == "antigravity"
+    assert versions["agy_tarball_member_size"] == "324162536"
+    assert versions["agy_tarball_sha256"] == "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192"
 
 
 @pytest.mark.parametrize("key", sorted(key for key in VERSION_KEYS if key.endswith("_sha256")))
@@ -204,6 +239,8 @@ def test_the_runner_recognises_the_operator_root_declaration_of_the_template(tmp
 def test_template_does_not_spell_the_versions_twice(versions: dict[str, str]) -> None:
     text = (IMAGES / "golden.yaml").read_text(encoding="utf-8")
     assert versions["claude_code"] not in text
+    assert versions["codex"] not in text
+    assert versions["agy"] not in text
     assert versions["node"] not in text
 
 

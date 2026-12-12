@@ -162,6 +162,10 @@
         "device_retirement": {
           "type": "boolean",
           "description": "ADR-1006 (contracts/changes/DEVICE-RETIRE.md): POST /v1/platform/devices/{device}/retire exists; absent from a hub older than the feature, which a client reads as off"
+        },
+        "multi_agent": {
+          "type": "boolean",
+          "description": "ADR-1027: the agent programs, provider families and access kinds of a task; absent from a hub before that feature, which has only the first agent program"
         }
       },
       "required": [

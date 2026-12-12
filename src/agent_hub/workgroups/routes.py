@@ -2,6 +2,11 @@
 `GET /v1/workgroups/{wg}/device-candidates` (`wg:write`) and `GET /v1/orgs/{org}/devices` (`org:member`); both device
 lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`).
 
+While the feature `multi_agent` is on (ADR-1027) `GET /v1/workgroups/{wg}` also answers the workgroup's default
+combination (`agent_default`) and the table of allowed combinations (`agent_combinations`), and
+`PUT /v1/workgroups/{wg}/agent-default` (`org:admin`: an admin of the workgroup's organization) changes the default
+(`agent_hub.agents.defaults`); while it is off the route does not exist and the answer names neither.
+
 Reads never reveal foreign objects: an unknown, malformed or forbidden ID is `404 not_found` (03-api.md section 1).
 """
 
@@ -11,9 +16,14 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
+from pydantic import BaseModel, ConfigDict
+
+from agent_hub.agents import defaults
+from agent_hub.auth.fields import ModelId
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.routes import parse_uuid
+from agent_hub.features import MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -21,6 +31,17 @@ from agent_hub.placement import service as placement
 from agent_hub.workgroups import read
 
 router = HubRouter()
+
+
+class AgentDefaultRequest(BaseModel):
+    """Body of `PUT /v1/workgroups/{wg}/agent-default` (ADR-1027): the combination and, optionally, its model (null or
+    absent: the program's default); checked against the one table by `agent_hub.agents.defaults.checked`."""
+
+    model_config = ConfigDict(extra="forbid")
+    agent_program: Any = None
+    provider_family: Any = None
+    access_kind: Any = None
+    model_id: ModelId | None = None
 
 
 def path_id(text: str) -> UUID:
@@ -35,7 +56,14 @@ def _workgroup(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         found = read.workgroup(connection, wg, context.clock(), context.config.device_online_seconds)
-        return {**found, **placement.view(connection, wg)}
+        agents = defaults.view(connection, wg) if context.config.features.enabled(MULTI_AGENT) else {}
+        return {**found, **placement.view(connection, wg), **agents}
+
+
+def _agent_default(context: HubContext, user: UUID, wg: UUID, body: AgentDefaultRequest) -> dict[str, Any]:
+    combination, model = defaults.checked(context.config.model_catalog, body.model_dump())
+    with context.pool.connection() as connection, connection.transaction():
+        return defaults.set_default(connection, user, wg, combination, model=model, now=context.clock())
 
 
 def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window) -> dict[str, Any]:
@@ -56,6 +84,14 @@ def _org_devices(context: HubContext, user: UUID, org: UUID, window: paging.Wind
 async def get_workgroup(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_workgroup, context, user, path_id(wg))
+
+
+@router.put("/v1/workgroups/{wg}/agent-default", auth="browser", right="org:admin", feature=MULTI_AGENT)
+async def put_agent_default(
+    context: Context, principal: CurrentPrincipal, wg: str, body: AgentDefaultRequest
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_agent_default, context, user, path_id(wg), body)
 
 
 @router.get(

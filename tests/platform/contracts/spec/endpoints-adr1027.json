@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-1027: an admin of the workgroup's organization changes the default combination of agent program, provider family and access kind that new tasks of the workgroup take (03-api.md section 4.5; only while the feature multi_agent is on).",
+  "rights": [
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/agent-default",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

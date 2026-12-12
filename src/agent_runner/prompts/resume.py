@@ -82,11 +82,11 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import access, orders
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
+from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key
+from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, refusal_reason
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -386,6 +386,7 @@ class Resumer:
                 "harness": {"context_markdown": await self.starter._context(desired)},
                 "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
                 "limits": harness.MAIN_LIMITS.body(),
+                **program_fields(desired),  # the pinned program on every resume (ADR-1027)
             }
             if amend is not None:
                 await amend(session, request)
@@ -426,7 +427,7 @@ class Resumer:
             if exc.error == "id_conflict" and session.state == "resuming":
                 return None
             details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
-            raise StartFailed("sandbox_failed", details) from None
+            raise StartFailed(refusal_reason(exc), details) from None
         except GuestError as exc:
             details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
             raise StartFailed("sandbox_failed", details) from None

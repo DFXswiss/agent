@@ -1,0 +1,337 @@
+# ADR-1027: Agent programs, provider families and access kinds – one combination per task
+
+Status: Accepted (2026-12-12, owner decision 12.12.2026 on pull request #1027, decisions 1 to 7 below). Amends
+[ADR-538](538-a-runner-is-only-hardware.md) §3, [ADR-021](021-single-agent-software-v1.md),
+[ADR-791](791-one-model-and-provider-family-per-session.md) §1 and
+[ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2; supersedes the draft ADR-431 of pull request #431,
+which never landed. Built behind the feature switch `multi_agent` (section 8); the runtime of the new programs needs
+the central model relay of ADR-538 P3, built in this task by #1028, #1029 and #1030, which land before this pull
+request (section 7).
+
+- [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
+- Deviates from DESIGN.md: no
+- Summary: Next to Claude Code two further agent programs are allowed: Codex (`codex-app-server`, provider family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, provider family `google`, model Gemini 4 Neon), each by a subscription login of the owner or an API key of the owner. A task is pinned at its creation to one combination of agent program, provider family and access kind (taken from the workgroup's default when the creator names none) and keeps it for its whole life - every session, resume, restart, re-placement, failover successor and subagent - without any fallback; a combination that cannot run fails visibly with `combination_unavailable`. The keys and logins of the new families never touch a runner device: the central model relay of ADR-538 §3 carries them, so the feature runs only once that relay is deployed.
+
+Decision of the owner, numbered after its pull request (`adr/README.md`).
+
+## Context
+
+- [KONZEPT §4 Punkt B1](../KONZEPT.md#k-4-b1) and [ADR-021](021-single-agent-software-v1.md) allowed Claude Code as
+  the only agent software of version 1; [§4 Punkt B6](../KONZEPT.md#k-4-b6) left other agent software optional.
+- [ADR-791](791-one-model-and-provider-family-per-session.md) binds every session to one provider family (`claude`,
+  `openrouter`) and one model; [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) lets the hub decide the
+  model access of every session; [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)) takes
+  every credential off the runner devices and routes model requests through a central model relay (§3, package P3).
+- Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b212715333da0a`) worked on the integration
+  of further agent programs (Codex and a Gemini runtime). Its draft ADR-431 never landed, and it did not follow the
+  rules decided since (E-62 with ADR-538, ADR-791, ADR-818). Pull request #1027 replaces it; section 10 lists what
+  was carried over.
+- On 2026-12-12 the owner decided the seven points of the next section. They are rule
+  [E-81](../KONZEPT.md#e-81) of KONZEPT part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
+  wording, KONZEPT part D rule 4).
+
+## Decision
+
+### 1. The owner decisions of 12.12.2026
+
+1. **No exception to E-62** (owner decision 12.12.2026, [ADR-538](538-a-runner-is-only-hardware.md)). OpenAI and
+   Google keys and logins never go through a runner device. They are carried by the central model relay of ADR-538 §3
+   (package P3). The runner never opens, checks, stores or provisions them.
+2. **Further agent programs** (owner decision 12.12.2026, [KONZEPT §4 Punkt B1](../KONZEPT.md#k-4-b1),
+   [ADR-021](021-single-agent-software-v1.md), R-4.1). Codex (OpenAI) and the Antigravity CLI `agy` (Google, model
+   Gemini 4 Neon) are allowed agent programs next to Claude Code.
+3. **New provider families** (owner decision 12.12.2026, [ADR-791](791-one-model-and-provider-family-per-session.md)).
+   `openai` and `google` are provider families separated exactly like `claude` and `openrouter`: disjoint models, a
+   binding that never crosses families, `model_not_allowed` for a session served across families.
+4. **Google** (owner decision 12.12.2026). Gemini 4 Neon runs through `agy`; access by a Google AI Pro/Ultra login
+   (`subscription`) or a Gemini API key (`api_key`).
+5. **OpenAI** (owner decision 12.12.2026). Codex runs by a ChatGPT plan login (`subscription`) or an OpenAI API key
+   (`api_key`).
+6. **One combination for the task's whole life** (owner decision 12.12.2026). A task keeps its combination - agent
+   program, provider family, access kind - for its whole life: every session, resume, restart, re-placement, failover
+   successor and subagent. There is no fallback; the existing fallback settings (`fallback_own_to_dfx`,
+   `fallback_operator_to_platform`, the task's consent `model_consent`) do not apply to it. A combination that cannot
+   run fails visibly with the reason `combination_unavailable`, naming what is missing (section 6).
+7. **A default per workgroup** (owner decision 12.12.2026). Each workgroup has a default combination (agent program,
+   provider family, access kind, model), editable by workgroup admins in the dashboard and by CLI and API. A new task
+   without an explicit choice takes it at its creation and keeps it. The migration gives every existing workgroup
+   `claude-code` / `claude` / its current access kind / model null.
+
+### 2. Identifiers (the specification the code follows)
+
+| Name | Values |
+|---|---|
+| Feature switch | `multi_agent` in `src/agent_hub/features.json`: `dev` true, `local` true, `stg` false, `prd` false |
+| `agent_program` | `claude-code`, `codex-app-server`, `antigravity-cli` |
+| Device runtime feature | `agent.codex-app-server`, `agent.antigravity-cli` - announced by a device only with an attested golden that contains the program |
+| `provider_family` | `claude`, `openrouter`, `openai`, `google` |
+| `access_kind` | `subscription`, `api_key`, `platform` |
+| Credential kinds | `openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription` |
+| Failure reason | `combination_unavailable` with `detail` one of `relay`, `device_runtime`, `credential`, `feature_off` |
+| Conflict | `409 combination_fixed` |
+
+**The allowed combinations** are one table, `agent_hub.agents.combinations`, the single source for the hub, the API,
+the CLI and the web:
+
+| `agent_program` | `provider_family` | `access_kind` |
+|---|---|---|
+| `claude-code` | `claude` | `subscription`, `api_key` |
+| `claude-code` | `openrouter` | `platform` |
+| `codex-app-server` | `openai` | `subscription`, `api_key` |
+| `antigravity-cli` | `google` | `subscription`, `api_key` |
+
+Every other triple is refused (`400 request_invalid`).
+
+### 3. Credentials
+
+- The four credential kinds are records of the owner like the Claude records, **sealed only to the central
+  executor's key** (ADR-538 §1, "sealed to the central executor"), never to the platform key of ADR-470 and never to a
+  runner device.
+- The check of a record, the subscription login and the renewal of its token are **device requests the hub offers
+  only to a central executor** (ADR-538 §2, as `credential.check` and `claude.login`). A runner device never receives
+  them.
+- The subscription logins run in the login VMs of the central executor (ADR-538 §2); the login of `agy` and of Codex
+  takes the program's own headless or device-code flow where the provider offers one (sources, section 11). Until the
+  owner decides section 12 b and c, the hub takes no record of `openai_subscription` or `google_subscription` and no
+  `model.login` (`409 combination_unavailable`, `detail.reason` `owner_decision_open`).
+
+### 4. Contract: API and CLI
+
+- `POST /v1/tasks` takes the optional fields `agent_program`, `provider_family`, `access_kind` - all three or none -
+  and `model_id`. Absent: the workgroup's default (section 5) is taken at creation. A triple outside the table of
+  section 2, a partial triple, or a model that does not belong to the combination: `400 request_invalid` with the
+  pointers. The detail of every `409 combination_unavailable` of the API has the one key `reason`.
+- Every task answer of a pinned task carries `combination {agent_program, provider_family, access_kind, model_id}`;
+  a task without a pin (created before the migration or while the switch was off) carries none.
+- `agent_program`, `provider_family` and `access_kind` never change after creation: a write that would change one is
+  refused with `409 combination_fixed`. The model may change only inside the pinned combination, else `409
+  combination_fixed` (ADR-791 §8: it serves the next main session).
+- `GET /v1/workgroups/{wg}` carries, while the switch is on, `agent_default {agent_program, provider_family,
+  access_kind, model_id, set_by, set_at}` and `agent_combinations` (the rows of the table of section 2).
+- `PUT /v1/workgroups/{wg}/agent-default` sets the default; only a workgroup admin - in the rights vocabulary of
+  03-api.md §3, which has no right of its own for a workgroup admin, `wg:write` together with `org:admin`; audited.
+- Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.
+
+### 5. The workgroup default and its migration
+
+- Every workgroup has exactly one default combination. **The reading of owner requirement 7, "their current access"
+  (decision of the main session of this task, 12.12.2026):** no existing member may lose the access they run on
+  today. One access kind per workgroup would do that (a member on their own API key, or on DFX access, in a workgroup
+  whose others hold subscriptions). So the hub migration writes no row: the **migrated default** pins the program
+  `claude-code`, and its access is **the creator's current access** - at a task's creation the hub resolves the
+  creator's current access with today's rules of ADR-818 §2 (their access preference; for `auto` the own subscription,
+  the own API key, the organization's subscriptions and DFX access, in this order) and stores that kind with the task,
+  which then never changes it (requirement 6 holds per task). A creator on DFX access gets `claude-code` /
+  `openrouter` / `platform`, every other `claude-code` / `claude` / their kind. `GET /v1/workgroups/{wg}` shows the
+  migrated default as `claude-code` with `provider_family`, `access_kind` and `model_id` null. A new workgroup has the
+  same default.
+- An admin-set default names an explicit combination with its access kind; a task takes it at its creation and stores
+  it. A later change of the default changes no existing task.
+
+### 6. Pinned for the task's whole life, and placement
+
+- The combination is stored with the task and copied to every session of it: main sessions, resumes, restarts,
+  re-placements, failover successors (`failover_of`) and subagents. A subagent request that names another program,
+  family or access kind is refused; a model of the pinned family is allowed (ADR-791 §2).
+- ADR-791's binding holds as before; the pinned family is the family it binds to, and the hub's decision of ADR-818
+  walks only the pinned access kind.
+- **The program reaches the guest.** `GET /v1/device/state` names the pinned program of every session of the task
+  (`sessions[].agent_program`); the runner names it to the guest on every start and resume, also of a restart, a
+  failover successor and a subagent (the guest's `agent_program`, left out for `claude-code`, which is the guest's
+  absent). The guest runs exactly that program or refuses with `combination_unavailable` (the runner ends the session
+  with that reason); a resume whose program differs from the one the sandbox was created with is refused
+  (`id_conflict`). A golden from before this decision refuses the unknown field: nothing falls back to the first
+  program.
+- **Placement rule.** A session of a task whose program is not `claude-code` is placed only on a device that announces
+  the runtime feature of that program (`agent.codex-app-server`, `agent.antigravity-cli`). This holds at every place
+  that places a session: creation, retry, follow-up prompt, transition, reschedule, wake, a capacity move, the failover
+  sweep (which then waits and logs `combination_unavailable` `device_runtime`) and subagents. A test run or CI check
+  handed off a device runs no agent program and is handed without the rule. A device announces the feature only with
+  an attested golden that contains the program.
+- **No fallback.** When the combination cannot run, the session fails with `combination_unavailable` and its `detail`:
+  `feature_off` (the switch `multi_agent` is off), `device_runtime` (no device announces the program's runtime
+  feature), `credential` (the owner has no record of the pinned kind for the family), `relay` (the relay of section 7
+  is not deployed). The task page and `agent-platform task show` name the missing part. Nothing is tried on another
+  program, family or access kind.
+
+### 7. Access order of the new families and the relay dependency
+
+- For `openai` and `google` the access order of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 has
+  exactly one route: `relay`, with the pinned access kind and the owner's credential record of the matching kind. No
+  own key on a device, no organization subscription, no operator pool, no platform access.
+- The fields and the route are part of the API contract in [03-api.md](../spec/03-api.md) §4.6.7.
+- **The relay is built in this task, in three pull requests before this one** (owner decision 12.12.2026: the scope
+  of the closed pull requests #944 and #945 is part of this task; they are not continued):
+  - #1028 (branch `adr-538-p2-central-executor-live`): package P2 of ADR-538, the central executor live;
+  - #1029 (branch `adr-538-p3-guest-boot-key-v2`): P3 part 1, the guest's boot key, to which a session grant is
+    sealed;
+  - #1030 (branch `adr-538-p3-central-model-relay`): P3 part 2, the central model relay of ADR-538 §3 with a generic
+    credential interface per provider family.
+- **Order of landing:** #1028 and #1029 first (in either order), then #1030, then #1027. This pull request builds on
+  the relay of #1030 and merges after it.
+- **The new families plug into the relay's interface per family**, section 3a of
+  [ADR-538](538-a-runner-is-only-hardware.md) as #1030 adds it ("The interface for further families"; read at
+  #1030 head `22b0e58d`). There a family is one entry of the relay's registry
+  (`agent_runner.central.relay.families.FAMILIES`) with exactly one *wire* (the HTTP protocol between the program and
+  the provider, `agent_runner.central.relay.wires`) and, per access kind, an *injection* (credential kind, upstream
+  setting, headers). Grant check, order, credential resolution, streaming and reporting are the relay's and the same
+  for every family. #1030 reserves the rows this decision builds against:
+  - `openai`: wire `openai-responses`, route `POST /v1/responses`; `api_key` → `openai_api_key` → `Authorization:
+    Bearer <key>`, upstream `MODEL_UPSTREAM_OPENAI`; `subscription` → `openai_subscription` → `Authorization: Bearer
+    <access token>` plus the account header the record names, upstream `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`;
+  - `google`: wire `gemini`, routes `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent`
+    (`alt=sse`), `:countTokens`; `api_key` → `google_api_key` → `x-goog-api-key: <key>`, upstream
+    `MODEL_UPSTREAM_GOOGLE`; `subscription` → `google_subscription` → `Authorization: Bearer <access token>` and the
+    project the record names, upstream `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`.
+
+  This pull request adds the two registry entries, the two wire modules and the guest gateway's routes for them; it
+  changes neither the relay's design, the grant nor the protocol of ADR-538 §3a. The guest's gateway reaches the relay
+  at `<relay>/<wire>` with the session grant, so the program inside the VM is pointed at the gateway (section 9) and
+  never holds a provider credential. The renewal of a short-lived subscription token is the central executor's
+  (ADR-538 §3a), never the relay request's. Whether the subscription upstreams of both rows are allowed and technically
+  reachable this way stays open (section 12, points a to c).
+- Until the relay of #1030 is deployed, or while it serves no family of the pinned combination, the hub fails every
+  start of a session of the new families with `combination_unavailable`, `detail` `relay`.
+
+### 8. The feature switch
+
+`multi_agent` in `src/agent_hub/features.json` (`dev` true, `local` true, `stg` false, `prd` false). Off: everything
+behaves as before this decision: a request that names a combination other than `claude-code` with `claude` or
+`openrouter` is refused with `409 combination_unavailable` `feature_off` (never silently changed), a task of such a
+combination that exists already fails its next start the same way, and no device is asked for a runtime feature.
+
+### 9. The runtimes in the guest
+
+- Codex runs as its app server (`codex app-server`). `agy` runs as its Agent Client Protocol server (`agy acp`:
+  JSON-RPC of ACP version 1 over stdin and stdout, added in CLI 1.5.0), not in the headless mode `agy -p`: the
+  guest's driver starts one `agy acp` process per session and keeps one ACP session open for its whole life, so every
+  prompt of the session is a turn of the same conversation, and an interrupt is the protocol's own cancel of the
+  running turn (`session/cancel`), not the end of a process. The process runs in the session's workspace as working
+  directory, with `--disable-telemetry`, and signs in with the method `gemini-api-key` (the environment's
+  `GEMINI_API_KEY`, here the session's gateway token, never a provider key). Both programs are pinned per golden
+  image with their automatic update switched off, inside the session sandbox of
+  [ADR-008](008-session-isolation-in-shared-vm.md) under the acceptance [ADR-021](021-single-agent-software-v1.md)
+  requires of every agent program (amended there): both layers of ADR-008 (the program's own tool restriction and
+  hooks or an equivalent the guest enforces, and the OS sandbox: own UID, systemd hardening, Landlock with exec of the
+  program's binary only, egress only to the guest's port 7700), its own run of the attack suite (ATK) as a gate for
+  the program and for every upgrade of it, an `AgentDriver` implementation of its own, and no credential in the VM.
+- Each program's model endpoint is the session gateway of the guest (05-runner.md §10.2), whose upstream is the
+  central model relay; the gateway's allow-list holds the pinned family's models only. Codex is pointed at it by a
+  user-level model provider (`model_provider`, `[model_providers.<id>] base_url`), `agy` by `GOOGLE_GEMINI_BASE_URL`
+  with `modelProvider` `gemini` (sources below); the credential the program sends is the session's gateway token, never
+  a provider key.
+
+### 10. Carried over from #431
+
+Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b212715333da0a`) is closed by #1027. Its draft
+ADR-431 never landed and is superseded by this decision. Carried over, each named in its commit ("Carried over from
+#431 by joshuakrueger-dfx."): the guest-side parts that drive the Codex app server and map its events onto the
+session's event stream, the driver structure for a further program, and their tests, where they fit this decision; the
+commits name each part. Not carried over: any provisioning, check or storage of a provider key or login on a runner
+device (against E-62), any fallback between programs, and the Gemini CLI as the Google runtime (it no longer serves consumer plans, sources).
+
+### 11. Sources and open points
+
+The official sources and what they say are recorded in the section "Sources" below. The open points of section 12 are
+the owner's and are not decided here; each is applied in its most restrictive reading until the owner decides.
+
+### 12. Open points for the owner
+
+| | Question | Applied until decided |
+|---|---|---|
+| a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` through its supported interfaces - the Agent Client Protocol (`agy acp`, the mode of section 9), headless mode, as a tool or subagent of another harness - but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
+| b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. The row `google` of ADR-538 §3a (#1030) injects a Google access token on the `gemini` wire to `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`; whether a Google AI Pro/Ultra login is served there is not documented by Google. | Refused until the owner decides: a task pin or workgroup default `google` / `subscription`, `PUT /v1/me/model-credentials/google_subscription` and a `model.login` are `409 combination_unavailable` with `detail.reason` `owner_decision_open`; a task pinned before fails with `combination_unavailable` `relay`. `google` / `api_key` is the path of the first relay. |
+| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | As (b): `openai` / `subscription` and `openai_subscription` are refused with `owner_decision_open`; `openai` / `api_key` is the path of the first relay. |
+| d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
+| e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
+| f | Does `agy acp` of the pinned binary honour the effort setting (the `-low` … `-xhigh` model IDs or `--effort`), the switch-off of its automatic update and the telemetry setting (`--disable-telemetry`), and does it support `session/set_model` for a change of model inside the pinned family? Google's ACP page lists the flags, but not how they act in an ACP session. | To be checked against the pinned binary before a device announces `agent.antigravity-cli` (part of the sandbox acceptance of ADR-021); where one is not honoured, the driver ends the ACP session and starts a new one with the new model, and the golden blocks the update and telemetry endpoints by its egress rule (only port 7700). |
+
+### 13. Tasks that run only the first agent program for now
+
+The hosted orchestrator, a captured task, an analysis, a window of the agent tool (`start: true`, KONZEPT E-56 and
+ADR-544: the person attaches to the first program's terminal and types) and a session that becomes the main
+orchestrator run only `claude-code` for now: the orchestrator's second MCP server is wired for the first program only,
+and a window is that program's terminal. A request that names another program for such a task is `400
+request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all. A workgroup
+default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
+the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.first_program`). A session of a task pinned to another program never becomes the main
+orchestrator (`409 orchestrator_unavailable`, reason `program`).
+
+## Sources
+
+Read 2026-12-12; official pages of the providers only.
+
+**Google (Antigravity, `agy`)**
+
+- [Gemini 4 Neon in Google Antigravity](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/) (blog,
+  2026-11-18): Gemini 4 Neon in the Antigravity app, the Antigravity CLI `agy` and the IDE extensions, for paid Google
+  AI Pro and Google AI Ultra subscribers (and enterprises through Gemini for business); context window up to 512K
+  tokens.
+- [Choose a model](https://antigravity.google/docs/models/): not on the Free and Plus plans; thinking levels Low,
+  Medium (the default), High and Extra, in the CLI the model IDs `gemini-4-neon-low`, `gemini-4-neon-medium`,
+  `gemini-4-neon-high`, `gemini-4-neon-xhigh` (`--model` or `--effort`); `agy models` lists the IDs an account may
+  use.
+- [Changelog](https://antigravity.google/docs/changelog/): CLI 1.5.12 added Gemini 4 Neon for a `GEMINI_API_KEY`;
+  CLI 1.5.13 added it for Application Default Credentials (`AGY_ADC_AUTH`) and enterprise model gateways (gateway URLs
+  must be `https://` unless on the same machine). The golden pins `agy` 1.5.13 or later.
+- [Choose your Antigravity](https://antigravity.google/docs/overview/) and
+  [Authenticate](https://antigravity.google/docs/install/): sign-in with a Google account (Google AI Pro/Ultra), a
+  Gemini API key (`{"modelProvider": "gemini"}` in `~/.gemini/antigravity-cli/settings.json` plus `GEMINI_API_KEY` in
+  the environment; the variable alone has no effect; requests then go directly to the Gemini API without an account
+  session) or ADC.
+- [Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/) and [CLI
+  commands](https://antigravity.google/docs/cli/reference/): `agy acp` starts the ACP stdio server (ACP protocol
+  version 1, JSON-RPC over stdin and stdout, launched by the client as a subprocess with the project directory as
+  working directory); authentication methods `oauth-personal`, `oauth-business`, `gemini-api-key` (reads
+  `GEMINI_API_KEY`), `agent-platform`, `terminal-login`, else `Authentication required` (code -32000); flags
+  `--add-dir`, `--agent`, `--sandbox`, `--dangerously-skip-permissions`, `--process-per-session`, `--ide-mcp-port`,
+  `--login`, `--log-file`, `--disable-telemetry`. The [Changelog](https://antigravity.google/docs/changelog/) names
+  CLI 1.5.0 as the release that introduced `agy acp`.
+- [Headless mode](https://antigravity.google/docs/cli/headless/): `agy -p` runs once and exits, `--output-format`
+  `text`/`json`/`stream-json`; it uses cached credentials and exits with an error instead of a prompt when not signed
+  in. Not used by this decision (section 9): one process per prompt keeps no open session and has no interrupt of a
+  running turn.
+- [Settings](https://antigravity.google/docs/settings/): `GOOGLE_GEMINI_BASE_URL` sends model requests to another
+  Gemini-compatible endpoint, in the CLI only.
+- [FAQ](https://antigravity.google/docs/faq/): running the unmodified harness through its supported interfaces is
+  permitted, including wrapping it with a third-party user interface via the Agent Client Protocol, headless use and
+  use as a tool or subagent of another harness; repurposing it as a raw model proxy for an external agent loop and sharing, pooling or
+  reselling individual entitlements across users are not (open point a).
+- Gemini CLI: Google's announcement [Transitioning Gemini CLI to Antigravity
+  CLI](https://github.com/google-gemini/gemini-cli/discussions/27274) and the notice of 18.06.2026 [Gemini CLI has
+  stopped serving requests for individual accounts](https://github.com/google-gemini/gemini-cli/discussions/28017):
+  since 18.06.2026 the Gemini CLI no longer serves Google AI Pro, Ultra and free individual accounts; those plans are
+  served through the Antigravity CLI. So the Google family runs on `agy`, not on the Gemini CLI.
+
+**OpenAI (Codex)**
+
+- [Authentication](https://developers.openai.com/codex/auth): sign-in with ChatGPT (plan access) or with an API key
+  (usage-based); `codex login --device-auth` for a machine without a browser; `codex login --with-api-key` reads the
+  key from stdin; credentials are cached in `~/.codex/auth.json` or the OS store (`cli_auth_credentials_store`,
+  `ephemeral` possible); ChatGPT tokens are refreshed by Codex itself.
+- [Codex App Server](https://developers.openai.com/codex/app-server): the JSON-RPC interface the platform drives; login
+  types `chatgpt`, `chatgptDeviceCode` and `apiKey`; `modelProvider/list` and the active provider's
+  `requiresOpenaiAuth`.
+- [Configuration Reference](https://developers.openai.com/codex/config-reference) and [Advanced
+  Configuration](https://developers.openai.com/codex/config-advanced): `model_provider` and
+  `[model_providers.<id>]` with `base_url`, `env_key`, `wire_api = "responses"`; `requires_openai_auth = true` lets a
+  proxy provider use the ChatGPT or API-key sign-in (open point c); `openai_base_url` points the built-in provider at a
+  proxy; these keys are read only from the user-level `~/.codex/config.toml`, never from a project's.
+
+## Alternatives
+
+- **Provision the provider keys on the runner device.** Rejected by the owner (decision 1): no exception
+  to E-62.
+- **Fall back to Claude Code when a new program cannot run.** Rejected (decision 6): a task keeps its combination; a
+  fallback would mix families (ADR-791) and spend another access than the one the owner chose.
+- **A combination per session instead of per task.** Rejected (decision 6): resumes, failovers and subagents would
+  each need their own choice, and a task's conversation would cross programs.
+- **Gemini CLI for the Google family.** Not taken: Google states that the Gemini CLI no longer serves consumer plans
+  (section 11); `agy` runs Gemini 4 Neon with both access kinds.
+
+## Consequences
+
+- Three agent programs, four provider families; one combination per task, visible on every task answer.
+- No credential of the new families reaches a runner device or a VM; the feature depends on the relay of ADR-538 P3 (#1030) and merges after it.
+- A golden that should run the new programs must contain and attest them; devices without it get no such session.
+- The fallback settings stay meaningful for `claude` and `openrouter` only.

@@ -46,8 +46,8 @@ type Client = Pick<SignedClient, 'request'>;
 export const POLL_MS = 1_000;
 export const WAIT_MS = 60_000;
 /** The reasons the hub names for a session that cannot become the main orchestrator (`analysis`: a session of an
- *  analysis task, ADR-097 section 2). */
-export const REASONS = ['not_main', 'not_private', 'not_platform', 'not_running', 'analysis'] as const;
+ *  analysis task, ADR-097 section 2; `program`: a task pinned to another agent program, ADR-1027 section 13). */
+export const REASONS = ['not_main', 'not_private', 'not_platform', 'not_running', 'analysis', 'program'] as const;
 export const PAIRING_STATES = ['open', 'confirmed', 'active'] as const;
 
 export interface SessionPairing {

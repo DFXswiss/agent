@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/model.login.response.json",
+  "title": "device response body model.login",
+  "description": "Plaintext body of the central executor's responses to model.login (ADR-1027): authorize with the address the person opens and, where the program shows one, the code to confirm there (the device-code or headless login of the agent program, run in a login VM of the central executor's host); done once the central executor stored the record of the kind sealed to the central executors. Never contains a token.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "authorize"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://[!-~]{1,2040}$"
+        },
+        "user_code": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{4,32}$"
+        }
+      },
+      "required": [
+        "step",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

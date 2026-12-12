@@ -11,6 +11,15 @@
     "task_id": {
       "$ref": "../common.json#/$defs/uuid"
     },
+    "agent_program": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex-app-server",
+        "antigravity-cli"
+      ],
+      "description": "the agent program of the session (ADR-1027); absent: claude-code. The guest runs exactly this program or refuses the start with 409 combination_unavailable (detail.cause relay or device_runtime), never another one"
+    },
     "parent_session_id": {
       "anyOf": [
         {

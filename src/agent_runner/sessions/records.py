@@ -76,6 +76,7 @@ FAILURE_REASONS = frozenset(
         "model_not_allowed",
         "access_order_missing",
         "context_overflow",
+        "combination_unavailable",
     }
 )
 """Exactly `contracts/enums/session-failure-reasons.json` (`tests/platform/runner/sessions/test_journal.py`):

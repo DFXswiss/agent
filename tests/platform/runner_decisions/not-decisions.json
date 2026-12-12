@@ -123,6 +123,9 @@
     "agent_runner.bulkio": {
       "IDLE_S": "bound"
     },
+    "agent_runner.central_models.checks": {
+      "HTTP_TIMEOUT": "transport"
+    },
     "agent_runner.cfpages.client": {
       "TIMEOUT_SECONDS": "transport"
     },
