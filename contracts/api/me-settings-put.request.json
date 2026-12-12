@@ -28,6 +28,26 @@
     "theme": {
       "$ref": "objects.json#/$defs/theme",
       "description": "WM-04 (ADR-906 section 10): optional; without it the stored theme stays; refused with 400 request_invalid and the pointer /theme while the feature work_management is off"
+    },
+    "work_notifications": {
+      "type": "object",
+      "description": "WM-16a (ADR-906 section 9): optional; the named preference keys are set, the others stay. A key the hub does not know, and the field itself while the feature work_management is off, is 400 request_invalid at /work_notifications",
+      "properties": {
+        "assigned": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "mentioned": {
+          "type": "boolean"
+        }
+      },
+      "minProperties": 1,
+      "additionalProperties": false
     }
   },
   "required": [

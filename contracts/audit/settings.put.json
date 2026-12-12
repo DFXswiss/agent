@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/settings.put.json",
   "title": "audit detail settings.put",
-  "description": "detail of audit rows with action settings.put: the user's settings were replaced (PUT /v1/me/settings): the new values, which the hub stores in clear; own_to_dfx and operator_to_platform are the fallback settings (ADR-081 section 1, KOR-50; absent in rows of an older hub); theme is the stored theme of the web client (ADR-906 section 10, WM-04; only in rows written while the feature work_management is on). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action settings.put: the user's settings were replaced (PUT /v1/me/settings): the new values, which the hub stores in clear; own_to_dfx and operator_to_platform are the fallback settings (ADR-081 section 1, KOR-50; absent in rows of an older hub); theme is the stored theme of the web client (ADR-906 section 10, WM-04; only in rows written while the feature work_management is on); notify_<key> is a notification preference of work management the request changed, with its new value (ADR-906 section 9, WM-16a; a later package adds the key of its kind). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "model_access": {
@@ -34,6 +34,18 @@
         "light",
         "dark"
       ]
+    },
+    "notify_assigned": {
+      "type": "boolean"
+    },
+    "notify_status": {
+      "type": "boolean"
+    },
+    "notify_changed": {
+      "type": "boolean"
+    },
+    "notify_mentioned": {
+      "type": "boolean"
     }
   },
   "required": [
