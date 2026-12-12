@@ -23,7 +23,7 @@ device builds its golden).
   of 2026-11-24 14:16 although eight newer ones had been built, and the first real task there used old rules and
   tools (test runs, browser tools, speaker line, `merge_base`).
 - The rule dated from before ADR-072: the files of a paused session lived only on its VM. Since KOR-33 the runner
-  checkpoints every main session (transcript and workspace) when it becomes `idle` or `suspended`, every 10 min while
+  checkpoints every main session (transcript, and until the ADR-072 addendum of 2026-12-12 also its workspace) when it becomes `idle` or `suspended`, every 10 min while
   it works and before its VM is stopped or deleted, and a session resumed on another VM is restored from that
   checkpoint (`prompts.resume`, `contexts.restore`).
 

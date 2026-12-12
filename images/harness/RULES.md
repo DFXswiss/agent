@@ -141,7 +141,8 @@ check it with `get_operation`. Work on it with the work VM tools with `"target":
 `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync`): your workspace is mirrored to `/workspace` on the Mac,
 commands run as its administrator account and may use `sudo`. Everything is allowed there. Release it with type
 `mac.release` when you are done; it also ends after an hour without use, at the end of its duration and with the task.
-It is then erased completely before another task gets it: keep what must survive in your workspace.
+It is then erased completely before another task gets it: bring what you need into your workspace, and keep what
+must survive in a repository (committed and pushed), in your answer or in the task.
 
 ## The platform browser
 
