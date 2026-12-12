@@ -144,15 +144,32 @@ Every other triple is refused (`400 request_invalid`).
   program.
 - **Placement rule.** A session of a task whose program is not `claude-code` is placed only on a device that announces
   the runtime feature of that program (`agent.codex-app-server`, `agent.antigravity-cli`). This holds at every place
-  that places a session: creation, retry, follow-up prompt, transition, reschedule, wake, a capacity move, the failover
-  sweep (which then waits and logs `combination_unavailable` `device_runtime`) and subagents. A test run or CI check
-  handed off a device runs no agent program and is handed without the rule. A device announces the feature only with
-  an attested golden that contains the program.
+  that places a session: creation, retry, follow-up prompt, transition, reschedule, wake, a capacity move and the
+  failover sweep (which then logs `combination_unavailable` `device_runtime`). A test run or CI check handed off a
+  device runs no agent program and is handed without the rule. A device announces the feature only with an attested
+  golden that contains the program.
+- **No device for the program: the session waits.** While no device of the workgroup announces the program's runtime,
+  the session is not placed and does not fail: it stays `requested`, its task waits with the scheduling reason
+  `combination_unavailable` (category waiting for device), and the session is shown with the reason
+  `combination_unavailable` and `combination_detail` `device_runtime`. It is placed as soon as a device announces the
+  runtime. Only a guest that refuses the start (a device whose golden lost the program) fails it with that reason.
+- **What the further programs do not run yet** (section 13). A subagent of a task pinned to the second or the third
+  program (`subagent.request` is `rejected` `combination_unavailable`, detail `subagents`), a session with a rights
+  profile (detail `profile`) and a re-placement that continues another session from its checkpoint - a successor after
+  a device failure or a move (detail `restore`) - are refused by the hub before any device is asked: the order of
+  such a session names no access, and the runner ends it with `combination_unavailable` and that detail, never
+  `sandbox_failed`. The guest refuses the same starts with the same cause should one come.
 - **No fallback.** When the combination cannot run, the session fails with `combination_unavailable` and its `detail`:
-  `feature_off` (the switch `multi_agent` is off), `device_runtime` (no device announces the program's runtime
-  feature), `credential` (the owner has no record of the pinned kind for the family), `relay` (the relay of section 7
-  is not deployed). The task page and `agent-platform task show` name the missing part. Nothing is tried on another
-  program, family or access kind.
+  `feature_off` (the switch `multi_agent` is off), `credential` (the owner has no record of the pinned kind for the
+  family), `relay` (no central model relay serves the session, section 7), `subagents`, `profile` or `restore` (above);
+  `device_runtime` names the session that waits for a device (above). The task page and `agent-platform task show`
+  name the missing part. Nothing is tried on another program, family or access kind.
+- **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
+  task's model of the family's table, or none - the program's own default), the family's allow-list with each model's
+  context window, and the tool lists of the program (the kinds a permission request may be allowed for, the built-in
+  tools switched off). `GET /v1/device/state` names them in `sessions[].program`; the runner carries the model and the
+  list into the relay form of the provisioning and the tool lists into the guest's start (`tools`); the guest refuses a
+  start without them (`decision_missing`) and checks only each location of a request against its policy.
 
 ### 7. Access order of the new families and the relay dependency
 
@@ -256,6 +273,14 @@ request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is n
 default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
 the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.first_program`). A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
+
+Inside a task pinned to the second or the third program, three kinds of session are not run yet, because these
+programs have no subagent of the platform, no rights profile in their tool restriction and no restore of a
+checkpoint into a new sandbox: a subagent (`subagent.request` is `rejected` `combination_unavailable`, detail
+`subagents`), a session with a rights profile (detail `profile`), and a re-placement that continues another session
+from its checkpoint - the successor after a device failure or after a move off a device short of room (detail
+`restore`). The hub refuses them before any device is asked (section 6); a follow-up session on the same device that
+resumes nothing is not affected.
 
 ## Sources
 

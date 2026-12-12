@@ -1107,9 +1107,20 @@ names its own in `combination_detail` (below).
   `claude-code`); the guest runs exactly it or refuses, never another program.
 - **Placement** (§4.6.2). A session whose program is not `claude-code` is placed only on a device that announces
   `agent.codex-app-server` respectively `agent.antigravity-cli` (only with an attested golden), at creation, retry,
-  follow-up, transition, reschedule, wake, a capacity move, the failover sweep (§4.6.5; waiting with
-  `scheduler.waiting ... detail=device_runtime` in the placement log) and for subagents. A test run or CI check handed
-  off a device runs no agent program and is handed without that filter.
+  follow-up, transition, reschedule, wake, a capacity move and the failover sweep (§4.6.5; waiting with
+  `scheduler.waiting ... detail=device_runtime` in the placement log). A test run or CI check handed off a device runs
+  no agent program and is handed without that filter. While no device announces the runtime the session **waits**: it
+  stays `requested` (task scheduling reason `combination_unavailable`, category waiting for device) and is shown with
+  `combination_detail` `device_runtime`; it is placed once a device announces the runtime.
+- **Not run yet** (ADR-1027 §13). For a task pinned to the second or the third program the hub refuses, before any
+  device is asked: a `subagent.request` (`rejected` `combination_unavailable`, detail `subagents`), a session with a
+  rights profile (`profile`) and a re-placement that continues another session from its checkpoint (`restore`) - the
+  order names no access and the runner ends the session with `combination_unavailable` and that detail, never
+  `sandbox_failed`; the guest refuses such a start with the same cause.
+- **The hub's decisions** (rule E-76). `sessions[].program` of `GET /v1/device/state`: the model the session runs
+  (`model_id`, null: the program's default; `model_id_pref` follows it), the pinned family's allow-list
+  (`models_allowed`, the relay form's list the guest gateway enforces) and the tool lists (`permitted_kinds`,
+  `disabled_tools`, the guest start's `tools`; without them the guest refuses with `409 decision_missing`).
 - **Access** (ADR-818 §2). For `openai` and `google` the only route is `relay` with the pinned access kind and the
   owner's credential of kind `openai_api_key` or `google_api_key` (§4.8; sealed only to the central executor; check
   and renewal are device requests offered only to a central executor, §4.10). The kinds `openai_subscription` and
@@ -1117,8 +1128,10 @@ names its own in `combination_detail` (below).
   a `model.login` request are `409 combination_unavailable` with `detail.reason` `owner_decision_open`, as is a task
   pin or a workgroup default with access kind `subscription` of these families.
 - **Failure.** A combination that cannot run fails the session visibly with the reason `combination_unavailable` and
-  `combination_detail` `relay` (the central model relay of ADR-538 §3 is not deployed), `device_runtime` (no device
-  announces the runtime feature), `credential` (no record of the pinned kind) or `feature_off`.
+  `combination_detail` `relay` (no central model relay of ADR-538 §3 serves the session), `credential` (no record of
+  the pinned kind), `feature_off`, `subagents`, `profile` or `restore`; `device_runtime` is the detail of a session
+  that waits for a device (above), and fails a session only when a guest refuses the start because its golden no
+  longer has the program.
 
 | Endpoint | Right | Body / answer |
 |---|---|---|
@@ -2315,7 +2328,7 @@ All enumerations of this section are closed lists in `contracts/enums/` (`error-
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
 `size_exceeded`, `github_not_connected`, `not_found`, `limit_exceeded`, `budget_exceeded`, `rights_denied`,
-`hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected; `host.exec` and `host.file`, ADR-904 stage S4a), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983). Session failure reasons (in `session.state_reason`):
+`hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `combination_unavailable` (a `subagent.request` of a task pinned to a further agent program, detail `subagents`, ADR-1027 §13), `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected; `host.exec` and `host.file`, ADR-904 stage S4a), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983). Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
