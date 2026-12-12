@@ -1,11 +1,12 @@
 # ADR-849: A session asks a person for a deploy approval by link – the person confirms on agent.dfx.swiss with a dedicated approval passkey, whose WebAuthn assertion the deploy target verifies itself as an OpenSSH signature
 
-Status: Proposed (2026-12-09). Amends [ADR-076](076-situation-view-and-attention-categories.md) §2 (rule 3a and the
-follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (section 3).
+Status: Proposed (2026-12-09); the owner decided Q1 and Q2 on 2026-12-12 (section 8), Q3 is open. Amends
+[ADR-076](076-situation-view-and-attention-categories.md) §2 (rule 3a and the follow-up prompt), §5, §7 and §8 for the
+type `deploy.approval_request` (section 3).
 
 - [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
-- Summary: A session that needs a release of a signed-approval deploy target rolled out requests `deploy.approval_request`; the central executor checks the commit on `main`, reads the target's status, builds the compare and stores a sealed request; the person gets a link, sees every detail and the exact text to be signed on agent.dfx.swiss and confirms with a dedicated approval passkey (ES256, user verification); the WebAuthn challenge is the OpenSSH SSHSIG signed-data blob, so the assertion is wrapped unchanged as a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature that the target host verifies with `ssh-keygen -Y verify` against its own allowed-signers list; for an honestly enrolled key the platform can deliver an approval but never make one (the enrollment residual is stated); after the decision the session requests `deploy.approval_deliver`, which pushes bundle and signature with the owner's sealed delivery credential `deploy_target`, and follows the rollout with `deploy.status`; passkey approvals count as at most one of the target's required approvals
+- Summary: A session that needs a release of a signed-approval deploy target rolled out requests `deploy.approval_request`; the central executor checks the commit on `main`, reads the target's status, builds the compare and stores a sealed request; the person gets a link, sees every detail and the exact text to be signed on agent.dfx.swiss and confirms with a dedicated approval passkey (ES256, user verification); the WebAuthn challenge is the OpenSSH SSHSIG signed-data blob, so the assertion is wrapped unchanged as a `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature that the target host verifies with `ssh-keygen -Y verify` against its own allowed-signers list; for an honestly enrolled key the platform can deliver an approval but never make one (the enrollment residual is stated); after the decision the session requests `deploy.approval_deliver`, which pushes bundle and signature with the owner's sealed delivery credential `deploy_target`, and follows the rollout with `deploy.status`; a commit rolls out once approvals by two distinct keys verify, and every approval key counts the same, approval passkey or device key, wherever it comes from (owner decision Q2), so a compromised platform that holds or tricks two keys can deploy, a residual the owner accepted (section 2)
 
 ## Context
 - The owner asked for it: a session that needs a release of a deploy target rolled out sends its person a link; the
@@ -21,8 +22,9 @@ follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (sect
     (through Cloudflare Access) to a restricted account whose forced command takes only bundles, signatures and a status
     query.
   - The host verifies every signature with `ssh-keygen -Y verify` against an allowed-signers list that exists only on
-    the host. At least two distinct principals must have signed. The host has no GitHub access; a deploy service on it
-    rolls out every two minutes.
+    the host. Approvals by two distinct keys of that list roll out a commit; every key of the list counts the same
+    (owner decision Q2 of 2026-12-12, section 8). The host has no GitHub access; a deploy service on it rolls out every
+    two minutes.
   - Only persons approve. Automation never approves.
 - **Why the platform must not be able to approve.** Everything of a session, its work VM and the central executor of
   [ADR-538](538-a-runner-is-only-hardware.md) is automation. Moreover the hub itself may run on a host whose deploys are
@@ -85,10 +87,17 @@ follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (sect
   serves, so a compromised hub could serve a page that takes it, and from then on approve anything without the person.
   With the assertion the worst a compromised page gets is one signature per gesture of the person (section 2).
 
-### 2. Blind signing: the limit, stated openly, and the answers to it
-The page that shows the details and the challenge it passes to the authenticator both come from the platform. A
-compromised hub (or a compromised web client release) could show commit A and have commit B signed, or pass an approval
-challenge off as a sign-in. The authenticator shows the person no content, only which credential is used. The answers:
+### 2. Blind signing and enrollment: the limits, stated openly
+The rule of the target is the owner's (Q2, section 8): a commit rolls out with approvals by **two distinct keys** of
+its allowed-signers list, and every key counts the same, whatever its kind (approval passkey or device key), its
+origin or its principal (T7, section 6). There is no cap on passkey approvals and no requirement of two distinct
+principals. This section says what that rule leaves open when the platform is compromised; the owner accepted these
+residuals with the decision of 2026-12-12, and this decision adds no limit of its own against them.
+
+**Blind signing.** The page that shows the details and the challenge it passes to the authenticator both come from the
+platform. A compromised hub (or a compromised web client release) could show commit A and have commit B signed, or pass
+an approval challenge off as a sign-in. The authenticator shows the person no content, only which credential is used.
+What the platform does:
 
 - **A dedicated approval passkey** (section 5): a credential of its own, named for its purpose, never used to sign in
   and never with PRF. A sign-in credential produces nothing a target accepts, because it is in no allowed-signers
@@ -97,36 +106,43 @@ challenge off as a sign-in. The authenticator shows the person no content, only 
   approval is a prompt that offers **only** the approval credential (`allowCredentials` naming only it, section 1), not
   a prompt that names it. A compromised hub can still serve a sign-in whose challenge is an approval blob: when the
   person picks the approval entry there, that gesture is an approval without the approval page. The settings section
-  of section 5 tells the person never to pick that entry at sign-in, and T3 limits this case like every other case of
-  blind signing.
-- **At most one passkey approval counts** (target requirement T3, section 6): the target counts approvals of **platform passkey
-  keys** – type `sk-ecdsa-sha2-nistp256@openssh.com` with an `application` equal to the platform's RP ID – as at most
-  one of its required approvals (an ordinary FIDO key of an approver device has another `application` and is not
-  capped); the other one still
-  comes from an approver device outside the platform, whose script shows the commit from its own fetch of `main`. A
-  compromised platform can therefore at most add one approval to a commit, and with T7 (at least two distinct
-  principals) never deploy alone.
+  of section 5 tells the person never to pick that entry at sign-in; nothing else limits this case.
 - **The full commit SHA and the exact text to be signed** are on the page, above the confirm button, next to the
   deployed commit and the compare; nothing is abbreviated.
 - **The commit must be on `main` of the target repository**, checked by the executor against GitHub before anything is
-  shown or sent (section 3), and again by the target, which takes only bundles of `main`.
+  shown or sent (section 3), and again by the target, which takes only bundles of `main` (T5) and moves only forward
+  (T8).
+
+What this leaves open under the two-key rule: a compromised platform that gets one gesture from each of two persons
+with approval passkeys has two approvals of two distinct keys for a commit of its choice on `main`, and that commit
+rolls out, although no approver device outside the platform ever showed it. Each gesture still gives at most one
+signature; but no approval from outside the platform is needed any more.
 
 **The enrollment residual.** The allowed-signers line and its fingerprint (section 5) are shown by a page the hub
 serves. A compromised hub at enrollment can show the line of a key it holds itself instead of the person's passkey;
 once the operators install that line, the hub makes approvals under the person's principal without the authenticator
 or the person. Platform passkeys offer no source the hub does not serve: their managers show no public key, and they
 mostly give no attestation a target could check. So for this residual "the platform can never make an approval" does
-not hold. What answers it:
+not hold, and under the two-key rule:
 
-- **T3 again:** the operators install a line the platform shows only when it is a platform passkey key (type
-  `sk-ecdsa-sha2-nistp256@openssh.com`, `application` the platform's RP ID; section 5), so a substituted key is one as
-  well and counts as at most one approval, and the other one still comes from an approver device outside the platform. A compromised hub can add one
-  approval, and with T7 never deploy alone, also with a substituted key.
+- a hub that substituted the keys of two enrollments holds two keys of the list and **deploys alone**, any commit on
+  `main` that is a descendant of the deployed one, without any person;
+- a hub that substituted one key needs only one further approval, for example one blind gesture of another person on
+  the platform.
+
+What remains against it, none of it a limit of the target:
+
 - **The fingerprint is compared outside the platform** (section 5), which catches a substitution only when the person
   reads the fingerprint on a device and at a time where the hub is not yet compromised; this narrows the window, it does
   not close it.
-- **The target's own record** names the principal of every approval it holds; operators who see a passkey approval the
-  person does not know of remove the line (T4).
+- **The target's own record** names every approval it holds with its principal; operators who see an approval the
+  person does not know of remove the line (T4). This is detection after the fact: a rollout that two such approvals
+  started has already happened.
+
+**One person, two keys.** Because the principals do not have to differ, a person whose principal has two keys in the
+list - for example an approval passkey and a key on an approver device - rolls out a commit alone. That is the owner's
+rule, not a compromise; whether a person gets a second key is the decision of the target's operators, who install
+every line by hand.
 
 ### 3. Operations
 Three operation types, each short, executed by the central executor ([ADR-538](538-a-runner-is-only-hardware.md) §4;
@@ -280,7 +296,8 @@ instruction. Dedupe field: request_id; window 24 h. The same access check as the
    refused with the target's reason (printable ASCII, bounded, every value of the record replaced by `[hidden]`).
 
 Result: `{request_id, target, repository, commit_sha, delivered, approvals: {n, m}, reason}`. When approvals are still
-missing it says that the other approver signs on their own device. A refusal by the target ends the operation
+missing it says that an approval by another key of the target is still needed, on the platform or on an approver
+device. A refusal by the target ends the operation
 `failed` (`upstream_error` with the target's reason), which frees its dedupe slot, so the same approved signature can
 be delivered again once the cause is mended. Steps 1–3 are retryable. After the push has left
 the executor, two paths end the operation `timeout` without a retry, each with the same message of this type ("The
@@ -344,7 +361,8 @@ values of the record that are secret never enter them (above).
   below includes retired records, so a retired target's namespace stays reserved and no later record of the owner can
   make an approval given for the retired target verify elsewhere.
 - **One namespace per target.** The signed text names only repository, branch and commit, so one assertion would verify
-  on every target that shares the repository and the namespace, and one gesture would fill the T3 slot of each of them.
+  on every target that shares the repository and the namespace, and one gesture would count as an approval on each of
+  them.
   Storing a record (agent tool, web client) is therefore refused when its `namespace` equals the namespace of another
   `deploy_target` record of the owner (`params_invalid`, naming the other record's label). The executor re-checks this
   before it renders a request. Records of other owners are sealed and cannot be compared; requirement T6 covers them.
@@ -373,11 +391,9 @@ values of the record that are secret never enter them (above).
 - The page then shows the **allowed-signers line** for the target's operators – `<principal>
   namespaces="<namespace>" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>`, the principal and namespace left for
   the operators to fill – and the key's SHA-256 fingerprint. The operators install it by hand on the target host after
-  comparing the fingerprint with the person on a channel outside the platform, and only when the line's key is of the
-  type `sk-ecdsa-sha2-nistp256@openssh.com` with the platform's RP ID as its `application` (any other line shown by the
-  platform is refused, because T3 would not cap it). The hub serves the page that shows the
-  line, so this comparison narrows but does not close the enrollment residual of section 2. **The platform never
-  writes a target's allowed-signers list.**
+  comparing the fingerprint with the person on a channel outside the platform. Once installed, the line counts like
+  every other key of the list (T7). The hub serves the page that shows the line, so this comparison narrows but does
+  not close the enrollment residual of section 2. **The platform never writes a target's allowed-signers list.**
 - Retiring the approval credential is possible at any time; the hub keeps it marked retired and never uses it again
   (E-66), and the page says that the line must also be removed from every target, because the platform cannot do it.
 
@@ -389,20 +405,22 @@ implementation):
 - **T2** for a signature of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, its script reads the flags and the
   origin from the signature and requires user verification (`0x04`), the exact origin of the platform and no
   `crossOrigin` true in the `clientDataJSON`; OpenSSH checks user presence itself.
-- **T3** counts approvals of platform passkey keys (type `sk-ecdsa-sha2-nistp256@openssh.com` whose `application` is
-  the platform's RP ID) as at most one of its required approvals.
+- **T3** dropped by the owner decision Q2 of 2026-12-12 (section 8): there is no cap on passkey approvals. The number
+  stays free so that the other requirements keep theirs.
 - **T4** the status query names the deployed commit, the targets marked dirty (and their actions where it can), the
   approvals held per pending commit with their principals, and the rollout state with its reason.
 - **T5** the intake account stays restricted by its forced command to bundles, signatures and the status query, and
   only accepts bundles of `main`.
 - **T6** verifies with a namespace that no other target uses, so an approval made for one target never verifies on
   another.
+- **T7** rolls out a commit only when approvals by at least two distinct keys of its allowed-signers list verify for
+  it. Every key counts the same, whatever its type, its `application` (a platform passkey key or a key of an approver
+  device) or its principal; two signatures of one key count once, two keys of one principal count twice. One approval
+  is never enough; two are, also when both come through the platform (section 2).
 - **T8** moves forward only: it accepts a bundle and rolls out a commit only when that commit is a descendant of the
   commit it deploys at that moment, and otherwise refuses with a reason. The platform's own check before the push
-  (section 3) can be overtaken, for example by the other approver's delivery of a later commit; the target's check
+  (section 3) can be overtaken, for example by another approver's delivery of a later commit; the target's check
   cannot, so a stale approval never becomes a rollback.
-- **T7** rolls out a commit only when at least two distinct principals approved it. With T3 this is what makes one
-  passkey approval, honest or not, never enough to deploy.
 
 ### 7. Steps
 Each step is one pull request ("ADR-849 step N"), small enough for one worker, with its tests:
@@ -451,7 +469,8 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    prompt; `--decline` writes one `deploy.decision` with the reason and is refused for a non-approver).
 7. **`deploy.approval_deliver`**: the bundle with its one prerequisite and ref, the push, `INTERRUPTED_ACTIONS` with a
    message per type, the executor's own handling of a lost push answer, the result and the audit items. Tests: `tests/platform/runner/deployapproval/test_delivery.py` against the fake intake
-   of step 4, which verifies with `ssh-keygen -Y verify`, counts principals as T3 says and checks the bundle
+   of step 4, which verifies with `ssh-keygen -Y verify`, counts distinct keys as T7 says (two platform passkey keys
+   roll out, as do two keys of one principal; one key that signed twice does not) and checks the bundle
    (`git bundle verify` against a repository at the deployed commit, the one ref `refs/heads/main`) and refuses, as T8
    says, a bundle that is no descendant of what it deploys - the test rolls out a later commit between the re-check
    and the push; the bundle is built without
@@ -468,18 +487,33 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    `agent-parity.md`. Tests: `tests/platform/test_docs.py`, `tests/platform/test_konzept.py`.
 
 ### 8. Questions for the owner
-Each is answered with yes or no; this decision assumes yes for all three.
+Each is answered with yes or no. Q1 and Q2 were decided on 2026-12-12 in the owner-decision comment on pull request
+#849; Q3 is open.
 
-- **Q1** A person's passkey as an approver next to the device keys?
-- **Q2** Passkey approvals count as at most one of the required approvals?
-- **Q3** The delivery key and the Access service token as a platform credential?
+- **Q1** A person's passkey as an approver next to the device keys? **Decided: yes** (2026-12-12): "Q1: yes. A person's
+  passkey is an approver next to the device keys."
+- **Q2** Passkey approvals count as at most one of the required approvals? **Decided: no** (2026-12-12), in the owner's
+  words: „nein 2 keys, egal von wo, alle keys sind gleichberechtigt“ and „das konzept ist falsch und muss angepasst
+  werden, es sind 2 keys. punkt“. A commit rolls out with approvals by two distinct keys; every registered approval
+  key counts the same, whatever its kind (approval passkey or device key) and origin; there is no cap on passkey
+  approvals (T3 dropped) and no requirement of distinct principals (T7: at least two distinct keys). Sections 2 and 6
+  carry the rule and its residuals.
+- **Q3** The delivery key and the Access service token as a platform credential? **Open:** the owner has not answered
+  it yet. The text of sections 3 and 4 and step 3 describes the case yes; a no changes how the delivery credential is
+  held, and this decision stays Proposed until Q3 is answered.
 
 ## Consequences
 - A person approves a rollout from any browser where their approval passkey is available, without a terminal, an SSH
   key or a Cloudflare login; the rollout follows without manual steps once the target holds enough approvals.
 - For an honestly enrolled key the platform can deliver and display approvals but not make them; a compromised
-  platform can at most trick a person into one approval per gesture, or, by substituting the key at enrollment, make
-  approvals under that person's principal. With T3 and T7 neither alone ever deploys.
+  platform can trick a person into one approval per gesture, or, by substituting the key at enrollment, make
+  approvals under that person's principal. Under the owner's two-key rule (T7, every key equal) two such approvals
+  roll out a commit: a compromised platform that tricks two persons, or substituted two keys at enrollment, deploys
+  without an approver device outside the platform, in the second case without any person. The owner accepted this
+  residual (Q2, 2026-12-12); the out-of-band fingerprint comparison and the target's record (T4) narrow and reveal
+  it, they do not prevent it.
+- A person whose principal has two keys in a target's list rolls out a commit alone; whether a person gets a second
+  key is the operators' decision when they install the lines.
 - The hub learns from metadata and the audit that a target of a user exists (record ID), when which commit was
   requested, approved or declined by whom, and the outcome; not the repository, the host or the template.
 - Synced passkeys bring the approval key to every device of the person's passkey provider; that is the provider's
@@ -496,6 +530,10 @@ Each is answered with yes or no; this decision assumes yes for all three.
   platform's chat, not a signature the target can verify.
 - **A FIDO security key with `ssh-keygen -t ecdsa-sk` on the person's computer:** needs a terminal and OpenSSH on the
   person's side, which the owner excluded.
+- **At most one passkey approval per commit (T3) and two distinct principals (T7 as first proposed):** a compromised
+  platform could then at most add one approval and never deploy alone. Rejected by the owner on 2026-12-12 (Q2,
+  section 8): „nein 2 keys, egal von wo, alle keys sind gleichberechtigt“; the residual this leaves is stated in
+  section 2.
 - **Using the sign-in passkey:** every sign-in would be a gesture of the key that approves, so any sign-in a
   compromised page serves could be an approval. With a dedicated credential a prompt that offers it alone is an
   approval, and a sign-in yields one only when the person picks the approval entry (section 2).
