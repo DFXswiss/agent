@@ -25,8 +25,11 @@ A refused step 2 to 8 is `Refused` with the operation's error code and a sentenc
 the outcome `taken`) and answers (`answer`):
 the sealed envelope of its result, or one of the reasons of `REASONS`, a closed list that carries no content. A
 request the bridge does not take by `take_by` fails `host_offline`, one it does not answer within `ANSWER` after it took
-it fails `timeout` (`settle`): a command is never queued for later. Every end is audited `host.use` with the outcome
-and the duration - never a command, a path or an output.
+it fails `timeout` - when the device asks again (`settle`) and, also for a request the device abandoned, at every poll
+of the bridge and every admission of the owner (`expire`), so an abandoned request never blocks the bridge or the
+owner's limit: a command is never queued for later. The bridge takes a request only while its operation is open, its
+session running and its task open (else `closed`) and its workgroup still passes steps 4 and 5 (else `released`).
+Every end is audited `host.use` with the outcome and the duration - never a command, a path or an output.
 """
 
 from __future__ import annotations
@@ -56,9 +59,10 @@ ONLINE = timedelta(seconds=60)
 """A switched-on bridge counts as connected this long after its last poll (it polls again within `routes.HOLD`)."""
 TAKE = timedelta(seconds=30)
 """A request the connected bridge has not taken by then fails `host_offline` (never queued, ADR-904 section 4)."""
-ANSWER = timedelta(seconds=780)
-"""The longest a taken request waits for its answer: the owner's confirmation on the laptop (at most 180 s) and the
-longest timeout of a command (600 s)."""
+ANSWER = timedelta(seconds=900)
+"""The longest a taken request waits for its answer, the hub's decision: the owner's question on the laptop (at most
+185 s, `agent_platform.hostgate.CONFIRM_SECONDS` and its grace), the longest timeout of a command (600 s) and a margin
+of 115 s for reading the parameters, sealing the result and the transport."""
 MAX_WAIT_SECONDS = 300
 """The longest a session may wait for a bridge that is not connected (`wait_seconds`, ADR-904 section 4)."""
 MAX_OPEN_OWNER = 4
@@ -111,6 +115,7 @@ REASONS: Mapping[str, tuple[str, str]] = {
         "The owner switched the laptop bridge off; an operation that had started on the laptop was stopped.",
     ),
     "released": ("rights_denied", NOT_RELEASED),
+    "closed": ("rights_denied", NOT_OPEN),
     "denied": ("rights_denied", "The owner denied the operation on the laptop; nothing ran."),
     "refused_tool": ("rights_denied", REFUSED_TOOL),
     "unverified": (
@@ -324,6 +329,7 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
     found = bridge(connection, operation.owner_id)
     if request.wait_seconds == 0 and (found is None or not found.online(now)):
         raise Refused("host_offline", OFFLINE.format(seen=_seen(found)))
+    expire(connection, operation.owner_id, now)
     [(open_now,)] = connection.execute(
         "SELECT count(*) FROM hub.host_request WHERE owner_id = %s AND finished_at IS NULL", (operation.owner_id,)
     ).fetchall()
@@ -440,6 +446,32 @@ def finish(
     )
 
 
+def expire(connection: Connection, owner: UUID, now: datetime, *, agent: tuple[UUID, UUID] | None = None) -> int:
+    """End every open request of the owner whose time ran out, also one the asking device abandoned: not taken by
+    `take_by` (`host_offline`), taken and not answered within `ANSWER` (`timeout`); each audited. How many ended."""
+    rows = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.host_request WHERE owner_id = %s AND finished_at IS NULL"
+        " AND ((state = 'waiting' AND take_by < %s) OR (state = 'taken' AND taken_at < %s))"
+        " ORDER BY created_at, operation_id FOR UPDATE SKIP LOCKED",
+        (owner, now, now - ANSWER),
+    ).fetchall()
+    for row in rows:
+        found = _stored(row)
+        finish(connection, found, "host_offline" if found.state == "waiting" else "timeout", now, agent=agent)
+    return len(rows)
+
+
+def _still_open(connection: Connection, found: Stored) -> bool:
+    """Step 3 of the module docstring again, when the bridge would take the request: the operation is still open, its
+    session running and its task open."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.operation o JOIN hub.session s ON s.id = o.session_id JOIN hub.task t ON t.id = o.task_id"
+        " WHERE o.id = %s AND o.state = ANY(%s) AND s.ended_at IS NULL AND s.state <> ALL(%s) AND t.state <> 'closed'",
+        (found.operation_id, list(OPEN_STATES), list(ENDED)),
+    ).fetchone()
+    return row is not None
+
+
 def settle(connection: Connection, request: Request, now: datetime) -> dict[str, Any] | None:
     """The answer of an admitted request when it ended - its sealed answer or its failure; a request past `take_by`
     or past `ANSWER` is ended here first - else None (still waiting or taken)."""
@@ -472,25 +504,30 @@ def _described(found: Stored) -> dict[str, Any]:
 
 
 def poll(connection: Connection, user: UUID, agent: UUID, now: datetime) -> dict[str, Any]:
-    """One look of the bridge: marks it seen and takes the oldest waiting request of its user, if any. A request whose
-    workgroup no longer passes steps 4 and 5 fails `released` instead. `enabled` false: the bridge is switched off (the
-    agent tool stops)."""
+    """One look of the bridge: marks it seen, ends the user's requests whose time ran out (`expire`) and takes the
+    oldest waiting request of its user, if any. A request whose operation is no longer open, whose session ended or
+    whose task closed fails `closed`, one whose workgroup no longer passes steps 4 and 5 fails `released` - each
+    audited, none handed over. `enabled` false: the bridge is switched off (the agent tool stops)."""
     found = bridge(connection, user, lock=True)
     if found is None or not found.enabled:
         return {"enabled": False, "request": None}
     connection.execute("UPDATE hub.host_bridge SET seen_at = %s, agent_id = %s WHERE user_id = %s", (now, agent, user))
+    expire(connection, user, now, agent=(user, agent))
     while True:
         row = connection.execute(
-            f"SELECT {COLUMNS} FROM hub.host_request WHERE owner_id = %s AND state = 'waiting' AND take_by >= %s"
+            f"SELECT {COLUMNS} FROM hub.host_request WHERE owner_id = %s AND state = 'waiting'"
             " ORDER BY created_at, operation_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-            (user, now),
+            (user,),
         ).fetchone()
         if row is None:
             return {"enabled": True, "request": None}
         waiting = _stored(row)
-        if serves(connection, user, waiting.wg_id):
+        if not _still_open(connection, waiting):
+            finish(connection, waiting, "closed", now, agent=(user, agent))
+        elif serves(connection, user, waiting.wg_id):
             break
-        finish(connection, waiting, "released", now, agent=(user, agent))
+        else:
+            finish(connection, waiting, "released", now, agent=(user, agent))
     connection.execute(
         "UPDATE hub.host_request SET state = 'taken', taken_at = %s, agent_id = %s"
         " WHERE operation_id = %s AND attempt = %s",

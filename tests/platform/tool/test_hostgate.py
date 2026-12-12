@@ -5,6 +5,7 @@ best-effort refusal list of credential tools and stores."""
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -75,6 +76,11 @@ def test_the_credential_stores_are_refused(tmp_path: Path) -> None:
         assert hostgate.refused_path(user / name / "inner", user)
     assert not hostgate.refused_path(user / "Documents" / "a.txt", user)
     assert not hostgate.refused_path(Path("/tmp/.ssh"), user)
+    # the agent tool's state directory, wherever AGENT_PLATFORM_HOME puts it (Review 1 of #998, defect 7)
+    state = tmp_path / "elsewhere" / "state"
+    assert hostgate.refused_path(state, user, state)
+    assert hostgate.refused_path(state / "host.json", user, state)
+    assert not hostgate.refused_path(tmp_path / "elsewhere" / "other", user, state)
 
 
 def test_the_settings_default_to_a_confirmation_and_live_on_the_laptop(home: Home) -> None:
@@ -98,7 +104,12 @@ def test_the_settings_default_to_a_confirmation_and_live_on_the_laptop(home: Hom
 
 def test_a_standing_permission_covers_one_task_and_category_for_a_limited_time(home: Home) -> None:
     entry = hostgate.permit(home, TASK, "shell", 30, NOW)
-    assert entry == {"task": TASK, "category": "shell", "until": "2026-12-12T08:30:00.000Z"}
+    assert entry == {
+        "task": TASK,
+        "category": "shell",
+        "granted": "2026-12-12T08:00:00.000Z",
+        "until": "2026-12-12T08:30:00.000Z",
+    }
     settings = hostgate.load(home)
     assert hostgate.permitted(settings, TASK, "host.exec", NOW + timedelta(minutes=29))
     assert not hostgate.permitted(settings, TASK, "host.exec", NOW + timedelta(minutes=30))
@@ -109,7 +120,8 @@ def test_a_standing_permission_covers_one_task_and_category_for_a_limited_time(h
     assert len(hostgate.load(home).permissions or []) == 2
     settings = hostgate.load(home)
     # an entry whose time does not read covers nothing; the valid one after it still does
-    settings.permissions = [{"task": TASK, "category": "files", "until": "soon"}, *(settings.permissions or [])]
+    unreadable = {"task": TASK, "category": "files", "granted": "2026-12-12T08:00:00.000Z", "until": "soon"}
+    settings.permissions = [unreadable, *(settings.permissions or [])]
     assert hostgate.permitted(settings, TASK, "host.file", NOW)
     for category, minutes, reason in (("keychain", 5, "category"), ("shell", 0, "minutes"), ("files", 481, "minutes")):
         with pytest.raises(PlatformError) as refused:
@@ -173,3 +185,74 @@ def test_stop_ends_a_process_that_ended_already() -> None:
     hostgate.stop(done)  # no such process group any more: nothing to do
     assert done.returncode == 0
     assert os.path.exists("/bin/true")
+
+
+def test_a_permission_counts_only_within_its_bound_whatever_the_file_says(home: Home) -> None:
+    """Review 1 of #998, defect 7: a permission written into `host.json` by hand (or by a command) with a far `until`,
+    a grant in the future or no grant at all covers nothing."""
+    settings = hostgate.Settings(True, [])
+    base = {"task": TASK, "category": "shell"}
+    cases = [
+        ({**base, "granted": "2026-12-12T08:00:00.000Z", "until": "2027-12-12T08:00:00.000Z"}, False),
+        ({**base, "granted": "2026-12-12T09:00:00.000Z", "until": "2026-12-12T10:00:00.000Z"}, False),
+        ({**base, "until": "2026-12-12T09:00:00.000Z"}, False),
+        ({**base, "granted": "2026-12-12T00:00:00.002Z", "until": "2026-12-12T08:00:00.001Z"}, True),
+        ({**base, "granted": "2026-12-11T23:59:59.000Z", "until": "2026-12-12T08:00:00.001Z"}, False),
+    ]
+    for entry, expected in cases:
+        settings.permissions = [entry]
+        assert hostgate.permitted(settings, TASK, "host.exec", NOW) is expected, entry
+
+
+def test_each_operation_is_handed_over_once(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #998, defect 3: the record of handed operations is durable and bounded."""
+    assert hostgate.first_hand_over(home, "a", NOW)
+    assert not hostgate.first_hand_over(home, "a", NOW)
+    assert hostgate.first_hand_over(home, "b", NOW + timedelta(milliseconds=500))
+    monkeypatch.setattr(hostgate, "MAX_HANDLED", 2)
+    assert hostgate.first_hand_over(home, "c", NOW + timedelta(seconds=1))
+    assert set(json.loads((home.path / hostgate.HANDLED_FILE).read_text())) == {"b", "c"}
+    (home.path / (hostgate.HANDLED_FILE + ".tmp")).write_text("left over")
+    assert hostgate.first_hand_over(home, "d", NOW + timedelta(seconds=2))
+    for broken in ("{", "[]"):
+        (home.path / hostgate.HANDLED_FILE).write_text(broken)
+        with pytest.raises(PlatformError) as refused:
+            hostgate.first_hand_over(home, "e")
+        assert refused.value.code == "state_damaged"
+    (home.path / hostgate.HANDLED_FILE).unlink()
+    assert hostgate.first_hand_over(home, "f")  # this computer's clock by default
+
+
+def test_the_off_watch_asks_the_hub_now_and_then(home: Home) -> None:
+    """Review 1 of #998, defect 4: the local marker at every look, the hub every `HUB_CHECK_SECONDS`; an off at the hub
+    is written to the local marker."""
+    ticks = [0.0]
+    answers: list[bool] = []
+
+    def hub_on() -> bool:
+        answers.append(True)
+        return len(answers) < 3
+
+    watch = hostgate.OffWatch(home, hub_on, clock=lambda: ticks[0])
+    assert not watch.off()  # too early to ask
+    assert not watch.off(now=True)  # asked at once
+    ticks[0] = hostgate.HUB_CHECK_SECONDS - 0.1
+    assert not watch.off()
+    ticks[0] = hostgate.HUB_CHECK_SECONDS + 0.1
+    assert not watch.off()
+    ticks[0] = 3 * hostgate.HUB_CHECK_SECONDS
+    assert watch.off()
+    assert hostgate.is_off(home)
+    assert len(answers) == 3
+    assert hostgate.OffWatch(home).off()  # the marker alone
+    hostgate.off_marker(home).unlink()
+    assert not hostgate.OffWatch(home).off(now=True)  # no hub to ask
+
+
+def test_a_question_ends_when_the_hub_switches_the_bridge_off(home: Home, tmp_path: Path) -> None:
+    home.ensure_dir()
+    slow = program(tmp_path, "slow-hub", "sleep 30\n")
+    watch = hostgate.OffWatch(home, lambda: False, clock=lambda: 1000.0)
+    watch.asked = 0.0
+    assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?", watch=watch) == hostgate.OFF
+    assert hostgate.is_off(home)

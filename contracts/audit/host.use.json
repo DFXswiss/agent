@@ -32,6 +32,7 @@
         "timeout",
         "off",
         "released",
+        "closed",
         "denied",
         "refused_tool",
         "unverified",

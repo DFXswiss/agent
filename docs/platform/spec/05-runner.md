@@ -3699,7 +3699,7 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
   wait_seconds}` - never the parameters, which the bridge reads from the sealed `operation.params` event of the
   session and verifies as this device's. While the hub answers `pending` (it holds each request up to 20 s) the device
   asks again with the same body; how long the request lives is the hub's (30 s for the bridge to take it, or the
-  session's `wait_seconds`; 780 s for its answer). `failed` is the operation's failure with the hub's code and sentence;
+  session's `wait_seconds`; 900 s for its answer). `failed` is the operation's failure with the hub's code and sentence;
   `ok` carries the bridge's sealed answer.
 - **The answer** (`hostbridge.answer`): an envelope in the event format of `04-crypto.md` section 4.3, kind
   `host.answer`, workgroup scope, the operation's organization, workgroup, task, session and the operation as `ref`.

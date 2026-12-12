@@ -1097,9 +1097,18 @@ When the computer is off, asleep or logged out, or the bridge is off, an operati
 the time the bridge was last seen; with `wait_seconds` (at most 300) it waits that long for the computer. A command is
 never queued for later. One-time setup on a Mac: a LaunchAgent in your login session (AppleScript, Chrome and your
 files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
-`agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. `host off`
-stops it and it stays off (with `--respect-off` it ends at once while you switched it off) until you run `host on`
-yourself.
+`agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. Switching the
+bridge off - `host off` here, or at the hub from another computer or the web - stops a running command or question
+within seconds and leaves the off marker on this computer; while it is there, every start with `--respect-off` ends at
+once and switches nothing on. Only your own `host on` (without `--respect-off`) switches it on again.
+
+What the question shows is what runs: the whole command and directory, the size and the first 2000 characters of
+standard input or of a file's new content, with every newline, tab, control, invisible or direction-changing character
+written out (for example `\n` or `\u{202E}`). An operation is run at most once (this computer keeps the IDs it was handed),
+and one whose request the session's device signed more than 15 minutes earlier is refused. A command gets your
+environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
+directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
+them, like any file of your account - allow only what you would type yourself.
 
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The

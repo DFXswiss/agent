@@ -19,8 +19,15 @@ agent tool: this gate is the person's own, like a passkey, not a policy of the p
   best effort: a shell can always find another way to a credential the account holds. The owner accepts this residual
   as an exception of rule E-50 (ADR-904 decision 5); the harness rules tell every session that the bridge is never for
   GitHub, model access or SSH.
+- **Once per operation** (`first_hand_over`): the IDs of the operations handed over are kept in `host-handled.json`
+  (the newest `MAX_HANDLED`), so an operation handed over again never runs a second time.
 
-The file `host.json` (0600, in the agent tool's directory) holds `{confirm, permissions:[{task, category, until}]}`.
+The file `host.json` (0600, in the agent tool's directory) holds `{confirm, permissions:[{task, category, granted,
+until}]}`. A permission counts only while `until` lies at most `MAX_PERMISSION_MINUTES` after `granted` and `granted`
+is not in the future, whatever the file says. `host.file` never reads or writes the agent tool's state directory, so a
+session cannot change the gate through the bridge's file operation. The residual: a command the owner allows (or a
+standing `shell` permission) runs in the owner's account and can write `host.json` like any other file of the account -
+the gate protects against the hub and the platform, not against a command the owner let run.
 """
 
 from __future__ import annotations
@@ -43,6 +50,12 @@ from agent_platform.state import Home
 
 SETTINGS_FILE = "host.json"
 OFF_FILE = "host.off"
+HANDLED_FILE = "host-handled.json"
+MAX_HANDLED = 1000
+"""Operation IDs kept as handed over (far more than requests can arrive while an `operation.params` event is fresh,
+`hostbridge.MAX_PARAMS_AGE`)."""
+HUB_CHECK_SECONDS = 5.0
+"""How often a running command or question asks the hub whether the bridge is still on (`OffWatch`)."""
 CONFIRMER_ENV = "AGENT_PLATFORM_HOST_CONFIRMER"
 OSASCRIPT = "/usr/bin/osascript"
 CONFIRM_SECONDS = 180
@@ -97,13 +110,11 @@ def refused_command(command: str) -> bool:
     return _PROGRAM_RE.search(command) is not None or _GIT_RE.search(command) is not None
 
 
-def refused_path(path: Path, home: Path) -> bool:
-    """The path is a credential store below the owner's home (best effort; `path` resolved by the caller)."""
-    for name in REFUSED_PATHS:
-        store = home / name
-        if path == store or store in path.parents:
-            return True
-    return False
+def refused_path(path: Path, home: Path, state: Path | None = None) -> bool:
+    """The path is a credential store below the owner's home or lies in the agent tool's state directory `state` -
+    wherever `AGENT_PLATFORM_HOME` puts it (best effort; every path resolved by the caller)."""
+    stores = [home / name for name in REFUSED_PATHS] + ([] if state is None else [state])
+    return any(path == store or store in path.parents for store in stores)
 
 
 @dataclass
@@ -167,7 +178,12 @@ def permit(home: Home, task: str, category: str, minutes: int, now: datetime) ->
         raise PlatformError("invalid_argument", reason="category" if category not in CATEGORIES.values() else "minutes")
     settings = load(home)
     kept = [item for item in settings.permissions or [] if (item.get("task"), item.get("category")) != (task, category)]
-    entry = {"task": task, "category": category, "until": _time(now + timedelta(minutes=minutes))}
+    entry = {
+        "task": task,
+        "category": category,
+        "granted": _time(now),
+        "until": _time(now + timedelta(minutes=minutes)),
+    }
     settings.permissions = [*kept, entry]
     save(home, settings)
     return entry
@@ -183,13 +199,70 @@ def revoke(home: Home, task: str | None) -> int:
 
 
 def permitted(settings: Settings, task: str, op_type: str, now: datetime) -> bool:
-    """A standing permission of the task covers the operation's category now."""
+    """A standing permission of the task covers the operation's category now: granted not in the future, `until` at
+    most `MAX_PERMISSION_MINUTES` after it (a longer one in the file counts for nothing), and not ended."""
     category = CATEGORIES[op_type]
+    longest = timedelta(minutes=MAX_PERMISSION_MINUTES)
     for item in settings.permissions or []:
-        until = _parsed(item.get("until"))
-        if item.get("task") == task and item.get("category") == category and until is not None and now < until:
+        granted, until = _parsed(item.get("granted")), _parsed(item.get("until"))
+        if item.get("task") != task or item.get("category") != category or granted is None or until is None:
+            continue
+        if granted <= now < until and until - granted <= longest:
             return True
     return False
+
+
+def first_hand_over(home: Home, operation_id: str, now: datetime | None = None) -> bool:
+    """Record that the operation was handed over; False when it was handed over before (it must not run again). The
+    record is written before anything runs and keeps the newest `MAX_HANDLED`; a record that does not read is
+    `state_damaged` (the bridge stops rather than run an operation twice)."""
+    home.ensure_dir()
+    path = home.path / HANDLED_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError):
+        raise PlatformError("state_damaged", reason=HANDLED_FILE) from None
+    if not isinstance(data, dict):
+        raise PlatformError("state_damaged", reason=HANDLED_FILE)
+    if operation_id in data:
+        return False
+    data[operation_id] = _time(datetime.now(UTC) if now is None else now)
+    kept = dict(sorted(data.items(), key=lambda item: str(item[1]))[-MAX_HANDLED:])
+    temporary = path.with_name(path.name + ".tmp")
+    with contextlib.suppress(FileNotFoundError):
+        temporary.unlink()
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(kept) + "\n")
+    os.replace(temporary, path)
+    return True
+
+
+class OffWatch:
+    """Whether the bridge was switched off while a question or a command runs: the local marker (`host off` on this
+    computer) at every look, the hub's switch (`hub_on`, another computer or the web) every `HUB_CHECK_SECONDS`; a hub
+    that reports it off is written to the local marker as well, so a LaunchAgent's restart stays off."""
+
+    def __init__(self, home: Home, hub_on: Any = None, clock: Any = time.monotonic) -> None:
+        self.home = home
+        self.hub_on = hub_on
+        self.clock = clock
+        self.asked = clock()
+
+    def off(self, *, now: bool = False) -> bool:
+        """`now`: ask the hub at once (right before a command starts)."""
+        if is_off(self.home):
+            return True
+        if self.hub_on is None or (not now and self.clock() - self.asked < HUB_CHECK_SECONDS):
+            return False
+        self.asked = self.clock()
+        if self.hub_on():
+            return False
+        self.home.ensure_dir()
+        off_marker(self.home).touch(mode=0o600)
+        return True
 
 
 def off_marker(home: Home) -> Path:
@@ -219,9 +292,12 @@ def confirmer(environ: Mapping[str, str], platform: str = sys.platform) -> list[
     return None
 
 
-def ask(home: Home, environ: Mapping[str, str], text: str, *, clock: Any = time.monotonic) -> str:
+def ask(
+    home: Home, environ: Mapping[str, str], text: str, *, clock: Any = time.monotonic, watch: OffWatch | None = None
+) -> str:
     """Ask the owner on the laptop (module docstring): `allow`, `deny`, or `off` when the bridge was switched off
-    meanwhile (the question is stopped)."""
+    meanwhile, here or at the hub (`watch`; the question is stopped)."""
+    watch = watch or OffWatch(home)
     program = confirmer(environ)
     if program is None:
         return DENY
@@ -242,9 +318,12 @@ def ask(home: Home, environ: Mapping[str, str], text: str, *, clock: Any = time.
             process.stdin.close()
     until = clock() + CONFIRM_SECONDS + 5
     while process.poll() is None:
-        if is_off(home) or clock() > until:
+        if watch.off():
             stop(process)
-            return OFF if is_off(home) else DENY
+            return OFF
+        if clock() > until:
+            stop(process)
+            return DENY
         time.sleep(STEP)
     said = (process.stdout.read() if process.stdout is not None else "").strip()
     if osascript:

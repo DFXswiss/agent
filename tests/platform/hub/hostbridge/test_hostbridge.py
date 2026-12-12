@@ -496,3 +496,80 @@ def test_the_rows_stay(scene: Scene) -> None:
     rows = scene.desk.world.rows("SELECT enabled FROM hub.host_bridge UNION ALL SELECT enabled FROM hub.host_release")
     assert rows == [(False,), (False,)]
     assert timedelta(seconds=service.MAX_WAIT_SECONDS) > service.TAKE
+
+
+@pytest.mark.parametrize("change", ["operation_failed", "session_ended", "task_closed"])
+def test_the_bridge_never_takes_a_request_whose_operation_closed(scene: Scene, change: str) -> None:
+    """Review 1 of #998, defect 2: the hub checks again at the poll that the operation is open, its session running and
+    its task open; such a request ends `closed` (audited) and is never handed over."""
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation) == {"outcome": "pending"}
+    statements = {
+        "operation_failed": ("UPDATE hub.operation SET state = 'failed' WHERE id = %s", operation),
+        "session_ended": ("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", scene.session),
+        "task_closed": ("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", scene.task),
+    }
+    scene.desk.fleet.execute(*statements[change])
+    assert scene.poll() == {"enabled": True, "request": None}
+    assert scene.requests() == [(operation, 1, "failed", "closed", False)]
+    *_rest, (result, kind, _target, detail) = scene.audits()
+    assert (result, kind, detail["outcome"]) == ("failed", "user", "closed")
+    assert service.REASONS["closed"] == ("rights_denied", service.NOT_OPEN)
+
+
+def test_abandoned_requests_never_block_the_bridge_or_the_owners_limit(scene: Scene) -> None:
+    """Review 1 of #998, defect 5: requests whose device never asks again end when their time ran out - not taken by
+    `take_by` (`host_offline`), taken and not answered within `ANSWER` (`timeout`) - at the next poll and at the next
+    admission, each audited, so they no longer count against the owner's limit."""
+    _ready(scene)
+    abandoned = [scene.operation() for _ in range(service.MAX_OPEN_OWNER)]
+    for operation in abandoned:
+        assert scene.answered(operation) == {"outcome": "pending"}
+    taken = scene.poll()["request"]["operation_id"]
+    scene.desk.hub.clock.advance(service.TAKE.total_seconds() + 1)
+    # the next admission ends the three waiting ones; the taken one still counts, so there is room for three
+    assert scene.answered(scene.operation()) == {"outcome": "pending"}
+    outcomes = {row[0]: row[3] for row in scene.requests()}
+    assert [outcomes[operation] for operation in abandoned if operation != taken] == ["host_offline"] * 3
+    assert outcomes[taken] is None
+    # the taken one ends `timeout` at a poll once `ANSWER` ran out (the fifth, not taken in time, `host_offline`)
+    scene.desk.hub.clock.advance(service.ANSWER.total_seconds() - service.TAKE.total_seconds())
+    assert scene.poll() == {"enabled": True, "request": None}
+    assert {row[0]: row[3] for row in scene.requests()}[taken] == "timeout"
+    ended = [detail["outcome"] for *_rest, detail in scene.audits() if detail["outcome"] in ("host_offline", "timeout")]
+    assert sorted(ended) == ["host_offline"] * 4 + ["timeout"]
+    # nothing is open any more: a new request is admitted and handed over
+    fresh = scene.operation()
+    assert scene.answered(fresh) == {"outcome": "pending"}
+    assert scene.poll()["request"]["operation_id"] == fresh
+
+
+def test_a_late_allowed_command_with_the_longest_timeout_still_answers(scene: Scene) -> None:
+    """Review 1 of #998, defect 6: the owner allows at the end of the question (185 s) and the command runs its longest
+    timeout (600 s); with the transport the answer arrives after 815 s and is still taken - `ANSWER` keeps a margin."""
+    _ready(scene)
+    operation = scene.operation()
+    scene.answered(operation)
+    scene.poll()
+    scene.desk.hub.clock.advance(185 + 600 + 30)
+    assert scene.answered(operation) == {"outcome": "pending"}
+    assert scene.answer(operation, answer=scene.envelope(operation)).json() == {"recorded": True}
+    assert scene.answered(operation)["outcome"] == "ok"
+    assert service.ANSWER.total_seconds() >= 185 + 600 + 60
+
+
+def test_another_device_never_asks_for_an_operation(scene: Scene) -> None:
+    """Review 1 of #998, defect 8: an operation is asked for only by the device it ran on (`OPERATION`: the device
+    binding); another device of the same organization and workgroup gets nothing and no request is stored."""
+    _ready(scene)
+    operation = scene.operation()
+    other = scene.desk.fleet.org_device(scene.draft)
+    # the session moved to the other device after the operation was registered on the first one: the other device
+    # passes the route's session check, and only the operation's device binding refuses it
+    scene.desk.fleet.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", other.id, scene.session)
+    response = scene.ask(operation, device=other)
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"}), response.text
+    assert scene.requests() == []
+    scene.desk.fleet.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", scene.device.id, scene.session)
+    assert scene.answered(operation) == {"outcome": "pending"}  # its own device still may

@@ -31,11 +31,13 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import os
 import subprocess
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, cast
 
@@ -53,6 +55,16 @@ MAX_FILE = 131072
 MAX_ANSWER_BYTES = 200 * 1024
 """Bytes of the sealed answer's body, below the 256 KiB of an event's ciphertext (04-crypto.md section 4.3)."""
 DEFAULT_TIMEOUT = 60
+MAX_PARAMS_AGE = timedelta(minutes=15)
+"""The oldest `operation.params` event the bridge runs: a request lives at most `wait_seconds` (300 s) plus 30 s at
+the hub before the bridge takes it, so an older one is a replay."""
+MAX_SKEW = timedelta(minutes=5)
+"""How far a device's signing time may lie ahead of this computer's clock."""
+PREVIEW = 2000
+"""Characters of standard input or file content the question shows (its size is always shown)."""
+SECRET_ENVIRONMENT = ("AGENT_PLATFORM_", "AGENT_HUB_")
+"""Prefixes of the agent tool's own variables (its recovery code, keys and settings): never in a command's
+environment."""
 TYPES = ("host.exec", "host.file")
 ANSWER_KIND = "host.answer"
 SHELL = "/bin/sh"
@@ -82,9 +94,19 @@ def expand(path: str, home: Path) -> Path:
 # --- reading the request ---------------------------------------------------------------------------------------------
 
 
-def params_of(account: Account, request: Mapping[str, Any]) -> dict[str, Any]:
+def _signed_at(text: object) -> datetime | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def params_of(account: Account, request: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
     """The parameters of the request's operation from its sealed `operation.params` event, verified as the session
-    device's (`unverified` when there is none, it does not verify or it names another operation or type)."""
+    device's (`unverified` when there is none, it does not verify, it names another operation or type, or the device
+    signed it more than `MAX_PARAMS_AGE` ago or more than `MAX_SKEW` ahead of this computer's clock: an old operation
+    handed over again is never run)."""
+    moment = _now() if now is None else now
     org, wg = str(request["org_id"]), str(request["wg_id"])
     query = {"kinds": "operation.params", "session": str(request["session_id"]), "ref": str(request["operation_id"])}
     try:
@@ -103,6 +125,9 @@ def params_of(account: Account, request: Mapping[str, Any]) -> dict[str, Any]:
             and body.get("type") == request["type"]
             and isinstance(body.get("params"), dict)
         ):
+            signed = _signed_at(opened.get("ts"))
+            if signed is None or not moment - MAX_PARAMS_AGE <= signed <= moment + MAX_SKEW:
+                raise Refusal("unverified")
             return dict(body["params"])
     raise Refusal("unverified")
 
@@ -136,8 +161,17 @@ def _reader(stream: Any, kept: bytearray, counted: list[int]) -> None:
             kept.extend(chunk[:room])
 
 
-def run_command(home: Home, params: Mapping[str, Any], user_home: Path) -> dict[str, Any]:
-    """`host.exec` in the owner's account (module docstring); `off` when the bridge was switched off meanwhile."""
+def environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """The command's environment: this process's without the agent tool's own variables (`SECRET_ENVIRONMENT`)."""
+    return {name: value for name, value in environ.items() if not name.startswith(SECRET_ENVIRONMENT)}
+
+
+def run_command(
+    home: Home, params: Mapping[str, Any], user_home: Path, watch: hostgate.OffWatch | None = None
+) -> dict[str, Any]:
+    """`host.exec` in the owner's account (module docstring); `off` when the bridge was switched off meanwhile - on
+    this computer or at the hub (`watch`), also right before the command would start."""
+    watch = watch or hostgate.OffWatch(home)
     command = _text(params, "command", 8192)
     if not command or "\x00" in command:
         raise Refusal("invalid")
@@ -148,11 +182,14 @@ def run_command(home: Home, params: Mapping[str, Any], user_home: Path) -> dict[
     stdin = (_text(params, "stdin", 65536) or "").encode()
     if not cwd.is_dir():
         raise Refusal("not_found")
+    if watch.off(now=True):
+        raise Refusal(hostgate.OFF)
     started = time.monotonic()
     try:
         process = subprocess.Popen(
             [SHELL, "-c", command],
             cwd=cwd,
+            env=environment(os.environ),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -173,7 +210,7 @@ def run_command(home: Home, params: Mapping[str, Any], user_home: Path) -> dict[
     feeder.start()
     timed_out = switched_off = False
     while process.poll() is None:
-        if hostgate.is_off(home):
+        if watch.off():
             switched_off = True
             hostgate.stop(process)
             break
@@ -207,8 +244,10 @@ def _feed(process: subprocess.Popen[bytes], data: bytes) -> None:
         stream.close()
 
 
-def file_operation(params: Mapping[str, Any], user_home: Path) -> dict[str, Any]:
-    """`host.file` in the owner's account (module docstring)."""
+def file_operation(params: Mapping[str, Any], user_home: Path, state_dir: Path | None = None) -> dict[str, Any]:
+    """`host.file` in the owner's account (module docstring). The path is resolved first (links and `..`), so a link or
+    a `..` into a credential store or into the agent tool's state directory `state_dir` - the gate's own `host.json`
+    among it - is refused like the store itself."""
     action = params.get("action")
     raw = _text(params, "path", 1024)
     encoding = _text(params, "encoding", 10, "utf8")
@@ -217,7 +256,7 @@ def file_operation(params: Mapping[str, Any], user_home: Path) -> dict[str, Any]
     path = expand(raw, user_home)
     with contextlib.suppress(OSError):
         path = path.resolve()
-    if hostgate.refused_path(path, user_home.resolve()):
+    if hostgate.refused_path(path, user_home.resolve(), None if state_dir is None else state_dir.resolve()):
         raise Refusal("refused_tool")
     try:
         if action == "read":
@@ -257,16 +296,51 @@ def bounded(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def visible(text: object) -> str:
+    """`text` with every character a person would not see as itself escaped: control characters (also newline and
+    tab), format characters (the bidirectional overrides and isolates, zero-width joiners), separators other than the
+    plain space, private-use and unassigned ones, as `\\n`, `\\t`, `\\r` or `\\u{XXXX}`, and the backslash doubled - so
+    what the owner reads is what runs, on one line per field."""
+    found = []
+    for char in str(text):
+        if char == "\\":
+            found.append("\\\\")
+        elif char in "\n\t\r":
+            found.append({"\n": "\\n", "\t": "\\t", "\r": "\\r"}[char])
+        elif char != " " and unicodedata.category(char)[0] in "CZ":
+            found.append(f"\\u{{{ord(char):04X}}}")
+        else:
+            found.append(char)
+    return "".join(found)
+
+
+def _block(label: str, value: object) -> str:
+    """A field of the question: its size and, escaped, its first `PREVIEW` characters (the rest is named)."""
+    text = str(value)
+    shown = visible(text[:PREVIEW])
+    rest = len(text) - PREVIEW
+    more = f" ... and {rest} more characters not shown" if rest > 0 else ""
+    return f"{label} ({len(text)} characters): {shown}{more}"
+
+
 def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
-    """The question to the owner: the task, the operation and what it does (only on the laptop)."""
-    task = str(request["task_id"])
+    """The question to the owner (only on the laptop): the task, the operation and everything it carries - the whole
+    command, the working directory, the size and the start of standard input or of the content to write - with every
+    invisible or control character escaped (`visible`), so nothing can hide behind padding or a reordered line."""
+    lines = [f"A session of your task {visible(request['task_id'])} wants to"]
     if request["type"] == "host.exec":
-        what = f"run this command in {params.get('cwd', '~/')}:\n\n{params.get('command')}"
+        lines.append("run a command in your account.")
+        lines.append(f"Command: {visible(params.get('command'))}")
+        lines.append(f"Directory: {visible(params.get('cwd', '~/'))}")
+        if "stdin" in params:
+            lines.append(_block("Input", params["stdin"]))
     elif params.get("action") == "write":
-        what = f"write the file {params.get('path')}"
+        lines.append(f"write the file {visible(params.get('path'))}.")
+        lines.append(_block(f"Content ({visible(params.get('encoding', 'utf8'))})", params.get("content", "")))
     else:
-        what = f"read the file {params.get('path')}"
-    return f"A session of your task {task} wants to {what}\n\nAllow it?"
+        lines.append(f"read the file {visible(params.get('path'))}.")
+    lines.append("Allow it?")
+    return "\n".join(lines)
 
 
 # --- the loop --------------------------------------------------------------------------------------------------------
@@ -275,21 +349,24 @@ def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
 def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, Any], user_home: Path) -> str:
     """Carry out one request the bridge took and answer it; the outcome (`ok` or the reason)."""
     home = account.home
+    watch = hostgate.OffWatch(home, lambda: hub_on(account))
     try:
         if request.get("type") not in TYPES:
             raise Refusal("invalid")
+        if not hostgate.first_hand_over(home, str(request["operation_id"])):
+            raise Refusal("unverified")  # a request handed over again never runs twice
         params = params_of(account, request)
         settings = hostgate.load(home)
         if request["type"] == "host.exec" and hostgate.refused_command(str(params.get("command", ""))):
             raise Refusal("refused_tool")
         if settings.confirm and not hostgate.permitted(settings, str(request["task_id"]), request["type"], _now()):
-            said = hostgate.ask(home, environ, describe(request, params))
+            said = hostgate.ask(home, environ, describe(request, params), watch=watch)
             if said != hostgate.ALLOW:
                 raise Refusal(hostgate.OFF if said == hostgate.OFF else "denied")
         if request["type"] == "host.exec":
-            result = bounded(run_command(home, params, user_home))
+            result = bounded(run_command(home, params, user_home, watch))
         else:
-            result = file_operation(params, user_home)
+            result = file_operation(params, user_home, home.path)
     except Refusal as refusal:
         if refusal.reason != hostgate.OFF:
             _answer(account, request, {"reason": refusal.reason})
@@ -322,6 +399,15 @@ def _answer(account: Account, request: Mapping[str, Any], body: Mapping[str, Any
     )
     if not isinstance(answer.get("recorded"), bool):
         raise unverified("response_invalid")
+
+
+def hub_on(account: Account) -> bool:
+    """Whether the hub still holds the bridge switched on; a hub out of reach counts as on (the command's own timeout
+    and the local `host off` still end it)."""
+    try:
+        return _view(account.call("GET", "/v1/me/host"))["enabled"] is True
+    except PlatformError:
+        return True
 
 
 def switch(account: Account, enabled: bool) -> dict[str, Any]:
@@ -368,6 +454,9 @@ def serve(
                 continue
             raise
         if found.get("enabled") is not True:
+            # switched off at the hub (another computer's `host off`, a browser): off here as well, so a LaunchAgent's
+            # restart with `--respect-off` does not switch it on again
+            hostgate.off_marker(home).touch(mode=0o600)
             reason = "switched_off"
             break
         request = found.get("request")

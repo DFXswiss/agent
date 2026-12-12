@@ -5084,7 +5084,7 @@
         },
         "wait_seconds": {
           "type": "integer",
-          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); the owner is told; never queued for later",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
           "minimum": 0,
           "maximum": 300
         }
@@ -5125,7 +5125,7 @@
         },
         "wait_seconds": {
           "type": "integer",
-          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); the owner is told; never queued for later",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
           "minimum": 0,
           "maximum": 300
         }

@@ -745,6 +745,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "timeout",
                         "off",
                         "released",
+                        "closed",
                         "denied",
                         "refused_tool",
                         "unverified",
