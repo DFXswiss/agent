@@ -21,6 +21,7 @@
   "task.refused.closed": "A closed task keeps its handling.",
   "task.refused.orchestrator": "The task of your orchestrator is always handled by one session.",
   "task.refused.analysis": "An analysis is always handled by one session.",
+  "task.refused.started": "A task whose agent has started cannot become a to-do again: choose one session or an orchestrator session.",
   "task.failed": "The handling could not be changed: {reason}",
   "settings.title": "Task handling",
   "settings.intro": "How new tasks of this organization are handled, and which model plays which role.",

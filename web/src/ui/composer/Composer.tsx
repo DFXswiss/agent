@@ -29,7 +29,9 @@
 // `handling`, and the hub applies the organization's preselection. "To-do only" - only once chosen or preselected -
 // captures the task instead (`POST /v1/tasks` with the sealed `task.meta` only and `handling: "todo"`, `handling.ts`
 // `todoMeta`: no agent starts, no device, no files) and opens its page – the fields that only an agent's start takes
-// are not shown meanwhile.
+// are not shown meanwhile. A request sent without `handling` before the preselection was read and kept after a lost
+// answer is sent again with its IDs until the person chooses, also once the preselection reads "To-do only": never a
+// second task.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
@@ -139,7 +141,18 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     if (disabled) return;
     const startedAt = Date.now();
     setStatus({ kind: 'sending', startedAt, assigning: false });
-    if (todo) {
+    const known = prepared.current;
+    // a request sent without `handling` before the preselection was read stays that request, also once the read
+    // preselection is "To-do only": it is repeated with its IDs, never captured as a second task; only a choice of the
+    // person makes a new one
+    const keptWithout =
+      known !== null &&
+      known.org === org &&
+      known.wg === wg &&
+      known.prompt === text &&
+      known.body.handling === undefined &&
+      !handling.picked;
+    if (todo && !keptWithout) {
       // "To-do only": the task is captured (the same request again after a failure that can pass, as below)
       const key = JSON.stringify([org, wg, text]);
       try {
@@ -163,20 +176,21 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, org, wg);
-      const known = prepared.current;
       const task =
         known !== null &&
-        known.org === org &&
-        known.wg === wg &&
-        known.prompt === text &&
-        sameObjects(known.attachments, refs) &&
-        samePlacement(known.placement, placement) &&
-        (known.body.github_identity ?? AUTOMATIC) === identity &&
-        sameModes(known.body.modes ?? [], modes) &&
-        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
-        // a request without `handling` (the hub applied the preselection) stays the same request once the preselection
-        // is read; only a choice of the person makes a new one
-        (known.body.handling === sentHandling || (known.body.handling === undefined && !handling.picked))
+        // "To-do only" reaches here only with the kept request without `handling` (above): it is repeated as it is
+        (todo ||
+          (known.org === org &&
+            known.wg === wg &&
+            known.prompt === text &&
+            sameObjects(known.attachments, refs) &&
+            samePlacement(known.placement, placement) &&
+            (known.body.github_identity ?? AUTOMATIC) === identity &&
+            sameModes(known.body.modes ?? [], modes) &&
+            (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
+            // a request without `handling` (the hub applied the preselection) stays the same request once the
+            // preselection is read; only a choice of the person makes a new one
+            (known.body.handling === sentHandling || (known.body.handling === undefined && !handling.picked))))
           ? known
           : await prepareTask(app.tasks, {
               org,

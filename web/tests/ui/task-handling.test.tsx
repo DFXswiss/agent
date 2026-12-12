@@ -59,14 +59,19 @@ const posted = (t: TaskWorld) => t.client.of('POST /v1/tasks').map((call) => cal
 
 describe('the form "New task"', () => {
   async function composer(
-    options: { config?: PlatformConfig | null; handling?: () => unknown; locale?: 'en' | 'de' } = {},
+    options: {
+      config?: PlatformConfig | null;
+      handling?: () => unknown;
+      devices?: () => unknown;
+      locale?: 'en' | 'de';
+    } = {},
   ) {
     const t = await taskWorld();
     if (options.config !== null) setConfig(t.store, options.config ?? ON);
     t.client.on('GET /v1/modes', () => ({ modes: [] }));
     t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
     t.client.on(`GET /v1/orgs/${t.org}/task-handling`, options.handling ?? (() => setting()));
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    t.client.on(`GET /v1/workgroups/${t.wg}`, options.devices ?? (() => ({ devices: [{}] })));
     t.client.on('POST /v1/tasks', (body) =>
       (body as { events: unknown[] }).events.length === 1 ? captured(t, body) : created(t, body),
     );
@@ -249,6 +254,76 @@ describe('the form "New task"', () => {
     expect(second).toEqual(first);
     expect(third).toMatchObject({ handling: 'orchestrator' });
     expect(third!.task_id).not.toBe(first!.task_id);
+  });
+
+  it('repeats a request sent without handling once the preselection todo is read', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    let devices: (value: unknown) => void = () => undefined;
+    let reads = 0;
+    const { t, router } = await composer({
+      handling: () => new Promise((resolve) => (release = resolve)),
+      // the composer's devices are read only after the first send (the send's own check reads them at once): the
+      // fields of a start change meanwhile, the request stays
+      devices: () => (reads++ === 0 ? new Promise((resolve) => (devices = resolve)) : { devices: [{}] }),
+    });
+    let fail = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return (body as { events: unknown[] }).events.length === 1 ? captured(t, body) : created(t, body);
+    });
+    prompt('Build it');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('composer.error');
+    // one device read: the composer would now name "Automatic" in a new request
+    await act(async () =>
+      devices({
+        devices: [{ device_id: '0190f000-0000-7000-8000-0000000000d1', kind: 'platform', online: true, vms: [] }],
+        placement: null,
+        effective_placement: null,
+        default_stale: false,
+      }),
+    );
+    // the preselection "To-do only" arrives after the answer was lost: the same request again, never a second task
+    await act(async () => release(setting({}, { default_handling: 'todo' })));
+    await waitFor(() => expect(choice()).toHaveAttribute('data-value', 'todo'));
+    fail = false;
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('task.page');
+    const [first, second] = posted(t);
+    expect(posted(t)).toHaveLength(2);
+    expect(second).toEqual(first);
+    expect(second!.task_id).toBe(first!.task_id);
+    expect(second!.events).toHaveLength(2);
+    expect(second).not.toHaveProperty('handling');
+    expect(second).not.toHaveProperty('placement');
+    expect(router.state.location.search).toBe('?tab=terminal');
+  });
+
+  it('captures "To-do only" anew once the prompt of a request sent without handling changed or todo is chosen', async () => {
+    for (const change of ['prompt', 'choice'] as const) {
+      let release: (value: unknown) => void = () => undefined;
+      const { t } = await composer({ handling: () => new Promise((resolve) => (release = resolve)) });
+      let fail = true;
+      t.client.on('POST /v1/tasks', (body) => {
+        if (fail) throw new HubError('unavailable', 503);
+        return captured(t, body);
+      });
+      prompt('Build it');
+      fireEvent.click(screen.getByTestId('composer.send'));
+      await screen.findByTestId('composer.error');
+      await act(async () => release(setting({}, { default_handling: change === 'prompt' ? 'todo' : 'session' })));
+      await waitFor(() => expect(choice()).toHaveAttribute('data-value'));
+      if (change === 'prompt') prompt('Build it again');
+      else fireEvent.click(screen.getByTestId('composer.handling.todo'));
+      fail = false;
+      fireEvent.click(screen.getByTestId('composer.send'));
+      await screen.findByTestId('task.page');
+      const [first, second] = posted(t);
+      expect(second!.events, change).toHaveLength(1);
+      expect(second, change).toMatchObject({ handling: 'todo' });
+      expect(second!.task_id, change).not.toBe(first!.task_id);
+      cleanup();
+    }
   });
 
   it('prepares the task anew when the handling changed after a failed send', async () => {
@@ -664,6 +739,11 @@ describe('the handling on the tab "Details"', () => {
         new HubError('forbidden', 403, { reason: 'analysis' }),
         'analysis',
         'An analysis is always handled by one session.',
+      ],
+      [
+        new HubError('conflict', 409, { reason: 'started' }),
+        'started',
+        'A task whose agent has started cannot become a to-do again: choose one session or an orchestrator session.',
       ],
     ];
     fireEvent.click(screen.getByTestId('task.handling.change'));

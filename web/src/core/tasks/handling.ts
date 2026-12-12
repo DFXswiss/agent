@@ -12,7 +12,8 @@
 //   hub (a malformed answer is `unavailable`); `fieldsOf` names the fields a `params_invalid` points at
 //   (`detail.pointers`, 03-api.md section 1).
 // - `setTaskHandling`: `PUT /v1/tasks/{task}/handling`; the answer's row enters the store. `handlingRefusal` names the
-//   hub's reason of a refusal (`running`, `closed`, `orchestrator`, `analysis`) for the words of the task page.
+//   hub's reason of a refusal (`running`, `closed`, `orchestrator`, `analysis`, and `started`: `todo` for a task that
+//   already had a main session) for the words of the task page.
 // - `todoMeta`: the composer's "To-do only", the prompt as a captured task's title and description.
 // - `prepareStarted`: the capture form's "One session" / "Orchestrator session": the captured task's sealed `task.meta`
 //   and its first `prompt` (title and description, `startPrompt`) with `handling` – a task with its prompt, sent like
@@ -170,7 +171,7 @@ export function fieldsOf(error: unknown): SettingField[] {
 // --- the task ---
 
 /** The hub's reasons of a refused change of a task's handling. */
-export const REFUSALS = ['running', 'closed', 'orchestrator', 'analysis'] as const;
+export const REFUSALS = ['running', 'closed', 'orchestrator', 'analysis', 'started'] as const;
 export type Refusal = (typeof REFUSALS)[number];
 
 /** The hub's reason of a refused change (`409 conflict`, `403 forbidden` with `detail.reason`), else null. */

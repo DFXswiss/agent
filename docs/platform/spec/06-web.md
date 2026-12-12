@@ -2648,7 +2648,8 @@ the client shows nothing of this section and sends no `handling`.
   stays; without a chosen model the hub applies the organization's role model.
 - **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
   main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
-  while no session runs"). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
+  while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
+  session, as "a task whose agent has started cannot become a to-do again"). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
   filters).
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):

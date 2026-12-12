@@ -3,8 +3,8 @@
 // `task_handling` on. A writer of an open task "Change"s it with the three options of the form "New task"
 // (`HandlingChoice`), saved with `PUT /v1/tasks/{task}/handling`; the row in the store follows the hub's answer. The hub
 // alone decides whether the change is allowed now: a refusal is said in words – only while no session runs
-// (`running`), a closed task (`closed`), the hosted orchestrator's task or an analysis (`orchestrator`, `analysis`) –,
-// any other in the words of the error catalog.
+// (`running`), a closed task (`closed`), the hosted orchestrator's task or an analysis (`orchestrator`, `analysis`),
+// "To-do only" for a task whose agent has started (`started`) –, any other in the words of the error catalog.
 import { useId, useState } from 'react';
 import {
   FIRST_CHOICE,

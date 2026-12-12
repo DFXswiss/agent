@@ -21,6 +21,7 @@
   "task.refused.closed": "Ein geschlossener Task behält seine Bearbeitung.",
   "task.refused.orchestrator": "Der Task deines Orchestrators wird immer von einer Session bearbeitet.",
   "task.refused.analysis": "Eine Analyse wird immer von einer Session bearbeitet.",
+  "task.refused.started": "Ein Task, dessen Agent schon gestartet ist, wird nicht wieder ein To-do: Wähle eine Session oder eine Orchestrator-Session.",
   "task.failed": "Die Bearbeitung konnte nicht geändert werden: {reason}",
   "settings.title": "Task-Bearbeitung",
   "settings.intro": "Wie neue Tasks dieser Organisation bearbeitet werden und welches Modell welche Rolle spielt.",

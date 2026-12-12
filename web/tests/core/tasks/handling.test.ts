@@ -216,7 +216,7 @@ describe("the change of a task's handling", () => {
   });
 
   it("names the hub's reason of a refusal", () => {
-    for (const reason of ['running', 'closed', 'orchestrator', 'analysis'])
+    for (const reason of ['running', 'closed', 'orchestrator', 'analysis', 'started'])
       expect(handlingRefusal(new HubError('conflict', 409, { reason }))).toBe(reason);
     expect(handlingRefusal(new HubError('conflict', 409, { reason: 'other' }))).toBeNull();
     expect(handlingRefusal(new HubError('unavailable', 503))).toBeNull();
