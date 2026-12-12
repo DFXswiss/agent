@@ -645,6 +645,7 @@
   },
   "src/agent_hub/requests/store.py": {
    "MAX_ENVELOPE_CT_CHARS": "size",
+   "MAX_FRAMES": "answer",
    "MAX_RESPONSES": "answer"
   },
   "src/agent_hub/scheduler/core.py": {
@@ -2556,6 +2557,7 @@
    "/properties/waiting/maxItems": "answer"
   },
   "contracts/api/requests-get.response.json": {
+   "/properties/picture/anyOf/0/properties/frame/maximum": "answer",
    "/properties/responses/maxItems": "answer"
   },
   "contracts/api/scope-events-get.response.json": {
@@ -2915,8 +2917,6 @@
   },
   "contracts/events/objects.json": {
    "/$defs/attachment_ref/properties/bytes/maximum": "size",
-   "/$defs/body_browser_action/properties/image/anyOf/0/properties/height/maximum": "size",
-   "/$defs/body_browser_action/properties/image/anyOf/0/properties/width/maximum": "size",
    "/$defs/body_browser_action/properties/tab/maximum": "integer",
    "/$defs/body_browser_state/properties/idle_seconds/maximum": "time",
    "/$defs/body_ci_check/properties/exit_code/anyOf/0/maximum": "integer",
@@ -2972,6 +2972,9 @@
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
   "contracts/guest/objects.json": {
+   "/$defs/context_exclude/properties/picture_suffixes/maxItems": "answer",
+   "/$defs/context_exclude/properties/screenshot_dirs/maxItems": "answer",
+   "/$defs/context_exclude/properties/screenshot_tools/maxItems": "answer",
    "/$defs/vm_metrics/properties/cpu_psi_some_avg10/maximum": "integer",
    "/$defs/psi_percent/maximum": "integer"
   },
@@ -3284,10 +3287,13 @@
    "/oneOf/2/properties/click/properties/x/maximum": "integer",
    "/oneOf/2/properties/click/properties/y/maximum": "integer"
   },
+  "contracts/requests/claude.login.picture.json": {
+   "/properties/frame/maximum": "answer",
+   "/properties/image/properties/height/maximum": "size",
+   "/properties/image/properties/width/maximum": "size"
+  },
   "contracts/requests/claude.login.response.json": {
-   "/oneOf/2/properties/frame/maximum": "answer",
-   "/oneOf/2/properties/image/properties/height/maximum": "size",
-   "/oneOf/2/properties/image/properties/width/maximum": "size"
+   "/oneOf/2/properties/frame/maximum": "answer"
   },
   "contracts/requests/github.connect.response.json": {
    "/oneOf/0/properties/expires_in/maximum": "integer",

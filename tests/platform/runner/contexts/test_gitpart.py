@@ -10,7 +10,7 @@ import os
 import tarfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -19,8 +19,8 @@ from agent_runner.contexts.gitpart import Blobs
 from agent_runner.contexts.gittree import Base, decode, encode
 from agent_runner.github import gitobj, tarsafe
 
+from .kit import CONVERSATION, TURN, context_json
 from .kit import archive as context_archive
-from .kit import context_json
 
 LIMITS = archive.limits_for(64 * 1024 * 1024, 64 * 1024 * 1024)
 REPO = "repos/example-org/example-repo"
@@ -237,6 +237,50 @@ def test_the_file_history_is_left_out_with_and_without_a_base(tmp_path: Path) ->
     kept = gitpart.reduce(other, tmp_path / "other-reduced.tar", [], blobs(tmp_path), LIMITS)
     assert "transcript/file-history-notes" in members(tmp_path / "other-reduced.tar")
     assert kept.history_files == 0
+
+
+def test_the_hubs_rule_takes_the_pictures_out_of_an_older_guests_archive(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-12: an older guest (without `CHECKPOINT-EXCLUDE`) exports pictures; with the hub's
+    rule `reduce` leaves out the screenshot directories and picture downloads and replaces every picture of a
+    conversation line by the rule's placeholder - only with the rule, and the rest stays byte for byte."""
+    from agent_hub.contexts.device_state import EXCLUDE  # noqa: PLC0415
+
+    rule = {key: list(value) if isinstance(value, list) else value for key, value in EXCLUDE.items()}
+    picture = json.dumps(
+        {"type": "user", "message": {"content": [{"type": "image", "source": {"data": "iVBORw0KGgo="}}]}}
+    ).encode()
+    conversation = TURN + picture + b"\n" + b'{"type":"assistant","note":"image"'
+    work = {
+        ".browser/screenshots/a.png": b"\x89PNG",
+        ".browser/downloads/photo.jpg": b"\xff\xd8",
+        ".browser/downloads/report.pdf": b"%PDF",
+        "docs/logo.png": b"\x89PNG",
+    }
+    extra: list[tuple[str, bytes | None]] = [("work/.browser", None), ("work/.browser/screenshots", None)]
+    source = tmp_path / "older.tar"
+    source.write_bytes(context_archive(work=work, transcript=conversation, extra=extra))
+    target = tmp_path / "older-reduced.tar"
+    measured = gitpart.reduce(source, target, [], blobs(tmp_path), LIMITS, exclude=rule)
+    found = members(target)
+    assert "work/.browser/screenshots" not in found
+    assert "work/.browser/screenshots/a.png" not in found
+    assert "work/.browser/downloads/photo.jpg" not in found
+    assert (found["work/.browser/downloads/report.pdf"], found["work/docs/logo.png"]) == (b"%PDF", b"\x89PNG")
+    assert (measured.picture_files, measured.picture_bytes) == (2, 6)
+    assert "picture_files=2 picture_bytes=6" in measured.line()
+    cleaned = cast(bytes, found[CONVERSATION])
+    assert cleaned.startswith(TURN)
+    assert b"iVBORw0KGgo=" not in cleaned
+    assert json.loads(cleaned.split(b"\n")[2])["message"]["content"] == [
+        {"type": "text", "text": rule["image_placeholder"]}
+    ]
+    assert cleaned.endswith(b'{"type":"assistant","note":"image"')  # an incomplete last line as it is
+    assert not list(tmp_path.glob("*.conversation"))  # the staged conversation is gone
+    # without the rule nothing of this changes
+    plain = gitpart.reduce(source, tmp_path / "plain.tar", [], blobs(tmp_path), LIMITS)
+    assert members(tmp_path / "plain.tar")[CONVERSATION] == conversation
+    assert plain.picture_files == 0
+    assert "picture_files" not in plain.line()
 
 
 def reduced_with_change(tmp_path: Path, store: Blobs) -> tuple[Path, dict[str, bytes]]:

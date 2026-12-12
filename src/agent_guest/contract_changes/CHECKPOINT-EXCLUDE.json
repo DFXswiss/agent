@@ -1,8 +1,9 @@
 {
-  "summary": "The context export and the files export take the hub's rule of what leaves into the hub's storage (exclude); the context export refuses an order without it.",
+  "summary": "The context export and the files export take the hub's rule of what leaves into the hub's storage (exclude), the files export names how many entries it left out (excluded); the context export refuses an order without the rule.",
   "parts": [
     "contracts/guest/objects.json",
     "contracts/guest/session-context-export.request.json",
-    "contracts/guest/session-files-export.request.json"
+    "contracts/guest/session-files-export.request.json",
+    "contracts/guest/session-files-export.response.json"
   ]
 }

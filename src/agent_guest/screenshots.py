@@ -47,21 +47,39 @@ def written(tool: object, answer: Mapping[str, Any]) -> str | None:
     return path if isinstance(path, str) and path else None
 
 
-def recorded(db: sqlite3.Connection, sealer: journalseal.Sealer | None, session_id: str) -> set[tuple[str, str]]:
-    """The ``(tool, path)`` pairs recorded for the session (none when the record does not open)."""
+class Unreadable(Exception):
+    """The session's record exists but does not open (its folder is locked, or the record was changed): the files it
+    names are unknown, so no export may go out as if there were none."""
+
+
+def _load(db: sqlite3.Connection, sealer: journalseal.Sealer | None, session_id: str) -> set[tuple[str, str]] | None:
+    """The recorded pairs; an empty set without a record, None for a record that does not open."""
     row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (key(session_id),)).fetchone()
     if row is None:
         return set()
     text = row[0] if sealer is None else sealer.opened(session_id, PURPOSE, row[0])
     if text is None:
-        return set()
+        return None
     return {(str(tool), str(path)) for tool, path in json.loads(text)}
+
+
+def recorded(db: sqlite3.Connection, sealer: journalseal.Sealer | None, session_id: str) -> set[tuple[str, str]]:
+    """The ``(tool, path)`` pairs recorded for the session; ``Unreadable`` for a record that does not open (the
+    export that needs it fails ``unavailable`` rather than send the files it names)."""
+    pairs = _load(db, sealer, session_id)
+    if pairs is None:
+        raise Unreadable(session_id)
+    return pairs
 
 
 def record(db: sqlite3.Connection, sealer: journalseal.Sealer | None, session_id: str, tool: str, path: str) -> None:
     """Add ``(tool, path)`` to the session's record (in the caller's transaction, after the answer was written sealed:
-    a locked folder refused that already)."""
-    pairs = recorded(db, sealer, session_id) | {(tool, path)}
+    a locked folder refused that already). A record that does not open is never overwritten: it would lose the files it
+    names, and the next export fails instead (``recorded``)."""
+    found = _load(db, sealer, session_id)
+    if found is None:
+        return
+    pairs = found | {(tool, path)}
     text = json.dumps(sorted([list(pair) for pair in pairs]), separators=(",", ":"))
     value = text if sealer is None else sealer.column(session_id, PURPOSE, text)
     db.execute(

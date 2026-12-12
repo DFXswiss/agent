@@ -16,9 +16,10 @@ with their codes (``path_invalid``, ``request_invalid``, ``size_exceeded``, ``st
 
 from __future__ import annotations
 
-from agent_guest import contexts, files, screenshots
+from agent_guest import contexts, files
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture
+from agent_guest.control_routes import context as context_route
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
 from agent_guest.state import INACTIVE_STATES, Session
 
@@ -63,9 +64,7 @@ def export_files(context: ControlContext, request: Request) -> Response:
     rule = request.data.get("exclude")
     leave_out = None
     if rule is not None:  # an export that leaves the device into the hub's storage (a handed-over run's workspace)
-        with context.journal.transaction() as db:
-            written = screenshots.recorded(db, context.journal.sealer, session.id)
-        leave_out = contexts.exclude_of(rule, written).picture_path
+        leave_out = contexts.exclude_of(rule, context_route.written_files(context, session.id)).picture_path
     try:
         exported = files.export_tar(
             session,

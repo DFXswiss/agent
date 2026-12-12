@@ -287,6 +287,10 @@ of a screenshot tool, a pasted image) as base64.
    `agent_runner.contexts.checkpoint.exclude_rule`) and orders no export without it (postponed, `export_refused
    error=decision_missing cause=contexts.exclude`); the guest applies only the rule of the order
    (`agent_guest.contexts.Exclude`) and refuses an order without it (`400 request_invalid`, cause `decision_missing`).
+   A guest of an older golden (without `CHECKPOINT-EXCLUDE`) knows no rule: the runner applies the hub's rule to its
+   archive (`agent_runner.contexts.gitpart.reduce`: the screenshot directories and picture downloads leave, every
+   picture of a conversation line becomes the placeholder; such a guest recorded no files of the screenshot tools),
+   and without the hub's rule it takes no checkpoint either.
 1. The guest leaves out of the workspace (`Exclude.picture_path`) the rule's `screenshot_dirs` - today
    `.browser/screenshots` (`browser_screenshot`) and `.workvm/screenshots` (`workvm_browse`), each counted once in
    `workspace_omitted` -, every file below `download_dir` (`.browser/downloads`, `browser_download`) whose suffix is
@@ -316,17 +320,28 @@ of a screenshot tool, a pasted image) as base64.
    `workspace`): the runner exports it with the hub's `exclude` (`POST /v1/sessions/{id}/files/export` `exclude`), and
    the guest leaves out what the rule names, the recorded files of the listed tools included. Without the rule the
    copy is not made (`handover_copy_refused error=decision_missing cause=contexts.exclude`) and the run stays on its
-   device; a guest without `CHECKPOINT-EXCLUDE` refuses the field and the run stays there as well. The CI handover
+   device; a guest without `CHECKPOINT-EXCLUDE` refuses the field and the run stays there as well. The guest names how
+   many entries the rule left out (the manifest's `excluded`); above zero the copy is not made either
+   (`handover_copy_refused reason=pictures_left_out`): a handed-over run never gets another workspace than the local
+   run. The CI handover
    (`agent_runner.handover.ci`) uploads the head archive of a repository commit, not a session's workspace; the other
    files exports (the work VM mirror, the Macs, commits) stay on the device or go to GitHub and take no rule.
 6. **Open point for the owner: pictures that come back with `workvm_sync from_vm`.** A Playwright script in the work
-   VM or on a dedicated Mac can save a picture at any path, and `workvm_sync from_vm` brings it into the workspace. Its
-   answer names only counts (`files`, `bytes`, `deleted`, `skipped`; `mcp/objects.json` `output_workvm_sync`), not the
-   files it wrote, so the guest cannot record them as it records the files of the screenshot tools; naming them would
-   need a new answer form of the tool on both runner targets (work VM and Mac) with the compatibility path for older
-   guests. A rule over the whole workspace by picture suffix is not taken: it would drop the images of repositories
-   (icons, documentation, test fixtures). Such pictures therefore still go into a checkpoint or a handed-over copy;
-   the owner decides whether the sync answer is to name its pictures.
+   VM or on a dedicated Mac can save a picture at any path, and `workvm_sync from_vm` brings it into the workspace,
+   where nothing of this addendum leaves it out yet: such pictures still go into a checkpoint (a handed-over run's copy
+   is not made while the rule leaves anything out, point 5). Two ways would close it; neither is built, the owner
+   chooses:
+   - **A rule over the picture files git does not hold.** The checkpoint already leaves out every file whose content is
+     the pushed commit's blob (`agent_runner.contexts.gitpart.reduce`, HOT-37), so a hub rule that leaves out the
+     picture files (by `picture_suffixes`) git does not hold would not drop the images of a repository. It would drop
+     every picture git does not hold: the Playwright screenshots, but also a new or changed image file of the work not
+     yet pushed, which a restored session would then miss.
+   - **Recording the synced pictures.** The sync reaches the guest as a files import (`agent_runner.workvm.manager`
+     `_import`, `POST /v1/sessions/{id}/files/import`); the runner could mark that import as one of `workvm_sync
+     from_vm`, and the guest would record the imported files with a picture suffix like the files of the screenshot
+     tools (`agent_guest.screenshots`), so the rule leaves them out wherever they lie. It drops only what a sync brought
+     back, but needs a new field of the import with its compatibility path for older guests on both runner targets
+     (work VM and Mac).
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript

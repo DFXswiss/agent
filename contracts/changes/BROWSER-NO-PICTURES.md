@@ -70,13 +70,27 @@ The hub decides what a checkpoint leaves out and the devices apply it:
   nor listed. Without the hub's rule no copy is made and the run stays on its device. Fixtures
   `valid/with-exclude.json`, `invalid/exclude-without-tools.json`.
 
-Open point for the owner (ADR-072 addendum, point 6): a picture a script saves at any path and `workvm_sync from_vm`
-brings back is not left out - the sync answer names only counts, not the files it wrote, and a suffix rule over the
-whole workspace would drop repository images.
+- `guest/session-files-export.response.json`: `excluded` (only with `exclude`), how many entries the rule left out;
+  above zero, a handed-over run's copy is not made and the run stays on its device, so it never gets another workspace
+  (fixture `valid/with-excluded.json`).
 
-Compatibility of the checkpoint rule: hub first. A runner of this release takes no checkpoint of a guest with
-`CHECKPOINT-EXCLUDE` while its hub sends no `contexts.exclude`; a guest of an older golden gets no rule and exports as
-before until its VM is replaced.
+Open point for the owner (ADR-072 addendum, point 6): a picture a script saves at any path and `workvm_sync from_vm`
+brings back still goes into a checkpoint. Two ways would close it, neither is built: a hub rule over the picture files
+git does not hold (`gitpart.reduce` already leaves out what the pushed commit holds, so repository images stay; it would
+drop Playwright screenshots and also new or changed image files not yet pushed), or a mark on the files import of the
+sync (`agent_runner.workvm.manager._import`) so that the guest records the imported pictures like the files of the
+screenshot tools (a new import field with its compatibility path on both runner targets).
+
+Compatibility of the checkpoint rule: hub first. A runner of this release takes no checkpoint while its hub sends no
+`contexts.exclude`. A guest with `CHECKPOINT-EXCLUDE` applies the rule at its export; for a guest of an older golden the
+runner applies it to the archive (`agent_runner.contexts.gitpart.reduce`: the screenshot directories and picture
+downloads are left out and every picture of a conversation line is replaced by the placeholder).
+
+Deviation bounded by the runner update: a runner of the previous release, until it is updated, still writes pictures
+into the hub - the JPEG of every `browser.action` event of its platform browser and the picture in its `verify`
+responses of a check for humans, both sealed so the hub cannot refuse them - and takes checkpoints without the rule.
+The clients of this release show the `browser.action` entries without their pictures and refuse such a `verify` as
+unverifiable. It ends with the update of the runners (order: hub, runners, web).
 
 Compatibility: hub first (a runner of this release posts the picture to the new route, which an older hub answers
 `404`, and the login's check then fails). An older web or agent tool requires `image` in `verify` and counts the new

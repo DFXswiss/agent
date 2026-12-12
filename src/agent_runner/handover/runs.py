@@ -5,7 +5,9 @@ its checks): only while the hub sends `capacity_move`. The workspace is exported
 (`workvm.manager.export_workspace`: every file with its content and execute bit, without what the hub's rule
 `contexts.exclude` of the desired state leaves out of the hub's storage - ADR-072 addendum 2026-12-12: no screenshots,
 picture downloads or files the screenshot tools wrote; without the rule, or with a guest that does not know it, nothing
-is handed and the run stays here), the run's size is chosen as the run
+is handed and the run stays here; when the guest reports that the rule left anything out - the manifest's `excluded` -
+the run stays here too, so a handed-over run never gets another workspace than the local run), the run's size is
+chosen as the run
 chooses it (`TestRuns.choose`: the requested size and the resource declaration, ADR-390), and when the device's
 admission would start that VM now (`WorkVms.can_start`) nothing is handed: the run stays here. Otherwise the export
 and the run's parameters are packed (`objects.pack`: `spec.json` `{params}`, `workspace.tar`), sealed with the key of
@@ -39,6 +41,7 @@ from agent_runner.handover.objects import HandoverFailed, Owner
 from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
+from agent_runner.workvm import sync
 from agent_runner.workvm.testrun import DEFAULT_TIMEOUT
 
 WORKSPACE_TAR = "workspace.tar"
@@ -170,6 +173,10 @@ async def _copy(
     async with bulkio.scratch_dir(runs.workvms.deps.scratch, session.task_id) as scratch:  # sealed (ADR-776 2b)
         exported, payload = scratch / "export.tar", scratch / "payload.tar"
         await runs.export(env, session, exported, exclude=exclude)
+        left = (await bulkio.run(sync.read_export, exported)).excluded
+        if left:  # the handed run would get another workspace than the local one: it stays here
+            contexts.line(f"handover_copy_refused session_id={session.id} reason=pictures_left_out excluded={left}")
+            return None
         choice = await runs.choose(exported, params, size)
         if await runs.workvms.can_start(choice.size):
             return None

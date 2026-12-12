@@ -83,7 +83,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     # exclude: the hub's rule of what leaves into its storage (contracts/changes/BROWSER-NO-PICTURES.md)
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted"),
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted excluded"),
     # context checkpoints: contracts/changes/KOR-33.md; exclude: contracts/changes/BROWSER-NO-PICTURES.md
     ("POST", "/v1/sessions/{id}/context/export"): (
         "workspace_max_bytes transcript_max_bytes exclude",

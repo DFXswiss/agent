@@ -642,9 +642,11 @@ def test_a_files_export_into_the_hubs_storage_leaves_out_what_the_rule_names(
                 if item.isfile()
             }
         manifest = json.loads(found.pop(files.MANIFEST))
+        counted.append(manifest.get("excluded"))
         listed = {item["path"] for item in manifest["files"]} | {item["path"] for item in manifest["skipped"]}
         return set(found), listed
 
+    counted: list[int | None] = []
     sent, listed = exported(".", exclude=RULE)
     assert {"docs/logo.png", ".browser/downloads/report.pdf"} <= sent
     left = {".browser/screenshots/s.png", ".browser/downloads/photo.jpg", "docs/shot.png"}
@@ -653,6 +655,32 @@ def test_a_files_export_into_the_hubs_storage_leaves_out_what_the_rule_names(
     assert (sent, "shot.png" in listed) == ({"logo.png"}, False)
     sent, _listed = exported("docs")  # an export that stays on the device: everything
     assert sent == {"logo.png", "shot.png"}
+    # the manifest names how many entries the rule left out (the screenshot directory counts once), only with the rule
+    assert counted == [3, 1, None]
+
+
+def test_an_export_whose_screenshot_record_does_not_open_fails(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A record of the screenshot files that exists but does not open: the files it names are unknown, so neither the
+    checkpoint nor a copy for the hub's storage goes out (``503 unavailable``, cause ``screenshots_unreadable``)."""
+    build_session(manager, context)
+    with context.journal.transaction() as db:
+        screenshots.record(db, None, OLD, "workvm_browse", "a.png")
+
+    class Shut:
+        def opened(self, _session_id: str, _purpose: str, _stored: str) -> None:
+            return None
+
+    monkeypatch.setattr(context.journal, "sealer", Shut())
+    expected = (503, {"error": "unavailable", "detail": {"cause": "screenshots_unreadable"}})
+    reply = export(control_client)
+    assert (reply.status, reply.json()) == expected
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/files/export", {"dir": ".", "exclude": RULE})
+    assert (reply.status, reply.json()) == expected
 
 
 def test_the_screenshot_record_is_sealed_and_goes_with_the_purge(context: ControlContext) -> None:
@@ -680,7 +708,11 @@ def test_the_screenshot_record_is_sealed_and_goes_with_the_purge(context: Contro
         assert stored == 'S:[["browser_screenshot","b.png"],["workvm_browse","a.png"]]'
         assert screenshots.recorded(db, sealer, OLD) == {("workvm_browse", "a.png"), ("browser_screenshot", "b.png")}
         sealer.shut = True
-        assert screenshots.recorded(db, sealer, OLD) == set()  # a record that does not open counts as none
+        with pytest.raises(screenshots.Unreadable):  # a record that does not open is no empty record
+            screenshots.recorded(db, sealer, OLD)
+        screenshots.record(db, sealer, OLD, "workvm_browse", "c.png")  # and it is never overwritten
+        again = db.execute("SELECT value FROM guest_meta WHERE key = ?", (screenshots.key(OLD),)).fetchone()[0]
+        assert again == stored
         screenshots.forget(db, OLD)
         screenshots.record(db, None, OLD, "workvm_browse", "a.png")  # a session without a journal key: in clear
         assert screenshots.recorded(db, None, OLD) == {("workvm_browse", "a.png")}

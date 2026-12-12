@@ -279,7 +279,7 @@ class Checkpointer:
         try:
             tar = scratch / "context.tar"
             # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
-            await self._export(due, vm, tar, await folders.folder_key(env.db, session))
+            older = await self._export(due, vm, tar, await folders.folder_key(env.db, session))
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
                 found = await offload.inspect(tar, limits, seal=sealfile.seal_for(tar))
@@ -309,9 +309,12 @@ class Checkpointer:
                     await gittree.record_blobs(conn, session.task_id, bases)
             if key is None:
                 raise _Stop("key_missing", postpone=True)
-            # only what git does not hold (HOT-37), never the file history - also without a base (ADR-072 addendum)
+            # only what git does not hold (HOT-37), never the file history - also without a base (ADR-072 addendum);
+            # the archive of an older guest without what the hub's rule leaves out (ADR-072 addendum 2026-12-12)
             sealed_tar = scratch / "reduced.tar"
-            reduction = await offload.reduce(tar, sealed_tar, bases, env.blobs, limits, seal=sealfile.seal_for(tar))
+            reduction = await offload.reduce(
+                tar, sealed_tar, bases, env.blobs, limits, seal=sealfile.seal_for(tar), exclude=older
+            )
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
                 await store.insert_object(
@@ -378,17 +381,20 @@ class Checkpointer:
             return
         env.line(f"turn_end_missed session_id={sid}")
 
-    async def _export(self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None) -> None:
+    async def _export(
+        self, due: DueSession, vm: Any, tar: Path, folder_key: str | None = None
+    ) -> Mapping[str, Any] | None:
         """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`);
-        `_Stop` when the guest refuses or fails. A guest with `guest_features.EXCLUDE` gets the hub's rule of what the
-        checkpoint leaves out (`exclude_rule`; postponed when the hub sent none: the device keeps no rule of its own);
-        a guest of an older golden knows no rule and exports as it did until its VM is replaced."""
+        `_Stop` when the guest refuses or fails. The hub's rule of what the checkpoint leaves out (`exclude_rule`) is
+        needed for every export - postponed when the hub sent none: the device keeps no rule of its own. A guest with
+        `guest_features.EXCLUDE` gets it with the order; a guest of an older golden knows no rule, so the rule is
+        returned and the runner applies it to the archive (`gitpart.reduce`)."""
         env = self.env
+        exclude = exclude_rule(env.sessions.desired)
+        if exclude is None:
+            raise _Stop("export_refused error=decision_missing cause=contexts.exclude", postpone=True)
         async with env.sessions.transaction() as conn:
             ruled = await guest_features.current_guest(conn, vm.id, guest_features.EXCLUDE)
-        exclude = exclude_rule(env.sessions.desired) if ruled else None
-        if ruled and exclude is None:
-            raise _Stop("export_refused error=decision_missing cause=contexts.exclude", postpone=True)
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
                 await guest.export_context(
@@ -396,7 +402,7 @@ class Checkpointer:
                     out.write,
                     workspace_max_bytes=env.workspace_bytes,
                     transcript_max_bytes=env.transcript_bytes,
-                    exclude=exclude,
+                    exclude=exclude if ruled else None,
                     folder_key=folder_key,
                 )
         except GuestRefused as refused:
@@ -407,6 +413,7 @@ class Checkpointer:
             raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first) from None
         except GuestError as failed:
             raise _Stop(f"export_failed error={failed.code}", postpone=True) from None
+        return None if ruled else exclude
 
     def _seal(self, session: records.LocalSession, key: tuple[int, bytes], tar: Path) -> StoredObject:
         """Compress, seal and cache the archive (runs in a worker thread)."""

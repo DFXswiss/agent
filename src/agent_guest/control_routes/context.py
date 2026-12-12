@@ -114,9 +114,17 @@ def exclude_of(context: ControlContext, session_id: str, data: dict[str, Any]) -
     rule = data.get("exclude")
     if rule is None:
         raise HttpError("request_invalid", detail=["/exclude"], cause="decision_missing")
-    with context.journal.transaction() as db:
-        written = screenshots.recorded(db, context.journal.sealer, session_id)
-    return contexts.exclude_of(rule, written)
+    return contexts.exclude_of(rule, written_files(context, session_id))
+
+
+def written_files(context: ControlContext, session_id: str) -> set[tuple[str, str]]:
+    """The files the screenshot tools wrote for the session (``screenshots.recorded``); ``503 unavailable`` with cause
+    ``screenshots_unreadable`` when its record does not open - no export goes out as if there were none."""
+    try:
+        with context.journal.transaction() as db:
+            return screenshots.recorded(db, context.journal.sealer, session_id)
+    except screenshots.Unreadable:
+        raise HttpError("unavailable", cause="screenshots_unreadable") from None
 
 
 def os_cause(error: OSError) -> str:

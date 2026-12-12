@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import multiprocessing
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
@@ -65,11 +65,12 @@ def reduce_file(
     limit: int,
     limits: Any,
     seal: sealfile.Seal | None = None,
+    exclude: Mapping[str, Any] | None = None,
 ) -> gitpart.Reduction:
     """`gitpart.reduce` with the daemon's blob store (runs in the worker process)."""
     _bind(source, seal)
     try:
-        return gitpart.reduce(source, target, bases, gitpart.Blobs(root, key, limit), limits)
+        return gitpart.reduce(source, target, bases, gitpart.Blobs(root, key, limit), limits, exclude=exclude)
     finally:
         sealfile.unbind(source.parent)
 
@@ -122,10 +123,13 @@ async def reduce(
     limits: Any,
     *,
     seal: sealfile.Seal | None = None,
+    exclude: Mapping[str, Any] | None = None,
 ) -> gitpart.Reduction:
-    """`gitpart.reduce` in a worker process (module docstring); `seal` the seal of the directory of both files."""
+    """`gitpart.reduce` in a worker process (module docstring); `seal` the seal of the directory of both files;
+    `exclude` the hub's rule for the archive of an older guest (ADR-072 addendum 2026-12-12)."""
     store = {"root": blobs.root, "key": blobs.key, "limit": blobs.limit}
-    return await _run(reduce_file, source, target, bases=list(bases), limits=limits, seal=seal, **store)
+    rule = None if exclude is None else dict(exclude)
+    return await _run(reduce_file, source, target, bases=list(bases), limits=limits, seal=seal, exclude=rule, **store)
 
 
 async def expand(

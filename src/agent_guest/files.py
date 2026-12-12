@@ -708,6 +708,9 @@ class _Export:
     leave_out: Callable[[str], bool] | None = None
     """The entries the request's ``exclude`` leaves out (the hub's rule, ADR-072 addendum 2026-12-12), named by their
     path relative to the exported directory; neither sent nor listed (None: nothing is left out)."""
+    excluded: int = 0
+    """How many entries ``leave_out`` left out (the manifest's ``excluded``): a caller that needs the exact workspace
+    (the copy of a handed-over run) keeps its work local when it is above zero."""
 
     def count(self, more: int = 1) -> None:
         self.entries += more
@@ -759,6 +762,7 @@ class _Export:
             return
         if self.leave_out is not None and self.leave_out(path):
             self.added.add(path)
+            self.excluded += 1
             return
         try:
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -934,6 +938,8 @@ def export_tar(
         }
         if known is not None:
             manifest["omitted"] = sorted(export.left_out)
+        if leave_out is not None:
+            manifest["excluded"] = export.excluded
         data = canonical(manifest).encode("utf-8")
         head = member_bytes(MANIFEST, data)
     except BaseException:

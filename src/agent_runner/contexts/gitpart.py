@@ -17,6 +17,13 @@ every VM to be replaced. It leaves out the bundles of `github.bundle` as well (`
 `bundle_dir`): GitHub holds their commits (rule E-67), and one bundle of a large repository is above the 32 MiB of a
 checkpoint on its own. Their directories stay, so a restore names each one to fetch again (`archive.Context.bundles`).
 
+The archive of a guest of an older golden (without `CHECKPOINT-EXCLUDE`) still holds pictures; with the hub's rule
+(`exclude`, `contexts.exclude` of the desired state, ADR-072 addendum 2026-12-12) `reduce` leaves out what the rule
+names below `work/` (the screenshot directories and the picture downloads; such a guest recorded no files of the
+screenshot tools) and replaces every picture of the lines of a conversation file (`transcript/**.jsonl`) by the
+rule's placeholder (`agent_guest.transcript.without_pictures`), as the guest of this release does at its export. The
+runner applies the hub's rule only; the checkpoint waits without it (`checkpoint`).
+
 Everything else stays, also what a `.gitignore` ignores (`.env`, notes, build output a session made on purpose): git
 does not hold it. `git.json` is the archive's second member: `{"v": 1, "repos": [{"dir", "repo", "commit", "branch",
 "files", "deleted", "dropped"}]}` - the reference (repository, branch, commit), the commit's `{path: blob}`, the paths
@@ -57,6 +64,8 @@ from typing import IO, Any, BinaryIO, cast
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from agent_guest.contexts import Exclude, exclude_of
+from agent_guest.transcript import without_pictures
 from agent_runner import sealfile
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto.kdf import hkdf
@@ -67,6 +76,7 @@ GIT_JSON_MAX = 32 * 1024 * 1024
 CONTEXT_JSON = "context.json"
 WORK = "work"
 PENDING = "restore-pending"
+TRANSCRIPT = "transcript"
 HISTORY = "transcript/file-history"
 """The archive path of Claude Code's file history (module docstring): never stored in a checkpoint."""
 BUNDLES = "bundles"
@@ -282,6 +292,9 @@ class Reduction:
     history_bytes: int = 0
     bundle_files: int = 0
     bundle_bytes: int = 0
+    picture_files: int = 0
+    """Files of an older guest's archive the hub's rule left out (`exclude`, module docstring)."""
+    picture_bytes: int = 0
 
     def line(self) -> str:
         return (
@@ -290,6 +303,7 @@ class Reduction:
             f" rebuildable_bytes={self.rebuildable_bytes} repos={self.repos}"
             f" history_files={self.history_files} history_bytes={self.history_bytes}"
             f" bundle_files={self.bundle_files} bundle_bytes={self.bundle_bytes}"
+            + (f" picture_files={self.picture_files} picture_bytes={self.picture_bytes}" if self.picture_files else "")
         )
 
 
@@ -324,12 +338,24 @@ class _Scan:
 
 
 def _scan(
-    entry: tarsafe.Entry, bases: Mapping[str, Base], scans: dict[str, _Scan], plan: _Plan, counts: Reduction
+    entry: tarsafe.Entry,
+    bases: Mapping[str, Base],
+    scans: dict[str, _Scan],
+    plan: _Plan,
+    counts: Reduction,
+    *,
+    rule: Exclude | None = None,
 ) -> None:
     """One member of the first pass."""
     if entry.path.startswith(f"{WORK}/") and entry.kind == "file":
         counts.workspace_files += 1
         counts.workspace_bytes += entry.size
+    if rule is not None and entry.path.startswith(f"{WORK}/") and rule.picture_path(entry.path[len(WORK) + 1 :]):
+        plan.drop.add(entry.path)  # an older guest's picture the hub's rule leaves out (module docstring)
+        if entry.kind == "file":
+            counts.picture_files += 1
+            counts.picture_bytes += entry.size
+        return
     if entry.path == HISTORY or entry.path.startswith(f"{HISTORY}/"):
         plan.drop.add(entry.path)
         if entry.kind == "file":
@@ -398,11 +424,13 @@ def _decide(base: Base, scan: _Scan, plan: _Plan, counts: Reduction) -> dict[str
     }
 
 
-def _plan(source: BinaryIO, bases: Mapping[str, Base], limits: tarsafe.Limits, counts: Reduction) -> _Plan:
+def _plan(
+    source: BinaryIO, bases: Mapping[str, Base], limits: tarsafe.Limits, counts: Reduction, rule: Exclude | None
+) -> _Plan:
     plan = _Plan()
     scans = {directory: _Scan() for directory in bases}
     for entry in tarsafe.entries(source, limits=limits, links="symlinks"):
-        _scan(entry, bases, scans, plan, counts)
+        _scan(entry, bases, scans, plan, counts, rule=rule)
     plan.repos = [_decide(bases[directory], scan, plan, counts) for directory, scan in scans.items() if scan.present]
     counts.repos = len(plan.repos)
     return plan
@@ -429,12 +457,22 @@ def _git_member(repos: list[dict[str, Any]]) -> tuple[tarfile.TarInfo, bytes]:
     return info, data
 
 
-def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limits: tarsafe.Limits) -> Reduction:
-    """Write the archive `source` without what git holds to `target` (module docstring); the measurement."""
+def reduce(
+    source: Path,
+    target: Path,
+    bases: Sequence[Base],
+    blobs: Blobs,
+    limits: tarsafe.Limits,
+    *,
+    exclude: Mapping[str, Any] | None = None,
+) -> Reduction:
+    """Write the archive `source` without what git holds to `target` (module docstring); the measurement. `exclude`
+    (the hub's rule, for the archive of an older guest) leaves out its pictures as the guest of this release does."""
     by_dir = {base.dir: base for base in bases}
     counts = Reduction()
+    rule = None if exclude is None else exclude_of(dict(exclude))
     with sealfile.open_read(source) as first:
-        plan = _plan(first, by_dir, limits, counts)
+        plan = _plan(first, by_dir, limits, counts, rule)
     with (
         blobs.in_use(),
         sealfile.open_read(source) as second,
@@ -456,12 +494,46 @@ def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limi
             if entry.kind == "file" and entry.path.startswith(f"{WORK}/"):
                 counts.stored_files += 1
                 counts.stored_bytes += entry.size
-            if entry.kind == "file":
+            if entry.kind == "file" and rule is not None and _conversation(entry.path):
+                assert entry.reader is not None
+                _add_conversation(written, entry, target, rule.image_placeholder)
+            elif entry.kind == "file":
                 assert entry.reader is not None
                 written.addfile(_member(entry), _Exact(entry.reader, entry.size))
             else:
                 written.addfile(_member(entry))
     return counts
+
+
+def _conversation(path: str) -> bool:
+    """A conversation file of the archive's transcript (`transcript/**.jsonl`)."""
+    return path.startswith(f"{TRANSCRIPT}/") and path.endswith(".jsonl")
+
+
+def _add_conversation(written: tarfile.TarFile, entry: tarsafe.Entry, target: Path, placeholder: str) -> None:
+    """The conversation member `entry` with every picture of its lines replaced by `placeholder`
+    (`agent_guest.transcript.without_pictures`, the hub's rule); staged sealed beside `target` (no plaintext at
+    rest)."""
+    assert entry.reader is not None
+    staged = target.with_name(target.name + ".conversation")
+    size, carry = 0, b""
+    try:
+        with sealfile.open_write(staged) as out:
+            reader = _Exact(entry.reader, entry.size)
+            while data := reader.read(PIECE):
+                *lines, carry = (carry + data).split(b"\n")
+                for line in lines:
+                    cleaned = without_pictures(line + b"\n", placeholder)
+                    out.write(cleaned)
+                    size += len(cleaned)
+            out.write(carry)  # an incomplete last line as it is (the guest exports complete lines only)
+            size += len(carry)
+        info = _member(entry)
+        info.size = size
+        with sealfile.open_read(staged) as back:
+            written.addfile(info, _Exact(back, size))
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 class _Exact:

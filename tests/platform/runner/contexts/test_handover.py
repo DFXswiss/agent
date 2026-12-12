@@ -6,7 +6,9 @@ the context suites (`kit.HubContexts`); its answers to the CI handover routes st
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
+import json
 import tarfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -45,10 +47,12 @@ HAND = "/v1/device/ci-handovers"
 class Runs:
     """The test runs as `handover.runs.copy_for` drives them (their own tests: `workvm/test_handed_testrun.py`)."""
 
-    def __init__(self, scratch: Path, *, starts: bool = False, refuse: bool = False) -> None:
+    def __init__(self, scratch: Path, *, starts: bool = False, refuse: bool = False, excluded: int = 0) -> None:
         self.workvms = SimpleNamespace(deps=SimpleNamespace(scratch=scratch), can_start=self.can_start)
         self.starts = starts
         self.refuse = refuse
+        self.excluded = excluded
+        """How many entries the guest reports the rule left out (the manifest's `excluded`)."""
         self.rules: list[Any] = []
         """The hub's rule each export named (`exclude`, ADR-072 addendum 2026-12-12)."""
 
@@ -59,12 +63,26 @@ class Runs:
         self.rules.append(exclude)
         if self.refuse:
             raise OperationFailed("upstream_error", retryable=True)
-        # an export with an executable and a plain file, sealed in a task's scratch as the guest export writes it
+        # an export with an executable and a plain file, sealed in a task's scratch as the guest export writes it: its
+        # manifest first, with `excluded` for an export that names the rule
+        listed = (("repos/o/r/run.sh", b"#!/bin/sh\n", 0o755), ("repos/o/r/a.py", b"x = 1\n", 0o644))
+        manifest: dict[str, Any] = {
+            "files": [
+                {
+                    "path": name,
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                    "mode": "100755" if mode & 0o111 else "100644",
+                }
+                for name, data, mode in listed
+            ],
+            "skipped": [],
+        }
+        if exclude is not None:
+            manifest["excluded"] = self.excluded
+        head = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         with sealfile.open_write(exported) as sink, tarfile.open(fileobj=sink, mode="w") as out:
-            for name, data, mode in (
-                ("repos/o/r/run.sh", b"#!/bin/sh\n", 0o755),
-                ("repos/o/r/a.py", b"x = 1\n", 0o644),
-            ):
+            for name, data, mode in ((".agent-export-manifest.json", head, 0o644), *listed):
                 info = tarfile.TarInfo(name)
                 info.size, info.mode = len(data), mode
                 out.addfile(info, io.BytesIO(data))
@@ -106,6 +124,9 @@ def test_a_test_run_copy_keeps_files_and_modes_and_needs_the_workgroup_key(rig: 
         ruled = Runs(scratch, starts=True)
         await copy(ruled)
         assert ruled.rules == [dict(EXCLUDE)]  # the export names the hub's rule
+        # the rule left something out: the handed run would get another workspace, so it stays here
+        assert await copy(Runs(scratch, excluded=2)) is None
+        assert any("handover_copy_refused" in line and "excluded=2" in line for line in ck.lines)
         assert await handed_runs.copy_for(None, ck.contexts, MOVE, env=None, session=session, params=params) is None
         assert await copy(Runs(scratch, starts=True)) is None  # a VM of the run's size would start here now
         assert await copy(Runs(scratch, refuse=True)) is None  # the export failed: the local run fails the same way
@@ -115,7 +136,7 @@ def test_a_test_run_copy_keeps_files_and_modes_and_needs_the_workgroup_key(rig: 
         exported = tmp_path / "exported.tar"
         assert await handed_runs.fetch_export(ck.contexts, owner, made["object_id"], exported) == params
         expected = tmp_path / "expected.tar"
-        await Runs(scratch).export(None, None, expected)
+        await Runs(scratch).export(None, None, expected, exclude=dict(EXCLUDE))
         assert files(exported) == files(expected)  # the same files, contents and execute bits
         # without the workgroup's scope key the copy is unreadable
         manifest = ck.store.committed[made["object_id"]]["manifest"]

@@ -442,10 +442,16 @@ def test_the_export_order_carries_the_hubs_rule_and_none_goes_without_it(rig: Ri
     and keeps no rule of its own: without it no export is ordered, the checkpoint is postponed (`decision_missing`)."""
 
     async def body(env: Any) -> None:
-        ck, sid = await prepared(env)
+        ck, sid = await prepared(env, data=archive(work={"notes.txt": b"x", ".browser/screenshots/a.png": b"\x89PNG"}))
         senv = ck.pk.kit.session_env
+        without = {**(senv.desired or {}), "contexts": {"api": 1, "max_object_bytes": 1, "log_max_object_bytes": 1}}
+        kept, senv.desired = senv.desired, without
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "postponed"  # also an older guest
+        assert ck.guest.export_rules == {}
+        senv.desired = kept
         assert await taken(ck, sid) == "taken"
-        assert ck.guest.export_rules[sid] is None  # a guest of an older golden knows no rule
+        assert ck.guest.export_rules[sid] is None  # a guest of an older golden knows no rule: the runner applies it
+        assert any("picture_files=1 picture_bytes=4" in line for line in ck.lines)  # its screenshot left the archive
         await guest_changes(ck, guest_features.EXCLUDE.name)
         ck.guest.archives[sid] = archive(work={"notes.txt": b"a turn"})
         assert await taken(ck, sid) == "taken"
