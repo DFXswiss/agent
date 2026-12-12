@@ -24,8 +24,9 @@
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 // How the task is handled (ADR-1012, `HandlingChoice`, only while the hub has the feature on): above the prompt field;
-// "One session" and "Orchestrator session" send the task with its prompt and `handling`; "To-do only" captures the task
-// instead (`POST /v1/tasks` with the sealed `task.meta` only, `handling.ts` `todoMeta`: no agent starts, no device, no
+// "One session" and "Orchestrator session" always send the task with its prompt and `handling` (the hub applies the
+// organization's role model only to a task that names it); "To-do only" captures the task instead (`POST /v1/tasks`
+// with the sealed `task.meta` only and `handling: "todo"`, `handling.ts` `todoMeta`: no agent starts, no device, no
 // files) and opens its page – the fields that only an agent's start takes are not shown meanwhile.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -141,7 +142,9 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       try {
         const known = capture.current;
         const ready =
-          known?.key === key ? known.prepared : await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text) });
+          known?.key === key
+            ? known.prepared
+            : await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text), handling: 'todo' });
         capture.current = { key, prepared: ready };
         const row = await sendCapture(app.tasks, ready);
         capture.current = null;

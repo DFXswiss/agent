@@ -179,7 +179,8 @@ describe('the form "New task"', () => {
     await screen.findByTestId('task.page');
     const [body] = posted(t);
     expect(body!.events).toHaveLength(1);
-    expect(body).not.toHaveProperty('handling');
+    // the captured task names its handling
+    expect(body).toMatchObject({ handling: 'todo' });
     expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${body!.task_id as string}`);
     // nothing started: no countdown of a start was shown
     expect(screen.queryByTestId('countdown')).toBeNull();
@@ -277,14 +278,14 @@ describe('"Capture task"', () => {
     expect(posted(t)[0]).not.toHaveProperty('handling');
   });
 
-  it('captures "To-do only" without a handling, preselected by the organization', async () => {
+  it('captures "To-do only" with the handling todo, preselected by the organization', async () => {
     const t = await capture();
     await waitFor(() => expect(screen.getByTestId('tickets.capture.handling')).toHaveAttribute('data-value', 'todo'));
     fill();
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await screen.findByTestId('tickets.capture.done');
     expect(posted(t)[0]!.events).toHaveLength(1);
-    expect(posted(t)[0]).not.toHaveProperty('handling');
+    expect(posted(t)[0]).toMatchObject({ handling: 'todo' });
   });
 
   it('starts "Orchestrator session" at once with its first prompt and the ticket fields', async () => {
@@ -327,6 +328,7 @@ describe('"Capture task"', () => {
     expect(second).toEqual(first);
     expect(first).toMatchObject({ handling: 'session' });
     expect(third!.events).toHaveLength(1);
+    expect(third).toMatchObject({ handling: 'todo' });
     expect(third!.task_id).not.toBe(first!.task_id);
   });
 });

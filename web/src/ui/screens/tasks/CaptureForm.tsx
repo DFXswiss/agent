@@ -6,7 +6,7 @@
 // form shows the topic's custom fields, and the organization's labels (ADR-455): set ones follow the capture as the
 // task's first `task.fields` (a unique text another task of the topic holds is refused before the capture).
 // While the hub has the feature `task_handling` on (ADR-1012, `HandlingChoice`), the form offers how the task is
-// handled, preselected with the organization's choice: "To-do only" captures it as before; "One session" and
+// handled, preselected with the organization's choice: "To-do only" captures it as before, with `handling: "todo"`; "One session" and
 // "Orchestrator session" send it with its first prompt (title and description) and `handling`, so its agent starts at
 // once (`handling.ts` `prepareStarted`, `sendTask`; the same request again after a lost answer).
 import { useId, useState } from 'react';
@@ -139,7 +139,8 @@ export function CaptureForm({
           kept?.input === input
             ? kept.prepared
             : started === null
-              ? await prepareCapture(app.tasks, ticket)
+              ? // the feature on: the to-do names its handling, as the started ones do
+                await prepareCapture(app.tasks, { ...ticket, ...(handling.on && { handling: 'todo' as const }) })
               : await prepareStarted(app.tasks, { ...ticket, handling: started });
         setKept({ input, prepared });
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
