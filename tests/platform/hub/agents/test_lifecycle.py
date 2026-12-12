@@ -38,8 +38,8 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub
 
 
 def test_the_purge_job_is_registered_and_deletes_unclaimed_pairings_after_an_hour(hub: HubHarness) -> None:
-    assert [job.name for job in agent_jobs.JOBS] == ["agents.unclaimed_purge"]
-    assert "agents.unclaimed_purge" in [job.name for job in concat_sequences(JOBS)]
+    assert [job.name for job in agent_jobs.JOBS] == ["agents.unclaimed_purge", "agents.restore_bound"]
+    assert {"agents.unclaimed_purge", "agents.restore_bound"} <= {job.name for job in concat_sequences(JOBS)}
     assert all(isinstance(job, Job) for job in agent_jobs.JOBS)
     opened = stored_agent(hub, state="open")
     confirmed = stored_agent(hub, state="confirmed")

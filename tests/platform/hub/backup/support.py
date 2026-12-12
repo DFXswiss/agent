@@ -233,6 +233,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
+        workflow, statuses = new_id(), (new_id(), new_id())
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -306,10 +307,49 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
             ),
+            # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
+            # (ADR-906 section 1)
+            (
+                "INSERT INTO hub.workflow (id, org_id, created_by, created_at) VALUES (%s, %s, %s, %s)",
+                (workflow, org, writer.id, now),
+            ),
+            *(
+                (
+                    "INSERT INTO hub.workflow_status (id, workflow_id, org_id, category, position, category_default)"
+                    " VALUES (%s, %s, %s, 'todo', %s, %s)",
+                    (status, workflow, org, position, position == 0),
+                )
+                for position, status in enumerate(statuses)
+            ),
+            (
+                "INSERT INTO hub.workflow_transition (id, workflow_id, org_id, from_status_id, to_status_id, position)"
+                " VALUES (%s, %s, %s, %s, %s, 0)",
+                (new_id(), workflow, org, *statuses),
+            ),
+            (
+                "INSERT INTO hub.resolution (id, org_id, position, created_by, created_at) VALUES (%s, %s, 0, %s, %s)",
+                (new_id(), org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, workflow, writer.id, now),
+            ),
             (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), writer.id, self.task, org, now),
+            ),
+            (
+                # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
+                "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
+                " VALUES (%s, %s, %s, %s, %s, 'creator')",
+                (new_id(), self.task, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_mention (id, org_id, task_id, event_id, user_id, by_id, at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
@@ -639,6 +679,13 @@ class Estate:
                 "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
                 " VALUES (%s, 'claude-opus-5-5', 2, 100, 5000)",
                 (self.session,),
+            ),
+            (
+                # the tokens of the session per slot, person and access kind (ADR-896 section 8)
+                "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, model_id, requests,"
+                " input_tokens, cost_micro_usd) SELECT date_trunc('hour', %s::timestamptz), id, org_id, owner_id,"
+                " 'own_key', 'm-1', 2, 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
             ),
             (
                 "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"

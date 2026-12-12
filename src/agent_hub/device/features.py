@@ -59,9 +59,10 @@ only while every active device assigned to a workgroup of the org has announced 
 (`agent_hub.analysis.request`, `409 peer_outdated`).
 
 `task.model` (KONZEPT E-65, ADR-641 section 2): the runner reads `model_required` of a session in the device state and
-runs the task's model as a required model (never the access default instead). The hub refuses to store a task's model
-(`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`) while an active device assigned to a workgroup of the org
-has not announced it (`agent_hub.models.allowed.require_feature`, `409 peer_outdated`); clearing it is always allowed.
+runs the task's model as a required model (never the access default instead). The hub places, moves and resumes a
+task whose model is chosen only on a device that announced it, and the task waits `device_outdated` while none does
+(`agent_hub.scheduler.load.with_model`; ADR-641 section 2 as amended 2026-12-12: before, one such device made the hub
+refuse every chosen model of the org with `409 peer_outdated`).
 
 `login.cli_missing`: the runner's login program (`LOGIN_ARGV`, default `claude setup-token`) is not found in its
 `PATH`; it is announced instead of `subscriptions` and `subscriptions.parallel`, and the hub chooses no such device for

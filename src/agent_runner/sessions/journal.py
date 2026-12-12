@@ -26,7 +26,11 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
 - `session.output`, `session.tool`, `session.hook`, `session.file`: device event of the same kind (wg scope, the
   session's task and session in the header, the record's time when it is a valid contract time), sealed at the first
   push with the current epoch key of the workgroup and the device key (`sync.seal`); size limit of E8 (a tool or
-  output record beyond 256 KiB is clipped field by field with a marker, `sessions.clip`).
+  output record beyond 256 KiB is clipped field by field with a marker, `sessions.clip`). A `session.tool` or
+  `session.file` body is reduced first to what may be stored (`agent_guest.contentfree.record_body`, the owner's
+  decision of 2026-12-12: no file content, command output or patch - also not from an older guest image whose records
+  still carry them; the session goes on) and its event carries the header `ref` `contentfree.MARK`, without which the
+  hub refuses the kind (`client_outdated`).
 - Text only (E-46): there is no handler for a screen or terminal recording. A `session.terminal` record of an older
   guest image has no handler, so it only moves the cursor - it is never stored, sealed or sent.
 - `session.hook` with a PreToolUse `deny`: additionally the audit `hook.denied` with tool name and rule number only
@@ -67,6 +71,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
+from agent_guest import contentfree
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.model import gateways
 from agent_runner.sessions import moving, records
@@ -367,8 +372,9 @@ def event_handler(kind: str) -> Callable[[Any, AsyncConnection[Any], JournalReco
         session = await journal.session(conn, record)
         if session is None:
             return
-        body = clip(kind, cap(kind, record.body))
-        await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=_ts(record, journal))
+        body = clip(kind, cap(kind, contentfree.record_body(kind, record.body)))
+        ref = contentfree.MARK if kind in contentfree.KINDS else ""
+        await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=_ts(record, journal), ref=ref)
         if kind == "session.hook":
             detail = _hook_denied(record.body)
             if detail is not None:

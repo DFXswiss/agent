@@ -2,7 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-host-poll.request.json",
   "title": "POST /v1/me/host/poll request",
-  "description": "Body of POST /v1/me/host/poll (03-api.md section 4.1, ADR-904 section 4): the bridge's long poll; empty.",
+  "description": "Body of POST /v1/me/host/poll (03-api.md section 4.1, ADR-904 section 4): the bridge's long poll; relay true from a bridge that takes the sealed parameters with the request (an empty body gets no request: the hub ends it outdated).",
   "type": "object",
-  "additionalProperties": false
+  "additionalProperties": false,
+  "properties": {
+    "relay": {
+      "const": true
+    }
+  }
 }

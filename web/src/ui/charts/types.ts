@@ -23,9 +23,18 @@ export interface ChartProps {
   readonly formatAxis?: ((value: number) => string) | undefined;
   /** The time axis of another chart this one stands below (`ChartAxis`); absent, the axis of its own points. */
   readonly axis?: ChartAxis | undefined;
+  /** The hub's total of every point (stacked bars of a workspace, ADR-896 section 8): the tooltip and the data table
+   *  name it after the series under `label`. The chart sums nothing itself; absent, no total. */
+  readonly totals?: ChartTotals | undefined;
   /** Theme tokens of the series in their order, for a chart with more series than the chart tokens
    *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); absent, the chart tokens in turn. */
   readonly palette?: readonly SeriesToken[] | undefined;
+}
+
+/** The total of every point as the hub sums it, in the order of `ChartData.x`. */
+export interface ChartTotals {
+  readonly label: string;
+  readonly values: readonly number[];
 }
 
 /** A theme token a series is drawn with (`theme/tokens.ts`), with its light value for a stylesheet that names none. */

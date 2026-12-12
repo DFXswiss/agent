@@ -41,6 +41,22 @@ never written, logged or passed on):
   a request (objects named by their SHA, fresh answers, kept archives); its first conditional read is counted, because
   GitHub's `ETag` follows the token.
 
+**Read token** (ADR-1052 section 1; `AppTokens.reader`, `READER_TYPE`): every client of an App for a repository reads
+(`GET`, a GraphQL query, a download) with one more token of that installation and repository whose permissions are
+every repository permission an operation type reads with (`READ_ALL`, at `read`), narrowed to what the installation
+grants - never an organization permission (`ORGANIZATION`: `repositories: [<name>]` does not narrow it), never a
+write-only one and never the Actions variables only `github.approval_gate` reads (`OWN_READS`, `shared`). Its writes
+go with the operation's own token, which stays exactly as narrow as before. So every operation type of one installation
+and repository reads with one permission set: one key of kept answers (`quota.installation_key`), one `ETag` per answer,
+one fresh window and one read on its way, instead of one each per operation type - the response cache of ADR-809
+section 1 per installation and repository, without giving an answer to a token GitHub would give another one: every
+read token of one key holds exactly the same permissions on exactly the same repository. Security: the read token
+holds no write permission at all; it reads no more than the installation already lets the daemon read with a token it
+mints for any operation type (the daemon holds the App's key and mints every such token itself); it holds only
+repository permissions, so it reaches the one repository and nothing of the organization; a write of an operation
+never gains a permission. The read token is not used for a scope without repository nor for a scope that would read
+beyond `READ_ALL` (`github.approval_gate` with its Actions variables reads with its own token, as before).
+
 **The operation's scope.** Which repository and which permissions a client of an App record needs comes from the
 operation it is opened for (`scope_of`: the operation's type and the `repo` of its parameters): every client of an
 operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
@@ -190,6 +206,18 @@ WANTED: Mapping[str, Mapping[str, str]] = {
         "organization_actions_variables": "read",
     },
 }
+READER_TYPE = "github.read"
+"""The type of the read token of a repository (`AppTokens.reader`): no operation of this type exists, only the token
+every client of an App for that repository reads with (module docstring, "Read token")."""
+WRITE_ONLY = frozenset({"workflows"})
+"""Permissions GitHub knows only at `write` (no `GET` needs them): never part of the read token."""
+ORGANIZATION = "organization_"
+"""The prefix of GitHub's organization permissions: they reach the whole organization, and `repositories: [<name>]`
+of a mint does not narrow them, so the read token of one repository never holds one (`READ_ALL`)."""
+OWN_READS = frozenset({"actions_variables"})
+"""Repository permissions only one operation type reads and the shared reads never need: the Actions variables, which
+only `github.approval_gate` reads (the guard's attribution patterns). They stay with that type's own token, never in the
+read token (`READ_ALL`)."""
 ACTIONS_HEAD = {"number": frozenset({"pull_requests"}), "ref": frozenset({"contents"})}
 """What `github.get_job_logs` also reads for the commit whose runs it lists (`scope_of`): the head of pull request
 `number` (`GET /pulls/{n}`) or the commit `ref` names (`GET /commits/{ref}`); a `run_id` adds nothing."""
@@ -205,6 +233,28 @@ DRAFT = frozenset({"contents"})
 """What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutations
 `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without `contents: write`
 (`FORBIDDEN`, "Resource not accessible by integration"), also when it holds `pull_requests: write`."""
+
+
+def shared(names: Iterable[str]) -> frozenset[str]:
+    """`names` without what the read token never holds: the write-only permissions (`WRITE_ONLY`), every organization
+    permission (`ORGANIZATION`) and the reads of one type alone (`OWN_READS`)."""
+    return frozenset(name for name in names if not name.startswith(ORGANIZATION)) - WRITE_ONLY - OWN_READS
+
+
+READ_ALL: frozenset[str] = shared(
+    frozenset(name for wants in WANTED.values() for name in wants)
+    | BRIEF
+    | TEXT
+    | REVIEW
+    | frozenset().union(*ACTIONS_HEAD.values())
+)
+"""Every repository permission an operation type reads with (`WANTED`, `BRIEF`, `TEXT`, `REVIEW`, `ACTIONS_HEAD`),
+without the write-only ones, the organization permissions and the reads of one type alone (`shared`): the read token of
+a repository holds each of them at `read`, as far as the installation grants it (`AppTokens.reader`, module docstring
+"Read token"). A type that asks for one of the left-out permissions (`github.approval_gate`) reads with its own
+token."""
+READER: Mapping[str, str] = dict.fromkeys(sorted(READ_ALL), "read")
+"""What the read token of a repository asks for (`wanted` of `READER_TYPE`)."""
 
 
 class NotInstalled(Exception):
@@ -256,10 +306,10 @@ async def mint(
 def wanted(
     op_type: str | None, extra: frozenset[str] = frozenset(), reads: frozenset[str] = frozenset()
 ) -> dict[str, str]:
-    """The permissions an operation type needs (`WANTED`, else `META`; `ON_PULL` for an A38 review comment), `reads`
-    at `read` and `extra` at `write`."""
+    """The permissions an operation type needs (`WANTED`, else `META`; `ON_PULL` for an A38 review comment, `READER`
+    for the read token of `READER_TYPE`), `reads` at `read` and `extra` at `write`."""
     review = op_type == "github.comment" and reads >= REVIEW
-    found = dict(ON_PULL if review else WANTED.get(op_type or "", META))
+    found = dict(ON_PULL if review else READER if op_type == READER_TYPE else WANTED.get(op_type or "", META))
     for name in reads:
         found.setdefault(name, "read")
     for name in extra:
@@ -517,6 +567,16 @@ class AppTokens:
                     raise NotInstalled(scope.repo, app.slug) from None
                 self.tokens[key] = (token, until)
                 return Grant(number, token, until, permissions, shared, missing)
+
+    async def reader(self, jwt: GitHubClient, app: App, scope: Scope, now: float) -> Grant | None:
+        """The read token of the scope's repository (module docstring, "Read token"): `grant` of `READER_TYPE` for
+        that repository alone, so every operation type of one installation and repository reads with one permission
+        set and one key. None for a scope without repository, and for a scope that reads a permission the read token
+        does not ask for (`READ_ALL`, every permission of the scope but the write-only ones): its client then reads
+        with its own token, as before."""
+        if scope.repo is None or not set(wanted(scope.type, scope.extra, scope.reads)) - WRITE_ONLY <= READ_ALL:
+            return None
+        return await self.grant(jwt, app, Scope(READER_TYPE, scope.repo), now)
 
     def forget(self, app: App, number: int, repo: str) -> None:
         """Drop the kept installation of `repo` and the kept permissions of installation `number`."""

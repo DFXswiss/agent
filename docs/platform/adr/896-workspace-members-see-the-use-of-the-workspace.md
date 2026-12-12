@@ -69,7 +69,43 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
    nothing.
 7. **Out of scope.** The operator's token files (KOR-50) have no rows in `hub.subscription_usage` (ADR-103 §1: the
    runner sends `subscription_id: null` for them), so neither the chart nor the overview can count their use; that
-   needs a change of the runner.
+   needs a change of the runner. (Amended by §8: the chart of a workspace counts them, from `hub.token_usage`.)
+8. **The whole workspace in the chart** (amendment of 2026-12-12, WS-HOURS). The owner on the page "My subscriptions",
+   2026-12-12: "Ich will hier beim Tokenverbrauch den Gesamtverbrauch sehen, nicht nur meinen." The chart of §6 counted
+   only subscriptions the page lists: the use of a member whose sessions ran on the member's own subscription, the
+   member's API key or the platform's access was invisible to every other member (the measured answer of that day listed 74
+   subscriptions of 2 people; three members with open tasks were missing).
+   a. **Recording.** Every `usage` item - with or without a subscription record, whether `subscription_usage` keeps
+      it or not - adds its delta to `hub.token_usage` per five-minute slot, session, person, access kind and model
+      (hub migration `20261212095519_token_usage`, `agent_hub.subscriptions.tokens`): the slot and the person of
+      `subscription_usage` (`triggered_by` when that person wrote a prompt of the task, else the session's owner), the
+      session's organization, and the access kind - `pool` (the operator's pool records and token files),
+      `own_subscription` (the primary record of the session's owner), `shared` (a record released to the session's
+      organization), else by the runner's `access_origin` and the session's `model_access`: `platform`, `own_key`,
+      `own_subscription`, `unknown` for an older runner that names nothing. The runner is unchanged: every field was
+      already in the item. The migration takes the rows of `subscription_usage` over slot by slot; the use on any other
+      access has no time before it (the counters of ADR-477 are totals) and is counted from it on.
+   b. **The answer.** `GET /v1/orgs/{org}/usage/hours` (`org:member`): per hour of the span of §6 the tokens of every
+      session of the organization, one line per person (the largest first) and one per access kind, the hour's total
+      and the span's total, all summed by the hub (03-api.md §4.8). A bar has at most four parts, one per series
+      colour of the theme: a split with more than four lines comes with the hub's sum of all lines after its first
+      three (`people_rest`, `categories_rest`), which the client draws as one part ("n further people"). The web client draws it on "My subscriptions" for
+      the active organization, split per person (the default) or per access kind, with the total and the first people
+      above the bars and the link to "Who used how much" (06-web.md §4.0).
+   c. **Who sees what.** As §2: every active member of the organization sees the whole use of its sessions, every
+      person by user ID, named from the member list. A member's own subscription stays the member's outside the
+      workspace: only the sessions of this organization count (`org_id`), so the member's use for tasks of another
+      organization - or of a personal workspace - is never shown here. A non-member gets `404 not_found`.
+   d. **The figures of "Who used how much", per organization.** `GET /v1/me/subscriptions/usage` has no organization
+      filter: it counts the use of a listed subscription by the sessions of every organization (of an own one: all of
+      them). The chart counts only the sessions of its organization. So per organization: the subscription part of the
+      chart equals that page's use by this organization's sessions for the same span (one slot, one person, one rule);
+      a person active in two or more organizations sees more on that page than in the chart of one of them. The chart
+      adds the use on access that page does not list - a member's own subscription that is not listed for the viewer,
+      an API key, the platform's access, the operator's token files. The chart's note says so.
+   e. **Feature switch.** The route and the chart are behind `workspace_usage` (ADR-906 §11): on in `dev` and
+      `local`, off in `stg` and `prd`; off, the route is no route and the page draws the chart of §6. The recording of
+      a. is not behind it, so a period switched on later already has its history.
 
 ## Consequences
 
@@ -83,6 +119,11 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
   and never cut - what a member may see is shown, and a workspace that large must page the answer first. The bound of
   10 000 people per subscription and of 500 sessions per person (`by_session`) is unchanged.
 - Contract change SUB-WORKSPACE: `workspace` in every entry of the usage answer, `lines` in the hours answer.
+- §8: contract change WS-HOURS (the route, its read log, `features.workspace_usage`); one row of `hub.token_usage` per
+  slot, session, person, access kind and model in use - about as many as `subscription_usage` holds, plus the use on
+  other access -, read by the index (`org_id`, `slot`) for at most 92 days. Every member of an organization learns
+  how much each other member used on any access for the organization's tasks; nobody learns anything of another
+  organization. "Who used how much" itself still lists subscriptions only; the chart is the place of the whole use.
 
 ## Alternatives considered
 

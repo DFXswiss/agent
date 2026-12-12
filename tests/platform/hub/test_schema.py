@@ -52,6 +52,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_own_to_dfx", BOOL),  # KOR-50, migration 0025 (ADR-081)
         ("fallback_operator_to_platform", BOOL),
         ("theme", T),  # WM-04, migration 20261211172650_user_theme (ADR-906 section 10)
+        # the notification preferences of work management (ADR-906 section 9, migration 20261211180947_work_watchers)
+        ("work_notifications", J),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
@@ -125,6 +127,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_id", U),  # KOR-57, migration 0032 (ADR-082 section 6)
         ("device_sig", B),
         ("handover_sig", B),
+        ("vm_claim", T),  # ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim
+        ("vm_claim_at", TS),
+        ("vm_claim_outcome", T),
+        ("vm_claim_missing_since", TS),
     ],
     # the owner of the key, for the export (rule E-66, migration 20261210092541_removed_archives)
     "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
@@ -331,6 +337,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("model_id", T),  # ADR-641, migration 0094_task_model: the model chosen for the task
         ("moved_at", TS),  # ADR-631, migration 0103_task_move_marks: the cooldown of capacity.rebalance
         ("move_after_turn", TS),
+        # ADR-906 section 1, migration 20261211180655_workflows: the own status in the workflow of the task's topic
+        # (NULL: the default status of the category), the resolution and the time of the last status change
+        ("status_id", U),
+        ("resolution_id", U),
+        ("status_at", TS),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -345,6 +356,54 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_by", U),
         ("created_at", TS),
     ],
+    # workflows with their statuses and transitions, the resolutions of an organization and the workflow a topic
+    # uses (ADR-906 section 1, migration 20261211180655_workflows): IDs, codes, positions and times; names are sealed
+    "workflow": [
+        ("id", U),
+        ("org_id", U),
+        ("version", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+        ("archived_by", U),
+    ],
+    "workflow_status": [
+        ("id", U),
+        ("workflow_id", U),
+        ("org_id", U),
+        ("category", T),
+        ("position", INT),
+        ("category_default", BOOL),
+        ("archived_at", TS),
+        ("archived_by", U),
+        ("move_to", U),
+    ],
+    "workflow_transition": [
+        ("id", U),
+        ("workflow_id", U),
+        ("org_id", U),
+        ("from_status_id", U),
+        ("to_status_id", U),
+        ("conditions", J),
+        ("position", INT),
+        ("archived_at", TS),
+    ],
+    "resolution": [
+        ("id", U),
+        ("org_id", U),
+        ("position", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+    ],
+    "topic_workflow": [
+        ("topic_id", U),
+        ("org_id", U),
+        ("workflow_id", U),
+        ("mapping", J),
+        ("updated_by", U),
+        ("updated_at", TS),
+    ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
     "task_pin": [
@@ -354,6 +413,27 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("org_id", U),
         ("pinned_at", TS),
         ("unpinned_at", TS),
+    ],
+    # who watches a task and whom a text of a task mentions (ADR-906 section 9, migration
+    # 20261211180947_work_watchers): IDs, a source code and times; a watch is ended, never deleted (E-66)
+    "task_watcher": [
+        ("id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("since", TS),
+        ("source", T),
+        ("ended_at", TS),
+        ("ended_by", U),
+    ],
+    "task_mention": [
+        ("id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("event_id", U),
+        ("user_id", U),
+        ("by_id", U),
+        ("at", TS),
     ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
@@ -1127,6 +1207,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("thinking_tokens", BI),
         ("cost_micro_usd", BI),
     ],
+    # the tokens per session, slot, person and access kind (ADR-896 section 8, migration 20261212095519_token_usage)
+    "token_usage": [
+        ("slot", TS),
+        ("session_id", U),
+        ("org_id", U),
+        ("user_id", U),
+        ("access", T),
+        ("model_id", T),
+        ("requests", BI),
+        ("input_tokens", BI),
+        ("output_tokens", BI),
+        ("cache_read_tokens", BI),
+        ("cache_write_tokens", BI),
+        ("cost_micro_usd", BI),
+    ],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
@@ -1653,6 +1748,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
+    "token_usage": ("slot", "session_id", "user_id", "access", "model_id"),  # ADR-896 section 8
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
     "cost_hour": ("hour", "session_id", "source", "model_id", "price_id", "spread"),  # ADR-1010 section 4
     "quota_snapshot": ("owner_id", "window"),
@@ -1781,6 +1877,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_binding_fixed",),
             ("task_number",),
             ("task_status",),
+            ("task_workflow_status",),
             ("vault_send_subject",),
             *((f"{table}_removed",) for table in ARCHIVED),
         ]
@@ -1840,6 +1937,10 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
+        # ADR-906 section 9, migration 20261211180947_work_watchers: one open watch per task and person, one mention
+        # per event and person
+        ("task_watcher", "task_id, user_id) WHERE (ended_at IS NULL"),
+        ("task_mention", "event_id, user_id"),
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
@@ -1937,6 +2038,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # ADR-715, migration 0096_task_pins: the open pins of a person in an organization, and the pins of a task
         ("task_pin", "(user_id, org_id, pinned_at DESC) WHERE (unpinned_at IS NULL)"),
         ("task_pin", "(task_id)"),
+        # ADR-906 section 9, migration 20261211180947_work_watchers: the open watchers of a task newest first, the
+        # watches of a person, the mentions of a task
+        ("task_watcher", "(task_id, since DESC, id DESC) WHERE (ended_at IS NULL)"),
+        ("task_watcher", "(user_id, task_id)"),
+        ("task_mention", "(task_id)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -2101,8 +2207,19 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
                 "monitor.alert",  # ADR-940, migration 20261211141501_monitor
+                # ADR-906 section 9, migration 20261211180947_work_watchers: the kinds of the watchers, and the
+                # kinds admitted for the packages of their data (a due day, a sprint, an offer, a rule's notice)
+                "task.assigned",
+                "task.status",
+                "task.changed",
+                "task.mentioned",
+                "task.due",
+                "sprint.state",
+                "task.agent_offer",
+                "automation.notice",
             ],
         ),
+        ("task_watcher", "source", ["manual", "creator", "assignee", "mention", "rule"]),
         (
             "device_request",
             "kind",
@@ -2190,6 +2307,8 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
         ("user_settings", "model_access", "'auto'::text"),
         ("user_settings", "locale", "'en'::text"),
         ("user_settings", "theme", "'system'::text"),
+        # ADR-906 section 9: the previous hub code inserts a settings row without the preferences
+        ("user_settings", "work_notifications", "'{}'::jsonb"),
         ("session", "agent_kind", "'claude-code'::text"),
         ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),
@@ -2264,14 +2383,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table == "github_delivery":
-            # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks)
+        elif table in ("github_delivery", "task_mention"):
+            # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
+            # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
+            # 20261211180947_work_watchers)
             assert granted == {"SELECT", "INSERT"}, table
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in (
             "task_pin",
+            "task_watcher",
             "session_access",
             "access_limit",
             "vault_item",
@@ -2281,7 +2403,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "monitor_run",
             "monitor_hit",
             "monitor_wake",
+            "workflow",
+            "workflow_status",
+            "workflow_transition",
+            "resolution",
+            "topic_workflow",
         ):
+            # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
+            # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
+            # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
@@ -2344,6 +2474,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "task_number",
         "session_agent_path",
         "task_status",
+        "task_workflow_status",
         "prune_terminal",
         "prune_browser",
         "device_presence_kept",

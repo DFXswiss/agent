@@ -65,6 +65,10 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
           const value = series.values[index];
           lines.push(`${props.labels[position]}: ${typeof value === 'number' ? props.format(value) : '–'}`);
         });
+        const total = props.totals?.values[index];
+        if (props.totals !== undefined) {
+          lines.push(`${props.totals.label}: ${typeof total === 'number' ? props.format(total) : '–'}`);
+        }
         tooltip.textContent = lines.join('\n');
         tooltip.hidden = false;
         tooltip.style.left = `${Math.round(plot.cursor.left as number) + 8}px`;

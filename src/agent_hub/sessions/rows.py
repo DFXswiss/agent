@@ -46,6 +46,12 @@ counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and ne
 workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
+`model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
+`model_outdated` - its start waited on a device that does not run the task's chosen model when the model was chosen
+(`agent_hub.models.choice.replace_outdated`) - so this session continues it on a device that does, not after a device
+failure. When that ended start itself continued an earlier session (`failover_of` set: the successor of a session lost
+with its device, or an attempt of such a chain), its successor takes over the start's marks and names the earlier
+session: `model_outdated` is then false and `cut` is that session's, because it continues the earlier session.
 
 The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
@@ -79,10 +85,11 @@ import psycopg
 
 from agent_hub.attention.derive import waiting_action
 from agent_hub.crypto.encoding import format_time
+from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
-from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql
+from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql, model_outdated_sql
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -139,13 +146,16 @@ TASK_COLUMNS = (
     " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
-    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    " t.status_id, t.resolution_id, t.status_at"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always)."""
+merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), and the
+task's own status, resolution and the time of its last status change (ADR-906 section 1; `status_id`, `resolution_id`,
+`status_at` only while the feature `work_management` is on, `bind`)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -175,6 +185,7 @@ SESSION_FIELDS = (
     "interrupted_at",
     "failover_of",
     "cut",
+    "model_outdated",
     "agent_profile",
     "agent_path",
     "recovery_of",
@@ -183,13 +194,16 @@ SESSION_FIELDS = (
     "recovery_not_before",
     "binding",
 )
+MODEL_OUTDATED_SQL = model_outdated_sql("hub.session.failover_of")
+"""SQL of `model_outdated` (module docstring): the session `failover_of` names ended `model_outdated`."""
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
     " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
-    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, agent_profile, agent_path, recovery_of,"
+    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, {MODEL_OUTDATED_SQL}, agent_profile, agent_path,"
+    " recovery_of,"
     " recovery_cause, recovery_attempt,"
     " CASE WHEN recovery_of IS NOT NULL AND device_id IS NULL AND state = 'requested' THEN not_before END,"
     " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"
@@ -266,13 +280,25 @@ def task_actions(state: str, analysis: object, main_session_id: object, agent_pr
     return found
 
 
+_state: dict[str, bool] = {}
+
+
+def bind(switches: Switches) -> None:
+    """Keep whether this hub process serves work management (ADR-906 section 11): while it does, a task row carries
+    `status_id`, `resolution_id` and `status_at`. The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app answers the row of a hub with the feature off."""
+    _state["work_management"] = switches.enabled(WORK_MANAGEMENT)
+
+
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
     state, state_at, activity, created, closed = (row[TASK_FIELDS.index(name)] for name in _TASK_TIMES)
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
-    device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended, status, resolution, status_at = row[
+        len(TASK_FIELDS) :
+    ]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
@@ -285,6 +311,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     if action is not None:
         found["waiting_action"] = action
     found["pr_links"], found["pr_open"] = links, unended
+    if _state.get("work_management", False):
+        found["status_id"], found["resolution_id"] = as_json(status), as_json(resolution)
+        found["status_at"] = as_json(status_at)
     return found
 
 
