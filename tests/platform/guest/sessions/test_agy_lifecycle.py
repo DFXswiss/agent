@@ -329,7 +329,7 @@ def test_the_route_runs_the_named_program_only(
     reply = control_client.request(
         "POST", "/v1/sessions", agy_request(model={"access": "api_key", "model_id": None, "env": {}})
     )
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"})
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready")  # with the guest's boot key (ADR-538 P3)
     assert manager.agent_kind(SESSION) == "agy"
     again = control_client.request("POST", "/v1/sessions", {**agy_request(), "agent_program": "claude-code"})
     assert (again.status, again.json()["error"]) == (409, "id_conflict")

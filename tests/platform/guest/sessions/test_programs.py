@@ -68,7 +68,7 @@ def test_the_first_program_runs_named_or_absent(
     manager: sessions.SessionManager, control_client: ControlClient
 ) -> None:
     named = control_client.request("POST", "/v1/sessions", {**request(), "agent_program": "claude-code"})
-    assert (named.status, named.json()) == (200, {"state": "sandbox_ready"})
+    assert (named.status, named.json()["state"]) == (200, "sandbox_ready")  # with the guest's boot key (ADR-538 P3)
     assert sessions.program_check(request()).name == "claude-code"
 
 

@@ -185,7 +185,7 @@ def test_normal_session_create_route_accepts_only_the_explicit_capability(
     launcher = FakeLauncher(on_turn=require_authorized_turn)
     enable(manager, launcher)
     reply = control_client.request("POST", "/v1/sessions", codex_request())
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"})
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready")  # with the guest's boot key (ADR-538 P3)
     assert sessions.manager(context).agent_kind(SESSION) == "codex"
     # E-62, ADR-1027: a plaintext provider key for the session is refused and never kept; the relay form (#1030) is
     # the only provisioning of this family, so the start is driven directly here.

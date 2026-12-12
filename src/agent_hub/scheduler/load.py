@@ -363,8 +363,8 @@ def elsewhere(
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device as
     the preference while it is not the source), only devices of the same organization when the source is an
     organization's own: the devices a task may move to off a failed device (ADR-087 section 3, points 1-2) or off a
-    device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6). `session`:
-    the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
+    device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6).
+    `session`: the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
     without a candidate left `Inputs.runtime` names the feature of a task that needs one: no other device runs its
     program, which the failover sweep reports); false for a test run or CI check handed off the device
     (`agent_hub.handover.target`), which runs no agent program."""
