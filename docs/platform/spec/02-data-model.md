@@ -322,6 +322,44 @@ completed; `status_at` is `created_at` on an insert that names none, and on a ch
 `status_id` that the statement did not time itself the `state_at` of a statement that changes the state, else the
 time of the transaction.
 
+#### 2.4.7 Issue types, the hierarchy and keys (WM-03, ADR-906 §2)
+
+Migration `20261212172315_issue_types` (`-- requires: 20261211180655_workflows`). IDs, codes, numbers and times only;
+the name of an own type and the key prefix of a topic are sealed events of the organization (`type.profile`,
+`topic.key`). An organization, user or topic ID has no foreign key (as in §2.4.6). Nothing is deleted: the writer role
+has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value is kept (§2.10).
+
+| Table | Columns | Notes |
+|---|---|---|
+| `issue_type` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `level` text NOT NULL CHECK in (`epic`,`standard`,`subtask`), `icon` text NOT NULL CHECK in the closed list of icon codes (`agent_hub.issuetypes.codes.ICONS`, `issue_icon` of `contracts/common.json`), `color` text NULL CHECK in the eight label colours, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `issue_type_org` (`org_id`, `id` DESC) | an own issue type of an organization; `level` is set once; an archived type stays on its tasks and is offered no more; at most 50 live and 100 stored per organization |
+| `topic_type` | `id` uuid PK (the hub's), `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, `issue_type` text NOT NULL CHECK in (`epic`,`story`,`task`,`bug`,`subtask`,`custom`), `type_id` uuid NULL FK `issue_type`, `position` integer NOT NULL CHECK ≥ 0, `hidden_at` timestamptz NULL; CHECK `topic_type_custom` (`type_id` set exactly for `custom`); unique index `topic_type_one` (`topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)); index `topic_type_topic` (`topic_id`, `position`, `id`) | the types a topic offers, in their order; a topic without rows offers the five built-in types; a type taken out of the offer is hidden, never removed; at most 105 rows per topic (one per built-in and stored own type) |
+| `topic_key_counter` | `topic_id` uuid PK, `org_id` uuid NOT NULL, `last` bigint NOT NULL DEFAULT 0 CHECK ≥ 0, `adopted` integer NOT NULL DEFAULT 0 CHECK ≥ 0, `started_by` uuid NOT NULL, `started_at` timestamptz NOT NULL; index `topic_key_counter_org` (`org_id`, `topic_id` DESC) | exists from the start of a topic's keys; `last` is the highest number given, `adopted` the number of tasks the start named with their numbers; a cursor, its history is `task_key` |
+| `task_key` | (`topic_id`, `number`) PK, `number` bigint NOT NULL CHECK ≥ 1, `task_id` uuid NOT NULL FK `task`, `org_id` uuid NOT NULL, `assigned_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; unique index `task_key_open` (`task_id`) WHERE `ended_at` IS NULL; index `task_key_task` (`task_id`, `assigned_at`) | every key number a task was given in a topic; a number is never given twice; a task that leaves the topic ends its key, which keeps resolving to it |
+
+`task` gains four columns: `issue_type` text NOT NULL DEFAULT `'task'` CHECK in the six codes (every existing task is
+a Task, by the column's default, without a rewrite of its row), `type_id` uuid NULL FK `issue_type` (CHECK
+`task_type_custom`: set exactly for `custom`; index `task_type_id` WHERE NOT NULL), `parent_id` uuid NULL FK `task`
+(index `task_parent` (`parent_id`, `created_at` DESC, `id` DESC) WHERE NOT NULL) and `color` text NULL CHECK in the
+eight label colours. The epic of a task is derived when its row is read (`epic_id`, ADR-906 §2: its parent when that
+is of level epic, for a sub-task its parent's parent) and stored nowhere. The function `hub.task_level(issue_type,
+type_id)` answers the level of a type (EXECUTE for the writer).
+
+Three triggers keep the rows valid for every writer - this release, the previous hub code and whatever the feature
+switch says (ADR-906 §12, invariants 6 and 10):
+
+- `task_tree` (BEFORE INSERT OR UPDATE OF `parent_id`, `issue_type`, `type_id`, `topic_id`, `wg_id`, `color`) refuses
+  (`check_violation`, constraint `task_tree_workgroup` or `task_tree_level`) a parent of another workgroup, a parent
+  that is not exactly one level above, a sub-task without a parent and a level change of a task with children; it
+  repairs a sub-task's topic to its parent's and clears `color` on a task that is no epic. A parent the same statement
+  inserts later (the restore of a backup) is checked by the foreign key at the end of the statement.
+- `task_subtask_topic` (AFTER UPDATE OF `topic_id`) gives the sub-tasks of a moved task its topic.
+- `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`, acting when a task enters or leaves a topic) takes the
+  organization's advisory lock of its keys (`agent_hub.issuetypes.store.KEY_LOCK`, which every start of keys takes
+  first), ends the task's open key of another topic and, when the new topic has a counter, gives the next number.
+
+The history triggers `issue_type_history`, `topic_type_history`, `task_key_history` and `task_history_tree` (watching
+`issue_type`, `type_id`, `parent_id`, `color`, `topic_id` of `task`) keep every overwritten value (§2.10).
+
 ### 2.5 Operations
 
 | Table | Columns | Notes |

@@ -4,6 +4,7 @@ sub-task, the epic of a row, the progress of the children and the condition over
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import psycopg
@@ -27,7 +28,7 @@ from tests.platform.hub.issuetypes.support import (
 )
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, frames
-from tests.platform.hub.workflows.support import Flow, assign, move, status
+from tests.platform.hub.workflows.support import Flow, assign, move
 
 HIERARCHY = (409, "conflict", {"reason": "hierarchy"})
 
@@ -124,7 +125,6 @@ def test_a_sub_task_has_the_topic_of_its_parent(desk: Desk, published: MemoryPub
     assert refusal(fields(desk, sub, {"topic_id": second})) == HIERARCHY
     assert fields(desk, sub, {"topic_id": first}).status_code == 200
     # the story moves: its sub-tasks follow, each audited with the cause and framed
-    published.frames.clear() if hasattr(published, "frames") else None
     assert fields(desk, story, {"topic_id": second}).status_code == 200
     assert stored(desk, sub)[4] == second
     moved = [entry for entry in audited(desk, "task.fields") if entry[2] == sub][-1]
@@ -147,7 +147,7 @@ def test_the_progress_of_the_children(desk: Desk) -> None:
     assert fields(desk, stories[1], {"status": "inProgress"}).status_code == 200
     assert row(desk, epic)["reader"]["children"] == {"total": 3, "todo": 1, "inProgress": 1, "completed": 1}
     # the task list answers it per task, and its query `parent` lists the children
-    query = '{"where": {"field": "parent", "op": "=", "value": "%s"}}' % epic
+    query = json.dumps({"where": {"field": "parent", "op": "=", "value": epic}})
     listed = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"query": query}).json()
     assert sorted(item["task_id"] for item in listed["tasks"]) == sorted(stories)
     readers = {item["task_id"]: item["children"]["total"] for item in listed["readers"]}
@@ -174,12 +174,11 @@ def test_children_done_is_a_condition_of_the_catalog(desk: Desk) -> None:
     story = task_of(desk, "story", epic)
     blocked = fields(desk, epic, {"status": "completed"})
     assert refusal(blocked)[:2] == (409, "conflict")
-    assert refusal(blocked)[2]["reason"] == "condition"
+    assert blocked.json()["detail"]["reason"] == "condition"
     assert fields(desk, story, {"status": "completed"}).status_code == 200
     assert fields(desk, epic, {"status": "completed"}).status_code == 200
     moves = desk.scene.reader.browser.get(f"/v1/tasks/{epic}/transitions").json()
     assert moves["task_id"] == epic
-    assert status  # the builders of the workflows suite
 
 
 def test_the_guards_of_the_row_hold_for_every_writer(desk: Desk) -> None:
@@ -216,4 +215,3 @@ def test_a_reader_cannot_write_the_fields(desk: Desk, field: str) -> None:
     task = capture(desk)
     value = {"issue_type": "bug", "type_id": None, "parent_id": None, "color": None}[field]
     assert refusal(fields(desk, task, {field: value}, desk.scene.reader))[:2] == (403, "forbidden")
-    assert status

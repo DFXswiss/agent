@@ -144,7 +144,9 @@
         "task_id": "0193a000-0000-7000-8000-000000000103",
         "set": {
           "status": "inProgress",
-          "urgency": "high"
+          "urgency": "high",
+          "issue_type": "epic",
+          "color": "purple"
         },
         "times": [
           "2026-11-10T12:00:00.000Z",
@@ -160,7 +162,8 @@
           "topic_id": "0193a000-0000-7000-8000-0000000000c2",
           "status": "completed",
           "status_id": "0193a000-0000-7000-8000-000000000306",
-          "resolution_id": "0193a000-0000-7000-8000-000000000311"
+          "resolution_id": "0193a000-0000-7000-8000-000000000311",
+          "issue_type": "bug"
         },
         "times": [
           "2026-11-16T00:00:00.000Z",
@@ -196,7 +199,9 @@
         "task_id": "0193a000-0000-7000-8000-000000000106",
         "set": {
           "urgency": "high",
-          "assignee_id": "0193a000-0000-7000-8000-0000000000b2"
+          "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
+          "issue_type": "story",
+          "parent_id": "0193a000-0000-7000-8000-000000000103"
         },
         "times": [
           "2026-11-15T23:00:00.000Z",
@@ -207,7 +212,9 @@
       {
         "task_id": "0193a000-0000-7000-8000-000000000107",
         "set": {
-          "urgency": "low"
+          "urgency": "low",
+          "issue_type": "subtask",
+          "parent_id": "0193a000-0000-7000-8000-000000000106"
         },
         "times": [
           "2026-11-18T09:00:00.500Z",
@@ -224,7 +231,9 @@
       {
         "task_id": "0193a000-0000-7000-8000-000000000108",
         "set": {
-          "urgency": "low"
+          "urgency": "low",
+          "issue_type": "custom",
+          "type_id": "0193a000-0000-7000-8000-000000000411"
         },
         "times": [
           "2026-11-18T09:00:00.500Z",
@@ -310,6 +319,16 @@
     "resolutions": [
       "0193a000-0000-7000-8000-000000000311",
       "0193a000-0000-7000-8000-000000000312"
+    ],
+    "issue_types": [
+      {
+        "type_id": "0193a000-0000-7000-8000-000000000411",
+        "level": "standard",
+        "icon": "feature"
+      }
+    ],
+    "keys": [
+      "0193a000-0000-7000-8000-0000000000c1"
     ]
   },
   "rows": [
@@ -333,7 +352,16 @@
         },
         "status_id": null,
         "resolution_id": null,
-        "status_at": "2026-11-21T10:00:00.000Z"
+        "status_at": "2026-11-21T10:00:00.000Z",
+        "issue_type": "task",
+        "type_id": null,
+        "parent_id": null,
+        "color": null,
+        "epic_id": null,
+        "key": {
+          "topic_id": "0193a000-0000-7000-8000-0000000000c1",
+          "number": 1
+        }
       },
       "sealed": {
         "title": "Fix login bug",
@@ -377,7 +405,16 @@
         },
         "status_id": "0193a000-0000-7000-8000-000000000305",
         "resolution_id": null,
-        "status_at": "2026-11-20T08:00:00.000Z"
+        "status_at": "2026-11-20T08:00:00.000Z",
+        "issue_type": "task",
+        "type_id": null,
+        "parent_id": null,
+        "color": null,
+        "epic_id": null,
+        "key": {
+          "topic_id": "0193a000-0000-7000-8000-0000000000c1",
+          "number": 2
+        }
       },
       "sealed": {
         "title": "Straße erneuern",
@@ -418,7 +455,13 @@
         },
         "status_id": null,
         "resolution_id": null,
-        "status_at": "2026-11-10T12:00:00.000Z"
+        "status_at": "2026-11-10T12:00:00.000Z",
+        "issue_type": "epic",
+        "type_id": null,
+        "parent_id": null,
+        "color": "purple",
+        "epic_id": null,
+        "key": null
       },
       "sealed": {
         "title": "Quarterly report",
@@ -450,7 +493,13 @@
         },
         "status_id": "0193a000-0000-7000-8000-000000000306",
         "resolution_id": "0193a000-0000-7000-8000-000000000311",
-        "status_at": "2026-11-19T12:00:00.000Z"
+        "status_at": "2026-11-19T12:00:00.000Z",
+        "issue_type": "bug",
+        "type_id": null,
+        "parent_id": null,
+        "color": null,
+        "epic_id": null,
+        "key": null
       },
       "sealed": {
         "title": "Old task",
@@ -489,7 +538,13 @@
         },
         "status_id": null,
         "resolution_id": null,
-        "status_at": "2026-11-21T12:00:00.123Z"
+        "status_at": "2026-11-21T12:00:00.123Z",
+        "issue_type": "task",
+        "type_id": null,
+        "parent_id": null,
+        "color": null,
+        "epic_id": null,
+        "key": null
       },
       "sealed": {
         "title": "UPPER case Title",
@@ -521,7 +576,13 @@
         },
         "status_id": null,
         "resolution_id": null,
-        "status_at": "2026-11-15T23:00:00.000Z"
+        "status_at": "2026-11-15T23:00:00.000Z",
+        "issue_type": "story",
+        "type_id": null,
+        "parent_id": "0193a000-0000-7000-8000-000000000103",
+        "color": null,
+        "epic_id": "0193a000-0000-7000-8000-000000000103",
+        "key": null
       },
       "sealed": {
         "title": "zeta",
@@ -555,7 +616,13 @@
         },
         "status_id": null,
         "resolution_id": null,
-        "status_at": "2026-11-18T09:00:00.500Z"
+        "status_at": "2026-11-18T09:00:00.500Z",
+        "issue_type": "subtask",
+        "type_id": null,
+        "parent_id": "0193a000-0000-7000-8000-000000000106",
+        "color": null,
+        "epic_id": "0193a000-0000-7000-8000-000000000103",
+        "key": null
       },
       "sealed": {
         "title": "first of a millisecond",
@@ -587,7 +654,13 @@
         },
         "status_id": null,
         "resolution_id": null,
-        "status_at": "2026-11-18T09:00:00.500Z"
+        "status_at": "2026-11-18T09:00:00.500Z",
+        "issue_type": "custom",
+        "type_id": "0193a000-0000-7000-8000-000000000411",
+        "parent_id": null,
+        "color": null,
+        "epic_id": null,
+        "key": null
       },
       "sealed": {
         "title": "second of a millisecond",
@@ -5829,6 +5902,535 @@
       "client": true,
       "matches": [
         4
+      ]
+    },
+    {
+      "text": "type = epic",
+      "tz": "UTC",
+      "where": {
+        "field": "type",
+        "op": "=",
+        "value": "epic"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "type != epic",
+      "tz": "UTC",
+      "where": {
+        "field": "type",
+        "op": "!=",
+        "value": "epic"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "type IN (epic, story)",
+      "tz": "UTC",
+      "where": {
+        "field": "type",
+        "op": "in",
+        "values": [
+          "epic",
+          "story"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "type NOT IN (epic, story)",
+      "tz": "UTC",
+      "where": {
+        "field": "type",
+        "op": "not_in",
+        "values": [
+          "epic",
+          "story"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        4,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "type IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "type",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "type IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "type",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "own_type = Feature",
+      "tz": "UTC",
+      "where": {
+        "field": "own_type",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000411"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        7
+      ]
+    },
+    {
+      "text": "own_type != Feature",
+      "tz": "UTC",
+      "where": {
+        "field": "own_type",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000411"
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "own_type IN (Feature, Theme)",
+      "tz": "UTC",
+      "where": {
+        "field": "own_type",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000411",
+          "0193a000-0000-7000-8000-000000000412"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        7
+      ]
+    },
+    {
+      "text": "own_type NOT IN (Feature, Theme)",
+      "tz": "UTC",
+      "where": {
+        "field": "own_type",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000411",
+          "0193a000-0000-7000-8000-000000000412"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "own_type IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "own_type",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "text": "own_type IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "own_type",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        7
+      ]
+    },
+    {
+      "text": "parent = 0193a000-0000-7000-8000-000000000103",
+      "tz": "UTC",
+      "where": {
+        "field": "parent",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000103"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        5
+      ]
+    },
+    {
+      "text": "parent != 0193a000-0000-7000-8000-000000000103",
+      "tz": "UTC",
+      "where": {
+        "field": "parent",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000103"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        6
+      ]
+    },
+    {
+      "text": "parent IN (0193a000-0000-7000-8000-000000000103, 0193a000-0000-7000-8000-000000000106)",
+      "tz": "UTC",
+      "where": {
+        "field": "parent",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000103",
+          "0193a000-0000-7000-8000-000000000106"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        5,
+        6
+      ]
+    },
+    {
+      "text": "parent NOT IN (0193a000-0000-7000-8000-000000000103, 0193a000-0000-7000-8000-000000000106)",
+      "tz": "UTC",
+      "where": {
+        "field": "parent",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000103",
+          "0193a000-0000-7000-8000-000000000106"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "parent IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "parent",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        7
+      ]
+    },
+    {
+      "text": "parent IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "parent",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        5,
+        6
+      ]
+    },
+    {
+      "text": "epic = 0193a000-0000-7000-8000-000000000103",
+      "tz": "UTC",
+      "where": {
+        "field": "epic",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000103"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        5,
+        6
+      ]
+    },
+    {
+      "text": "epic != 0193a000-0000-7000-8000-000000000103",
+      "tz": "UTC",
+      "where": {
+        "field": "epic",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000103"
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "epic IN (0193a000-0000-7000-8000-000000000103, 0193a000-0000-7000-8000-000000000101)",
+      "tz": "UTC",
+      "where": {
+        "field": "epic",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000103",
+          "0193a000-0000-7000-8000-000000000101"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        5,
+        6
+      ]
+    },
+    {
+      "text": "epic NOT IN (0193a000-0000-7000-8000-000000000103, 0193a000-0000-7000-8000-000000000101)",
+      "tz": "UTC",
+      "where": {
+        "field": "epic",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000103",
+          "0193a000-0000-7000-8000-000000000101"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "epic IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "epic",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        7
+      ]
+    },
+    {
+      "text": "epic IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "epic",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        5,
+        6
+      ]
+    },
+    {
+      "text": "key = 1",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "=",
+        "value": 1
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "key != 1",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "!=",
+        "value": 1
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "key < 2",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "<",
+        "value": 2
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "key <= 1",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "<=",
+        "value": 1
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "key > 1",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": ">",
+        "value": 1
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "key >= 2",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": ">=",
+        "value": 2
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "key IN (1, 2)",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "in",
+        "values": [
+          1,
+          2
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "key NOT IN (1, 2)",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "not_in",
+        "values": [
+          1,
+          2
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "key IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "key IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "key",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
       ]
     }
   ],
@@ -27429,16 +28031,16 @@
         {
           "held": "matching",
           "row": {
-            "issue_type": "epic"
+            "issue_type": "story"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "issue_type": "story"
+            "issue_type": "epic"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "unknown_code",
@@ -27585,16 +28187,16 @@
         {
           "held": "matching",
           "row": {
-            "issue_type": "epic"
+            "issue_type": "bug"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "issue_type": "bug"
+            "issue_type": "epic"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "unknown_code",
@@ -27862,16 +28464,16 @@
         {
           "held": "matching",
           "row": {
-            "type_id": "0193a000-0000-7000-8000-000000000411"
+            "type_id": "0193a000-0000-7000-8000-000000000412"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "type_id": "0193a000-0000-7000-8000-000000000412"
+            "type_id": "0193a000-0000-7000-8000-000000000411"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -28004,16 +28606,16 @@
         {
           "held": "matching",
           "row": {
-            "type_id": "0193a000-0000-7000-8000-000000000411"
+            "type_id": "0193a000-0000-7000-8000-000000000403"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "type_id": "0193a000-0000-7000-8000-000000000403"
+            "type_id": "0193a000-0000-7000-8000-000000000411"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -28260,16 +28862,16 @@
         {
           "held": "matching",
           "row": {
-            "parent_id": "0193a000-0000-7000-8000-000000000401"
+            "parent_id": "0193a000-0000-7000-8000-000000000402"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "parent_id": "0193a000-0000-7000-8000-000000000402"
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -28402,16 +29004,16 @@
         {
           "held": "matching",
           "row": {
-            "parent_id": "0193a000-0000-7000-8000-000000000401"
+            "parent_id": "0193a000-0000-7000-8000-000000000403"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "parent_id": "0193a000-0000-7000-8000-000000000403"
+            "parent_id": "0193a000-0000-7000-8000-000000000401"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -28658,16 +29260,16 @@
         {
           "held": "matching",
           "row": {
-            "epic_id": "0193a000-0000-7000-8000-000000000401"
+            "epic_id": "0193a000-0000-7000-8000-000000000402"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "epic_id": "0193a000-0000-7000-8000-000000000402"
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -28800,16 +29402,16 @@
         {
           "held": "matching",
           "row": {
-            "epic_id": "0193a000-0000-7000-8000-000000000401"
+            "epic_id": "0193a000-0000-7000-8000-000000000403"
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
-            "epic_id": "0193a000-0000-7000-8000-000000000403"
+            "epic_id": "0193a000-0000-7000-8000-000000000401"
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -29076,19 +29678,19 @@
           "held": "matching",
           "row": {
             "key": {
-              "number": 12
+              "number": 13
             }
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
             "key": {
-              "number": 13
+              "number": 12
             }
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",
@@ -29604,19 +30206,19 @@
           "held": "matching",
           "row": {
             "key": {
-              "number": 12
+              "number": 99
             }
           },
-          "match": false
+          "match": true
         },
         {
           "held": "other",
           "row": {
             "key": {
-              "number": 99
+              "number": 12
             }
           },
-          "match": true
+          "match": false
         },
         {
           "held": "missing",

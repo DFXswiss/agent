@@ -302,6 +302,57 @@ a key included (the shared part that names a task and the key link in sealed tex
 of the task page by WM-08, the pages by WM-08, WM-18 and WM-19): routes and their fields, rights per route, audit and
 read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and options, tests.
 
+**Built by WM-03** (amendment of this section; the contract is 03-api.md §4.6.8, the tables 02-data-model.md §2.4.7,
+the contract changes `contracts/changes/WM-03.md`).
+
+- **Types.** A task's type is `task.issue_type`: `epic`, `story`, `task` (the column's default, so every existing task
+  is a Task without a rewrite of its row), `bug`, `subtask`, or `custom` with `task.type_id` naming an own type
+  (`hub.issue_type`: level, icon code, colour name). The closed list of icon codes is
+  `agent_hub.issuetypes.codes.ICONS` (16 codes, the five built-in types' own among them), checked by the migration and
+  by the route; the colour names are the eight of the labels. An own type's level is set once. A topic's offer is
+  `hub.topic_type`, a full list written whole; a type is hidden, never removed. A type a task does not hold yet must be
+  offered by its topic; a type it holds stays.
+- **Hierarchy.** `task.parent_id`, judged with the type of one request together (`agent_hub.issuetypes.task_fields.settle`,
+  through the new hook `TASK_SETTLE` of the fields route, beside its `TASK_AFTER`): a parent of the task's own workgroup
+  exactly one level above; a sub-task always has a parent and its parent's topic; an epic has none; a task with
+  children keeps its level. Refusals use existing codes: `400 request_invalid` at the field, `409 conflict` with
+  `detail.reason` `hierarchy`, `413 quota_exceeded` (scope `task`) beyond 500 children per parent. Because the levels
+  are strictly ordered, a tree has at most three levels and no cycle. The trigger `task_tree` guards the same for every
+  writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
+  trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
+  `cause` `parent_moved`) and sends its frame. Invariant 3 needs no exception.
+- **Children and the epic.** `task_reader.children {total, todo, inProgress, completed}` is the hub's count, one
+  statement per page; the children are the task list with the query `parent = <task>`. `task_row.epic_id` is derived
+  when the row is read and stored nowhere; a story's move sends the frames of its sub-tasks.
+- **Keys.** `hub.topic_key_counter` exists from the start of a topic's keys (`POST …/topics/{topic}/keys/start`,
+  admins, once; the adoption names the tasks of an existing list with their numbers, at most 2000 per start, then
+  every other task of the topic is numbered by creation from the highest named number on); `hub.task_key` holds every
+  number a task was given. The trigger `task_key_assign` numbers every task that enters a topic with keys, whoever
+  writes it and whatever the switch says, and ends the key of a task that leaves, which keeps resolving to it
+  (`GET …/topics/{topic}/keys/{number}`, for a reader of the task, else `404`). A start and an insert or a move are
+  serialized by the organization's advisory lock of its keys, so no task of a started topic is left without a key; a
+  test races starts, inserts, route moves and moves of the previous code. The answer of a start names no last number.
+- **What the hub holds about a key** is the topic and the number; the prefix is the sealed `topic.key` `{key,
+  former_keys}` (the key of the grammar of section 6, at most ten letters or digits, at most ten former prefixes),
+  whose form and uniqueness in the organization the agent tool checks before it seals (`agent_platform.taskkeys`).
+- **The query.** Fields `type`, `own_type`, `parent`, `epic` and `key` (the number of the current key; a key written
+  for `key` names its task) and the list function `childrenOf(task)`; the condition `children_done` joins the catalog
+  of section 1.
+- **The agent tool.** Commands `type list|save|archive|unarchive`, `topic types`, `topic key`, `topic keys-start`
+  (`--adopt <field>` reads the field's values in the workgroups the caller reads, answers a dry run unless `--apply`,
+  always with the notice of the tasks it cannot read), `task hierarchy`, `task children`, `task key`
+  (`agent_platform.issuetypes`). Every command takes a key wherever it names a task (`--task`, `--parent`;
+  `agent_platform.taskkeys.accept`, called once in `agent_platform.commands.with_account`), and every object the tool
+  answers for a task carries `key` beside its handle while the hub serves work management (`taskkeys.Keys`, in the
+  modules that form the handle: `tasks`, `attention`, `mainagents`, `prwho`).
+- **Bounds:** 50 live and 100 stored own types per organization; 105 entries per topic's list; 500 children per parent;
+  2000 named items per start of keys; ten former prefixes per topic.
+- **Not built here, with the package that owns it:** the type icon drawings, the key link and the shared part that
+  names a task (WM-06), the type, parent, children and colour on the task page (WM-08), "Create" with type and parent
+  (WM-18; the hub's `POST /v1/tasks` is unchanged, a client sets type and parent with the fields route), the
+  configuration pages of types and keys (WM-19), the swimlane by epic (WM-05), the sprint unit of a parent and its
+  sub-tasks (WM-07), sums over children (WM-16b), the table columns, groups and import of the new fields (WM-25).
+
 ### 3. Rank, the status board, swimlanes, WIP limits and board configuration
 
 **Decision.**

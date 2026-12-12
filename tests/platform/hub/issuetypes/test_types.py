@@ -96,9 +96,12 @@ def test_only_an_admin_configures_and_only_members_read(desk: Desk) -> None:
     for path in (f"/v1/orgs/{org}/issue-types", f"/v1/orgs/{org}/topics/{topic(desk)}/types"):
         assert refusal(scene.stranger.browser.get(path))[:2] == (404, "not_found")
     # an ID that is no UUIDv7 creates nothing; an ID of another organization's type is a conflict of IDs
-    assert scene.admin.browser.put(
-        f"/v1/orgs/{org}/issue-types/00000000-0000-4000-8000-000000000000", json={"level": "epic", "icon": "epic"}
-    ).status_code == 404
+    assert (
+        scene.admin.browser.put(
+            f"/v1/orgs/{org}/issue-types/00000000-0000-4000-8000-000000000000", json={"level": "epic", "icon": "epic"}
+        ).status_code
+        == 404
+    )
 
 
 def test_archived_types_stay_on_their_tasks_and_bound_the_organization(desk: Desk, monkeypatch: Any) -> None:
@@ -110,9 +113,7 @@ def test_archived_types_stay_on_their_tasks_and_bound_the_organization(desk: Des
     assert archived.json()["type"]["archived_at"] is not None
     assert admin.post(f"/v1/orgs/{org}/issue-types/{kept}/archive", json={}).status_code == 200
     assert reader.get(f"/v1/orgs/{org}/issue-types").json()["types"] == []
-    assert [row["type_id"] for row in reader.get(f"/v1/orgs/{org}/issue-types?archived=true").json()["types"]] == [
-        kept
-    ]
+    assert [row["type_id"] for row in reader.get(f"/v1/orgs/{org}/issue-types?archived=true").json()["types"]] == [kept]
     # the task keeps it; another task cannot take it
     assert desk.rows("SELECT type_id FROM hub.task WHERE id = %s", task)[0][0].hex == kept.replace("-", "")
     other = capture(desk)
@@ -126,7 +127,7 @@ def test_archived_types_stay_on_their_tasks_and_bound_the_organization(desk: Des
     assert admin.post(f"/v1/orgs/{org}/issue-types/{kept}/archive", json={}).status_code == 200
     own_type(desk)
     monkeypatch.setattr(store, "LIVE_TYPES", 5)
-    stored_full =admin.put(f"/v1/orgs/{org}/issue-types/{new_id()}", json={"level": "epic", "icon": "epic"})
+    stored_full = admin.put(f"/v1/orgs/{org}/issue-types/{new_id()}", json={"level": "epic", "icon": "epic"})
     assert refusal(stored_full) == (413, "quota_exceeded", {"quota": {"scope": "org", "limit": 2, "used": 2}})
     monkeypatch.setattr(store, "LIVE_TYPES", 1)
     back = admin.post(f"/v1/orgs/{org}/issue-types/{kept}/unarchive", json={})
@@ -177,7 +178,7 @@ def test_the_types_a_topic_offers(desk: Desk) -> None:
     ):
         assert refusal(offer(desk, subject, entries)) == (400, "request_invalid", {"pointers": [pointer]}), entries
     # the same list again changes nothing
-    same = [{"issue_type": "custom", "type_id": kept}, {"issue_type": "bug", "hidden": True}]
+    same: list[dict[str, Any]] = [{"issue_type": "custom", "type_id": kept}, {"issue_type": "bug", "hidden": True}]
     assert offer(desk, subject, same).status_code == 200
     assert [row[3] for row in audited(desk, "topic.types")] == [
         {"offered": 2, "hidden": 0},

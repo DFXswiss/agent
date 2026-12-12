@@ -58,6 +58,7 @@ STATES = ("scheduling", "starting", "working", "idle", "failed", "closed")
 OVERVIEWS = ("working", "waiting", "no_agent")
 SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "result", "todo", "working")
 LINK_KINDS = ("relates", "blocks", "duplicates")
+ISSUE_TYPES = ("epic", "story", "task", "bug", "subtask", "custom")
 CODES = (
     "field_unknown",
     "field_ambiguous",
@@ -114,6 +115,15 @@ class Field:
 
 
 HUB_FIELDS: Mapping[str, Field] = {
+    # (first: the registry of the hub discovers its areas in sorted order, `issuetypes` before `tasks`)
+    # the type, the own type, the parent, the epic and the number of the current key of a task (ADR-906 section 2,
+    # WM-03): a parent and an epic are tasks, named by their ID or their key (`names` table `tasks`, which the command
+    # fills with the tasks the hub resolves the query's keys to); a key written for `key` names its task
+    "type": Field(CODE, codes=ISSUE_TYPES, row="issue_type", group=True),
+    "own_type": Field(ID, nullable=True, row="type_id", group=True, names="types"),
+    "parent": Field(ID, nullable=True, row="parent_id", group=True, names="tasks"),
+    "epic": Field(ID, nullable=True, row="epic_id", names="tasks"),
+    "key": Field(NUMBER, nullable=True, row="key.number"),
     "task": Field(TASK, row="task_id"),
     "number": Field(NUMBER, row="number", order=True),
     "workgroup": Field(ID, row="wg_id", group=True, names="workgroups"),
@@ -199,6 +209,7 @@ class Function:
 
 _DAY = Function(TIME, args=(DURATION,), optional=1, reader=True)
 FUNCTIONS: Mapping[str, Function] = {
+    "childrenOf": Function(TASK, args=(TASK,), is_list=True),
     "currentUser": Function(USER, reader=True),
     "now": Function(TIME, reader=True),
     "startOfDay": _DAY,
@@ -299,9 +310,12 @@ def _duration(value: Mapping[str, Any], name: str) -> dict[str, Any]:
     return {"duration": text}
 
 
-def _task(value: Mapping[str, Any], name: str) -> Any:
+def _task(value: Mapping[str, Any], name: str, names: Names | None = None) -> Any:
     if "handle" in value and 1 <= value["handle"] <= NUMBER_MAX:
         return {"number": value["handle"]}
+    if "key" in value and names is not None:
+        # a key (`SEC-12`): the task the hub resolved it to for this query (ADR-906 section 2)
+        return names.id_of("tasks", str(value["key"]), name)
     text = value.get("string")
     if isinstance(text, str) and UUID_RE.fullmatch(text):
         return text
@@ -331,7 +345,7 @@ def _function(value: Mapping[str, Any], *, as_list: bool, kind: str, names: Name
             if wanted == DURATION:
                 args.append(_duration(item, name))
             elif wanted == TASK:
-                args.append(_task(item, name))
+                args.append(_task(item, name, names))
             elif wanted == USER:
                 args.append(_person(item, name, names))
             else:
@@ -370,7 +384,7 @@ def _hub_value(value: Mapping[str, Any], entry: Field, name: str, names: Names) 
     if entry.kind == TIME:
         return _moment(value, name, names)
     if entry.kind == TASK:
-        return _task(value, name)
+        return _task(value, name, names)
     if entry.kind == NUMBER:
         # the number of a task is also written as its handle (`number = #12`)
         return _task(value, name)["number"] if "handle" in value and name == "number" else _integer(value, name)
@@ -426,6 +440,9 @@ def _leaf(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
         name = _BY_NAME.get(written["name"], "")
         if not name:
             raise PlanError("field_unknown", written["name"])
+        if name == "key" and _keyed(node):
+            # `key = SEC-12`: a key names its task, also by a key the task had before it left the topic
+            return _leaf({**node, "field": {"name": "task"}}, names)
         entry = FIELDS[name]
         allowed, resolved_field = operators(entry), name
     op = node["op"]
@@ -450,6 +467,12 @@ def _leaf(node: Mapping[str, Any], names: Names) -> dict[str, Any]:
     if "value" in node:
         return {"field": resolved_field, "op": op, "value": one(node["value"])}
     return {"field": resolved_field, "op": op}
+
+
+def _keyed(node: Mapping[str, Any]) -> bool:
+    """Whether a clause names a value written as a key (`SEC-12`)."""
+    values = node.get("values") or ([node["value"]] if "value" in node else [])
+    return any(isinstance(value, Mapping) and "key" in value for value in values)
 
 
 def _resolved(node: Mapping[str, Any], names: Names) -> dict[str, Any]:

@@ -3,6 +3,7 @@ the requests an admin and a writer send, and a second workgroup."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import httpx
@@ -32,7 +33,9 @@ def typed(desk: Desk, task: str, issue_type: str, parent: str | None = None, **e
     return fields(desk, task, body)
 
 
-def task_of(desk: Desk, issue_type: str = "task", parent: str | None = None, wg: str | None = None, **extra: Any) -> str:
+def task_of(
+    desk: Desk, issue_type: str = "task", parent: str | None = None, wg: str | None = None, **extra: Any
+) -> str:
     """A captured task of the given type (and parent), checked."""
     task = capture(desk, wg=wg)
     if issue_type != "task" or parent is not None or extra:
@@ -88,9 +91,11 @@ def resolve(desk: Desk, topic_id: str, number: int | str, actor: Actor | None = 
     return (actor or desk.scene.reader).browser.get(f"/v1/orgs/{desk.org}/topics/{topic_id}/keys/{number}")
 
 
-def offer(desk: Desk, topic_id: str, entries: list[Json], actor: Actor | None = None) -> httpx.Response:
+def offer(
+    desk: Desk, topic_id: str, entries: Sequence[Mapping[str, Any]], actor: Actor | None = None
+) -> httpx.Response:
     by = actor or desk.scene.admin
-    return by.browser.put(f"/v1/orgs/{desk.org}/topics/{topic_id}/types", json={"types": entries})
+    return by.browser.put(f"/v1/orgs/{desk.org}/topics/{topic_id}/types", json={"types": list(entries)})
 
 
 def audited(desk: Desk, action: str) -> list[tuple[str, str, str, Json]]:

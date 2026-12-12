@@ -3,6 +3,112 @@
   "hub": {
     "fields": [
       {
+        "name": "type",
+        "aliases": [],
+        "kind": "code",
+        "codes": [
+          "epic",
+          "story",
+          "task",
+          "bug",
+          "subtask",
+          "custom"
+        ],
+        "ranked": false,
+        "nullable": false,
+        "row": "issue_type",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "own_type",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "type_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "parent",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "parent_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "epic",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "epic_id",
+        "group": false,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "key",
+        "aliases": [],
+        "kind": "number",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "key.number",
+        "group": false,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
         "name": "task",
         "aliases": [],
         "kind": "task",
@@ -378,115 +484,20 @@
           "empty",
           "not_empty"
         ]
-      },
-      {
-        "name": "type",
-        "aliases": [],
-        "kind": "code",
-        "codes": [
-          "epic",
-          "story",
-          "task",
-          "bug",
-          "subtask",
-          "custom"
-        ],
-        "ranked": false,
-        "nullable": false,
-        "row": "issue_type",
-        "group": true,
-        "order": false,
-        "operators": [
-          "=",
-          "!=",
-          "in",
-          "not_in",
-          "empty",
-          "not_empty"
-        ]
-      },
-      {
-        "name": "own_type",
-        "aliases": [],
-        "kind": "id",
-        "codes": [],
-        "ranked": false,
-        "nullable": true,
-        "row": "type_id",
-        "group": true,
-        "order": false,
-        "operators": [
-          "=",
-          "!=",
-          "in",
-          "not_in",
-          "empty",
-          "not_empty"
-        ]
-      },
-      {
-        "name": "parent",
-        "aliases": [],
-        "kind": "id",
-        "codes": [],
-        "ranked": false,
-        "nullable": true,
-        "row": "parent_id",
-        "group": true,
-        "order": false,
-        "operators": [
-          "=",
-          "!=",
-          "in",
-          "not_in",
-          "empty",
-          "not_empty"
-        ]
-      },
-      {
-        "name": "epic",
-        "aliases": [],
-        "kind": "id",
-        "codes": [],
-        "ranked": false,
-        "nullable": true,
-        "row": "epic_id",
-        "group": false,
-        "order": false,
-        "operators": [
-          "=",
-          "!=",
-          "in",
-          "not_in",
-          "empty",
-          "not_empty"
-        ]
-      },
-      {
-        "name": "key",
-        "aliases": [],
-        "kind": "number",
-        "codes": [],
-        "ranked": false,
-        "nullable": true,
-        "row": "key.number",
-        "group": false,
-        "order": false,
-        "operators": [
-          "=",
-          "!=",
-          "<",
-          "<=",
-          ">",
-          ">=",
-          "in",
-          "not_in",
-          "empty",
-          "not_empty"
-        ]
       }
     ],
     "functions": [
+      {
+        "name": "childrenOf",
+        "list": true,
+        "result": "task",
+        "args": [
+          "task"
+        ],
+        "optional": 0,
+        "codes": [],
+        "reader": false
+      },
       {
         "name": "currentUser",
         "list": false,
@@ -563,17 +574,6 @@
           "blocks",
           "duplicates"
         ],
-        "reader": false
-      },
-      {
-        "name": "childrenOf",
-        "list": true,
-        "result": "task",
-        "args": [
-          "task"
-        ],
-        "optional": 0,
-        "codes": [],
         "reader": false
       }
     ]
@@ -759,6 +759,8 @@
     "label": "labels",
     "workflow_status": "statuses",
     "resolution": "resolutions",
-    "own_type": "types"
+    "own_type": "types",
+    "parent": "tasks",
+    "epic": "tasks"
   }
 }

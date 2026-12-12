@@ -26,6 +26,10 @@
       "resolutions": {
         "0193a000-0000-7000-8000-000000000311": "Fixed",
         "0193a000-0000-7000-8000-000000000312": "Duplicate"
+      },
+      "types": {
+        "0193a000-0000-7000-8000-000000000411": "Feature",
+        "0193a000-0000-7000-8000-000000000412": "Theme"
       }
     },
     "fields": {
@@ -1412,7 +1416,7 @@
     {
       "text": "task = ABC-12",
       "error": {
-        "code": "value",
+        "code": "value_unknown",
         "name": "task"
       }
     },
@@ -2419,7 +2423,7 @@
       "value": "key",
       "text": "task = ABC-12",
       "error": {
-        "code": "value",
+        "code": "value_unknown",
         "name": "task"
       }
     },

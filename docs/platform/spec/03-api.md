@@ -1036,6 +1036,51 @@ size limit (§12).
 **Audit:** `workflow.put`, `workflow.archive`, `workflow.unarchive`, `resolution.put`, `resolution.archive`,
 `resolution.unarchive`, `topic.workflow` on the organization, target the workflow, resolution or topic.
 
+#### 4.6.8 Issue types, the hierarchy and keys (WM-03, ADR-906 §2)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not
+exist (`404 not_found`), the four task fields below are `400 request_invalid` at their pointer, the two event kinds
+`type.profile` and `topic.key` are refused like a kind the hub does not have, and a task row carries none of the new
+fields. The hub holds IDs, codes, numbers and times; the name of an own type and the key prefix of a topic are sealed
+(§10). Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2).
+
+| Endpoint | Right | Body / response |
+|---|---|---|
+| `GET /v1/orgs/{org}/issue-types` | org:member | `?archived=true` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes. `issue_type_own {type_id, level, icon, color\|null, created_by, created_at, archived_at\|null}` |
+| `PUT /v1/orgs/{org}/issue-types/{type_id}` | org:admin | `{level, icon, color?}` → `{type}`: a new own type under the client-chosen UUIDv7, or the new icon and colour of a stored one; its level never changes (`400` at `/level`); a code outside the closed lists is `400` at its pointer; beyond 50 live or 100 stored types `413 quota_exceeded`, scope `org` |
+| `POST /v1/orgs/{org}/issue-types/{type_id}/archive`, `…/unarchive` | org:admin | `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types |
+| `GET /v1/orgs/{org}/topics/{topic}/types` | org:member | → `{topic: {topic_id, listed, types:[{issue_type, type_id\|null, hidden}], offered, hidden}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries |
+| `PUT /v1/orgs/{org}/topics/{topic}/types` | org:admin | `{types:[{issue_type, type_id?, hidden?}]}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`) |
+| `POST /v1/orgs/{org}/topics/{topic}/keys/start` | org:admin | `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start); every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on. It names no last number |
+| `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | org:member | → `{task_id, current}`: the task the key names, by its current key or one it had before it left the topic (`current` false), for a caller who reads the task; anything else, also a number out of form, `404 not_found` |
+
+**The task fields.** `PUT /v1/tasks/{task}/fields` (§4.6) takes `issue_type` (`epic`, `story`, `task`, `bug`,
+`subtask`, or `custom` with `type_id`, an own type of the organization; a built-in code clears `type_id`), `parent_id`
+(a task of the same workgroup, `400` at `/parent_id` for another workgroup, an unknown task or the task itself) and
+`color` (an epic's badge colour, `400` at `/color` on another level). A type the task does not hold yet must be offered
+by its topic (`400` at `/issue_type` or `/type_id`). The hierarchy has three levels: a parent is exactly one level
+above (epic → standard → sub-task), a sub-task has a parent and its parent's topic, an epic has none, a task with
+children keeps its level - else `409 conflict` with `detail.reason` `hierarchy`. A parent holds at most 500 children
+(`413 quota_exceeded`, scope `task`). A task that moves to another topic takes its sub-tasks with it (audit `task.fields`
+with `cause` `parent_moved` on each); a task that leaves the level epic loses its colour in the same request.
+
+**The row and the per-reader object.** While the feature is on `task_row` carries `issue_type`, `type_id`,
+`parent_id`, `color`, `epic_id` (derived from the parents when the row is read) and `key {topic_id, number}|null` (its
+current key; the prefix is the client's, from `topic.key`), and `task_reader` carries `children {total, todo,
+inProgress, completed}`, the hub's count of the task's children. The children are the task list with the query
+`parent = <task>`; the query fields `type`, `own_type`, `parent`, `epic` and `key` and the list function
+`childrenOf(task)` are entered in the query language (§4.18). `GET /v1/orgs/{org}/topics/{topic}/work` answers `keys`
+(`{started_by, started_at, adopted}|null`). The condition `children_done` (every child completed) joins the condition
+catalog of §4.6.7.
+
+**Keys for every writer.** A task that enters a topic with started keys gets its next number from the trigger
+`task_key_assign`, whoever writes it; one that leaves ends its key, which keeps resolving to it; a number is never
+given twice. A start and an insert or move run one wholly before the other (the organization's lock of its keys).
+
+**Audit:** `issue_type.put`, `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start` on the
+organization, target the type or topic; the reads append `read.org.issue_types`, `read.org.topic.types` and
+`read.org.topic.key`. The new fields of a task are audited in `task.fields`.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -2072,6 +2117,8 @@ of its `operation.result` event); any other original the hub names is never answ
 | `filter.profile` | `{name,shared,query,deleted?}` (a saved filter, ADR-906 §6: the text of a query of the query language, at most 4000 characters, under a name of 1–100 characters on one line; `shared` lists it for every member, else for its author only; `deleted: true` in a newer version removes it from the lists, every version stays stored; `contracts/events/objects.json#/$defs/body_filter_profile`); org scope like `topic.profile`, `ref` = the filter ID; the newest event of the author of a `ref`'s first event wins; not delivered to devices; the hub takes the kind only while the feature `work_management` is on (`kind_not_allowed` otherwise, and no read names it), stored events stay. While the feature `work_management` is off the kind is no kind of the hub (ADR-906 §11): an event of it is refused by rule E3 like one of a kind the hub never had (`400 kind_not_allowed`), and a read that names it in `kinds` is `400 request_invalid`, byte for byte the answer for a kind the hub never had (the hub refuses an unknown kind in `kinds`, it does not ignore it). A client therefore names the kind in a read only while `features` of `GET /v1/config` says the feature is on: the web client leaves it out of the kinds of its pull after `resync` otherwise (`web/src/core/work/kinds.ts`, `contracts/vectors/features/kinds.json`), so that pull is answered as before |
 | `workflow.profile` | `{name,statuses,transitions?}` (the names of a workflow, ADR-906 §1: `name` and every status and transition name 1–60 characters on one line; `statuses` status ID → name, at most 100, `transitions` transition ID → name, at most 400 - the stored statuses and transitions, archived ones included; `contracts/events/objects.json#/$defs/body_workflow_profile`); org scope, header `wg=""`, `task=""`, `ref` = the workflow ID; written by an admin (right `org_admin`); the newest event of a `ref` wins; not delivered to devices; the hub takes the kind only while the feature `work_management` is on (`kind_not_allowed` otherwise, and no read names it), stored events stay |
 | `resolution.profile` | `{name}` (the name of a resolution, 1–60 characters on one line, ADR-906 §1; the built-in resolution has none); like `workflow.profile`, `ref` = the resolution ID |
+| `type.profile` | `{name}` (the name of an own issue type, 1–60 characters on one line, ADR-906 §2; a built-in type has none, its name is the client's); `ref` = the type ID, org admin |
+| `topic.key` | `{key, former_keys}` (the key prefix of a topic, an upper-case letter and up to nine upper-case letters or digits, and up to ten former prefixes, which keep old keys resolving, ADR-906 §2); `ref` = the topic ID, org admin; the sealing client checks the form and that no other topic of the organization holds the prefix |
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.fields` | `{values,labels}`: at most 50 values, field ID → integer, string (an option ID, a text of 1–500 characters on one line, a date `YYYY-MM-DD`), at most 50 option IDs or boolean; `labels` at most 20 label IDs; the full set every time, the newest event of a task wins; header like a user's `task.meta` (right `wg_write`); not delivered to devices (ADR-455 §2) |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |

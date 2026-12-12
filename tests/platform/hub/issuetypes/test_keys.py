@@ -156,14 +156,14 @@ def test_a_start_racing_inserts_and_moves_leaves_no_task_without_a_key(desk: Des
             barrier.wait()
             for task in part:
                 assert fields(desk, task, {"topic_id": subject}).status_code == 200
-        except BaseException as error:  # noqa: BLE001 - reported by the test thread
+        except BaseException as error:
             errors.append(error)
 
     def starting() -> None:
         try:
             barrier.wait()
             assert start(desk, subject).status_code == 200
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:
             errors.append(error)
 
     def direct() -> None:
@@ -173,7 +173,7 @@ def test_a_start_racing_inserts_and_moves_leaves_no_task_without_a_key(desk: Des
                 # the previous hub code's write: one statement per task, each its own transaction
                 with desk.hub.pool.connection() as connection:
                     connection.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", (subject, task))
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:
             errors.append(error)
 
     threads = [
@@ -209,7 +209,7 @@ def test_concurrent_entries_never_share_a_number(desk: Desk) -> None:
             barrier.wait()
             for _ in range(3):
                 _in_topic(desk, subject)
-        except BaseException as error:  # noqa: BLE001
+        except BaseException as error:
             errors.append(error)
 
     threads = [threading.Thread(target=entering) for _ in range(6)]
