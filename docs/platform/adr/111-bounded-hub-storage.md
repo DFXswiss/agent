@@ -122,13 +122,19 @@ described here.
 ### 3. No full copies of outputs; passing-through rows leave the live tables (part 2)
 Since E-66 (section 7) every "go", "pruned" and "retention" of this section means a move into the table's archive
 `hub.<table>_removed`; nothing is deleted.
-- **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
-  `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
-  transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
+- **Tool calls and file changes**: since the owner's decision of 2026-12-12 ("agent hub soll keine code kopieren
+  speichern, das macht git"; [ADR-025](025-interactive-tui-with-gateway-metrics.md) addendum of 2026-12-12) they carry
+  no content at all: a `session.tool` keeps the facts of its input by an allow-list per tool and the line count of its
+  result, a `session.file` its path, operation, digest and size, no patch (`agent_guest.contentfree`, applied by the
+  guest's journal and again by the runner before sealing; the hub refuses these kinds without the runner's mark,
+  `409 client_outdated`). The cap of 8192 characters on a tool's `input`, `result_summary` and `input_summary`
+  (`agent_runner.sessions.clip.cap`, marked) stays as a bound above them; the patch it capped before is gone. The
+  full content stays in the session's transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
   (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
   newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
-  `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
+  `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
+  none of them; the caps and the reduction act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`). Receipts below that position go an hour after they were stored (7

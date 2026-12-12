@@ -1527,9 +1527,15 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 
 ### 5.5 Other hook handling
 
-- `PostToolUse` for `Write`/`Edit`: journal `session.file` (path, sha256 of the new content read by control,
-  size, patch ≤ 64 KiB) at once and `session.tool`; the file hint of the same call is checked by control within 5 s
-  without waiting for a walk of the workspace (§6.4).
+- `PostToolUse` for `Write`/`Edit`: journal `session.file` (path, sha256 of the new content read by control, size;
+  no patch, no content) at once and `session.tool` (the path and the line counts of the written text, never the
+  text); the file hint of the same call is checked by control within 5 s without waiting for a walk of the workspace
+  (§6.4). Owner decision of 2026-12-12 (ADR-025 addendum): the hub stores no copy of code or file contents, git does.
+  `agent_guest.contentfree` is the one definition of what a `session.tool` and a `session.file` record may carry
+  (03-api.md §7.2); the guest's journal applies it to every such record it writes, and the runner applies it again
+  to every such record before it seals the event (§6.4, "Runner"), so a record of an older guest image that still carries
+  content loses it before it leaves the device and the session goes on. The runner marks such an event with the
+  header `ref` `content-free:1`; the hub refuses the kinds without it (`409 client_outdated`, 03-api.md §10).
 - `Stop`: main session → state `idle`; subagent session → completion (§13). `StopFailure` → `session.status`
   with error.
 - `PermissionRequest`, `PermissionDenied`: journal only (mode `dontAsk` never asks).
@@ -1842,8 +1848,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
 ### 6.4 Capture
 
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
-  text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
-  The transcript is display content only; usage comes from the gateway (§10.4).
+  text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool` with the
+  facts of the input and the line count of the result only (`agent_guest.contentfree`, §5.5; the file a `Read`
+  returned, the lines a `Grep` found and a command's output stay in the transcript). The transcript is display
+  content only; usage comes from the gateway (§10.4).
 - Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
   directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are walked by one
   scan worker, their file hints are checked by one further thread, and the agents of all sessions are watched by
@@ -1852,8 +1860,9 @@ null only for such a session resolved before the label was stored. Deltas of dif
 - Files (ADR-468): a file the agent writes with `Write`/`Edit` is reported at once by `PostToolUse` (and its file
   hint is checked within 5 s, never behind the walk of another session; while its own workspace is walked or imported,
   at the next 5 s tick after that); a tree the platform imports is the baseline (below). The full walk
-  of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` for changes not already reported
-  is the control process's own reconciliation: at the start from the index file (a restart of `agent-guest-control`
+  of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` (path, operation, digest, size; no
+  patch, and the scanner keeps no file contents) for changes not already reported is the control process's own
+  reconciliation: at the start from the index file (a restart of `agent-guest-control`
   or a resume: 5 s after it), every `AGENT_GUEST_RECONCILE_SECONDS` (guest configuration, default 300, 5–86400) and
   once more when the agent ends. So a change that bypasses `Write`/`Edit` and imports (a background job of the agent,
   a tool of a later Claude Code) is reported within the reconciliation interval or at the session's end, no longer
@@ -1868,8 +1877,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
-  records or 8 MiB of patches per session in 10 minutes, becomes one `op: "summary"` record (HOT-06, ADR-057).
-- Runner: journal → events (`session.*` kinds), encrypted with the current WK, signed by the device, outbox.
+  records per session in 10 minutes, becomes one `op: "summary"` record (HOT-06, ADR-057).
+- Runner: journal → events (`session.*` kinds), encrypted with the current WK, signed by the device, outbox. A
+  `session.tool` or `session.file` record is reduced first (`agent_guest.contentfree.record_body`, §5.5) and its event
+  carries the header `ref` `content-free:1`.
 
 ### 6.5 Task title
 
