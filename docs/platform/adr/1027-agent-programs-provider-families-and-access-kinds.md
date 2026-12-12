@@ -147,11 +147,27 @@ Every other triple is refused (`400 request_invalid`).
     credential interface per provider family.
 - **Order of landing:** #1028 and #1029 first (in either order), then #1030, then #1027. This pull request builds on
   the relay of #1030 and merges after it.
-- **The new families plug into the relay's interface per family** (ADR-538 §3 as #1030 amends it): `openai` and
-  `google` each register as a family of that interface, with their two credential kinds (section 3), their upstream
-  and their models; the relay opens the owner's record of the pinned kind, injects it and streams the answer; nothing
-  of it reaches the runner device or the VM. The interface's details are defined in #1030 and are not repeated here;
-  at the time of this writing #1030 carries no description of it yet.
+- **The new families plug into the relay's interface per family**, section 3a of
+  [ADR-538](538-a-runner-is-only-hardware.md) as #1030 adds it ("The interface for further families"; read at
+  #1030 head `22b0e58d`). There a family is one entry of the relay's registry
+  (`agent_runner.central.relay.families.FAMILIES`) with exactly one *wire* (the HTTP protocol between the program and
+  the provider, `agent_runner.central.relay.wires`) and, per access kind, an *injection* (credential kind, upstream
+  setting, headers). Grant check, order, credential resolution, streaming and reporting are the relay's and the same
+  for every family. #1030 reserves the rows this decision builds against:
+  - `openai`: wire `openai-responses`, route `POST /v1/responses`; `api_key` → `openai_api_key` → `Authorization:
+    Bearer <key>`, upstream `MODEL_UPSTREAM_OPENAI`; `subscription` → `openai_subscription` → `Authorization: Bearer
+    <access token>` plus the account header the record names, upstream `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`;
+  - `google`: wire `gemini`, routes `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent`
+    (`alt=sse`), `:countTokens`; `api_key` → `google_api_key` → `x-goog-api-key: <key>`, upstream
+    `MODEL_UPSTREAM_GOOGLE`; `subscription` → `google_subscription` → `Authorization: Bearer <access token>` and the
+    project the record names, upstream `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`.
+
+  This pull request adds the two registry entries, the two wire modules and the guest gateway's routes for them; it
+  changes neither the relay's design, the grant nor the protocol of ADR-538 §3a. The guest's gateway reaches the relay
+  at `<relay>/<wire>` with the session grant, so the program inside the VM is pointed at the gateway (section 9) and
+  never holds a provider credential. The renewal of a short-lived subscription token is the central executor's
+  (ADR-538 §3a), never the relay request's. Whether the subscription upstreams of both rows are allowed and technically
+  reachable this way stays open (section 12, points a to c).
 - Until the relay of #1030 is deployed, or while it serves no family of the pinned combination, the hub fails every
   start of a session of the new families with `combination_unavailable`, `detail` `relay`.
 
@@ -196,8 +212,8 @@ the owner's and are not decided here; each is applied in its most restrictive re
 | | Question | Applied until decided |
 |---|---|---|
 | a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` in headless mode, also as a tool or subagent of another harness, but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
-| b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. | `google` / `subscription` fails with `combination_unavailable` `relay` until the relay supports it; `google` / `api_key` is the path of the first relay. |
-| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex. | As (b): `openai` / `subscription` waits for a relay that supports it; `openai` / `api_key` is the path of the first relay. |
+| b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. The row `google` of ADR-538 §3a (#1030) injects a Google access token on the `gemini` wire to `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`; whether a Google AI Pro/Ultra login is served there is not documented by Google. | `google` / `subscription` fails with `combination_unavailable` `relay` until the relay supports it; `google` / `api_key` is the path of the first relay. |
+| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | As (b): `openai` / `subscription` waits for a relay that supports it; `openai` / `api_key` is the path of the first relay. |
 | d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
 | e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
 

@@ -13,7 +13,6 @@ centrally: wherever section 2 or P4 leaves "the pool device's controller" on a d
 device only runs the CI VMs the hub orders, like any other VM. A table of P4 that would keep data only on a device
 reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
-Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §3 - the central model relay also carries the keys and logins of the provider families `openai` and `google`; no exception to E-62.
 Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine is not named yet (sections 1, 8 and 9). The two further questions of the former D-538-2 stay open as D-538-4 and D-538-5 (section 9).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
@@ -167,7 +166,7 @@ sentence names devices of an organization itself, that sentence holds.
   `openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription`, sealed only to the central
   executor), for the agent programs Codex and the Antigravity CLI `agy`. There is no exception to E-62: the runner
   never opens, checks, stores or provisions them, and their check, login and renewal are device requests of the
-  central executor (section 2). They plug into the relay's credential interface per provider family (pull request
+  central executor (section 2). They plug into the relay's interface per provider family (section 3a, pull request
   #1030, P3 part 2), which must land before a session of these families can run; until then the hub fails such a start with `combination_unavailable`, detail `relay`.*
 - **Devices of an organization** (a customer's own hardware): their sessions' model traffic would pass DFX's central
   relay. That is open decision D-538-1 (section 9); until it is taken they keep today's model provisioning, as part of
