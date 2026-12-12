@@ -51,10 +51,10 @@ POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN = (
     "unknown",
 )
 ACCESS = (POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN)
+"""The access kinds of `hub.token_usage`, in the order of the lines of `categories`."""
 SERIES = 4
 """The parts one bar may have: the series colours of the web theme (`chart-series-1` to `-4`, `web/theme/tokens.ts`),
 so no two parts of a bar share a colour (module docstring, `rest`)."""
-"""The access kinds of `hub.token_usage`, in the order of the lines of `categories`."""
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_micro_usd")
 _ADD = ", ".join(f"{name} = hub.token_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
 UPSERT = (

@@ -582,7 +582,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
   colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
   of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note behind
-  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
+  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool). The
   hours are those of the viewer's clock (they begin at the minute of
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
