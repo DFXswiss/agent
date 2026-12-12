@@ -57,6 +57,7 @@ AUDIT_ACTIONS = frozenset(
         "repo_watch.remove",
         "repo_watch.add",
         "read.platform.github_hooks",
+        "read.platform.github_budgets",
         "github_hook.create",
         "github_hook.retire",
         "read.github_identity",

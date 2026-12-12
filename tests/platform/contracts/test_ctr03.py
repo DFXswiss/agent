@@ -146,6 +146,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
         "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake
+        "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
