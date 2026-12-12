@@ -11,7 +11,6 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.orgs import rights
 from agent_hub.repos import store
 from agent_hub.stream import publish
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
@@ -362,10 +361,42 @@ def test_the_overview_counts_and_lists(desk: Desk) -> None:
     assert all(item["sealed"] == BODY for item in changes["changes"])
 
 
-def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    watch = added(desk)
+def hidden_workgroup(desk: Desk) -> str:
+    """A further workgroup of the scene's org that only the admin reads (no grant for writer or reader)."""
+    scene = desk.scene
+    wg = new_id()
+    scene.draft.add("wg_create", scene.admin, wg=wg, epoch=1)
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", wg, 1, [scene.admin]))
+    assert response.status_code == 200, response.text
+    return wg
+
+
+def test_an_entry_of_a_workgroup_the_caller_does_not_read_is_left_out(desk: Desk) -> None:
+    """The permission check itself (`rights.can` in `store.readable_wgs`) on a real workgroup the reader does not
+    read: the reader neither lists nor counts its entry, nor reads its changes or its pull requests; an org admin, who
+    reads every workgroup (ADR-058), does."""
+    shown, device = added(desk), reader(desk)
+    hidden = hidden_workgroup(desk)
+    secret = add(desk, wg_id=hidden)
+    assert secret.status_code == 200, secret.text
+    watch = str(secret.json()["id"])
+    report(desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1)])
+    report(desk, device, shown, snapshot=SNAPSHOT, pulls=[pull(2)])
+    listed = desk.scene.reader.browser.get(watches_path(desk)).json()["watches"]
+    assert [item["id"] for item in listed] == [shown]
+    seen = overview(desk).json()
+    assert [item["id"] for item in seen["repos"]] == [shown]
+    assert seen["totals"]["open"] == 1
+    assert overview(desk, watch=watch, pulls="1").status_code == 404
+    changes = overview(desk, since="2026-01-01T00:00:00.000Z").json()["changes"]
+    assert {item["watch_id"] for item in changes} == {shown}
+    admin = overview(desk, actor=desk.scene.admin).json()
+    assert sorted(item["id"] for item in admin["repos"]) == sorted([shown, watch])
+    assert admin["totals"]["open"] == 2
+
+
+def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(desk: Desk) -> None:
+    added(desk)
     (repo,) = overview(desk).json()["repos"]
     assert (repo["private"], repo["branches"], repo["blocked"]) == (None, dict.fromkeys(store.BRANCHES), False)
     assert repo["counts"] == dict.fromkeys((*store.COUNTS, "open_issues"), 0)
@@ -376,13 +407,6 @@ def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(
         response = overview(desk, contract=False, params={name: value})
         assert response.status_code == 400
         assert response.json()["detail"]["pointers"] == [f"/{name}"]
-    # an entry of a workgroup the caller does not read is left out
-    monkeypatch.setattr(rights, "can", lambda *args, **kwargs: False)
-    assert store.watches.__name__  # the route reads through `readable_wgs`
-    with desk.hub.pool.connection() as connection:
-        assert store.overview(connection, UUID(desk.scene.org), UUID(desk.scene.reader.id))["repos"] == []
-        assert store.watches(connection, UUID(desk.scene.org), UUID(desk.scene.reader.id)) == []
-    assert watch
 
 
 def test_the_changes_are_cut_at_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

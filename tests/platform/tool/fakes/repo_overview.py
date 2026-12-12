@@ -100,9 +100,14 @@ def install(hub: HubFake) -> None:
         listed = [item for item in readable(request, org) if query.get("watch") in (None, item["id"])]
         if "since" in query:
             ids = {item["id"] for item in listed}
-            start = (query["since"], query.get("after", ""))
+            since, after = query["since"], query.get("after")
+
+            def later(item: Json) -> bool:
+                # as the hub: strictly after `since`, or after the change `after` of that time (`store.changes`)
+                return item["at"] > since if after is None else (item["at"], item["id"]) > (since, after)
+
             changed = sorted(
-                (item for item in repos(hub).changes if item["watch_id"] in ids and (item["at"], item["id"]) > start),
+                (item for item in repos(hub).changes if item["watch_id"] in ids and later(item)),
                 key=lambda item: (item["at"], item["id"]),
             )
             limit = repos(hub).page

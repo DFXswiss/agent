@@ -803,7 +803,8 @@ repositories - every open pull request of every author, open issues, the CI of `
 current by the platform from GitHub's webhooks. One call answers it within a second; you need no GitHub token and never
 ask GitHub per repository. Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
-A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
+A red CI on `develop` or `staging` (`blocked`) blocks every merge there. While the hub has the switch off, every `repo`
+command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
 
 ```sh
 agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release

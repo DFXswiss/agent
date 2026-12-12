@@ -18,6 +18,10 @@
   member; name another for a private repository) with an ID the tool makes (`POST /v1/orgs/{org}/repo-watches`).
 - `repo watch remove --org ORG <owner/name>` (org admins): ends the entry; what was read for it stays.
 
+The feature is the hub's switch (ADR-906 section 11, ADR-1035 section 9): every command reads `features.repo_overview`
+of `GET /v1/config` first, and while it is not true it ends as `hub_refused`, `reason` `repo_overview_off`, before a
+route of the overview is asked (as `deviceretire` and `work`).
+
 A row whose key the user does not hold is `locked` (its repository and pull requests are not named); a row whose name
 does not open is `unverified` (named by nobody, its pull requests left out); a body that does not open is left out
 and counted per repository (`unopened`).
@@ -56,6 +60,18 @@ PULL_FIELDS = (
 CLASSES = ("ready", "draft", "conflict", "red", "superseded", "waiting", "release")
 CHANGE_PAGES = 20
 """Pages of changes one `--since` reads at most (1000 changes each)."""
+FEATURE = "repo_overview"
+CONFIG = "/v1/config"
+SWITCHED_OFF = "repo_overview_off"
+
+
+def require(account: Account) -> None:
+    """Ends with `hub_refused` / `repo_overview_off` unless `features.repo_overview` of the hub's signed
+    `GET /v1/config` is true. Anything else - false, no `features` (a hub from before the switch), another value - is
+    off; a failure of the request stays what it is (an unreachable hub is not a switched-off one)."""
+    features = account.call("GET", CONFIG).get("features")
+    if not (isinstance(features, dict) and features.get(FEATURE) is True):
+        raise PlatformError("hub_refused", reason=SWITCHED_OFF)
 
 
 def _since(text: str) -> str:
@@ -177,6 +193,7 @@ def _checked(names: list[str]) -> list[str]:
 
 def overview(account: Account, args: Any) -> dict[str, Any]:
     """`repo overview` (module docstring)."""
+    require(account)
     org = member_org(account, args.org)
     if args.since is not None:
         return changes(account, org, _since(args.since), _wanted(args.repo))
@@ -263,6 +280,7 @@ def changes(account: Account, org: str, since: str, wanted: set[str] | None) -> 
 
 def watch_list(account: Account, org: str) -> dict[str, Any]:
     """`repo watch list` (module docstring)."""
+    require(account)
     org = member_org(account, org)
     answer = account.call("GET", f"/v1/orgs/{segment(org)}/repo-watches")
     ring = account.keys(org)
@@ -288,6 +306,7 @@ def watch_list(account: Account, org: str) -> dict[str, Any]:
 
 def watch_add(account: Account, org: str, wg: str | None, repos: list[str]) -> dict[str, Any]:
     """`repo watch add` (module docstring): every repository not listed yet, in the order given."""
+    require(account)
     org = member_org(account, org)
     state = account.org_log(org).state
     target = wg or state.default_wg
@@ -319,6 +338,7 @@ def watch_add(account: Account, org: str, wg: str | None, repos: list[str]) -> d
 
 def watch_remove(account: Account, org: str, repo: str) -> dict[str, Any]:
     """`repo watch remove` (module docstring)."""
+    require(account)
     org = member_org(account, org)
     name = _checked([repo])[0].lower()
     found = [item for item in watch_list(account, org)["watches"] if (item["repo"] or "").lower() == name]

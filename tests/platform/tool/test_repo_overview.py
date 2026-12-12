@@ -24,6 +24,32 @@ from .test_attention import org_of
 NOW = "2026-12-12T12:00:00.000Z"
 
 
+@pytest.fixture(autouse=True)
+def switched_on(hub: HubFake) -> None:
+    """The hub of `dev` and `local`: the overview is on (a test that needs it off sets its own `features`)."""
+    hub.features = {"work_management": True, "repo_overview": True}
+
+
+@pytest.mark.parametrize("features", [None, {}, {"repo_overview": False}, {"repo_overview": "true"}, []])
+def test_switched_off_reads_and_sends_nothing(tool: Tool, hub: HubFake, account: User, features: Any) -> None:
+    """ADR-1035 section 9: with the hub's switch off every `repo` command says so before a route is asked."""
+    org, _wg, _keys = place(hub, account)
+    hub.features = features
+    for argv in (
+        ("repo", "overview", "--org", org),
+        ("repo", "overview", "--org", org, "--since", "2026-12-12T11:00:00Z"),
+        ("repo", "watch", "list", "--org", org),
+        ("repo", "watch", "add", "--org", org, "a/b"),
+        ("repo", "watch", "remove", "--org", org, "a/b"),
+    ):
+        code, shown = tool.run(*argv)
+        assert code != 0
+        assert (shown["error"], shown["reason"]) == ("hub_refused", "repo_overview_off")
+        assert "pr list" in shown["next"]
+    assert not [request for request in hub.requests if "/repo-" in request.path]
+    assert repos(hub).watches == []
+
+
 def place(hub: HubFake, account: User) -> tuple[str, str, dict[str, bytes]]:
     wg = default_wg(hub, account)
     org = org_of(hub, wg)

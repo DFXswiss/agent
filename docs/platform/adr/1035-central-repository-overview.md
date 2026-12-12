@@ -42,9 +42,8 @@ when. Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the 
   active per organization), `POST /v1/orgs/{org}/repo-watches/{id}/remove`; audit `repo_watch.add`, `repo_watch.remove`.
   The web page (section 7) and the CLI (`agent-platform repo watch add|remove|list`) seal and open the name; the client
   refuses a name the organization already lists (it opens the list first; the hub cannot compare sealed names).
-- The seed of the organization DFX - `DFXswiss/backend`, `front-api`, `wallet-api`, `app`, `agent`, `docs`, `intern`,
-  `packages` - is added by an org admin with the CLI after the release (section 10); it is no migration, because a
-  migration would have to carry the names in the clear.
+- The seed of the organization DFX - the eight repositories of the owner's order - is added by an org admin with the CLI
+  after the release (section 10); it is no migration, because a migration would have to carry the names in the clear.
 
 ### 2. Who reads GitHub: the central executor, assigned by the hub
 
@@ -148,7 +147,7 @@ The class of an open pull request, the first that applies:
 `counted` is true for a pull request that is no release pull request and whose base is `develop`, or the default
 branch in a repository without `develop` (the owner's counting rule). The hub counts per repository and in total over
 the repositories the reader reads: `open` (counted), `draft`, `conflict`, `red`, `ready`, `superseded`, each among the
-counted ones, and `open_issues`; release pull requests are never counted and are listed only with `release=only`. A
+counted ones, and `open_issues`; release pull requests are never counted and are listed only with `release=1`. A
 red CI on `develop` or `staging` is answered as `blocked: true` on the repository (it blocks every merge there). The
 client computes none of these figures ([E-58](../KONZEPT.md#e-58), CONTRIBUTING "The frontend shows what the database
 holds").
@@ -177,7 +176,7 @@ new entry under the workgroup the admin chooses, a removal only after a confirma
 `GET /v1/orgs/{org}/repo-overview` (right: member of the organization; rows only of workgroups the caller reads):
 
 - without parameters: every repository with its counts, states, `read_at`, `read_error`, and the totals;
-- `watch=<id>` one repository; `pulls=1` with its current pull requests (release ones only with `release=only`), each
+- `watch=<id>` one repository; `pulls=1` with its current pull requests (the release ones instead with `release=1`), each
   with its task;
 - `since=<time>` the changes after that time (at most 1000, oldest first by time and ID, `more` when there are
   further ones; the next page names the time and ID of the last change it got, `since` and `after`, as one report
@@ -199,8 +198,8 @@ that file in its own pull request.
 
 ### 10. The owner's checklist after the switch is on
 
-1. An org admin seeds the list: `agent-platform repo watch add --org <DFX org id> DFXswiss/backend DFXswiss/front-api
-   DFXswiss/wallet-api DFXswiss/app DFXswiss/agent DFXswiss/docs DFXswiss/intern DFXswiss/packages`.
+1. An org admin seeds the list with the eight repositories of the owner's order: `agent-platform repo watch add --org
+   <DFX org id> <owner/name>...` (a private one under a workgroup whose readers may see it, `--wg`).
 2. GitHub organization DFXswiss → Settings → Webhooks → the platform's hook: add the event "Issues" (ADR-798 A1.7
    lists the others).
 3. The identity of the workgroup must read every listed repository (the DFX GitHub App installed on them, or the

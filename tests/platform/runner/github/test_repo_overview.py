@@ -18,13 +18,16 @@ import pytest
 
 from agent_runner.crypto import context as link_crypto
 from agent_runner.crypto import repos as crypto
-from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import client as github_client
 from agent_runner.github import events, identity, ops, overview
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
+
+from ..reconcile.rig import Rig
 
 WK = bytes(range(32))
 ORG = "11111111-1111-7111-8111-111111111111"
@@ -598,29 +601,23 @@ def test_the_live_interval_and_the_key_store(world: World, monkeypatch: pytest.M
     assert len(overview._time()) == 24
 
 
-def test_the_key_store_of_the_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`_key` and `_epochs` read the device's own store (`runner.scope_key`); a key that does not open is none."""
+def test_the_key_store_of_the_device(store_dsn: str) -> None:
+    """`_key` and `_epochs` read the device's own store (`runner.scope_key` of the migrated runner database): the
+    epochs of the workgroup in order, a key that opens with the storage key, none for an epoch it does not hold or a
+    key sealed under another storage key."""
 
-    class Cursor:
-        async def fetchall(self) -> list[tuple[int]]:
-            return [(1,), (3,)]
+    async def body() -> None:
+        async with Rig(store_dsn).env() as env:
+            storage = env.sync.storage_key
+            context = SimpleNamespace(pool=env.pool)
+            async with session(env.pool) as conn:
+                await store_scope_key(conn, storage, ("wg", WG, 3), bytes([3]) * 32, source="wrap")
+                await store_scope_key(conn, storage, ("wg", WG, 1), bytes([1]) * 32, source="wrap")
+                await store_scope_key(conn, bytes(32), ("wg", WG, 5), bytes([5]) * 32, source="wrap")
+                await store_scope_key(conn, storage, ("wg", ORG, 2), bytes([2]) * 32, source="wrap")
+            assert await overview._epochs(context, WG) == [1, 3, 5]
+            assert await overview._key(context, storage, WG, 1) == bytes([1]) * 32
+            assert await overview._key(context, storage, WG, 2) is None
+            assert await overview._key(context, storage, WG, 5) is None  # sealed under another storage key
 
-    class Conn:
-        async def execute(self, _query: str, _params: Any) -> Cursor:
-            return Cursor()
-
-    @contextlib.asynccontextmanager
-    async def session(_pool: Any) -> AsyncIterator[Conn]:
-        yield Conn()
-
-    async def load(_conn: Any, _storage: bytes, scope: str, scope_id: str, epoch: int) -> bytes:
-        if epoch == 3:
-            raise CryptoError("decrypt_failed")
-        return bytes([epoch]) * 32
-
-    monkeypatch.setattr(overview, "session", session)
-    monkeypatch.setattr(overview, "load_scope_key", load)
-    context = SimpleNamespace(pool=None)
-    assert run(overview._epochs(context, WG)) == [1, 3]
-    assert run(overview._key(context, b"s", WG, 1)) == bytes([1]) * 32
-    assert run(overview._key(context, b"s", WG, 3)) is None
+    run(body())
