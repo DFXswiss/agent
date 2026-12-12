@@ -120,7 +120,7 @@
           ]
         },
         "ref": {
-          "$ref": "../common.json#/$defs/uuid_or_empty"
+          "$ref": "../common.json#/$defs/event_ref"
         },
         "ts": {
           "$ref": "../common.json#/$defs/time"
@@ -201,7 +201,7 @@
           "const": "operation.params"
         },
         "ref": {
-          "$ref": "../common.json#/$defs/uuid_or_empty"
+          "$ref": "../common.json#/$defs/event_ref"
         },
         "ts": {
           "$ref": "../common.json#/$defs/time"

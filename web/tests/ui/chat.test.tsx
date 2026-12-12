@@ -195,6 +195,14 @@ describe('chat timeline and items', () => {
       verified(t, 'session.output', 7, { session: MAIN }),
       verified(t, 'session.tool', { name: 'Bash', input_summary: 'ls', is_error: true }, { session: MAIN }),
       verified(t, 'session.tool', null, { session: MAIN }),
+      // since the owner's decision of 2026-12-12 a result is kept as its line count, not its text
+      verified(
+        t,
+        'session.tool',
+        { name: 'Read', input: '{"file_path":"a.py"}', result_summary: '', result_lines: 1 },
+        { session: MAIN },
+      ),
+      verified(t, 'session.tool', { name: 'Grep', result_summary: '', result_lines: 1200 }, { session: MAIN }),
       verified(t, 'session.file', { path: 'gone.txt', op: 'delete' }, { session: MAIN }),
       verified(t, 'session.file', { op: 'chmod' }, { session: MAIN }),
       verified(t, 'session.file', null, { session: MAIN }),
@@ -261,6 +269,17 @@ describe('chat timeline and items', () => {
     expect(tools[0]).toHaveAttribute('data-error', 'true');
     expect(within(tools[0]!).getByTestId('chat.tool.error')).toHaveTextContent('Error');
     expect(within(tools[1]!).getByTestId('chat.tool.summary')).toHaveTextContent('');
+    for (const [index, shown] of [
+      [2, '1 line'],
+      [3, '1,200 lines'],
+    ] as const) {
+      const tool = tools[index] as HTMLDetailsElement;
+      act(() => {
+        tool.open = true;
+        tool.dispatchEvent(new Event('toggle'));
+      });
+      expect(within(tool).getByTestId('chat.tool.result')).toHaveTextContent(shown);
+    }
     // the three file changes in a row are one group; its list is not in the DOM until opened
     expect(kinds).not.toContain('session.file');
     expect(screen.getByTestId('chat.files.summary')).toHaveTextContent('3 files changed');

@@ -177,6 +177,7 @@
     },
     "body_session_tool": {
       "type": "object",
+      "description": "One tool call, metadata only (owner decision of 2026-12-12, ADR-025 addendum; agent_guest/contentfree.py): no content of a file, no output of a command and no free input of an unknown tool.",
       "properties": {
         "tool_use_id": {
           "type": "string",
@@ -192,17 +193,22 @@
         },
         "input_summary": {
           "type": "string",
+          "description": "the first path, pattern, URL, query, type, description or command of the input facts; empty without one",
           "maxLength": 256
         },
         "input": {
           "type": "string",
-          "description": "JSON text of the tool input, cut at 64 Ki characters",
+          "description": "JSON text of the facts of the tool input by the allow-list of its tool (agent_guest/contentfree.py FACTS, PLATFORM_FACTS, COUNTS): paths, patterns, flags, numbers, only the program name of a shell command (its first word, a plain word of at most 64 characters, else nothing) and line counts instead of contents; {} for a tool not on the list",
           "maxLength": 65536
         },
         "result_summary": {
           "type": "string",
-          "description": "tool result text, cut at 64 Ki characters",
-          "maxLength": 65536
+          "description": "empty for a successful call; for a failed call of a built-in file tool the first line of the error (at most 200 characters), of a shell command only 'Exit code <n>', or 'refused' for a refusal of Claude Code itself (no command ran), of a platform tool only its error code; nothing for every other tool; 'interrupted' for a call without result",
+          "maxLength": 256
+        },
+        "result_lines": {
+          "$ref": "../../common.json#/$defs/count",
+          "description": "the number of lines of the whole result (its text is not kept); a successful Write/Edit the lines of the patch of its structured response, the same from the hook and the transcript; missing in a record of an older guest, also after its reduction (never counted from its result text)"
         },
         "is_error": {
           "type": "boolean"
@@ -352,6 +358,7 @@
       ]
     },
     "body_session_file": {
+      "description": "One file change, metadata only: path, operation, digest and size, never a patch or the content (owner decision of 2026-12-12, ADR-025 addendum; agent_guest/contentfree.py).",
       "oneOf": [
         {
           "type": "object",
@@ -371,10 +378,6 @@
             },
             "size": {
               "$ref": "../../common.json#/$defs/count"
-            },
-            "patch": {
-              "type": "string",
-              "maxLength": 65536
             }
           },
           "required": [

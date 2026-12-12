@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import metrics, scanner, sessions
+from agent_guest import metrics, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import metrics as route
 from agent_guest.schema import SchemaSet
@@ -502,15 +502,11 @@ def own_session(
     return replace(created, uid=os.getuid() if uid is None else uid, workspace=str(base / "work"))
 
 
-def test_the_workspace_walk_does_not_join_the_text_budget(
-    context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """HOT-55: the walk keeps no texts, so it must not lower the running sessions' shares of ``TEXT_BUDGET``."""
-    joined: list[int] = []
-    monkeypatch.setattr(scanner.TEXT_BUDGET, "join", lambda: joined.append(1))
+def test_the_workspace_walk_sums_the_regular_files_and_writes_nothing(context: ControlContext, tmp_path: Path) -> None:
+    """HOT-55: the walk only sums the sizes (100 + 23 bytes; `.git` and the link are left out) and journals nothing."""
     collector = metrics.Collector(sources(tmp_path))
     assert collector.workspace_bytes(context, own_session(tmp_path)) == 123
-    assert joined == []
+    assert context.journal.read(0, 10)[0] == []
 
 
 def test_route_answers_the_contract_shape(

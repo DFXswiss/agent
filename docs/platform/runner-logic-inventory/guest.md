@@ -472,12 +472,12 @@
 
 ### GU-26  What becomes a file, hook or output event, and how often the workspace is scanned
 - where: `src/agent_guest/limits.py` `FileLimits` (34), `HookLimits` (27); `src/agent_guest/scanner.py` `WorkspaceScanner._bounded` (774), `excluded_dir` (185); `src/agent_guest/control_routes/capture.py` `Capture._scan_pass` (368); `src/agent_guest/config.py` `load_config` (140)
-- names: `agent_guest.limits:FileLimits`, `agent_guest.limits:HookLimits`, `agent_guest.scanner:EXCLUDED_DIRS`, `agent_guest.scanner:HASH_LIMIT`, `agent_guest.scanner:PATCH_LIMIT`, `agent_guest.scanner:SCAN_SECONDS`, `agent_guest.scanner:RECONCILE_SECONDS`, `agent_guest.config:DEFAULTS` (`RECONCILE_SECONDS`, env `AGENT_GUEST_RECONCILE_SECONDS`), `agent_guest.control_routes.capture:SCAN_SHARE`, `agent_guest.hook_summary:MAX_TOOLS`, `agent_guest.transcript:MAX_TEXT`, `agent_guest.files:MAX_IMPORT_BYTES`, `agent_guest.files:MAX_EXPORT_BYTES`, `agent_guest.files:MAX_ENTRIES`
+- names: `agent_guest.limits:FileLimits`, `agent_guest.limits:HookLimits`, `agent_guest.scanner:EXCLUDED_DIRS`, `agent_guest.scanner:HASH_LIMIT`, `agent_guest.scanner:SCAN_SECONDS`, `agent_guest.scanner:RECONCILE_SECONDS`, `agent_guest.config:DEFAULTS` (`RECONCILE_SECONDS`, env `AGENT_GUEST_RECONCILE_SECONDS`), `agent_guest.control_routes.capture:SCAN_SHARE`, `agent_guest.hook_summary:MAX_TOOLS`, `agent_guest.transcript:MAX_TEXT`, `agent_guest.files:MAX_IMPORT_BYTES`, `agent_guest.files:MAX_EXPORT_BYTES`, `agent_guest.files:MAX_ENTRIES`
 - kind: threshold, schedule, local-state
 - decides: which file changes are reported singly, summarised or not at all (dependency directories, files over 10 MiB), how hook records are bundled (10 s), how long texts are cut, how often the workspace is walked (300 s, a device setting), and the size bounds of imports and exports.
 - inputs: the constants; the setting `AGENT_GUEST_RECONCILE_SECONDS`; the CPU time of the last walk.
 - hub knows today: the outcome (the events as they arrive).
-- two devices differ: the same change shows as single events with patches on one device and as a summary on another; an import of 600 MiB fails on every guest alike.
+- two devices differ: the same change shows as single events on one device and as a summary on another (no event carries a patch since the owner's decision of 2026-12-12); an import of 600 MiB fails on every guest alike.
 - verdict: stays
 - why: the bounds protect the memory, disk and CPU of the VM and of the journal the guest owns; the walk is the guest measuring its own disk. They are display bounds, not decisions about work. The one device setting should be the same on every device (a golden value, not an environment variable).
 - adr538: none (P7 seals the records; the bounds stay with the guest)

@@ -1,6 +1,6 @@
 # ADR-025: Interactive TUI with gateway-based metrics
 
-Status: Accepted (2026-11-21)
+Status: Accepted (2026-11-21); addendum 2026-12-12 (tool and file events carry no file contents)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the native terminal view of KONZEPT §6 is no longer read-only by rule. The text below is the decision as it was.
 
 - [KONZEPT](../KONZEPT.md): §6
@@ -21,6 +21,112 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the native terminal view of KO
 
 ## Alternatives considered
 stream-json only (no native view), stream-json plus a rendered pseudo-terminal (not native), statusline command for context % (needs an exec exception, Spike B).
+
+## Addendum 2026-12-12: tool and file events carry no file contents
+**Owner decision of 2026-12-12, binding, verbatim:** „agent hub soll keine code kopieren speichern, das macht git“. The
+hub stores no copy of code or of file contents, in no form, also not encrypted. Measured on the production hub the
+same day: the events of kind `session.tool` held 6.5 GB (input and result up to 64 KiB each, among them every file a
+session read, wrote or searched), those of kind `session.file` 311 MB (the patches of file writes and edits, up to
+64 KiB). This addendum changes what the tool and file events of this ADR carry; checkpoints are the subject of the
+companion change for ADR-072 and ADR-111 §1.
+
+**What a record carries.** One module defines it, `src/agent_guest/contentfree.py`, and every layer applies it:
+
+- `session.file`: `{path, op, sha256, size}` (a deletion with `null` digest and size), or the summary of many files
+  `{path, op: "summary", files, deleted, bytes, paths, reason}`. No patch. The workspace scanner computes none and keeps
+  no file contents in memory (its known state is mtime, size and digest per file; the 32 MiB text cache of HOT-55
+  existed only for the patches and is gone).
+- `session.tool`: `tool_use_id`, `name`, `is_error`, `duration_ms` and
+  - `input`: the JSON text of the input's *facts*, by an **allow-list per tool** - a tool not on the list keeps no fact
+    at all, so an unknown tool stores no free content:
+
+    | Tool | Kept | Counted instead of the content |
+    |---|---|---|
+    | `Read` | `file_path`, `offset`, `limit`, `pages` | - |
+    | `Write` | `file_path` | `content_lines` |
+    | `Edit` | `file_path`, `replace_all` | `old_lines`, `new_lines` |
+    | `MultiEdit` | `file_path` | `edits` |
+    | `NotebookEdit` / `NotebookRead` | `notebook_path`, `cell_id`, `cell_type`, `edit_mode` / `notebook_path`, `cell_id` | `source_lines` |
+    | `Glob` | `pattern`, `path` | - |
+    | `Grep` | `pattern`, `path`, `glob`, `type`, `output_mode`, `-i`, `-n`, `-A`, `-B`, `-C`, `context`, `multiline`, `head_limit`, `offset` | - |
+    | `LS` | `path` | - |
+    | `Bash` | `command` (only the program name, below), `description`, `timeout`, `run_in_background` | `command_lines` |
+    | `BashOutput`, `KillBash`/`KillShell` | `bash_id` / `shell_id` | - |
+    | `WebFetch` | `url` (not the prompt) | - |
+    | `WebSearch` | `query`, `allowed_domains`, `blocked_domains` | - |
+    | `Task`/`Agent` | `description`, `subagent_type` (not the prompt) | - |
+    | `TodoWrite`, `AskUserQuestion` | - | `todos`, `questions` |
+    | `ExitPlanMode` | - | - |
+    | `Skill` | `skill` | - |
+    | `mcp__platform__request_operation` | `type` (not the `params`, not the free `idempotency_key`) | - |
+    | `mcp__platform__workvm_exec` | `command` (only the program name, below), `cwd`, `target`, `wait_seconds`, `timeout_seconds`, `sync` (not `stdin`) | `command_lines` |
+    | other `mcp__platform__*` tools | their IDs, levels, periods, limits, URLs, targets and paths (`PLATFORM_FACTS`); never a typed text, a script, a question or a page's content | - |
+    | every other tool (other MCP servers, a tool of a later Claude Code) | nothing | - |
+
+    A kept value is reduced by its key: a path at most 4096 characters, a URL 2048, a command only its program name,
+    any other text its first line at most 256; a number, a flag, a list of at most 20 short texts.
+  - `input_summary`: the first path, pattern, URL, query, type, description or command of the facts (≤ 256).
+  - `result_summary`: empty for a successful call - its result is the file read, the lines found or a command's output.
+    A failed call keeps only what cannot quote output, a file or a page: a built-in file tool (`Read`, `Write`,
+    `Edit`, `MultiEdit`, `NotebookEdit`, `NotebookRead`, `Glob`, `Grep`, `LS`, `KillBash`/`KillShell`, `TodoWrite`,
+    `AskUserQuestion`, `ExitPlanMode`, `Skill`) the first line of its error (≤ 200 characters, a message of Claude Code
+    itself such as "File does not exist."); `Bash` only `Exit code <n>`, since its error is the command's output, or
+    the fixed code `refused` for a refusal of Claude Code itself (`<tool_use_error>…`, no command ran: its text may
+    carry a hook's message, and a hook may quote the command, so no line of it is kept); a platform tool only
+    its error code (`{"error": <code>, "message": …}`: the message of `workvm_output`, `workvm_exec`, `workvm_browse`
+    or a browser tool may quote a job's output or a page); `interrupted` for a call without result; nothing for every
+    other tool (`Task`/`Agent` - its error is the subagent's text -, `WebFetch`, `WebSearch`, `BashOutput`, unknown
+    tools).
+  - `result_lines`: the number of lines of the whole result (counted before any cut, none is needed for a count). A
+    successful `Write`/`Edit`, which the PostToolUse hook and the transcript can both record, counts the lines of the
+    `structuredPatch` of its structured response (the hook's `tool_response`, the transcript's `toolUseResult`; 0 for a
+    new file), so both records give the same count. The field is optional: the reduction of a record of an older guest
+    (guest journal, runner) keeps a valid count and otherwise leaves it out, since that record's result text may be
+    cut at 64 KiB or be the one-line JSON of a hook's response; the web then shows such an event by its stored text.
+
+**Shell commands.** A command can carry code: a heredoc body, a `python -c` script, `echo … > file`, a pipe. Owner
+rule: no code in any form, no exceptions. So `Bash` and `mcp__platform__workvm_exec` keep only the **program name** -
+the first whitespace-separated word of the command, cut to 64 characters, and only when it is a plain word of
+`[A-Za-z0-9._/+-]` (`git`, `npm`, `./scripts/ci.sh`); otherwise (an assignment `A=1 make`, a quoted or substituted
+first word) nothing of the command - plus `description`, `command_lines` and the other listed facts. The arguments,
+every further line (a heredoc body) and the command's output, also of a failure, never travel.
+
+**Other kept texts.** `description` (of `Bash`, `Task`/`Agent`) is the agent's own one-line note of the call, `query`
+the search words of `WebSearch`, `pattern` the search pattern of `Glob` and `Grep`, `url` an address; each keeps at
+most its first line. They are what the session asked for, not what a file or a page holds.
+
+**Where it is enforced.** (1) The guest builds its records with the module (`transcript`, `hooks`) and its journal
+reduces every `session.tool` and `session.file` record once more before it writes it (`Journal.insert`): whatever a
+producer hands in, no content enters the journal. (2) The runner reduces every such record again before it seals the
+event (`agent_runner.sessions.journal`): a guest image of before this change, still running in a VM, keeps journaling
+contents, which never leave the device; its session goes on. The reduction is idempotent, so applying it twice changes
+nothing. (3) The runner marks such an event with the header `ref` `content-free:1` (signed and part of the AAD); the hub
+cannot read a sealed body (ADR-003) and so cannot strip one, but it refuses these kinds without the mark at receipt
+with `409 client_outdated` (`agent_hub.events.store.content_free`, `contracts/events/kinds.json` `receipt_ref`): a runner
+of before this change sends its events with contents, and the outbox rejects exactly those items while the session and
+every other item go on. No feature switch: the rule applies at once.
+
+**Deploy order: runners before the hub.** A newer runner and an older hub work together: the older hub's E1 check
+takes any `ref` of `[A-Za-z0-9._:/-]{1,200}`, so it stores the marked, reduced events. An older runner and a newer hub
+do not: the hub rejects that runner's `session.tool` and `session.file` items (`client_outdated`) until it is updated,
+and its sessions go on without those chat lines.
+
+**Stored events: the frontend shows what the database holds.** Events stored before this change are not deleted
+(E-66); whether old data is removed is the owner's separate decision. Readers do not check the `ref` of these kinds, so
+they stay readable, and the web shows them as stored (the owner's rule of 2026-12-10 in `CONTRIBUTING.md`, "The
+frontend shows what the database holds"): an older `session.file` that holds a
+patch shows that patch (behind "Show changes" in the chat, as numbered diff rows in the tab "Claude Code"), an older
+`session.tool` its stored input and result text. Reason: the client shows exactly what the hub's answer holds and
+hides or derives nothing of its own; the rule of this addendum governs what is stored from now on, and a new event
+holds none of it, so there is nothing to show.
+
+**What is lost for new events.** The chat shows no diff below a new file change and no text of a new tool's result;
+it shows the path, operation and size of a change and the line count of a result (06-web.md §5.2). The diff of a
+change is in git (the pull request of the task); the full conversation stays in the session's transcript.
+
+**Alternatives.** Stripping at the hub: impossible without the plaintext, which the hub must never have. A smaller
+ciphertext bound per kind: a metadata-only body and a body with a few lines of code are of the same size, so a bound
+cannot tell them apart. Encrypting the contents for the hub: still a copy, which the owner's decision excludes.
 
 ## Deviation from DESIGN.md
 None.

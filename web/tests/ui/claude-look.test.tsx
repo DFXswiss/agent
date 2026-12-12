@@ -97,30 +97,14 @@ function conversation(t: TaskWorld): EventEntry[] {
       ),
       '12:00:12',
     ),
-    main(
-      'session.file',
-      {
-        path: 'app.py',
-        op: 'edit',
-        patch: '--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a - b\n+    return a + b\n',
-      },
-      '12:00:12',
-    ),
+    main('session.file', { path: 'app.py', op: 'edit', sha256: 'a'.repeat(64), size: 34 }, '12:00:12'),
     main('session.output', { text: 'Now the notes.' }, '12:00:13'),
     main(
       'session.tool',
       tool('Write', { file_path: `${WORK}/notes.md`, content: '# Notes\n\nadd() now adds.\n' }, '{"type":"create"}'),
       '12:00:14',
     ),
-    main(
-      'session.file',
-      {
-        path: 'notes.md',
-        op: 'write',
-        patch: '--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,3 @@\n+# Notes\n+\n+add() now adds.\n',
-      },
-      '12:00:14',
-    ),
+    main('session.file', { path: 'notes.md', op: 'write', sha256: 'b'.repeat(64), size: 24 }, '12:00:14'),
     main('session.output', { text: 'Done.' }, '12:00:20'),
     verified(t, 'prompt', { text: 'Wait a while.' }, { ts: at('12:01:00') }),
     // Claude Code's own subagent call: drawn on its own, not folded into a run
@@ -463,8 +447,8 @@ describe("the platform's own items in Claude Code's forms (reference fixture)", 
         },
         '12:01:37',
       ),
-      main('session.file', { path: 'a.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }, '12:01:38'),
-      main('session.file', { path: 'b.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }, '12:01:39'),
+      main('session.file', { path: 'a.ts', op: 'edit', sha256: 'c'.repeat(64), size: 2 }, '12:01:38'),
+      main('session.file', { path: 'b.ts', op: 'edit', sha256: 'd'.repeat(64), size: 2 }, '12:01:39'),
       verified(t, 'session.input', { text: 'Run the tests again.' }, { session: MAIN, ts: at('12:01:40') }),
       main('session.status', { state: 'stopped' }, '12:01:41'),
     ];

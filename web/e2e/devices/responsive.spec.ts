@@ -52,14 +52,15 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
         name: 'Read',
         input_summary: 'src/a/very/long/path/to/some/module/with/a/long/name/component.tsx',
         input: '{"file_path":"src/app.py"}',
-        result_summary: 'print("hi")',
+        result_summary: '',
+        result_lines: 1,
         is_error: false,
         duration_ms: 1200,
       },
     },
     {
       kind: 'session.file',
-      body: { path: 'src/app.py', op: 'edit', sha256: 'a'.repeat(64), size: 12, patch: `-old\n+${'new '.repeat(40)}` },
+      body: { path: `src/${'a-long-directory/'.repeat(8)}app.py`, op: 'edit', sha256: 'a'.repeat(64), size: 12 },
     },
     { kind: 'session.hook', body: { event: 'PreToolUse', tool: 'Bash', decision: 'deny', reason: 'network' } },
   ]);

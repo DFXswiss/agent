@@ -1,8 +1,9 @@
 """PostToolUse of ``Write``/``Edit`` -> ``session.file`` at once (05-runner.md section 5.5; GST-05).
 
 The hook decision and ``session.tool`` belong to GST-03 (``hooks.py``). This addon hands the written path to the
-control process (api.sock op ``capture.file_written``, ``control_routes/capture.py``), which reads the new content as
-root and journals ``session.file {path, op, sha256, size, patch?}`` unless the scanner reported that content already.
+control process (api.sock op ``capture.file_written``, ``control_routes/capture.py``), which hashes the new content as
+root and journals ``session.file {path, op, sha256, size}`` unless the scanner reported that content already: no patch
+and no content (owner decision of 2026-12-12, ADR-025 addendum; ``contentfree``).
 It never adds context to the answer; a failing op is counted by the hook handler (``hook_handler_failed``).
 """
 

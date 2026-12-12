@@ -4,6 +4,7 @@ workspace scanner - through the real control socket, for a running session and f
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import tarfile
@@ -94,8 +95,12 @@ def test_a_checkout_into_a_running_session_is_not_reported(
     (base / "work" / "repos" / "o" / "r" / "src" / "m0007.py").write_text("line 7\nline 8\n")
     assert capture.file_written(SID, "repos/o/r/src/m0007.py", "edit") is True
     edit = files(context)[-1]
-    assert edit["path"] == "repos/o/r/src/m0007.py"
-    assert edit["patch"].endswith(" line 7\n+line 8\n")
+    assert edit == {
+        "path": "repos/o/r/src/m0007.py",
+        "op": "edit",
+        "sha256": hashlib.sha256(b"line 7\nline 8\n").hexdigest(),
+        "size": 14,
+    }
 
 
 def test_a_checkout_without_capture_updates_the_index_for_the_next_start(

@@ -3,7 +3,8 @@
 // double (`github.checkout`, `files/import` into the workspace), then writes one new file inside the checked-out
 // directory with the Write tool. The guest's workspace scanner takes the imported tree as its baseline: neither the
 // hub nor the decrypted timeline holds a `session.file` record for any of the 3000 files, and the chat shows exactly
-// one file change, the session's own write, with its patch expandable. Runs on T1.
+// one file change, the session's own write, with its path and size and no patch (the record carries no file contents,
+// ADR-025 addendum of 2026-12-12). Runs on T1.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
@@ -67,7 +68,7 @@ async function sessionFiles(orchestrator: Orchestrator, session: string): Promis
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file change; the session write shows once with its patch', async ({
+test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file change; the session write shows once, without contents', async ({
   page,
   orchestrator,
   authenticator,
@@ -113,28 +114,27 @@ test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file chan
   await page.waitForTimeout((RECONCILE_SECONDS + 10) * 1000);
   expect(await sessionFiles(orchestrator, session!.id)).toBe(1);
 
-  // The decrypted timeline holds exactly the session's own write, with its patch.
+  // The decrypted timeline holds exactly the session's own write: its path, digest and size, no patch and no content
+  // (owner decision of 2026-12-12: the hub stores no copy of code, git does).
   const changes = await taskBodies(page, orchestrator, onboarded, task, 'session.file');
   expect(changes).toEqual([
-    expect.objectContaining({
+    {
       path: `${DIR}/NOTES.md`,
       op: 'write',
       size: NOTES.length,
       sha256: createHash('sha256').update(NOTES).digest('hex'),
-      patch: expect.stringContaining('+kz40-file-r5t9w2b6'),
-    }),
+    },
   ]);
 
-  // The chat shows one file change, none of the checked-out files, and the patch expands.
+  // The chat shows one file change with its size, none of the checked-out files, and no patch.
   const item = page.getByTestId('chat.file');
   await expect(item).toHaveCount(1);
   await expect(item).toHaveAttribute('data-op', 'write');
   await expect(page.getByTestId('chat.file.path')).toHaveText([`${DIR}/NOTES.md`]);
   await expect(page.getByTestId('chat.file.path').filter({ hasText: /src\/pkg-/ })).toHaveCount(0);
-  await expect(page.getByTestId('chat.file.patch')).toBeHidden();
-  await item.locator('summary').click();
-  await expect(page.getByTestId('chat.file.patch')).toBeVisible();
-  await expect(page.getByTestId('chat.file.patch')).toContainText('+kz40-file-r5t9w2b6');
+  await expect(page.getByTestId('chat.file.size')).toHaveText(`${NOTES.length} B`); // formatBytes of the monitoring
+  await expect(page.getByTestId('chat.file.patch')).toHaveCount(0);
+  await expect(item).not.toContainText('kz40-file-r5t9w2b6');
 
   await expectGitHubOk(orchestrator);
   await expectNoPlaintext(orchestrator, CANARIES);

@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 import psycopg
 
-from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.events.store import CONTENT_FREE_KINDS, CONTENT_FREE_REF, StoredEvent, append_events
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 Json = dict[str, Any]
@@ -74,7 +74,11 @@ class Scene:
         return self.wg_event(author, "prompt", task=task, **extra)
 
     def session_event(self, device: Actor, session: str, kind: str = "session.output", **extra: Any) -> Json:
+        """A session event of `device`; a `session.tool` or `session.file` carries the runner's mark of a reduced body
+        (check 6a of `agent_hub.events.store`) unless `extra` names another `ref`."""
         task = self.sessions[session][0] if session in self.sessions else new_id()
+        if kind in CONTENT_FREE_KINDS:
+            extra.setdefault("ref", CONTENT_FREE_REF)
         return self.wg_event(device, kind, task=task, session=session, **extra)
 
     def new_task(self, wg: str | None = None, connection: psycopg.Connection[Any] | None = None) -> str:

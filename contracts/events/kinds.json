@@ -1,5 +1,5 @@
 {
-  "description": "Every event kind of 03-api.md section 10 with its body schema, the scopes and author kinds of enums/event-kinds.json (04-crypto.md section 4.3) and the ciphertext limit (E8). device_pull: delivered by GET /v1/device/pull (every kind except the watched kind browser.action, member.name, support.info, topic.profile, ci.check and the ticket kinds topic.fields, label.profile, view.profile and task.fields, 03-api.md section 6.1, ADR-073, ADR-096, ADR-107, ADR-455, ADR-691). There is no kind for a screen or terminal recording (E-46).",
+  "description": "Every event kind of 03-api.md section 10 with its body schema, the scopes and author kinds of enums/event-kinds.json (04-crypto.md section 4.3) and the ciphertext limit (E8). device_pull: delivered by GET /v1/device/pull (every kind except the watched kind browser.action, member.name, support.info, topic.profile, ci.check and the ticket kinds topic.fields, label.profile, view.profile and task.fields, 03-api.md section 6.1, ADR-073, ADR-096, ADR-107, ADR-455, ADR-691). There is no kind for a screen or terminal recording (E-46). receipt_ref: the header ref the hub requires when it receives an event of the kind (session.tool and session.file: content-free:1, by which the runner states that it reduced the body to metadata - no file content, command output or patch, owner decision of 2026-12-12, ADR-025 addendum; else 409 client_outdated); readers do not check it, so events stored before stay readable.",
   "kinds": [
     {
       "kind": "org.profile",
@@ -329,7 +329,8 @@
         "user"
       ],
       "max_ct_bytes": 262144,
-      "device_pull": true
+      "device_pull": true,
+      "receipt_ref": "content-free:1"
     },
     {
       "kind": "session.hook",
@@ -353,7 +354,8 @@
         "device"
       ],
       "max_ct_bytes": 262144,
-      "device_pull": true
+      "device_pull": true,
+      "receipt_ref": "content-free:1"
     },
     {
       "kind": "session.status",

@@ -20,6 +20,18 @@
         }
       ]
     },
+    "event_ref": {
+      "description": "the ref of an event header: a UUID, empty, or the mark content-free:1 by which a runner states that it reduced the body of a session.tool or session.file event to metadata (events/kinds.json receipt_ref; the hub takes these two kinds only with it, 409 client_outdated otherwise; owner decision of 2026-12-12, ADR-025 addendum)",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/uuid_or_empty"
+        },
+        {
+          "type": "string",
+          "const": "content-free:1"
+        }
+      ]
+    },
     "time": {
       "type": "string",
       "description": "ISO-8601 UTC with milliseconds, YYYY-MM-DDTHH:MM:SS.mmmZ (03-api.md section 1)",
@@ -1413,7 +1425,7 @@
           "$ref": "#/$defs/event_kind"
         },
         "ref": {
-          "$ref": "#/$defs/uuid_or_empty"
+          "$ref": "#/$defs/event_ref"
         },
         "ts": {
           "$ref": "#/$defs/time"
@@ -1535,7 +1547,7 @@
           ]
         },
         "ref": {
-          "$ref": "#/$defs/uuid_or_empty"
+          "$ref": "#/$defs/event_ref"
         },
         "ts": {
           "$ref": "#/$defs/time"

@@ -1,6 +1,8 @@
 # ADR-057: Platform imports are the scanner's baseline; file floods become summaries
 
-Status: Accepted (2026-11-23)
+Status: Accepted (2026-11-23); since 2026-12-12 a `session.file` carries no patch and the scanner keeps no file
+contents ([ADR-025](025-interactive-tui-with-gateway-metrics.md) addendum): the window counts records only, and the
+statements on patches and the text cache below describe the decision as it was
 
 - [KONZEPT](../KONZEPT.md): [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
@@ -25,8 +27,8 @@ Status: Accepted (2026-11-23)
 ## Decision
 1. **An import is the baseline, in the guest.** `files.import_tar` takes a `guard(dir, tree_fd)` that is called with
    the fully extracted, private staging tree before it is moved, and returns the context the move runs in. The
-   control route passes `Capture.import_guard(session)`: the scanner surveys the staged tree (hash, size, mtime and
-   cached text of every file, the same rules as a scan) and then, **holding the scanner lock**: (a) runs a normal
+   control route passes `Capture.import_guard(session)`: the scanner surveys the staged tree (hash, size and mtime of
+   every file, the same rules as a scan) and then, **holding the scanner lock**: (a) runs a normal
    scan, so session changes made before the import are reported; (b) the tree is moved into place with the existing
    single `rename`; (c) the known entries below `dir` are replaced by the survey without records (no `delete` for
    the replaced tree, no `write` for the new one) and the index file is written. The rename keeps the inodes, so
@@ -47,12 +49,11 @@ Status: Accepted (2026-11-23)
    of its semantics would mislead.
 3. **Bulk and window.** A scan pass with more than `bulk_files` (100) records writes one
    `session.file {path, op: "summary", files, deleted, bytes, paths, reason: "bulk"}` instead (common directory,
-   at most 20 paths, no patches). Per session and `window_seconds` (600) at most `window_files` (1 000) single
-   records and `window_bytes` (8 MiB) of patches are written; the rest of a pass becomes one summary with
-   `reason: "limit"`. `check` - one file the agent wrote, reported by PostToolUse - is always written singly at once
-   (it is paced by the model's tool calls); within the window with its patch, beyond it without (a few hundred
-   bytes per record, so the bytes stay bounded). The known state follows every
-   record, summarised or not, so nothing is reported twice and later edits diff against the latest content.
+   at most 20 paths). Per session and `window_seconds` (600) at most `window_files` (1 000) single records are
+   written (until 2026-12-12 also at most `window_bytes`, 8 MiB, of patches); the rest of a pass becomes one summary
+   with `reason: "limit"`. `check` - one file the agent wrote, reported by PostToolUse - is always written singly at
+   once (it is paced by the model's tool calls; a few hundred bytes per record). The known state follows every
+   record, summarised or not, so nothing is reported twice and a later edit is compared with the latest state.
    The bounds are a `Limits` value of the scanner with these defaults (not an environment variable yet: the guest's
    configuration is fail-closed and shared by parallel packages).
 4. **Contract.** The summary is a third, additive `oneOf` branch of `body_session_file` (agent-core,
@@ -69,8 +70,9 @@ Status: Accepted (2026-11-23)
   hashes the workspace once and delays other sessions' capture events for that time (rare: an import into a
   suspended or stopping session). Since ADR-468 it holds only the start of its own session; other sessions' events
   go on.
-- A checkout produces the operation card and no file records; the first edit of an imported file has its patch as
-  long as the file's text fit into the scanner's text cache (16 MiB per session, as for the start baseline).
+- A checkout produces the operation card and no file records; the first edit of an imported file is reported with its
+  digest and size (no patch since 2026-12-12; before, it had its patch while the file's text fit the scanner's text
+  cache, which no longer exists).
 - Changes the session makes inside `dir` in the instant between the pre-scan and the rename are overwritten by the
   replace the session itself requested and are not reported (they no longer exist). A crash of the control
   process between the rename and the index write (no I/O in between but the index file) would report the import
