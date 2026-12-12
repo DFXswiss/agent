@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-handovers-post.response.json",
+  "title": "POST /v1/device/renewal-handovers response",
+  "description": "Body of a successful response to POST /v1/device/renewal-handovers (03-api.md section 4.16a): handed - the hub holds the renewal for a central executor of the owner (false: the owner is not measured centrally or the record is gone, primary or another owner's; nothing was stored and the device writes the renewal itself); confirmed - a central executor confirmed it with outcome (written, gone, superseded or refused; null until then), so the device deletes its row.",
+  "type": "object",
+  "properties": {
+    "handed": {
+      "type": "boolean"
+    },
+    "confirmed": {
+      "type": "boolean"
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "written",
+            "gone",
+            "superseded",
+            "refused"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the outcome the central executor confirmed; null until then"
+    }
+  },
+  "required": [
+    "handed",
+    "confirmed",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

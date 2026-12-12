@@ -104,8 +104,11 @@ NEXT: dict[str, str] = {
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
-        "session's relay and cannot pair, register, recover or log in here. Use the other commands."
+        "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
+        "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
+        "organization of the user."
     ),
+    # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
@@ -432,6 +435,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
         "instead (`agent-platform device pause`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "repo_overview_off"): (
+        "The repository overview is switched off on this hub, or the hub does not have it yet; nothing was read or "
+        "changed. It is switched per environment by the platform, not by a setting of yours: read pull requests with "
+        "`agent-platform pr list --org <org_id>`, and run the command again once it is switched on."
+    ),
     ("hub_refused", "device_online"): (
         "The device is online: only an offline device can be retired; nothing was changed. A running device is ended "
         "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "
@@ -708,4 +716,10 @@ class PlatformError(Exception):
 
     def to_json(self) -> dict[str, object]:
         step = NEXT_FOR_REASON.get((self.code, str(self.fields.get("reason"))), NEXT[self.code])
+        if self.code == "not_in_session":
+            # the commands a session allows, read from the relay's tables (no copy here to drift from them); imported
+            # here because the relay imports this module
+            from agent_platform import relay  # noqa: PLC0415
+
+            step = relay.not_in_session_next()
         return {"ok": False, "error": self.code, "next": step, **self.fields}
