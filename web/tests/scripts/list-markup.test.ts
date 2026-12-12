@@ -424,17 +424,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the writable workgroups',
   },
-  'src/ui/screens/home/AttentionGroup.tsx': {
+  'src/ui/screens/home/people/PeopleView.tsx': {
     count: 1,
     reason:
-      'the first ten entries of a situation on a landing page (ADR-796 C3, never more than OVERVIEW_LIMIT); the full ' +
-      'list of the sub-page is the shared WindowedList',
-  },
-  'src/ui/screens/home/people/PeopleView.tsx': {
-    count: 2,
-    reason:
-      'the first ten person rows of the start page (ADR-796 C3, never more than OVERVIEW_LIMIT; the full list of the ' +
-      'sub-page is the shared WindowedList) and the five counters of one person row (closed list)',
+      'the five counters of one person row (closed list); the first ten rows of the start page are the calm ' +
+      'overview list (`OverviewList`), the full list of the sub-page the shared WindowedList',
   },
   'src/ui/screens/home/people/AgentList.tsx': {
     count: 1,

@@ -12,10 +12,11 @@ import type { OrgState } from '../../../../core/log/state';
 import { peopleList, personOpen, setPersonOpen } from '../../../../core/agents/state';
 import type { ListStatus, PersonRow as Person } from '../../../../core/store/slices/mainAgents';
 import type { Directory } from '../../../../core/tasks/directory';
-import { Overview as CalmOverview, OVERVIEW_LIMIT } from '../../../calm/Overview';
+import { Overview as CalmOverview, OVERVIEW_LIMIT, OverviewList } from '../../../calm/Overview';
 import { useLiveReload } from '../../../hooks/useLiveReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import type { RowAttributes, RowProps } from '../../../lists/WindowedList';
 import { personName } from '../../../names/names';
 import { useIdentities } from '../../../settings/sections/github/identities';
 import { useAppEnv } from '../../../shell/context';
@@ -31,9 +32,9 @@ const COUNTS: readonly [string, keyof Person][] = [
 ];
 
 export interface PersonRowProps {
-  /** The row's element: an item of a list of its own (the default), or the content of a row the shared windowed
-   *  list renders (`div`). */
-  readonly as?: 'li' | 'div';
+  /** The row is the content of an item of the calm overview list (the first rows of the start page), which frames
+   *  its items itself; otherwise the content of a row of the shared windowed list, with its own line. */
+  readonly plain?: boolean;
   readonly org: string;
   readonly person: Person;
   readonly name: string;
@@ -43,15 +44,15 @@ export interface PersonRowProps {
   readonly now: number;
 }
 
-function Row({ org, person, name, state, userId, directory, now, as: Tag = 'li' }: PersonRowProps) {
+function Row({ org, person, name, state, userId, directory, now, plain = false }: PersonRowProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   // in the store: a refresh, a moved window or a remount of the view keeps the row open
   const open = useStore((store) => personOpen(store.mainAgents, org, person.owner_id), app.store);
   const setOpen = (next: boolean) => setPersonOpen(app.store, org, person.owner_id, next);
   return (
-    <Tag
-      className="flex flex-col gap-2 border-b border-gray-100 px-2 py-2"
+    <div
+      className={`flex flex-col gap-2 ${plain ? '' : 'border-b border-gray-100 px-2 py-2'}`}
       data-testid="agents.person"
       data-owner={person.owner_id}
     >
@@ -90,12 +91,21 @@ function Row({ org, person, name, state, userId, directory, now, as: Tag = 'li' 
           now={now}
         />
       )}
-    </Tag>
+    </div>
   );
 }
 
 /** A row renders again only when its own props change. */
 export const PersonRow = memo(Row);
+
+/** One of the first person rows of the start page, as the content of an item of the calm overview list. */
+function OverviewPerson({ item }: RowProps<PersonRowProps>) {
+  return <PersonRow {...item} plain />;
+}
+
+const personKey = (item: PersonRowProps): string => item.person.owner_id;
+const OVERVIEW_ITEM = { 'data-testid': 'agents.people.overview.item' } as const;
+const overviewItem = (): RowAttributes => OVERVIEW_ITEM;
 
 /**
  * The person rows of `org`, kept current (loaded when shown and again after a reconnect), in the order of the page:
@@ -183,6 +193,20 @@ export interface PeopleViewProps {
 export function PeopleView({ org, state, userId, directory, now, allTo }: PeopleViewProps) {
   const { t } = useI18n();
   const { people, order, nameOf } = usePeople(org, userId, directory);
+  // the rows of the calm overview list (the same objects while nothing of them changes)
+  const rows = useMemo(
+    (): readonly PersonRowProps[] =>
+      order.map((owner) => ({
+        org,
+        person: people.rows[owner]!,
+        name: nameOf(owner),
+        state,
+        userId,
+        directory,
+        now,
+      })),
+    [order, people.rows, nameOf, org, state, userId, directory, now],
+  );
   return (
     <section
       className="flex flex-col gap-2"
@@ -203,26 +227,16 @@ export function PeopleView({ org, state, userId, directory, now, allTo }: People
           ? { total: order.length }
           : { remainder: { label: t('mainagent.people.show-all'), to: allTo } })}
       >
-        {order.length > 0 && (
-          <ul
-            className="flex flex-col"
-            data-testid="agents.people.list"
-            aria-busy={people.status === 'loading'}
-            data-calm-list=""
-          >
-            {order.slice(0, OVERVIEW_LIMIT).map((owner) => (
-              <PersonRow
-                key={owner}
-                org={org}
-                person={people.rows[owner]!}
-                name={nameOf(owner)}
-                state={state}
-                userId={userId}
-                directory={directory}
-                now={now}
-              />
-            ))}
-          </ul>
+        {rows.length > 0 && (
+          <OverviewList<PersonRowProps>
+            items={rows}
+            getKey={personKey}
+            Row={OverviewPerson}
+            label={t('mainagent.people.title')}
+            limit={OVERVIEW_LIMIT}
+            rowAttributes={overviewItem}
+            testId="agents.people.list"
+          />
         )}
       </CalmOverview>
     </section>

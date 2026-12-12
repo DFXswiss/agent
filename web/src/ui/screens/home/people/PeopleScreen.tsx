@@ -25,7 +25,7 @@ interface Entry extends PersonRowProps {
 }
 
 function EntryRow({ item }: RowProps<Entry>) {
-  return <PersonRow {...item} as="div" />;
+  return <PersonRow {...item} />;
 }
 
 const entryKey = (entry: Entry): string => entry.person.owner_id;

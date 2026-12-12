@@ -35,7 +35,9 @@ import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { arrange } from '../../src/ui/screens/home/AttentionGroup';
+import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
 import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
@@ -803,6 +805,24 @@ describe('situation view', () => {
     expect(within(entry('ro')).getByTestId('attention.open')).toBeInTheDocument();
     // a workgroup the verified log does not let the user read never appears
     expect(screen.queryAllByTestId('attention.item').some((node) => node.dataset.task === 'hidden')).toBe(false);
+    // the entry checks it again itself (the second check): given such a task directly, it renders nothing
+    expect(t.store.getState().tasks.tasks.hidden).toBeDefined();
+    const alone = render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <AttentionItem
+            org={t.org}
+            id="hidden"
+            state={t.store.getState().orgs.byId[t.org]!.log!.state}
+            userId={t.me.id}
+            directory={EMPTY_DIRECTORY}
+            now={Date.now()}
+          />
+        </MemoryRouter>,
+      ),
+    );
+    expect(alone.container).toBeEmptyDOMElement();
   });
 
   it('loads the row of a task a live frame named, follows frames and refetches the counters', async () => {
@@ -1435,9 +1455,19 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     const list = within(overview).getByTestId('attention.list');
     expect(list).toHaveAttribute('data-calm-list');
     expect(within(list).getAllByTestId('attention.item')).toHaveLength(10);
-    // no window on a landing page: its entries are the items of a plain list, without a control of a windowed list
+    // no window on a landing page: its entries are the items of the calm overview list (the building block), named
+    // by the heading of the list, without a control of a windowed list
     expect(list.parentElement).not.toHaveAttribute('data-list');
-    expect(within(list).getAllByTestId('attention.item')[0]!.tagName).toBe('LI');
+    expect(list.tagName).toBe('UL');
+    expect(list).toHaveAccessibleName('Waiting for an answer');
+    const items = within(list).getAllByTestId('attention.overview.item');
+    expect(items).toHaveLength(10);
+    expect(items.every((item) => item.tagName === 'LI' && item.hasAttribute('data-calm-item'))).toBe(true);
+    // the entry is the content of its item: the item frames it, the entry has no line or padding of its own
+    const firstEntry = within(list).getAllByTestId('attention.item')[0]!;
+    expect(firstEntry.parentElement).toBe(items[0]);
+    expect(firstEntry.tagName).toBe('DIV');
+    expect(firstEntry).not.toHaveClass('border-b');
     for (const control of ['older', 'newer', 'newest', 'load-more'])
       expect(screen.queryByTestId(`attention.list.${control}`)).toBeNull();
     const all = await within(overview).findByTestId('attention.overview.show-all');

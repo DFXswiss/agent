@@ -481,7 +481,16 @@ describe('windows', () => {
     const list = screen.getByTestId('agents.people.list');
     expect(list).toHaveAttribute('data-calm-list');
     expect(list.parentElement).not.toHaveAttribute('data-list');
-    expect(screen.getAllByTestId('agents.person')[0]!.tagName).toBe('LI');
+    // the calm overview list (the building block): its items frame the rows, a row is the content of its item
+    expect(list.tagName).toBe('UL');
+    expect(list).toHaveAccessibleName('People and their agents');
+    const items = within(list).getAllByTestId('agents.people.overview.item');
+    expect(items).toHaveLength(10);
+    expect(items.every((item) => item.tagName === 'LI' && item.hasAttribute('data-calm-item'))).toBe(true);
+    const firstRow = screen.getAllByTestId('agents.person')[0]!;
+    expect(firstRow.parentElement).toBe(items[0]);
+    expect(firstRow.tagName).toBe('DIV');
+    expect(firstRow).not.toHaveClass('border-b');
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
     // the hub delivered every person: the link names their number (rule E-58: the plain number of its rows)
     const all = screen.getByTestId('agents.people.overview.show-all');

@@ -36,12 +36,12 @@ export interface AttentionItemProps {
   readonly userId: string;
   readonly directory: Directory;
   readonly now: number;
-  /** The entry's element: an item of a list of its own (the default), or the content of a row the shared windowed
-   *  list renders (`div`). */
-  readonly as?: 'li' | 'div';
+  /** The entry is the content of an item of the calm overview list (the first entries of a landing page), which
+   *  frames its items itself; otherwise the content of a row of the shared windowed list, with its own line. */
+  readonly plain?: boolean;
 }
 
-function Item({ org, id, state, userId, directory, now, as: Tag = 'li' }: AttentionItemProps) {
+function Item({ org, id, state, userId, directory, now, plain = false }: AttentionItemProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const row = useStore((store) => store.attention.rows[id]!, app.store);
@@ -55,14 +55,14 @@ function Item({ org, id, state, userId, directory, now, as: Tag = 'li' }: Attent
   }, [app, id, task]);
   if (task === undefined)
     return (
-      <Tag
-        className="border-b border-gray-100 px-2 py-3 text-sm text-gray-600"
+      <div
+        className={`text-sm text-gray-600 ${plain ? '' : 'border-b border-gray-100 px-2 py-3'}`}
         data-testid="attention.item"
         data-task={id}
         data-loading="true"
       >
         {t('attention.task.loading')}
-      </Tag>
+      </div>
     );
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const since = parseTime(row.since);
@@ -73,7 +73,8 @@ function Item({ org, id, state, userId, directory, now, as: Tag = 'li' }: Attent
   const next = writer && action !== null;
   return (
     <TaskEntry
-      as={Tag}
+      as="div"
+      plain={plain}
       org={org}
       row={task}
       directory={directory}

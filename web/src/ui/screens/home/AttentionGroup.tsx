@@ -16,11 +16,11 @@ import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Locale } from '../../../core/i18n/locale';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { titles } from '../../../core/tasks/list';
-import { Overview as CalmOverview } from '../../calm/Overview';
+import { Overview as CalmOverview, OverviewList } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type RowProps, WindowedList } from '../../lists/WindowedList';
+import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useRowInfo, useTitles } from '../tasks/hooks';
 import { AttentionItem, type AttentionItemProps } from './AttentionItem';
@@ -30,10 +30,18 @@ export const TITLES_MS = 500;
 
 /** One entry of the full list as the shared windowed list renders it: the list gives the row, the entry its content. */
 function EntryRow({ item }: RowProps<AttentionItemProps>) {
-  return <AttentionItem {...item} as="div" />;
+  return <AttentionItem {...item} />;
+}
+
+/** One of the first entries of a landing page, as the content of an item of the calm overview list. */
+function OverviewRow({ item }: RowProps<AttentionItemProps>) {
+  return <AttentionItem {...item} plain />;
 }
 
 const entryKey = (entry: AttentionItemProps): string => entry.id;
+/** The item of an entry in the calm overview list (`attention.list.*` are the controls of the windowed full list). */
+const OVERVIEW_ITEM = { 'data-testid': 'attention.overview.item' } as const;
+const overviewItem = (): RowAttributes => OVERVIEW_ITEM;
 
 export interface AttentionGroupProps {
   readonly org: string;
@@ -157,18 +165,18 @@ export function AttentionGroup({
   }, [ids, rows, org, state, userId, directory, now]);
 
   const headingId = `attention-group-${category}`;
-  // a landing page shows its first entries only: the later ones are the sub-page's
-  const first = !full && ids.length > 0 && (
-    <ul
-      className="flex min-w-0 flex-col"
-      data-testid="attention.list"
-      aria-busy={group.status === 'loading'}
-      data-calm-list=""
-    >
-      {ids.slice(0, limit).map((id) => (
-        <AttentionItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
-      ))}
-    </ul>
+  // a landing page shows its first entries only, in the calm overview list (ADR-796 C3): the later ones are the
+  // sub-page's
+  const first = !full && entries.length > 0 && (
+    <OverviewList<AttentionItemProps>
+      items={entries}
+      getKey={entryKey}
+      Row={OverviewRow}
+      label={title}
+      limit={limit}
+      rowAttributes={overviewItem}
+      testId="attention.list"
+    />
   );
   // the number the link "Show all {n}" names: the hub's, or the number of tasks once the hub delivered them all
   const count = total ?? (group.nextBefore === null ? group.ids.length : null);
