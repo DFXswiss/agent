@@ -240,19 +240,22 @@ def _asked(
             ACTING_AGENT.reset(token)
 
 
-def _stopped(ops: Ops, session: str) -> None:
-    """The session is no longer live (stopped; failed, moved or a lost VM end it the same way)."""
-    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+def _stopped(ops: Ops, session: str, state: str = "stopped") -> None:
+    """The session in `state`: by default it ended (`stopped`)."""
+    ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
 
 
-def _successor(ops: Ops, session: str) -> str:
-    """A newer main session of the same task, live on the same device (it takes the task over)."""
+def _successor(ops: Ops, session: str, state: str = "working", took: str | None = None) -> str:
+    """A newer main session of the same task on the same device in `state`; `took` `moved_from` or `failover_of` makes
+    it the session that took the task over from `session` (a move's next session, a failover), else it is only newer."""
     created = str(uuid7())
+    marks = "" if took is None else f", '{took}', s.id"
     ops.desk.execute(
         "INSERT INTO hub.session SELECT (jsonb_populate_record(NULL::hub.session, to_jsonb(s)"
         " || jsonb_build_object('id', %s::uuid, 'created_at', s.created_at + interval '1 second', 'state',"
-        " 'working'))).* FROM hub.session s WHERE s.id = %s",
+        f" %s::text{marks}))).* FROM hub.session s WHERE s.id = %s",
         created,
+        state,
         session,
     )
     return created
@@ -403,6 +406,96 @@ def test_a_stuck_watch_never_takes_another_task_s_place(ops: Ops, monkeypatch: A
     assert _events(ops, first) == []  # no orchestrator: closed without a notice
     [row] = ops.desk.rows("SELECT turn_end_reason FROM hub.monitor_wake WHERE id = %s", stuck)
     assert row[0] == "session_ended"
+
+
+def test_an_asked_prompt_to_a_starting_session_is_told_once_at_its_turn_s_end(ops: Ops) -> None:
+    """The orchestrator asks a task without a running main session: the prompt goes to a session that is still
+    starting; the sweep never takes that for an end, and the report of its turn tells it once."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    agent = _agent(ops, ops.scene.writer.id, _orchestrator(ops))
+    _asked_now, prompt = _asked(ops, task, agent, session)
+    for at, state in enumerate(("requested", "vm_assigning", "vm_ready", "stopping"), start=1):
+        _stopped(ops, session, state)
+        assert _turns(ops) == []  # not live yet: no device reports it now
+        _sweep(ops, now + timedelta(seconds=at))
+        assert _events(ops, task) == []  # starting (or stopping) is no end
+    _stopped(ops, session, "working")
+    assert _turns(ops) == [(task, "asked", prompt)]
+    assert _turn(ops, task, prompt) == 200
+    assert _events(ops, task) == ["turn_end"]
+    [(actor, reason, _notice)] = _ends(ops)
+    assert (actor, reason) == ("device", "reported")
+
+
+def test_an_asked_prompt_during_a_move_is_told_once_from_the_next_session(ops: Ops) -> None:
+    """The orchestrator asks while the task moves: the prompt is routed to the released session and goes to the move's
+    next session (`moved_from`); its watch follows, and the next session's turn end tells it once."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    agent = _agent(ops, ops.scene.writer.id, _orchestrator(ops))
+    _asked_now, prompt = _asked(ops, task, agent, session)
+    _stopped(ops, session)
+    following = _successor(ops, session, "requested", took="moved_from")
+    _sweep(ops, now + timedelta(seconds=1))
+    assert _events(ops, task) == []  # it moved, it did not end
+    [row] = ops.desk.rows("SELECT asked_session FROM hub.monitor WHERE task_id = %s", task)
+    assert str(row[0]) == following
+    assert _turns(ops) == []  # the next session still starts
+    _stopped(ops, following, "working")
+    assert _turns(ops) == [(task, "asked", prompt)]
+    assert _turn(ops, task, prompt) == 200
+    assert _events(ops, task) == ["turn_end"]
+    _sweep(ops, now + timedelta(seconds=2))
+    assert _events(ops, task) == ["turn_end"]
+
+
+def test_an_asked_prompt_whose_takers_all_failed_is_closed_once(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    agent = _agent(ops, ops.scene.writer.id, _orchestrator(ops))
+    _asked_now, _prompt = _asked(ops, task, agent, session)
+    _stopped(ops, session, "failed")
+    failover = _successor(ops, session, "failed", took="failover_of")
+    _successor(ops, failover, "failed", took="failover_of")  # the failover's own failover failed too
+    _sweep(ops, now + timedelta(seconds=1))
+    assert _events(ops, task) == ["turn_end"]
+    [(actor, reason, _notice)] = _ends(ops)
+    assert (actor, reason) == ("hub", "session_ended")
+    _sweep(ops, now + timedelta(seconds=2))
+    assert _events(ops, task) == ["turn_end"]
+
+
+def test_a_wake_whose_session_fails_or_moves_is_closed_once(ops: Ops) -> None:
+    """A wake's prompt is its session's own: when that session really fails (or stops for a move) before the turn ends,
+    the watch is closed once with one notice, also when a failover or a move's next session takes the task over."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    _orchestrator(ops)
+    wake = _wake(ops, task, now)
+    assert _delivered(ops, task, wake) == 200
+    _stopped(ops, session, "stopping")
+    _sweep(ops, now + timedelta(seconds=1))
+    assert _events(ops, task) == []  # stopping is no end yet
+    _stopped(ops, session, "failed")
+    taker = _successor(ops, session, "working", took="failover_of")
+    _sweep(ops, now + timedelta(seconds=2))
+    assert _events(ops, task) == ["turn_end"]
+    [row] = ops.desk.rows("SELECT turn_session, turn_end_reason FROM hub.monitor_wake WHERE id = %s", wake)
+    assert (str(row[0]), row[1]) == (session, "session_ended")  # the watch stays with its session
+    assert _turns(ops) == []
+    second = _wake(ops, task, now + timedelta(seconds=200), key="C")
+    assert _delivered(ops, task, second) == 200
+    _stopped(ops, taker)
+    _successor(ops, taker, "requested", took="moved_from")
+    _sweep(ops, now + timedelta(seconds=201))
+    assert _events(ops, task) == ["turn_end", "turn_end"]
+    _sweep(ops, now + timedelta(seconds=202))
+    assert _events(ops, task) == ["turn_end", "turn_end"]
 
 
 def test_devices_of_a_notice(ops: Ops) -> None:

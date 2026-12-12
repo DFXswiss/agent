@@ -5,9 +5,10 @@
 -- orchestrator's own prompt started (ADR-940 section 7). The hub never sees which prompt a turn of the guest started,
 -- so the device that serves the session the prompt went to reports that end (the device route `.../monitor/turns/<ref>`,
 -- `agent_hub.monitorops.notices.turn_reported`): a prompt that waited behind another one is told at the end of its own
--- turn, never at the end of the other. A watch belongs to one session: when that session is no longer live without a
--- report (it was stopped, failed, moved or lost its VM), no device can report it any more, and the hub's sweep closes
--- the watch (`notices.close_ended`, reason `session_ended`) and still orders the notice.
+-- turn, never at the end of the other. A watch belongs to one session: when that session has ended (stopped or
+-- failed) without a report, no device can report it any more; the hub's sweep (`notices.close_ended`) moves the watch
+-- of the orchestrator's prompt to the session that took the task over, and closes every other one (reason
+-- `session_ended`) and still orders the notice.
 --
 -- `monitor_wake.turn_session`: the main session the wake was delivered to (set with the delivery);
 -- `turn_ended_at` and `turn_end_reason` (`reported` by the device, or `session_ended` by the sweep): set once.

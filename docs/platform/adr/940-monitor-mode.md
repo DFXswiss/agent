@@ -248,10 +248,12 @@ run:
     monitor's row lock and orders the notice, a repeat changes nothing, and the notice never comes from the end of
     another turn. A watch belongs to the session its prompt went to (`turn_session` with the wake's delivery,
     `asked_session` when the hub routes the orchestrator's prompt) and is listed only to that session's device while
-    that session is live. A session that ends without the report (stopped, failed, moved, its VM lost; a later session
-    never gets a wake's prompt) can never report it: the sweep of the monitor closes such a watch once with the reason
-    `session_ended` and still orders the `turn_end` - told rather than lost, the orchestrator reads the task's last
-    answer. So no watch is lost, and none that can no longer end holds a place of the device's list. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
+    that session is live. A session that has ended (`stopped` or `failed`; never one that starts, resumes or stops)
+    without the report can never report it: the sweep of the monitor moves the watch of the orchestrator's prompt to
+    the session that took the task over (the next session of a move, `moved_from`, or of a failover, `failover_of`,
+    which get the task's prompts), and closes every other watch of it once with the reason `session_ended` (a wake's
+    prompt is its session's own and never goes along) and still orders the `turn_end` - told rather than lost, the
+    orchestrator reads the task's last answer. So no watch is lost, and none that can no longer end holds a place of the device's list. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
     requesting device and lists, per owner, the newest undelivered notice of each task: a newer event of a task
     supersedes its older pending ones. The device hands an owner's listed notices to the session as **one** platform
     prompt (one turn of the orchestrator, not one per notice; each task's number with its latest event) through the
