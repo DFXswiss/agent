@@ -141,14 +141,32 @@ describe('counters', () => {
     expect(selectCountsSignature('')(store.getState())).toBe('');
     putTasks(store, [row('b', 'w1', { status: 'todo' }), row('a', 'w2', { urgency: 'high' }), row('c', 'w3')]);
     const before = select(store.getState());
-    expect(before).toBe('a:idle:inProgress:high,b:idle:todo:normal');
+    expect(before).toBe('a:idle:inProgress:high:,b:idle:todo:normal:');
     putTasks(store, [row('b', 'w1', { status: 'todo', last_activity_at: '2026-11-21T13:00:00.000Z' })]);
     expect(select(store.getState())).toBe(before);
     putTasks(store, [row('b', 'w1', { status: 'completed', last_activity_at: '2026-11-21T14:00:00.000Z' })]);
-    expect(select(store.getState())).toBe('a:idle:inProgress:high,b:idle:completed:normal');
+    expect(select(store.getState())).toBe('a:idle:inProgress:high:,b:idle:completed:normal:');
     putTasks(store, [
       row('a', 'w2', { urgency: 'high', state: 'working', last_activity_at: '2026-11-21T15:00:00.000Z' }),
     ]);
-    expect(select(store.getState())).toBe('a:working:inProgress:high,b:idle:completed:normal');
+    expect(select(store.getState())).toBe('a:working:inProgress:high:,b:idle:completed:normal:');
+    // a changed person changes it too: the task moves into or out of "My tasks" and the counters by person
+    putTasks(store, [
+      row('b', 'w1', { status: 'completed', assignee_id: 'u7', last_activity_at: '2026-11-21T16:00:00.000Z' }),
+    ]);
+    expect(select(store.getState())).toBe('a:working:inProgress:high:,b:idle:completed:normal:u7');
+    putTasks(store, [
+      row('b', 'w1', { status: 'completed', assignee_id: null, last_activity_at: '2026-11-21T17:00:00.000Z' }),
+    ]);
+    expect(select(store.getState())).toBe('a:working:inProgress:high:,b:idle:completed:normal:');
+  });
+
+  it('asks for the counters of "My tasks" on every route, never naming a person', () => {
+    expect(countsTarget(['o1'], 'mine=1')).toBe('/v1/orgs/o1/tasks/counts?mine=1');
+    expect(countsTarget(['o1'], 'status=todo&mine=1&order=urgency', ['w1'])).toBe(
+      '/v1/orgs/o1/tasks/counts?status=todo&mine=1&wg=w1',
+    );
+    expect(countsTarget(['o1', 'o2'], 'mine=1', [], ['o3'])).toBe('/v1/me/tasks/counts?exclude_org=o3&mine=1');
+    expect(countsTarget(['o1'], 'mine=1', ['w1', 'w2'])).toBe('/v1/me/tasks/counts?mine=1&wg=w1&wg=w2');
   });
 });

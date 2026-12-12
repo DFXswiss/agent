@@ -305,9 +305,12 @@ def test_the_dashboard_of_a_view() -> None:
     plain, ignored = taskviews.dashboard("org", {**VIEW, "filters": {"orgs": [A], "later": 1}, "sort": VIEW["sort"]})
     assert (plain.org, plain.filters, plain.order, ignored) == (None, None, "activity", ["later"])
     # what applying does here on the rows the hub listed (a cut list says so)
-    assert taskviews.applied_here(view) == ["filter"]  # repository, mine and search; urgency is a hub order
+    assert taskviews.applied_here(view) == ["filter"]  # repository and search; urgency is a hub order
     latest = {"column": "activity", "direction": "desc"}
     assert taskviews.applied_here({"filters": {"status": "todo"}, "sort": latest}) == []
+    # "My tasks" is the hub's filter (`mine=1`): nothing of it is applied here, so a cut list misses none for it
+    assert taskviews.applied_here({"filters": {"status": "todo", "mine": True}, "sort": latest}) == []
+    assert "mine" not in taskviews.LOCAL_FILTERS
     assert taskviews.applied_here({"filters": {"number": {"min": 1}}, "sort": VIEW["sort"]}) == ["filter", "sort"]
     oldest = {"column": "activity", "direction": "asc"}
     assert taskviews.applied_here({"filters": {}, "sort": oldest}) == ["sort"]

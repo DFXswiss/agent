@@ -3,11 +3,12 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import {
-  byOverview,
   comesAfter,
   filterKey,
   filterParams,
+  hubDecides,
   matchesFilter,
+  MINE,
   NONE,
   orderOf,
   OVERVIEWS,
@@ -100,9 +101,9 @@ describe('the overview of the open tasks (ADR-108)', () => {
     const key = filterKey({ overview: 'merge', order: 'urgency', status: 'todo' });
     expect(key).toBe('status=todo&overview=merge&order=urgency');
     expect(parseFilter(key).overview).toBe('merge');
-    expect(byOverview(key)).toBe(true);
-    expect(byOverview('status=todo')).toBe(false);
-    expect(byOverview(null)).toBe(false);
+    expect(hubDecides(key)).toBe(true);
+    expect(hubDecides('status=todo')).toBe(false);
+    expect(hubDecides(null)).toBe(false);
     // the situations of the open tasks, the start page's tiles (HOT-53); the hub's query parameter is `situation`
     expect(OVERVIEWS).toEqual([
       'answer',
@@ -123,6 +124,40 @@ describe('the overview of the open tasks (ADR-108)', () => {
     const coarse = new URLSearchParams();
     filterParams(filterKey({ overview: 'no_agent' }), coarse);
     expect(coarse.toString()).toBe('overview=no_agent');
+  });
+});
+
+describe('"My tasks" (the hub filter `mine`)', () => {
+  it('keys it after the overview and before the order, and reads it back', () => {
+    expect(filterKey({ mine: MINE })).toBe('mine=1');
+    expect(filterKey({ mine: null })).toBeNull();
+    expect(filterKey({ mine: '' })).toBeNull();
+    const key = filterKey({ order: 'urgency', mine: MINE, overview: 'merge', status: 'todo', state: 'idle' });
+    expect(key).toBe('state=idle&status=todo&overview=merge&mine=1&order=urgency');
+    expect(parseFilter(key)).toEqual({ state: 'idle', status: 'todo', overview: 'merge', mine: '1', order: 'urgency' });
+    expect(parseFilter('mine=1')).toEqual({ mine: '1' });
+    // the state alone stays the key of before: a list of "My tasks" is never the list another screen loads
+    expect(filterKey({ state: 'idle', mine: MINE })).toBe('state=idle&mine=1');
+  });
+
+  it('sends it to the list and to the counters, which never name a person', () => {
+    const key = filterKey({ status: 'todo', mine: MINE, order: 'created' });
+    const listed = new URLSearchParams();
+    filterParams(key, listed);
+    expect(listed.toString()).toBe('status=todo&mine=1&order=created');
+    const counted = new URLSearchParams();
+    filterParams(key, counted, false);
+    expect(counted.toString()).toBe('status=todo&mine=1');
+  });
+
+  it('is decided by the hub alone: no row says whose task it is', () => {
+    expect(hubDecides('mine=1')).toBe(true);
+    expect(hubDecides('status=todo&mine=1')).toBe(true);
+    expect(hubDecides('assignee=u1')).toBe(false);
+    // a row of another owner and person matches as far as the row says it - the store takes no such row into the list
+    const other = { ...base, owner_id: 'someone', assignee_id: 'else' };
+    expect(matchesFilter('mine=1', other)).toBe(true);
+    expect(matchesFilter('status=completed&mine=1', other)).toBe(false);
   });
 });
 

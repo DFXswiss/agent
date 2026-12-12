@@ -270,7 +270,6 @@ function mount(
             ? hubKey(null, tickets, (hubOrder(config.sort) as Order | null) ?? 'activity')
             : (options.listKey ?? null)
         }
-        mine={null}
         search={search}
         onSearch={setSearch}
         workgroupFilter={chosen}

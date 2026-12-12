@@ -90,10 +90,6 @@ test('one click from Home groups the open tasks by responsible person with the h
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
   // a filter of the browser narrows the rows, never the hub's figures, and the page says so; a person without a
   // passing row is no group then
-  await page.getByTestId('tasks.filter.mine').check();
-  await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();
-  await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
-  await page.getByTestId('tasks.filter.mine').uncheck();
   await page.getByTestId('tasks.search').fill('Captured idea 1');
   await expect(bobs).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();

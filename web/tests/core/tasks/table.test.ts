@@ -308,7 +308,7 @@ describe('filters', () => {
     expect(sealedColumn('field:3f524cdc-07a1-71d7-8c62-20bdb049fe8d')).toBe(true);
     expect(sealedColumn('title')).toBe(false);
     expect(valuesKnown(state, rows[1]!)).toBe(false);
-    const query: OverviewQuery = { org: t.org, wgs: [t.wg], state: null, mine: null, search: '' };
+    const query: OverviewQuery = { org: t.org, wgs: [t.wg], state: null, search: '' };
     const shown = (columns: readonly ColumnFilter[]) =>
       overview(state, { ...query, columns }).rows.map((item) => item.task_id);
     expect(shown([options('2804bad6-fe94-7a55-8f18-b2b37e300919')])).toEqual(['t1']);

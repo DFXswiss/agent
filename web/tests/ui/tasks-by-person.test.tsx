@@ -273,29 +273,35 @@ describe('the dashboard by responsible person', () => {
     expect(within(header(t.me.id)).getByTestId('tasks.group.header.shown')).toHaveTextContent('2 of them shown');
   });
 
-  it('forms no group without rows while "Only my tasks" narrows them, and says the figures are the hub\'s', async () => {
+  it("forms no group without rows while the search narrows them, and says the figures are the hub's", async () => {
     const t = await world();
     mount(t, '?group=person');
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
     expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
-    // the third person has no row of Ada's: no group; the other person's task Ada opened stays
+    // "My tasks" is the hub's filter: it asks the hub for the list and the figures per person again (`mine=1`), and
+    // is no narrowing of the browser
+    fireEvent.click(screen.getByTestId('tasks.whose.mine'));
     await waitFor(() =>
-      expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
+      expect(t.client.calls.some((call) => call.target.includes('people=1') && call.target.includes('mine=1'))).toBe(
+        true,
+      ),
     );
-    expect(header(OTHER)).toBeInTheDocument();
-    expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now');
-    expect(screen.getByTestId('tasks.group.person.narrowed')).toHaveTextContent(
-      'The figures per person count the open tasks under the hub\'s filters; "Only my tasks", the search, labels and the table\'s filters narrow only the rows below them.',
-    );
-    // the search narrows alike; without a browser filter the person is a group again
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.whose.all'));
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
+    // the search narrows the rows: the third person has no row that passes, so no group; the figures stay the hub's
     fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'rotate' } });
     await waitFor(() =>
       expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
     );
-    expect(screen.getByTestId('tasks.group.person.narrowed')).toBeInTheDocument();
+    expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now');
+    expect(screen.getByTestId('tasks.group.person.narrowed')).toHaveTextContent(
+      "The figures per person count the open tasks under the hub's filters; the search, labels and the table's filters narrow only the rows below them.",
+    );
+    // without a browser filter the person is a group again
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: '' } });
+    await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
+    expect(screen.queryByTestId('tasks.group.person.narrowed')).toBeNull();
   });
 
   it('names a task whose opener can never be known and puts it into no group', async () => {
