@@ -88,8 +88,16 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   const agent = await approve(origin, user, found.session.session_id);
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${found.task_id}\\?tab=terminal$`));
-  // starting an agent opens its tab "Claude Code" (ADR-105 addendum "The plain link opens the task")
+  // starting an agent opens its tab "Claude Code" (ADR-105 addendum "The plain link opens the task"), in the page
+  // frame with the app's header and navigation; the whole window only on request (pull request #1014)
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-frame', 'framed');
+  await expect(page.getByTestId('shell.header')).toBeInViewport();
+  await expect(page.getByTestId('shell.nav.orchestrator')).toBeInViewport();
+  await page.getByTestId('task.fullscreen').click();
+  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-frame', 'full');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('task.screen')).toHaveAttribute('data-frame', 'framed');
   await expect(page.getByTestId('orchestrator.dialog')).toHaveCount(0);
   expect((await named(user))?.agent).toMatchObject({ agent_id: agent.id, state: 'active' });
   // the session's agent is one of Ada's orchestrators, acting with its own key
