@@ -53,6 +53,7 @@ export const VIEW_PATTERNS = {
     '/subscriptions/access',
     '/o/:org/billing',
     '/o/:org/skills',
+    '/o/:org/settings/task-handling',
   ],
   'platform-invites': ['/platform/invites'],
   'platform-fleet': ['/platform/fleet', '/platform/fleet/all', '/platform/fleet/:device'],

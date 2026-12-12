@@ -143,7 +143,7 @@ export function metaBody(input: MetaInput): TicketMeta {
 }
 
 /** The body as sent: every field, the empty optional ones as "" only when `clear` (an edit clears, a capture omits). */
-function sealedBody(meta: TicketMeta, clear: boolean): Record<string, string> {
+export function sealedBody(meta: TicketMeta, clear: boolean): Record<string, string> {
   return Object.fromEntries(META_FIELDS.filter((field) => clear || meta[field] !== '').map((f) => [f, meta[f]]));
 }
 

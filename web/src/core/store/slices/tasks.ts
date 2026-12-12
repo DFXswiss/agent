@@ -73,6 +73,9 @@ export interface TaskRow {
    *  (contracts/changes/PR-LINKS.md); absent from an older hub. */
   readonly pr_links?: number;
   readonly pr_open?: number;
+  /** How the task is handled: `todo`, `session` or `orchestrator` (ADR-1012, `core/tasks/handling.ts`); absent from an
+   *  older hub. */
+  readonly handling?: string;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

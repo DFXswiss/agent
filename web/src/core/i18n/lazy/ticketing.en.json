@@ -199,6 +199,7 @@
   "column.workgroup": "Workgroup",
   "column.created": "Created",
   "column.activity": "Last activity",
+  "column.handling": "Handling",
   "table.columns": "Columns",
   "table.left": "←",
   "table.right": "→",
