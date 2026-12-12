@@ -82,10 +82,11 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
-    # context checkpoints: contracts/changes/KOR-33.md
+    # exclude: the hub's rule of what leaves into its storage (contracts/changes/BROWSER-NO-PICTURES.md)
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted"),
+    # context checkpoints: contracts/changes/KOR-33.md; exclude: contracts/changes/BROWSER-NO-PICTURES.md
     ("POST", "/v1/sessions/{id}/context/export"): (
-        "workspace_max_bytes transcript_max_bytes",
+        "workspace_max_bytes transcript_max_bytes exclude",
         "v agent_kind agent_version claude_session_id session_id task_id cwd created_at transcript_files workspace"
         " workspace_files workspace_bytes",
     ),
@@ -104,6 +105,11 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     # a voice message, transcribed by the guest (ADR-835)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
+    # a picture or a file, handed to the tool as an attachment (ADR-908)
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
+        "data name type caption album prompt_id",
+        "event_id scope_seq session_id",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (

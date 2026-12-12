@@ -126,7 +126,9 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): �
   another entry the access is withdrawn at once and the session is paused or fails - it never keeps the token.)
 
 ### 4. Measurement and overview (stage a)
-- The elected device of an owner (`quota_poll_owners`, now every owner with any subscription record) polls, besides
+- The elected device of an owner (`quota_poll_owners`, now every owner with any subscription record; since ADR-538
+  step P2 elected among the central executors that take the measurement only, for every owner one of them is eligible
+  for) polls, besides
   the primary record as before, every further subscription that holds a token, every 900 s with the rules of 05-runner §10.6, and sends `quota {owner_id,
   subscription_id, …}` (additive; only to a hub whose device state carries `subscriptions.api >= 1`). The hub keeps
   the newest reading per record (`hub.subscription_quota`, dropped with the record) and serves
