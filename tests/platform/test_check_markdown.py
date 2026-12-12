@@ -272,6 +272,199 @@ def test_a_later_list_item_after_a_paragraph(text: str, starts: list[int]) -> No
     assert [line.start for line in TOOL.scan(text)] == starts
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # an ordered item interrupts a paragraph at the number 1, written in any number of digits (CommonMark)
+        ("Text\n01. item\n", [0, 4]),
+        ("1) a\n2) b\n", [3, 3]),
+        # one to four spaces after the marker are the content indent; five or more start indented code behind one
+        ("-    four\n", [5]),
+        ("-     five\n", [2]),
+        ("-    # h\n", [5]),
+        ("Text\n- b\n", [0, 2]),
+        # at most nine digits make an ordered marker
+        ("1234567890. x\n", [0]),
+    ],
+)
+def test_list_item_content_starts(text: str, expected: list[int]) -> None:
+    assert [line.start for line in TOOL.scan(text)] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # four spaces of indentation: indented code or paragraph text, never a block marker
+        ("    - a\n", ["code"]),
+        ("a\n    ```\nb\n", ["prose"] * 3),
+        ("####### x\n", ["prose"]),
+        ("a\n    ***\n", ["prose", "prose"]),
+        ("a\n    ===\n", ["prose", "prose"]),
+        ("| a |\n    |---|\n", ["prose", "prose"]),
+        ("a\n    <?x?>\n", ["prose", "prose"]),
+        ("a\n    <!-- c -->\n", ["prose", "prose"]),
+        ("a\n    <!X>\n", ["prose", "prose"]),
+        ("a\n    <![CDATA[x]]>\n", ["prose", "prose"]),
+        ("a\n    # b\n", ["prose", "prose"]),
+        ("a\n    <pre>\n", ["prose", "prose"]),
+        ("    > a\n", ["code"]),
+        ("___\n", ["break"]),
+        ("a\n    <div>\n", ["prose", "prose"]),
+        # comments, processing instructions, declarations and CDATA interrupt a paragraph
+        ("a\n<!-- c -->\n", ["prose", "html"]),
+        ("a\n<?x ?>\n", ["prose", "html"]),
+        ("a\n<!DOCTYPE html>\n", ["prose", "html"]),
+        ("a\n<![CDATA[x]]>\n", ["prose", "html"]),
+        # a tag alone on its line (with digits in its name) starts an HTML block outside a paragraph
+        ("<x9>\nText\n", ["html", "html"]),
+        ("</x9>\nText\n", ["html", "html"]),
+        # five spaces after the marker: the item's content is indented code, its content indent is two
+        ("-     five\n\n      y\n", ["code", "blank", "code"]),
+        # a line without a delimiter row makes no table
+        ("a | b\nc | d\n", ["prose", "prose"]),
+        ("---\n---\nText\n", ["front-matter", "front-matter", "prose"]),
+    ],
+)
+def test_block_markers(text: str, expected: list[str]) -> None:
+    assert kinds(text) == expected
+
+
+def test_lines_the_scanner_builds_again() -> None:
+    # a setext heading and front matter are rebuilt as lines of no paragraph, not lazy, numbered from 1, at column 0
+    lines = TOOL.scan("---\na\n---\nb\n===\n")
+    assert [(line.number, line.start, line.paragraph, line.lazy) for line in lines] == [
+        (1, 0, -1, False),
+        (2, 0, -1, False),
+        (3, 0, -1, False),
+        (4, 0, -1, False),
+        (5, 0, -1, False),
+    ]
+
+
+def test_code_spans_after_an_unmatched_run() -> None:
+    assert TOOL.code_spans("`a ``b`` c") == [False] * 3 + [True] * 5 + [False] * 2
+    assert TOOL.code_spans("`a` `b`") == [True] * 3 + [False] + [True] * 3
+
+
+def test_boundaries_go_on_after_a_point_that_is_none() -> None:
+    assert TOOL.boundaries("a.b Two. Three") == [(8, 9)]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("[One.] Two", [(6, 7)]),
+        ("'One.' Two", [(6, 7)]),
+        ("*One.* Two", [(6, 7)]),
+        ("_One._ Two", [(6, 7)]),
+        ("“One.” Two", [(6, 7)]),
+        ("«One.» Two", [(6, 7)]),
+        ("One. 'Two'", [(4, 5)]),
+        ("One. _Two_", [(4, 5)]),
+        ('One. "Two"', [(4, 5)]),
+        ("One. [Two](x)", [(4, 5)]),
+        ("One. “Two”", [(4, 5)]),
+        ("One. \u2018Two\u2019", [(4, 5)]),
+        ("One. «Two»", [(4, 5)]),
+        # the word of an abbreviation behind an opening mark
+        ("(e.g. This)", []),
+        ("[e.g. This]", []),
+        ('"e.g. This"', []),
+        ("'e.g. This'", []),
+        ("“e.g. This”", []),
+        ("„e.g. This“", []),
+        ("\u2018e.g. This\u2019", []),
+        ("«e.g. This»", []),
+        # a tag whose name has a digit protects its attributes
+        ("A <h2 title='Done. Begin'>t</h2> here", []),
+    ],
+)
+def test_closing_and_opening_marks(text: str, expected: list[tuple[int, int]]) -> None:
+    assert TOOL.boundaries(text) == expected
+
+
+def test_the_bounds_are_inclusive() -> None:
+    assert found(("x " * 200)[:400] + "\n") == []
+    assert found("| A | B |\n|---|---|\n| " + "c" * 120 + " | d |\n") == []
+
+
+def test_main_help_and_default_root(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        TOOL.main(["--help"])
+    assert "(ADR-1040)" in capsys.readouterr().out
+    assert TOOL.main(["CONTRIBUTING.md"]) == 0
+    assert capsys.readouterr().out == "markdown: 1 files, 0 findings (ADR-1040)\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("#\tTitle\n", ["heading"]),
+        # four spaces after the marker are its content indent, so a line indented by one more is text, not code
+        ("-    four\n\n      x\n", ["prose", "blank", "prose"]),
+        ("---\na: 1\n...\nText\n", ["front-matter"] * 3 + ["prose"]),
+        # a fence closes only with its own character
+        ("```\n~~~\nx\n```\nText\n", ["code"] * 4 + ["prose"]),
+        # a fence and a thematic break end a block quote's paragraph: no lazy continuation
+        ("> a\n```\nx\n```\n", ["prose", "code", "code", "code"]),
+        ("> a\n***\n", ["prose", "break"]),
+        # a comment that closes on its first line (`<!-->` is a whole comment) leaves no HTML block open
+        ("<!-->\nText\n", ["html", "prose"]),
+    ],
+)
+def test_more_block_kinds(text: str, expected: list[str]) -> None:
+    assert kinds(text) == expected
+
+
+def test_a_closed_comment_leaves_the_next_paragraph_checked() -> None:
+    assert found("<!-->\nOne. Two.\n") == ["a.md:2: one-sentence-per-line: a new sentence starts at column 6"]
+
+
+def test_more_boundaries() -> None:
+    # the closing U+2019, the opening U+201E and a tab after the point
+    assert TOOL.boundaries("\u2018One.\u2019 Two") == [(6, 7)]
+    assert TOOL.boundaries("One. „Zwei“") == [(4, 5)]
+    assert TOOL.boundaries("One.\tTwo") == [(4, 5)]
+    # a number of three digits is no German date and no numbering
+    assert TOOL.boundaries("**100. Title**") == [(6, 7)]
+    assert TOOL.boundaries("am 100. Dezember") == [(7, 8)]
+
+
+HTML_FINDING = (
+    "html-in-paragraph: a block-level HTML tag starts the line and ends the paragraph before it; the rest up to the"
+    " next blank line is raw HTML (put the tag on the line before or in a code span)"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "number"),
+    [
+        ("a `text\n<h2>Notes</h2>` b\n", 2),
+        ("- `--dir\n  <dir>` reads it\n", 2),
+        ("Text\n<pre>\n", 2),
+        ("> Text\n> <div>\n", 2),
+        ("> Text\n<div>\n", 2),  # also where it leaves the paragraph's block quote
+    ],
+)
+def test_a_block_tag_that_interrupts_a_paragraph_is_a_finding(text: str, number: int) -> None:
+    assert found(text) == [f"a.md:{number}: {HTML_FINDING}"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<details>\n<summary>A</summary>\n\nText.\n</details>\n",
+        'Text\n<a id="a-1"></a>\n',
+        "Text\n\n<div>\nx\n</div>\n",
+        "Text\n<!-- a comment -->\n",
+        "Text\n</div>\n",
+        "# Title\n<div>\n",
+    ],
+)
+def test_real_html_blocks_are_no_finding(text: str) -> None:
+    assert found(text) == []
+
+
 def test_long_lines_that_are_exempt() -> None:
     assert found("- " + "x" * 450 + "\n") == []
     assert found("1. a\n2. https://example.com/" + "x" * 420 + "\n") == []
@@ -315,6 +508,16 @@ def test_the_exemptions_only_shrink() -> None:
     assert TOOL.EXEMPT_FILES <= KEPT_FILES
     assert set(TOOL.EXEMPT_PREFIXES) <= {"pilots/browser_use/"}
     assert set(TOOL.EXEMPT_NAMES) <= {"agents.md"}
+
+
+def test_a_kept_table_header_is_read_from_its_own_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the header line's block quote marker has no space, the delimiter row's has one
+    monkeypatch.setattr(TOOL, "DATA_TABLES", {("d.md", "| A | B |"): "ADR-001: tests/test_d.py"})
+    assert found(">| A | B |\n> |---|---|\n>| One. Two. | b |\n", "d.md") == []
+
+
+def test_the_kept_tables_name_their_rule() -> None:
+    assert set(TOOL.DATA_TABLES.values()) == {"ADR-001: tests/test_order_docs.py"}
 
 
 def test_every_kept_table_names_the_rule_and_an_existing_file() -> None:

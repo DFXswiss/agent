@@ -23,6 +23,10 @@ The rules (ADR-1040 section 2 states them; the functions below are their exact d
   Headings, table rows, HTML blocks, code, front matter and link reference definitions are no prose lines.
 - `table-prose`: a table holds short facts only: no cell has more than `CELL_BOUND` characters or a sentence boundary.
 - `data-table`: an entry of `DATA_TABLES` names a table its file does not have.
+- `html-in-paragraph`: a line right after a paragraph line starts with the start tag of a block-level HTML element
+  (`TAG_BLOCKS`: `<pre>`, `<script>`, `<style>`, `<textarea>` and the block tags such as `<h2>`, `<div>`, `<dir>`): it
+  ends the paragraph, and the lines up to the next blank line are raw HTML, neither rendered as Markdown nor checked.
+  A closing tag (`</details>`), a comment and an HTML block after a blank line are no finding.
 
 Exempt files (`exempt`): the files named `agents.md` in any case, which a platform session can neither write nor
 commit (protected names, ADR-045), and the legacy files outside the platform areas (ADR-001) that
@@ -138,6 +142,9 @@ HTML_BLOCKS = (
         False,
     ),
 )
+# The HTML blocks that start with a block-level tag (`<pre>`, `<h2>`, `<div>`, ...): their start tag on the line after a
+# paragraph line ends the paragraph and makes the rest raw HTML (`html-in-paragraph`).
+TAG_BLOCKS = (HTML_BLOCKS[0], HTML_BLOCKS[5])
 
 # Inline spans no sentence boundary lies in: link destinations with their title, HTML tags and autolinks.
 DESTINATION_RE = re.compile(
@@ -167,6 +174,7 @@ class Line:
     start: int  # index of the content in `text` (behind block quote and list markers)
     paragraph: int = -1  # the paragraph a prose line belongs to
     lazy: bool = False  # a lazy continuation line: a prose line that does not continue every container of its paragraph
+    interrupts: bool = False  # an HTML line whose block-level start tag interrupts the paragraph before it
 
 
 @dataclass
@@ -186,7 +194,7 @@ def _item_allowed(item: re.Match[str], rest: str, leaf: str | None) -> bool:
         return False
     if leaf != "paragraph":
         return True
-    return bool(rest[item.end() :].strip()) and (item.group(2) in "-+*" or item.group(2)[:-1] == "1")
+    return bool(rest[item.end() :].strip()) and (item.group(2) in "-+*" or int(item.group(2)[:-1]) == 1)
 
 
 def block_start(rest: str) -> bool:
@@ -218,6 +226,7 @@ class _Scanner:
     fence: str = ""
     html_end: re.Pattern[str] | None = None
     paragraph: int = -1
+    after_paragraph: bool = False  # the line before this one was a line of a paragraph
 
     def run(self) -> list[Line]:
         index = 0
@@ -230,11 +239,12 @@ class _Scanner:
             self._line(line)
         return self.lines
 
-    def _add(self, kind: str, start: int, paragraph: int = -1, lazy: bool = False) -> None:
+    def _add(self, kind: str, start: int, paragraph: int = -1, lazy: bool = False, interrupts: bool = False) -> None:
         number = len(self.lines)
-        self.lines.append(Line(number + 1, self.raw[number], kind, start, paragraph, lazy))
+        self.lines.append(Line(number + 1, self.raw[number], kind, start, paragraph, lazy, interrupts))
 
     def _line(self, line: str) -> None:
+        self.after_paragraph = self.leaf == "paragraph"  # also when the line leaves the paragraph's containers
         matched, pos = self._continued(line)
         rest = line[pos:]
         if self._leaf_goes_on(matched == len(self.stack), pos, rest):
@@ -358,9 +368,10 @@ class _Scanner:
         kind = next(may, None)
         if kind is None:
             return False
-        self._add("html", pos)
+        tag = kind in TAG_BLOCKS and not rest.lstrip().startswith("</")
+        self._add("html", pos, interrupts=tag and self.after_paragraph)
         self.html_end = kind.end
-        self.leaf = None if kind.end is not None and kind.end.search(rest, 4) else "html"
+        self.leaf = None if kind.end is not None and kind.end.search(rest) else "html"
         return True
 
     def _row(self, rest: str, pos: int) -> bool:
@@ -557,6 +568,13 @@ def findings(path: str, text: str) -> Iterator[str]:
                 yield f"{where} has {len(cell)} characters (at most {CELL_BOUND})"
             elif boundaries(cell):
                 yield f"{where} holds more than one sentence"
+    for line in lines:
+        if line.interrupts:
+            yield (
+                f"{path}:{line.number}: html-in-paragraph: a block-level HTML tag starts the line and ends the"
+                " paragraph before it; the rest up to the next blank line is raw HTML (put the tag on the line before"
+                " or in a code span)"
+            )
 
 
 def tracked(root: Path) -> list[str]:

@@ -112,6 +112,14 @@ def test_a_break_never_leaves_a_short_first_part_when_a_later_one_fits() -> None
     assert len(lines[0]) > 133
 
 
+@pytest.mark.parametrize(("first", "semicolon"), [(133, False), (134, True)])
+def test_a_better_break_must_leave_more_than_a_third_of_the_room(first: int, semicolon: bool) -> None:
+    """A `;` that leaves a first part of at most 133 characters (a third of 400) ranks behind a later `,`."""
+    text = "x" * (first - 1) + "; " + "y" * 200 + ", " + "z " * 100 + "end.\n"
+    line = reflowed(text).splitlines()[0]
+    assert line == ("x" * (first - 1) + ";" if semicolon else "x" * (first - 1) + "; " + "y" * 200 + ",")
+
+
 def test_a_break_inside_a_code_span_is_the_last_resort() -> None:
     code = "`" + "x" * 300 + " " + "y" * 300 + "`"
     assert reflowed(f"See {code} here\n").splitlines() == ["See", "`" + "x" * 300, "y" * 300 + "` here"]
@@ -121,6 +129,8 @@ def test_a_token_longer_than_a_line_stands_alone() -> None:
     url = "https://x.y/" + "a" * 450
     assert reflowed(f"See {url} and more\n").splitlines() == ["See", url, "and more"]
     assert TOOL.reflow(f"{url}\n") == f"{url}\n"
+    # a sentence longer than a line without a space of its own ends at its boundary, once
+    assert reflowed("x" * 450 + ". Next\n") == "x" * 450 + ".\nNext\n"
 
 
 @pytest.mark.parametrize(
@@ -137,6 +147,8 @@ def test_a_token_longer_than_a_line_stands_alone() -> None:
         ("a -", {}),
         ("a ===", {}),
         ("a\\ b", {}),
+        # no break at the start or the end of the content
+        (" a b ", {2: (3, "space")}),
         (f"a; b: c, d {EN_DASH} e", {2: (3, ";"), 5: (6, ":"), 8: (9, ","), 10: (11, "dash"), 12: (13, "space")}),
     ],
 )
@@ -208,6 +220,22 @@ def test_needs_list(rows: list[str], needs: bool) -> None:
     assert TOOL.needs_list(rows) is needs
 
 
+def test_a_cell_of_exactly_the_bound_needs_no_list() -> None:
+    assert TOOL.needs_list(["| a | b |", "|---|---|", "| " + "c" * 120 + " | d |"]) is False
+
+
+def test_a_row_of_exactly_the_bound_needs_no_list() -> None:
+    row = "| " + " | ".join(["c" * 95] * 3 + ["c" * 102]) + " |"
+    assert len(row) == 400
+    assert TOOL.needs_list([row]) is False
+    assert TOOL.needs_list([row[:-2] + "c |"]) is True
+
+
+def test_every_table_of_a_file_is_converted() -> None:
+    text = "| A | B |\n|---|---|\n| a | b |\n\n| C | D |\n|---|---|\n| One. Two. | d |\n"
+    assert reflowed(text) == "| A | B |\n|---|---|\n| a | b |\n\n- C: One.\n  Two.\n  - D: d\n"
+
+
 @pytest.mark.parametrize(
     ("row", "count", "expected"),
     [
@@ -217,6 +245,9 @@ def test_needs_list(rows: list[str], needs: bool) -> None:
         ("| a | b | c | d |", 2, ["a", "b | c | d"]),
         ("a | b | c \\|", 2, ["a", "b | c \\|"]),
         ("| a | `x|y` | c | d |", 3, ["a", "`x|y`", "c | d"]),
+        # as many cells as the header: GitHub splits at the pipe in the code span, and so does the list
+        ("| a | `x|y` |", 3, ["a", "`x", "y`"]),
+        ("|a|b|c|", 2, ["a", "b|c"]),
     ],
 )
 def test_row_cells_lose_no_text(row: str, count: int, expected: list[str]) -> None:
@@ -232,6 +263,10 @@ def test_verify_names_a_changed_text() -> None:
     assert TOOL.verify("One. Two.\n", "One.\nTwo.\n") == []
     assert TOOL.verify("One. Two.\n", "One.\nThree.\n") == ["text differs at character 6: 'wo.' != 'hree.'"]
     assert TOOL.verify("One. Two.\n", "One.\n") == ["text differs at character 4: ' Two.' != ''"]
+    # each side shows the 60 characters from the difference on
+    assert TOOL.verify("x" * 70 + "\n", "y" * 70 + "\n") == [
+        f"text differs at character 0: {'x' * 60!r} != {'y' * 60!r}"
+    ]
 
 
 def _git(root: Path, *args: str) -> str:
@@ -283,6 +318,14 @@ def test_resolve_leaves_a_conflict_of_the_same_sentence(tmp_path: Path, capsys: 
     out, err = capsys.readouterr()
     assert out == "a.md: 1 conflict(s) left\n"
     assert err == "b.md: no stage 2 in the index (no conflict of content); left as it is\n"
+
+
+def test_resolve_fails_for_a_file_without_a_conflict_of_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repo(tmp_path, "One. Two.\n", "One, ours. Two.\n", "One, theirs.\nTwo.\n")
+    assert TOOL.main(["--resolve", "--root", str(root), "b.md"]) == 1
+    assert capsys.readouterr().err == "b.md: no stage 2 in the index (no conflict of content); left as it is\n"
 
 
 def test_main_reflows_and_verifies(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
