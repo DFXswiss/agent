@@ -35,11 +35,17 @@ export function action(seq: number, overrides: Record<string, unknown> = {}) {
     notice: null,
     at: '2026-11-25T12:00:00.000Z',
     duration_ms: 120,
-    image: { type: 'image/jpeg', width: 960, height: 600, data: b64uEncode(jpegOf(seq)) },
-    image_omitted: null,
     ...overrides,
   };
 }
+
+/** A `browser.action` body as stored before the hub stored no images: with the former picture fields. */
+export const legacyAction = (seq: number, overrides: Record<string, unknown> = {}) =>
+  action(seq, {
+    image: { type: 'image/jpeg', width: 960, height: 600, data: b64uEncode(jpegOf(seq)) },
+    image_omitted: null,
+    ...overrides,
+  });
 
 export function state(overrides: Record<string, unknown> = {}) {
   return {

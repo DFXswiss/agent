@@ -4,11 +4,13 @@
 //
 // - `browser.action`: one entry of the action record per tool call (a watched kind: read with `kinds=browser.action`
 //   or received as `browser_action` frame while the session's browser is watched). `text` is shown as stored – the
-//   runner already replaced a password with "••••". `image` is the viewport after the action (JPEG, b64u);
-// The checks follow `contracts/events/objects.json` (`body_browser_action`, `body_browser_state`).
+//   runner already replaced a password with "••••". The body carries no picture: the hub stores no images. An older
+//   stored event may still hold the former fields `image` and `image_omitted` (`LEGACY_FIELDS`); they are left out
+//   whatever they hold, so such an entry reads like any other one;
 // - `browser.state`: the browser session's state (`starting` before the VM is obtained, `open`, `restarted` after a
 //   failure, `closed` with its reason), in the general fan-out like every chat event.
-import { isB64u } from '../encoding/b64u';
+// The checks follow `contracts/events/objects.json` (`body_browser_action`, `body_browser_state`).
+import { isRecord } from '../registry';
 import { type Check, count, flag, integer, matches, nullable, oneOf, pattern, text, time, uuid } from '../chat/shape';
 
 export const ACTION_KIND = 'browser.action';
@@ -33,8 +35,6 @@ export const BROWSER_REASONS = [
 ] as const;
 export type BrowserReason = (typeof BROWSER_REASONS)[number];
 
-export const IMAGE_OMITTED = ['too_large', 'unavailable'] as const;
-
 /** The tools of the platform browser (13-work-vm.md section 13.4). */
 export const BROWSER_TOOLS = [
   'browser_navigate',
@@ -54,17 +54,8 @@ export const BROWSER_TOOLS = [
   'browser_screenshot',
 ] as const;
 
-/** At most this many bytes of a picture of the record (13-work-vm.md section 13.5). */
-export const IMAGE_BYTES = 100 * 1024;
-export const IMAGE_WIDTH = 960;
-
-export interface ActionImage {
-  readonly type: 'image/jpeg';
-  readonly width: number;
-  readonly height: number;
-  /** b64u of the JPEG. */
-  readonly data: string;
-}
+/** The fields of the picture a `browser.action` body carried before the hub stored no images; left out when read. */
+export const LEGACY_FIELDS = ['image', 'image_omitted'] as const;
 
 export interface BrowserAction {
   readonly browser_id: string;
@@ -82,8 +73,6 @@ export interface BrowserAction {
   readonly notice: string | null;
   readonly at: string;
   readonly duration_ms: number;
-  readonly image: ActionImage | null;
-  readonly image_omitted: (typeof IMAGE_OMITTED)[number] | null;
 }
 
 export interface BrowserState {
@@ -104,19 +93,6 @@ export interface BrowserState {
 export const BROWSER_ID_RE = /^br-[0-9a-f]{12}$/;
 export const browserId = pattern(BROWSER_ID_RE);
 
-/** The longest b64u text of `IMAGE_BYTES` bytes. */
-export const IMAGE_CHARS = Math.ceil((IMAGE_BYTES * 4) / 3);
-
-/** The b64u text of a picture of 1 to `IMAGE_BYTES` bytes. */
-const imageData: Check = (value) => isB64u(value) && value.length > 1 && value.length <= IMAGE_CHARS;
-
-const IMAGE_SHAPE: Readonly<Record<keyof ActionImage, Check>> = {
-  type: oneOf('image/jpeg'),
-  width: integer(1, IMAGE_WIDTH),
-  height: integer(1, 16384),
-  data: imageData,
-};
-
 const ACTION_SHAPE: Readonly<Record<keyof BrowserAction, Check>> = {
   browser_id: browserId,
   seq: integer(1, Number.MAX_SAFE_INTEGER),
@@ -132,8 +108,6 @@ const ACTION_SHAPE: Readonly<Record<keyof BrowserAction, Check>> = {
   notice: nullable(text(1024)),
   at: time,
   duration_ms: count,
-  image: (value) => value === null || matches(value, IMAGE_SHAPE),
-  image_omitted: nullable(oneOf(...IMAGE_OMITTED)),
 };
 
 const STATE_SHAPE: Readonly<Record<keyof BrowserState, Check>> = {
@@ -151,9 +125,13 @@ const STATE_SHAPE: Readonly<Record<keyof BrowserState, Check>> = {
   closed_at: nullable(time),
 };
 
-/** A `browser.action` body, or null when it does not follow the contract. */
-export const parseBrowserAction = (body: unknown): BrowserAction | null =>
-  matches(body, ACTION_SHAPE) ? (body as unknown as BrowserAction) : null;
+/** A `browser.action` body without the `LEGACY_FIELDS` of an older event, or null when it breaks the contract. */
+export function parseBrowserAction(body: unknown): BrowserAction | null {
+  if (!isRecord(body)) return null;
+  const current: Record<string, unknown> = { ...body };
+  for (const field of LEGACY_FIELDS) delete current[field];
+  return matches(current, ACTION_SHAPE) ? (current as unknown as BrowserAction) : null;
+}
 
 /** A `browser.state` body, or null when it does not follow the contract. */
 export const parseBrowserState = (body: unknown): BrowserState | null =>

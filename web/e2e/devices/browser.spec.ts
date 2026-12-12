@@ -1,20 +1,14 @@
 // The platform browser in the web (06-web.md section 5.4b, ADR-085) against the real hub, on the desktop and on the
 // phones: the chat card of `browser.state` with "Watch live" into the session's Browser tab, the action record newest
-// first (typed text as stored, masked by the runner), a live entry arriving while the tab watches, the newest recorded
-// picture scaled to the width, entries without a picture or unreadable, the record read newest first with older pages
-// on demand, the bandwidth choice kept in the browser and the note on the work VM's own browser.
+// first (typed text as stored, masked by the runner) and without any picture (the hub stores no images), a live entry
+// arriving while the tab watches, unreadable entries, the record read newest first with older pages on demand, the
+// bandwidth choice kept in the browser and the note on the work VM's own browser.
 // The live picture itself needs a device that posts frames: it is covered by the unit tests and E2E-66.
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
-// a 1 × 1 JPEG (the record only stores and shows it)
-const JPEG = Buffer.from(
-  '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgy' +
-    'PC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==',
-  'base64',
-).toString('base64url');
 const BROWSER = 'br-0123456789ab';
 
 const opened = {
@@ -52,13 +46,11 @@ const action = (seq: number, tool: string, name: string, extra: Record<string, u
     notice: null,
     at: new Date().toISOString(),
     duration_ms: 80,
-    image: { type: 'image/jpeg', width: 1, height: 1, data: JPEG },
-    image_omitted: null,
     ...extra,
   },
 });
 
-test('shows the browser card, the record newest first and the recorded picture', async ({ page, baseURL }) => {
+test('shows the browser card and the record newest first without pictures', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!, { poolReady: 2 });
   const task = await sendPrompt(page, 'Sign in on the test page');
   const main = await mainSession(task);
@@ -68,7 +60,7 @@ test('shows the browser card, the record newest first and the recorded picture',
     opened,
     ...Array.from({ length: 19 }, (_, index) => action(index + 1, 'browser_scroll', 'scroll')),
     { kind: 'browser.action', body: { browser_id: BROWSER, broken: true } },
-    action(20, 'browser_navigate', 'navigate', { image: null, image_omitted: 'too_large' }),
+    action(20, 'browser_navigate', 'navigate'),
     action(21, 'browser_type', 'type', { target: '#password', text: '••••' }),
     action(22, 'browser_click', 'click', { target: 'text=Sign in' }),
   ]);
@@ -83,16 +75,12 @@ test('shows the browser card, the record newest first and the recorded picture',
   await expect(page.getByTestId('browser.record.range')).toContainText('older ones are loaded as you page on');
   await expect(rows.first()).toHaveAttribute('data-tool', 'browser_click');
   await expect(rows.nth(1).getByTestId('browser.record.text')).toHaveText('••••');
-  await expect(rows.nth(2).getByTestId('browser.record.no-picture')).toHaveText('No picture: too large');
+  await expect(rows.nth(2).getByTestId('browser.record.action')).toHaveText('browser_navigate · navigate');
   await expect(rows.nth(3)).toContainText('This entry could not be read (body_invalid).');
-  const picture = page.getByTestId('browser.live');
-  await expect(picture).toHaveAttribute('data-source', 'record');
-  await expect(picture).toHaveAttribute('data-seq', '22');
-  await expect(picture).toHaveAttribute('data-browser', BROWSER);
-  await expect(page.getByTestId('browser.live.badge')).toContainText('Recorded picture of');
-  // scaled to the width of the page, phones included
-  const box = (await picture.boundingBox())!;
-  expect(box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // no picture of an action; without a live frame the tab says so
+  await expect(page.getByTestId('browser.tab').locator('img')).toHaveCount(0);
+  await expect(page.getByTestId('browser.live')).toHaveCount(0);
+  await expect(page.getByTestId('browser.picture.none')).toContainText('No live picture.');
   await expect(page.getByTestId('browser.note.workvm')).toBeVisible();
   // the older entries are read when the window reaches them
   await page.getByTestId('browser.record.older').click();
