@@ -1262,8 +1262,11 @@ password store; `evaluate` runs as the page's own script and reads what that scr
 field's value. The tab never reaches this computer: an address of it (also a name that resolves to one, or Chrome's
 own developer port) is refused and its requests are failed while an operation runs; a response that comes from this
 computer all the same ends the operation and closes the tab. Between operations the tab is frozen - nothing of its page
-runs -, every popup it opened is closed after each operation, and `host off` (also the bridge's start and end) closes
-the tab and its popups. The bridge's tab starts no worker: every page it loads gets the policy `worker-src 'none'`, so
+runs -, a window the tab opens during an operation (a link or form with `target=_blank`, `window.open`) is closed
+before it loads anything, while windows you open yourself are left alone, and `host off` (also the bridge's start and
+end) closes the tab and its popups. A page larger than 8 MiB does not open in the bridge's tab, and if the bridge loses
+its connection to Chrome during an operation, it connects again at once and closes its tab. The bridge's tab starts no
+worker: every page it loads gets the policy `worker-src 'none'`, so
 Chrome refuses dedicated, shared and service workers there (a site that needs one does not work in that tab), frames of
 other sites in the tab get the same checks, and the tab's requests never go through a site's service worker. Your own
 workers in your other tabs are never closed. One side effect: a service worker registration that appears in one of

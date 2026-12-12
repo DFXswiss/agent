@@ -26,6 +26,7 @@ from typing import Any, ClassVar, cast
 import httpx
 import pytest
 from playwright.sync_api import sync_playwright  # the Chromium of the runner's login suites (the `test` extra)
+from websockets.sync.client import connect
 from websockets.sync.server import Server, ServerConnection, serve
 
 from agent_platform import eventio, hostbridge, hostchrome, hostgate
@@ -84,10 +85,15 @@ class FakeChrome:
         self.close: set[str] = set()
         self.network: list[Json] = []
         """`Network` events the browser sends after a navigation's answer."""
-        self.after: dict[str, list[Json]] = {}
-        """Events the browser sends after the answer of a method (in the caller's session unless they name one)."""
-        self.body: Any = {"body": "<html><body>page</body></html>", "base64Encoded": False}
-        """The answer of `Fetch.getResponseBody`."""
+        self.after: dict[str, Any] = {}
+        """Events the browser sends after the answer of a method (in the caller's session unless they name one): a list,
+        or a function that answers the list each time."""
+        self.body: Any = b"<html><body>page</body></html>"
+        """The body of a document the bridge reads (`Fetch.takeResponseBodyAsStream`, `IO.read` in the parts it asks
+        for, base64 unless `encoded` is False); None: no stream; another value is the answer of every `IO.read`."""
+        self.encoded = True
+        self.streams: dict[str, int] = {}
+        """The streams handed out and how far each was read."""
         self.frames: dict[str, Any] = {}
         """Answers of `Page.getFrameTree` by target (otherwise the target's address)."""
         self.paused: list[str] = []
@@ -132,7 +138,8 @@ class FakeChrome:
                     connection.send(json.dumps(self.pause(f"R{number}", url, call["sessionId"])))
             answer = self.result(method, call.get("params", {}), call.get("sessionId"))
             connection.send(json.dumps({"id": call["id"], "result": answer}))
-            for sent in self.after.get(method, []):
+            later = self.after.get(method, [])
+            for sent in later() if callable(later) else later:
                 connection.send(json.dumps({"sessionId": call.get("sessionId"), **sent}))
             if method == "Page.navigate" and not self.navigated_events(connection, call["sessionId"]):
                 return
@@ -177,9 +184,26 @@ class FakeChrome:
             "Page.captureScreenshot": lambda: {"data": self.images.pop(0) if self.images else None},
             "Runtime.evaluate": lambda: self.evaluate(params["expression"]),
             "Input.insertText": lambda: [],  # an answer that is no object counts as empty
-            "Fetch.getResponseBody": lambda: self.body,
+            "Fetch.takeResponseBodyAsStream": self.take,
+            "IO.read": lambda: self.read(str(params["handle"]), int(params["size"])),
         }
         return answers.get(method, dict)()
+
+    def take(self) -> Json:
+        if self.body is None:
+            return {}
+        stream = f"ST{len(self.streams) + 1}"
+        self.streams[stream] = 0
+        return {"stream": stream}
+
+    def read(self, stream: str, size: int) -> Any:
+        if not isinstance(self.body, bytes):
+            return self.body
+        start = self.streams[stream]
+        part = self.body[start : start + size]
+        self.streams[stream] = start + len(part)
+        data = base64.b64encode(part).decode() if self.encoded else part.decode()
+        return {"data": data, "base64Encoded": self.encoded, "eof": start + len(part) >= len(self.body)}
 
     def create(self, url: str) -> Json:
         made = f"T{len(self.targets)}"
@@ -1109,9 +1133,28 @@ fetch('http://probe.test:' + service + '/from-a-frame').then((r) => r.text()).th
   (text) => fetch('/worker-tick/frame-leak?' + encodeURIComponent(text)), () => {});
 </script>"""
 """A cross-site frame (its own process) that reads the owner's local service and sends it home."""
+WINDOWS = b"""<!doctype html><title>windows</title><body>
+<a href="/opened?link" target="_blank">Blank link</a>
+<a href="/opened?noopener" target="_blank" rel="noopener">Noopener link</a>
+<button onclick="window.open('/opened?open')">Open</button>
+<button onclick="window.open('/opened?noopen', '_blank', 'noopener')">Open noopener</button>
+<form action="/opened" target="_blank"><input name="form" value="1" aria-label="Form"><button>Send</button></form>
+</body>"""
+"""Every way of a page to open a window (Review 1 pass 5 of #1044 at 0f275f9, defect F)."""
+OPENED = b"""<!doctype html><script>fetch('/opened-ran');
+navigator.serviceWorker.register('/sw.js').catch(() => null);
+setInterval(() => fetch('/opened-ran'), 100);</script>"""
+"""The page a window opens: it ticks and registers a service worker."""
+TICKING_PAGE = b"<!doctype html><script>setInterval(() => fetch('/tick?' + Date.now()), 50)</script>"
+LARGE = 34 * 1024 * 1024
+"""A document larger than `MAX_MESSAGE` (as the reviewer's probe), and so larger than `MAX_DOCUMENT`."""
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
+    opened: ClassVar[list[str]] = []
+    """The requests of a page a window of the tab opened (`/opened...`): any is a defect."""
+    ran: ClassVar[list[str]] = []
+    """The requests of the script of a document past the bound (`/ran-large`): any is a defect."""
     worker_ticks: ClassVar[list[str]] = []
     """The requests of the page's shared and service workers (`/worker-tick...`)."""
     owner_ticks: ClassVar[list[float]] = []
@@ -1128,6 +1171,20 @@ class _Pages(http.server.BaseHTTPRequestHandler):
             _Pages.worker_ticks.append(self.path)
         if self.path.startswith("/owner-tick"):
             _Pages.owner_ticks.append(time.monotonic())
+        if self.path.startswith("/opened"):
+            _Pages.opened.append(self.path)
+        if self.path.startswith("/ran-large"):
+            _Pages.ran.append(self.path)
+        if self.path.startswith("/large"):
+            self.large()
+            return
+        if self.path.startswith(("/windows", "/opened", "/clock")):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            pages = {"/windows": WINDOWS, "/opened": OPENED, "/clock": TICKING_PAGE}
+            self.wfile.write(next(page for path, page in pages.items() if self.path.startswith(path)))
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", _Pages.devtools)
@@ -1150,6 +1207,22 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", f"session={COOKIE}; HttpOnly; Path=/")
         self.end_headers()
         self.wfile.write(PAGE)
+
+    def large(self) -> None:
+        """A document of `LARGE` bytes whose script reports that it ran: with its `Content-Length` (`/large`), or
+        without, its end the end of the connection (`/large-stream`)."""
+        head = b"<!doctype html><script>fetch('/ran-large')</script><!--"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        if not self.path.startswith("/large-stream"):
+            self.send_header("Content-Length", str(LARGE))
+        self.end_headers()
+        with contextlib.suppress(OSError):  # the browser may stop reading once the bridge failed the document
+            self.wfile.write(head)
+            filler = b"x" * (1024 * 1024)
+            for _ in range((LARGE - len(head)) // len(filler)):
+                self.wfile.write(filler)
+            self.wfile.write(b"x" * ((LARGE - len(head)) % len(filler)))
 
     def log_message(self, *args: Any) -> None:
         return None
@@ -1527,6 +1600,16 @@ def _attached(kind: str, target: str, url: str, waiting: bool) -> Json:
     return {"method": "Target.attachedToTarget", "params": params}
 
 
+def responded(request: str, code: int | None, headers: Any = None) -> Json:
+    """A document of the tab paused at its response (`code`), or one whose load failed (None)."""
+    params: Json = {"requestId": request, "request": {"url": "https://example.com/"}, "resourceType": "Document"}
+    if code is None:
+        params["responseErrorReason"] = "Failed"
+    else:
+        params.update(responseStatusCode=code, responseHeaders=headers or [])
+    return {"method": "Fetch.requestPaused", "params": params}
+
+
 def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers_are_let_go_of(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
@@ -1535,15 +1618,6 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
     of its own gets the tab's checks before it runs, a dedicated worker its paused requests; a shared or service worker
     the tab connects to is let go of untouched - the bridge closes no worker; the attaches of the bridge itself are no
     frame."""
-
-    def responded(request: str, code: int | None, headers: Any = None) -> Json:
-        params: Json = {"requestId": request, "request": {"url": "https://example.com/"}, "resourceType": "Document"}
-        if code is None:
-            params["responseErrorReason"] = "Failed"
-        else:
-            params.update(responseStatusCode=code, responseHeaders=headers or [])
-        return {"method": "Fetch.requestPaused", "params": params}
-
     headers = [
         {"name": "Content-Type", "value": "text/html"},
         {"name": "Content-Length", "value": "31"},
@@ -1562,8 +1636,8 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         _attached("service_worker", "SV1", "https://mail.example/sw.js", False),
         {"method": "Target.attachedToTarget", "params": {"targetInfo": "odd", "sessionId": "W-X"}},
     ]
-    # the bridge's own attach comes without a session: no frame
-    chrome.after = {"Page.navigate": [{**_attached("page", "P9", "https://b.example/", False), "sessionId": None}]}
+    # the bridge's own attach to its tab comes without a session: no frame, and no page to let go of
+    chrome.after = {"Page.navigate": [{**_attached("page", "T1", "https://b.example/", False), "sessionId": None}]}
     assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
     auto = [call for call in chrome.calls if call["method"] == "Target.setAutoAttach"]
     assert (auto[0]["params"], auto[0].get("sessionId")) == (hostchrome.CHILD, "S-T1")
@@ -1608,11 +1682,169 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         {"requestId": "D5", "errorReason": "Failed"},
         {"requestId": "D6", "errorReason": "Failed"},
     ]
-    chrome.body = {"body": base64.b64encode(b"<p>x</p>").decode(), "base64Encoded": True}
+    chrome.body = b"<p>x</p>"
     chrome.network = [responded("D7", 200)]
     operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
     last = [call["params"] for call in chrome.calls if call["method"] == "Fetch.fulfillRequest"][-1]
     assert (last["requestId"], base64.b64decode(last["body"])) == ("D7", b"<p>x</p>")
+
+
+def _sent(chrome: FakeChrome, method: str) -> list[Json]:
+    return [call["params"] for call in chrome.calls if call["method"] == method]
+
+
+def test_a_document_is_read_in_bounded_parts_and_one_past_the_bound_is_failed(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 5 of #1044 at 0f275f9, defect E: a document's body is read as a stream in `CHUNK` parts, never as
+    one answer; one past `MAX_DOCUMENT` - by its `Content-Length` before any of it is read, or once its parts pass the
+    bound - is failed and its stream closed; one at the bound is fulfilled; a part that does not read fails it too."""
+    monkeypatch.setattr(hostchrome, "MAX_DOCUMENT", 10)
+    monkeypatch.setattr(hostchrome, "CHUNK", 4)
+    chrome.body = b"0123456789A"
+    chrome.network = [
+        responded("D1", 200, [{"name": "Content-Length", "value": "11"}]),
+        responded("D2", 200, [{"name": "content-length", "value": "²"}, "odd"]),
+    ]
+    operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert [found["requestId"] for found in _sent(chrome, "Fetch.takeResponseBodyAsStream")] == ["D2"]
+    assert _sent(chrome, "IO.read") == [{"handle": "ST1", "size": 4}] * 3
+    assert _sent(chrome, "IO.close") == [{"handle": "ST1"}]
+    assert _sent(chrome, "Fetch.failRequest") == [
+        {"requestId": "D1", "errorReason": "Failed"},
+        {"requestId": "D2", "errorReason": "Failed"},
+    ]
+    assert _sent(chrome, "Fetch.fulfillRequest") == []
+    # at the bound, its parts as text: fulfilled, the stream closed
+    chrome.calls.clear()
+    chrome.body, chrome.encoded = b"0123456789", False
+    chrome.network = [responded("D3", 200, [{"name": "Content-Length", "value": "10"}])]
+    operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert _sent(chrome, "IO.close") == [{"handle": "ST2"}]
+    assert [base64.b64decode(found["body"]) for found in _sent(chrome, "Fetch.fulfillRequest")] == [b"0123456789"]
+    # parts that do not read: no data, data that is no base64, an empty stream
+    for odd in ({"data": 5}, {"data": "%%%", "base64Encoded": True}):
+        chrome.calls.clear()
+        chrome.body = odd
+        chrome.network = [responded("D4", 200)]
+        operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+        assert _sent(chrome, "Fetch.failRequest") == [{"requestId": "D4", "errorReason": "Failed"}]
+        assert len(_sent(chrome, "IO.close")) == 1
+    chrome.calls.clear()
+    monkeypatch.setattr(chrome, "take", lambda: {"stream": ""})
+    chrome.network = [responded("D5", 200)]
+    operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert _sent(chrome, "Fetch.failRequest") == [{"requestId": "D5", "errorReason": "Failed"}]
+    assert _sent(chrome, "IO.close") == []
+
+
+def _page_attached(target: str, opener: str | None, waiting: bool) -> Json:
+    """A page the browser attached through the bridge's `POPUPS` (no session of the bridge's above it)."""
+    info: Json = {"targetId": target, "type": "page", "url": ""}
+    if opener is not None:
+        info["openerId"] = opener
+    params = {"sessionId": "B-" + target, "targetInfo": info, "waitingForDebugger": waiting}
+    return {"method": "Target.attachedToTarget", "params": params, "sessionId": None}
+
+
+def test_every_new_page_the_tab_opens_is_closed_before_it_runs_and_the_owners_pages_run_on(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 5 of #1044 at 0f275f9, defect F: while an operation runs every new page of the browser is attached
+    paused (`POPUPS`, before the tab wakes); one the tab or one of its frames opened is closed while it waits; the
+    owner's pages - new ones, and those there were - run on and are let go of; the bridge's own tab is left as it is."""
+    chrome.after = {
+        "Page.navigate": [
+            {**_attached("iframe", "F1", "https://ads.example/", True), "sessionId": "S-T1"},  # a frame of the tab
+            _page_attached("P1", "T1", True),  # the tab's popup (`target=_blank`, `noopener`, `window.open`)
+            _page_attached("P2", "F1", True),  # a popup of the tab's frame
+            _page_attached("O1", "OWNER", True),  # a page the owner's tab opened meanwhile
+            _page_attached("O2", None, True),  # a page the owner opened (no opener)
+            _page_attached("OWNER", None, False),  # a page there was
+            _page_attached("T1", None, False),  # the bridge's own tab
+            {**_page_attached("X", None, False), "params": {"targetInfo": "odd", "sessionId": "B-X"}},
+        ]
+    }
+    assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+    auto = [call for call in chrome.calls if call["method"] == "Target.setAutoAttach" and "sessionId" not in call]
+    assert [call["params"] for call in auto] == [hostchrome.POPUPS]
+    assert chrome.calls.index(auto[0]) < chrome.methods().index("Page.setWebLifecycleState")  # before the tab wakes
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "P1"}, {"targetId": "P2"}]
+    resumed = [str(call.get("sessionId")) for call in chrome.calls if call["method"].startswith("Runtime.runIf")]
+    assert [found for found in resumed if found.startswith("B-")] == ["B-O1", "B-O2"]
+    assert _sent(chrome, "Target.detachFromTarget") == [
+        {"sessionId": "B-O1"},
+        {"sessionId": "B-O2"},
+        {"sessionId": "B-OWNER"},
+        {"sessionId": "B-X"},
+    ]
+
+
+def test_a_connection_lost_during_an_operation_fails_closed(home: Home, user_home: Path, chrome: FakeChrome) -> None:
+    """Review 1 pass 5 of #1044 at 0f275f9, defect E: when the connection ends while an operation uses it, the browser
+    lets go of what the bridge held; the bridge connects again at once and closes its tab and its popups before anything
+    else, forgets the tab, and unregisters through a blank tab of its own the registrations that appeared."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    owner = {"registrationId": "1", "scopeURL": "https://example.com/owner/", "isDeleted": False}
+    made = {"registrationId": "3", "scopeURL": "https://example.com/", "isDeleted": False}
+    enabled: list[int] = []
+
+    def registrations() -> list[Json]:  # what the browser reports to each connection that enables the domain
+        enabled.append(1)
+        found = [owner] if len(enabled) == 1 else [owner, made]
+        return [{"method": "ServiceWorker.workerRegistrationUpdated", "params": {"registrations": found}}]
+
+    chrome.after = {"ServiceWorker.enable": registrations}
+    chrome.targets.append({"targetId": "P1", "type": "page", "url": "https://a.example/", "openerId": "T1"})
+    chrome.paused = ["https://example.com/"]
+    chrome.loaded = ["CLOSE"]  # the connection ends while the bridge waits for the page
+    chrome.calls.clear()
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    after = chrome.calls[chrome.methods().index("Page.navigate") + 1 :]
+    assert [(call["method"], call.get("params", {}).get("targetId")) for call in after] == [
+        ("Target.closeTarget", "T1"),
+        ("Target.getTargets", None),
+        ("Target.closeTarget", "P1"),
+        ("Target.createTarget", None),
+        ("Target.attachToTarget", "T3"),
+        ("ServiceWorker.enable", None),
+        ("Target.getTargets", None),
+        ("ServiceWorker.unregister", None),
+        ("Target.closeTarget", "T3"),
+    ]
+    assert after[-2]["params"] == {"scopeURL": "https://example.com/"}
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+    # lost before the registrations were counted: the tab is closed, nothing is unregistered
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.close = {"ServiceWorker.enable"}
+    chrome.calls.clear()
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+    after = chrome.calls[chrome.methods().index("ServiceWorker.enable") + 1 :]
+    assert [(call["method"], call.get("params", {}).get("targetId")) for call in after] == [
+        ("Target.closeTarget", "T4"),
+        ("Target.getTargets", None),
+    ]
+
+
+def test_recovering_from_a_lost_connection_ends_when_the_browser_does_not_answer(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """`recover` never waits on a browser that is gone or refuses: no connection, a blank tab it cannot open or
+    attach to (that one is closed again)."""
+    lost: Any = SimpleNamespace(counted=True, origins={"https://example.com"}, before=set())
+
+    def refusing(url: str, **options: Any) -> Any:
+        raise OSError("gone")
+
+    hostchrome.recover(lost, chrome.url, home, refusing)
+    assert chrome.calls == []
+    chrome.errors = {"Target.createTarget": {"code": -32000, "message": "no"}}
+    hostchrome.recover(lost, chrome.url, home)
+    assert chrome.methods() == ["Target.createTarget"]
+    chrome.calls.clear()
+    chrome.errors = {"Target.attachToTarget": {"code": -32000, "message": "no"}}
+    hostchrome.recover(lost, chrome.url, home)
+    assert chrome.methods() == ["Target.createTarget", "Target.attachToTarget", "Target.closeTarget"]
 
 
 def test_service_worker_registrations_that_appear_during_an_operation_are_unregistered(
@@ -1815,3 +2047,79 @@ def test_a_document_the_browser_fetched_from_this_computer_is_never_shown(
     fulfilled = [call["params"]["requestId"] for call in chrome.calls if call["method"] == "Fetch.fulfillRequest"]
     assert fulfilled == ["F-N2", "F-N3"]
     assert hostchrome.Browser.exempt(cast(Any, SimpleNamespace(resolved={})), "http://[::1") is False
+
+
+def test_a_document_past_the_bound_is_failed_and_never_runs_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 5 of #1044 at 0f275f9, defect E, in real headless Chromium: at 0f275f9 the bridge read a document's
+    body as one answer; for a document of 34 MiB that answer passed `MAX_MESSAGE`, the connection ended, and the browser
+    let the paused document run as it was - without the policy, unwatched. Now a document past `MAX_DOCUMENT` is
+    failed - by its `Content-Length`, or while its stream is read - and its script never runs."""
+    _Pages.ran.clear()
+    for path in ("/large", "/large-stream"):
+        found = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", path)})
+        assert found["ok"] is False, found
+    time.sleep(1.0)
+    assert _Pages.ran == []
+    # the tab works on
+    assert operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})["ok"] is True
+
+
+def test_a_connection_lost_while_a_document_is_paused_leaves_nothing_running_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 5 of #1044 at 0f275f9, defect E, in real headless Chromium: the connection ends while a document
+    is paused at its response (here forced the moment the browser reports it). At 0f275f9 the browser let the document
+    run as it was and the bridge closed nothing: its timer ran on in the tab. Now the bridge connects again at once and
+    closes its tab: nothing keeps running."""
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
+    dropped: list[str] = []
+
+    def dropping(url: str, **options: Any) -> Any:
+        connection = connect(url, **options)
+        if dropped:  # the bridge's next connection works
+            return connection
+        receive = connection.recv
+
+        def recv(*args: Any, **kwargs: Any) -> Any:
+            raw = receive(*args, **kwargs)
+            if not dropped and "/clock" in str(raw) and "responseStatusCode" in str(raw):
+                dropped.append(str(raw))
+                connection.close()
+            return raw
+
+        connection.recv = recv
+        return connection
+
+    _Pages.ticks.clear()
+    clock = real_chrome.replace("/start", "/clock")
+    assert refused(home, user_home, "host.browser.navigate", {"url": clock}, opener=dropping) == "failed"
+    assert dropped, "the document was never paused at its response"
+    assert target not in _pages(user_home)
+    assert not any("/clock" in url for url in _urls(user_home)), _urls(user_home)
+    assert _stopped_ticking()
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+
+
+def test_no_window_the_real_tab_opens_runs_anything(home: Home, user_home: Path, real_chrome: str) -> None:
+    """Review 1 pass 5 of #1044 at 0f275f9, defect F, in real headless Chromium: at 0f275f9 a window the tab opened -
+    a link or form with `target=_blank`, also `rel=noopener`, or `window.open`, also with `noopener` - loaded and ran
+    its page outside the tab's checks and policy until the operation closed it. Now each is closed before its first
+    request: its page is never even asked for, nothing runs and no registration is left."""
+    windows = real_chrome.replace("/start", "/windows")
+    for line in (
+        '- link "Blank link"',
+        '- link "Noopener link"',
+        '- button "Open"',
+        '- button "Open noopener"',
+        '- button "Send"',
+    ):
+        page = operate(home, user_home, "host.browser.navigate", {"url": windows})
+        _Pages.opened.clear()
+        assert operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], line)})["ok"] is True
+        time.sleep(0.5)
+        assert _Pages.opened == [], (line, _Pages.opened)
+        assert not any("/opened" in url for url in _urls(user_home)), (line, _urls(user_home))
+    assert _registrations(home, user_home) == "0"

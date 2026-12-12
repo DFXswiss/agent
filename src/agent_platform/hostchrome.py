@@ -18,12 +18,12 @@ that names another host or port is refused (`no_browser`). Without such a Chrome
 sign-ins (one profile), which is the purpose: a signed-in browser acts as the owner (the owner's confirmation per
 operation is the gate, ADR-904 section 4).
 
-**What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`,
+**What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`,
 `Network` and `ServiceWorker` domains - `Network` only for the remote address of a response and the address of a
 WebSocket and to bypass a site's service workers (`event`; its events also carry headers, which the bridge reads past
-and keeps nothing of), `Fetch` also to read and fulfill the tab's documents with `NO_WORKERS` (the body passes through,
-nothing is kept), `ServiceWorker` for the registrations an operation made - never a call that reads cookies, storage
-or other data, and never the password store.
+and keeps nothing of), `Fetch` and `IO` also to read and fulfill the tab's documents with `NO_WORKERS` (the body passes
+through, nothing is kept), `ServiceWorker` for the registrations an operation made - never a call that reads cookies,
+storage or other data, and never the password store.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -38,9 +38,16 @@ cannot reach it. A response that arrives from an address of this computer all th
 otherwise, `Network.responseReceived`'s `remoteIPAddress`) or a WebSocket to this computer (`Network.webSocketCreated`,
 which `Fetch` does not pause) ends the operation and closes the tab (`violation`); such a request may have reached the
 service once. A tab found at such an address before an operation is closed (`tab`, after its requests are paused). A
-WebSocket of a page of another origin to the endpoint is refused by Chrome's own origin check. Every popup the tab
-opened (`openerId`, `popups`) is closed after each operation and with the tab, and `evaluate` runs without a user
-gesture. The connections to the endpoint never use a proxy (`trust_env=False`, `proxy=None`, defect 3).
+WebSocket of a page of another origin to the endpoint is refused by Chrome's own origin check. `evaluate` runs without
+a user gesture. The connections to the endpoint never use a proxy (`trust_env=False`, `proxy=None`, defect 3).
+
+**No window of its own (pass 5 at 0f275f9, defect F).** A popup is a page of its own, outside the tab's paused requests,
+its policy and its freeze. So the tab opens none that runs: while an operation runs every new page of the browser is
+attached paused before its first request (`POPUPS`), and one the tab or one of its frames opened is closed right there
+(`Browser.opened`) - a link or form with `target=_blank`, also with `rel=noopener`, and `window.open`, also with
+`noopener`: the browser names the opener (`openerId`) in each case. A new page without an opener of the bridge's is the
+owner's and runs on untouched (attached only for that look). Between operations the tab is frozen and opens nothing;
+a popup left from earlier (`openerId`, `popups`) is closed before and after each operation and with the tab.
 
 **Nothing runs between operations (pass 2 at eb18f64, defect A).** After every operation the tab is frozen
 (`Page.setWebLifecycleState`, which holds after the connection ends): no timer, request or delayed popup of its page
@@ -56,15 +63,27 @@ service worker scripts - also `blob:` ones - and `navigator.serviceWorker.regist
 whose body cannot be read is failed rather than shown without it. Frames in processes of their own are attached paused
 (`CHILD`, `Browser.child`) and get the same checks before they run. A shared or service worker the tab merely connects
 to is the owner's and is let go of untouched - the bridge closes no worker. As a backstop, once the tab is frozen, every
-service worker registration that appeared during the operation for an origin the tab loaded is unregistered
-(`Browser.appeared`). The tab's requests bypass the site's existing service workers (`Network.setBypassServiceWorker`),
-whose own requests no check of the tab sees; a site that needs a worker does not work in the bridge's tab.
+service worker registration that appeared during the operation for an origin the tab, its frames or a popup it opened
+loaded is unregistered (`Browser.appeared`). The tab's requests bypass the site's existing service workers
+(`Network.setBypassServiceWorker`), whose own requests no check of the tab sees; a site that needs a worker does not
+work in the bridge's tab.
+
+**Bounded documents, fail closed (pass 5 at 0f275f9, defect E).** A document is read as a stream in `CHUNK` parts
+(`Fetch.takeResponseBodyAsStream`, `IO.read`), never as one answer: one larger than `MAX_DOCUMENT` - by its
+`Content-Length`, or once its parts pass it - is failed before any of it runs (`Browser.body`). The connection itself is
+bounded by `MAX_MESSAGE`; a message past it (a page can make the browser send one: a vast evaluated value, a picture,
+a request body) ends the connection, and so does any other loss. The browser then lets go of what the bridge held: a
+paused document runs as it is, a popup waiting for the bridge starts. So a lost connection fails closed (`recover`):
+the bridge connects again at once, closes its tab and every popup of it before anything else, forgets the tab, and
+unregisters the service worker registrations that appeared; the operation answers `failed`. The residual is the
+moment between the loss and the closing (one reconnect on the loopback), in which such a page may start.
 
 **What `evaluate` reads.** It runs the session's expression as the page's own script: it reads what the page's script
 reads (cookies without `HttpOnly`, the values of its fields), nothing more; the snapshot never shows the value of a
 password field. That residual is the owner's to weigh in the question, which shows the whole expression.
 
-**Bounds.** One operation takes at most `OPERATION_SECONDS`, one protocol call at most `CALL_SECONDS`; a snapshot keeps
+**Bounds.** One operation takes at most `OPERATION_SECONDS`, one protocol call at most `CALL_SECONDS`; one message
+of the protocol is at most `MAX_MESSAGE` bytes, one document of the tab at most `MAX_DOCUMENT`; a snapshot keeps
 `MAX_SNAPSHOT` characters, an evaluated value `MAX_VALUE`, a picture `MAX_IMAGE` characters of base64 (the JPEG of
 lower quality first, then `ok: false`), so the sealed answer fits `hostbridge.MAX_ANSWER_BYTES`.
 
@@ -78,7 +97,9 @@ timer, a pending request - keeps running; the next operation opens a new tab (Re
 from __future__ import annotations
 
 import base64
+import binascii
 import contextlib
+import dataclasses
 import inspect
 import ipaddress
 import json
@@ -112,7 +133,13 @@ STEP = 0.2
 SETTLE_SECONDS = 0.5
 """How long a click or a typed text is given to change the page before it is read."""
 MAX_MESSAGE = 32 * 1024 * 1024
-"""Bytes of one protocol message the bridge reads (a full-page picture of a long page)."""
+"""Bytes of one protocol message the bridge reads (a full-page picture of a long page). A larger one ends the connection
+(the protocol library's own bound); a lost connection fails closed (`recover`)."""
+MAX_DOCUMENT = 8 * 1024 * 1024
+"""Bytes of one document the bridge's tab loads (Review 1 pass 5 of #1044 at 0f275f9, defect E): a larger one is failed
+before any of it runs, by its `Content-Length` or while its body is read (`Browser.body`)."""
+CHUNK = 1024 * 1024
+"""Bytes of one read of a document's body (`IO.read`): its base64 fits `MAX_MESSAGE` many times over."""
 MAX_SNAPSHOT = 60000
 MAX_VALUE = 24000
 MAX_IMAGE = 160000
@@ -326,8 +353,30 @@ BLANK = "data:text/html,<meta%20http-equiv=%22Content-Security-Policy%22%20conte
 CHILD = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
 """The tab's frames in processes of their own and its workers, attached paused (`Target.setAutoAttach` of the tab's
 session): a frame gets the tab's checks before it runs (`Browser.child`)."""
+POPUPS = {
+    "autoAttach": True,
+    "waitForDebuggerOnStart": True,
+    "flatten": True,
+    "filter": [{"type": "page"}, {"exclude": True}],
+}
+"""Every new page of the browser while an operation runs, attached paused before its first request
+(`Target.setAutoAttach` of the browser, Review 1 pass 5 of #1044 at 0f275f9, defect F): one the bridge's tab opened is
+closed before it runs (`Browser.opened`), every other one - the owner's - runs on untouched."""
 DROPPED_HEADERS = ("content-length", "content-encoding", "transfer-encoding", "content-security-policy-report-only")
 """Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`)."""
+
+
+@dataclasses.dataclass
+class Body:
+    """A document paused at its response whose body the bridge reads (`Browser.response`, `Browser.body`)."""
+
+    request: str
+    code: int
+    headers: list[Any]
+    session: str | None
+    stream: str = ""
+    parts: list[bytes] = dataclasses.field(default_factory=list)
+    size: int = 0
 
 
 class Browser:
@@ -353,13 +402,21 @@ class Browser:
         """The address of a response or WebSocket that reached this computer although its request passed (a name
         that resolved differently for the browser): the operation ends and the tab is closed (`look`)."""
         self.resolved: dict[str, list[str]] = {}
-        self.bodies: dict[int, tuple[str, int, list[Any], str | None]] = {}
-        """The documents whose body the bridge asked for (`response`), by the ID of that call: the paused request, its
-        status, headers and session."""
+        self.bodies: dict[int, Body] = {}
+        """The documents whose body the bridge reads (`response`, `body`), by the ID of the call whose answer is due."""
         self.registrations: dict[str, dict[str, Any]] = {}
         """Service worker registrations as the browser reports them (`ServiceWorker` events): scope and deleted."""
         self.before: set[str] = set()
         """The registrations there were when the operation's tab was attached (`_attach`)."""
+        self.counted = False
+        """`before` was read (`_attach`): only then may `recover` tell the registrations that appeared."""
+        self.family: set[str] = set()
+        """The bridge's tab and its frames (target IDs): a new page one of them opened is closed before it runs
+        (`opened`)."""
+        self.closed: list[str] = []
+        """The new pages the bridge closed before they ran (`opened`)."""
+        self.lost = False
+        """The connection ended while the operation used it (`call`, `pump`): the operation fails closed (`recover`)."""
         self.origins: set[str] = set()
         """The origins of the documents the tab and its frames loaded while the operation ran."""
         self.spaces: dict[str, str] = {}
@@ -405,6 +462,7 @@ class Browser:
                     break
                 self.event(found)
         except (OSError, WebSocketException, ValueError):
+            self.lost = True
             raise Unavailable("failed") from None
         error = found.get("error")
         if isinstance(error, dict):
@@ -439,29 +497,62 @@ class Browser:
             return
         raw = params.get("responseHeaders")
         headers = raw if isinstance(raw, list) else []
-        asked = self.send("Fetch.getResponseBody", {"requestId": request}, session)
-        self.bodies[asked] = (str(request), code, headers, session if isinstance(session, str) else None)
+        document = Body(str(request), code, headers, session if isinstance(session, str) else None)
+        if _length(headers) > MAX_DOCUMENT:  # larger than the bound by its own word: never read
+            self.drop(document)
+            return
+        # read as a stream in `CHUNK` parts, never as one answer that could pass `MAX_MESSAGE` (defect E)
+        self.bodies[self.send("Fetch.takeResponseBodyAsStream", {"requestId": request}, session)] = document
 
-    def fulfill(self, found: Mapping[str, Any]) -> None:
-        """The body of a document asked for by `response`: the document is fulfilled with its own status, headers and
-        body and `NO_WORKERS` (in addition to its own policy); one whose body cannot be read is failed, never let
-        through without the policy."""
-        request, code, headers, session = self.bodies.pop(int(found["id"]))
+    def body(self, found: Mapping[str, Any]) -> None:
+        """The answer to a call of the reading of a document's body (`response`): the stream to read, or one part of
+        it; the next part is asked for until the end, when the document is fulfilled (`fulfill`). A document past
+        `MAX_DOCUMENT`, or one whose stream or part cannot be read, is failed (`drop`): never let through without the
+        policy."""
+        document = self.bodies.pop(int(found["id"]))
         raw = found.get("result")
         result: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
-        body = result.get("body")
-        if not isinstance(body, str):
-            self.send("Fetch.failRequest", {"requestId": request, "errorReason": "Failed"}, session)
-            return
-        data = body if result.get("base64Encoded") is True else base64.b64encode(body.encode()).decode()
+        if not document.stream:
+            stream = result.get("stream")
+            if not isinstance(stream, str) or not stream:
+                self.drop(document)
+                return
+            document.stream = stream
+        else:
+            part = _part(result)
+            if part is None:
+                self.drop(document)
+                return
+            document.parts.append(part)
+            document.size += len(part)
+            if document.size > MAX_DOCUMENT:
+                self.drop(document)
+                return
+            if result.get("eof") is True:
+                self.send("IO.close", {"handle": document.stream}, document.session)
+                self.fulfill(document)
+                return
+        asked = self.send("IO.read", {"handle": document.stream, "size": CHUNK}, document.session)
+        self.bodies[asked] = document
+
+    def drop(self, document: Body) -> None:
+        """Fail a document whose body the bridge does not show (too large, or not readable), and close its stream."""
+        if document.stream:
+            self.send("IO.close", {"handle": document.stream}, document.session)
+        self.send("Fetch.failRequest", {"requestId": document.request, "errorReason": "Failed"}, document.session)
+
+    def fulfill(self, document: Body) -> None:
+        """A document whose body was read (`body`): fulfilled with its own status, headers and body and `NO_WORKERS`
+        (in addition to its own policy)."""
         kept = [
             header
-            for header in headers
+            for header in document.headers
             if isinstance(header, dict) and str(header.get("name", "")).lower() not in DROPPED_HEADERS
         ]
         kept.append({"name": "Content-Security-Policy", "value": NO_WORKERS})
-        fulfilled = {"requestId": request, "responseCode": code, "responseHeaders": kept, "body": data}
-        self.send("Fetch.fulfillRequest", fulfilled, session)
+        data = base64.b64encode(b"".join(document.parts)).decode()
+        fulfilled = {"requestId": document.request, "responseCode": document.code, "responseHeaders": kept, "body": data}
+        self.send("Fetch.fulfillRequest", fulfilled, document.session)
 
     def child(self, params: Mapping[str, Any]) -> None:
         """A frame of the tab in a process of its own, or a worker, attached paused (`CHILD`): a frame gets the tab's
@@ -475,11 +566,32 @@ class Browser:
             self.send("Fetch.enable", {"patterns": PATTERNS}, session)
             self.send("Network.enable", {}, session)
         if info.get("type") == "iframe":
+            self.family.add(str(info.get("targetId")))
+            self.origins.add(_origin(str(info.get("url"))))
             self.send("Network.setBypassServiceWorker", {"bypass": True}, session)
             self.send("Target.setAutoAttach", CHILD, session)
         self.send("Runtime.runIfWaitingForDebugger", {}, session)
         if info.get("type") in ("shared_worker", "service_worker"):
             self.send("Target.detachFromTarget", {"sessionId": session})
+
+    def opened(self, params: Mapping[str, Any]) -> None:
+        """A page of the browser attached by `POPUPS` (Review 1 pass 5 of #1044 at 0f275f9, defect F): one the bridge's
+        tab or one of its frames opened (`openerId`, which the browser names also for `noopener`) is closed while it
+        waits, before its first request; the bridge's own tab is left as it is; every other page - the owner's - is
+        let go of untouched (run on, detached)."""
+        raw = params.get("targetInfo")
+        info: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+        target, session = str(info.get("targetId")), params.get("sessionId")
+        if info.get("openerId") in self.family and target not in self.family:
+            self.origins.add(_origin(str(info.get("url"))))
+            self.closed = [*self.closed[-99:], target]
+            self.send("Target.closeTarget", {"targetId": target})
+            return
+        if target in self.family:
+            return
+        if params.get("waitingForDebugger") is True:
+            self.send("Runtime.runIfWaitingForDebugger", {}, session)
+        self.send("Target.detachFromTarget", {"sessionId": session})
 
     def service_worker(self, params: Mapping[str, Any]) -> None:
         """Keep what the browser reports of service worker registrations (`registrations`)."""
@@ -564,6 +676,7 @@ class Browser:
         except TimeoutError:
             return
         except (OSError, WebSocketException, ValueError):
+            self.lost = True
             raise Unavailable("failed") from None
 
     def event(self, found: Mapping[str, Any]) -> None:
@@ -572,7 +685,7 @@ class Browser:
         a `violation`; a document paused at its response gets `NO_WORKERS` (`response`, `fulfill`); a frame or worker
         of the tab is attached the same way (`child`); another event's name is kept in `events`."""
         if found.get("id") in self.bodies:
-            self.fulfill(found)
+            self.body(found)
             return
         method = found.get("method")
         if not isinstance(method, str):
@@ -585,8 +698,10 @@ class Browser:
         elif method in ("Network.responseReceived", "Network.responseReceivedExtraInfo", "Network.webSocketCreated"):
             self.network(method, params)
         elif method == "Target.attachedToTarget":
-            if isinstance(session, str):  # attached below one of the bridge's sessions, never the bridge's own attach
+            if isinstance(session, str):  # attached below one of the bridge's sessions: a frame or worker of the tab
                 self.child(params)
+            else:  # attached by the browser's session: a page (`POPUPS`), or the bridge's own attach to its tab
+                self.opened(params)
         elif method == "ServiceWorker.workerRegistrationUpdated":
             self.service_worker(params)
         else:
@@ -610,6 +725,28 @@ class Browser:
             )
         else:
             self.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, session)
+
+
+def _length(headers: Iterable[Any]) -> int:
+    """A response's `Content-Length` (0 without a valid one)."""
+    for header in headers:
+        if isinstance(header, dict) and str(header.get("name", "")).lower() == "content-length":
+            value = str(header.get("value", "")).strip()
+            return int(value) if value.isascii() and value.isdigit() else 0
+    return 0
+
+
+def _part(result: Mapping[str, Any]) -> bytes | None:
+    """One part of a document's body as `IO.read` answers it (None for an answer that does not read)."""
+    data = result.get("data")
+    if not isinstance(data, str):
+        return None
+    if result.get("base64Encoded") is not True:
+        return data.encode()
+    try:
+        return base64.b64decode(data, validate=True)
+    except binascii.Error:
+        return None
 
 
 def _registration() -> dict[str, Any]:
@@ -689,7 +826,8 @@ def refused_address(url: str, port: int) -> bool:
 
 def _attach(browser: Browser, target: str) -> str:
     """Attach to the bridge's tab: every request paused (`PATTERNS`), the remote addresses of responses watched
-    (`Network`), and the page woken from its freeze (`close_tab`)."""
+    (`Network`), every new page attached paused (`POPUPS`), and the page woken from its freeze (`close_tab`)."""
+    browser.family = {target}
     session = str(browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"])
     browser.call("Fetch.enable", {"patterns": PATTERNS}, session)
     browser.call("Network.enable", None, session)
@@ -697,9 +835,12 @@ def _attach(browser: Browser, target: str) -> str:
     browser.call("Network.setBypassServiceWorker", {"bypass": True}, session)
     # frames in processes of their own and workers: attached paused, given the same checks (`Browser.child`)
     browser.call("Target.setAutoAttach", CHILD, session)
+    # every new page of the browser: one the tab opens is closed before it runs (`Browser.opened`)
+    browser.call("Target.setAutoAttach", POPUPS)
     browser.call("ServiceWorker.enable", None, session)
     browser.call("Target.getTargets")  # reads the registrations the browser reported meanwhile
     browser.before = {key for key, kept in browser.registrations.items() if not kept["deleted"]}
+    browser.counted = True
     browser.call("Page.setWebLifecycleState", {"state": "active"}, session)
     return session
 
@@ -924,7 +1065,8 @@ def operate(
     check(op_type, params)
     if watch.off(now=True):
         raise Unavailable(hostgate.OFF)
-    browser = Browser(endpoint(environ, user_home, get), time.monotonic() + OPERATION_SECONDS, opener, watch)
+    url = endpoint(environ, user_home, get)
+    browser = Browser(url, time.monotonic() + OPERATION_SECONDS, opener, watch)
     stopped, session = False, None
     try:
         session = tab(browser, home)
@@ -935,8 +1077,48 @@ def operate(
         stopped = True
         raise
     finally:
-        close_tab(browser, home, tab_too=stopped, session=session)
+        if not browser.lost:
+            close_tab(browser, home, tab_too=stopped, session=session)
         browser.close()
+        if browser.lost:  # also one lost while the tab was being closed
+            recover(browser, url, home, opener)
+
+
+def recover(lost: Browser, url: str, home: Home, opener: Callable[..., ClientConnection] = connect) -> None:
+    """The connection ended while an operation used it (Review 1 pass 5 of #1044 at 0f275f9, defect E): the browser
+    lets go of everything the bridge held - a document paused at its response runs as it is, a page waiting for the
+    bridge starts. So the bridge connects again at once and, before anything else, closes its tab and every popup of it
+    and forgets the tab (`close_tab`); then the backstop of `close_tab` once more: every service worker registration
+    that appeared during the operation for an origin it loaded (`Browser.appeared`, with the registrations the lost
+    connection had counted) is unregistered through a blank tab of its own, which is closed again. Fail closed: what
+    ran in the moment between the loss and the closing is the residual (module docstring)."""
+    try:
+        fresh = Browser(url, time.monotonic() + CLOSE_SECONDS, opener)
+    except Unavailable:
+        return
+    try:
+        close_tab(fresh, home)
+        if not lost.counted or not lost.origins - {""}:
+            return
+        fresh.origins, fresh.before = set(lost.origins), set(lost.before)
+        with contextlib.suppress(Unavailable, ProtocolError):
+            spare = str(fresh.call("Target.createTarget", {"url": BLANK, "background": True})["targetId"])
+            try:
+                session = str(fresh.call("Target.attachToTarget", {"targetId": spare, "flatten": True})["sessionId"])
+                fresh.call("ServiceWorker.enable", None, session)
+                _sweep(fresh, session)
+            finally:
+                _close(fresh, [spare])
+    finally:
+        fresh.close()
+
+
+def _sweep(browser: Browser, session: str) -> None:
+    """Unregister every service worker registration that appeared during the operation (`Browser.appeared`)."""
+    browser.call("Target.getTargets")  # reads the registrations the browser reported meanwhile
+    for scope in browser.appeared():
+        with contextlib.suppress(ProtocolError):
+            browser.call("ServiceWorker.unregister", {"scopeURL": scope}, session)
 
 
 def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: str | None = None) -> None:
@@ -961,10 +1143,7 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
             if not tab_too and session is not None:
                 browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
         if session is not None:
-            browser.call("Target.getTargets")  # reads the registrations the browser reported meanwhile
-            for scope in browser.appeared():
-                with contextlib.suppress(ProtocolError):
-                    browser.call("ServiceWorker.unregister", {"scopeURL": scope}, session)
+            _sweep(browser, session)
         with contextlib.suppress(ProtocolError):
             if tab_too:
                 _close(browser, [target])

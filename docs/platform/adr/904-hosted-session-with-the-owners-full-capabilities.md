@@ -240,8 +240,9 @@ that lists the row, or the question the row names); **no** – not possible, wit
   owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
   its own; a switch off ends a browser operation within a fraction of a second, also while a call waits for the
   browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
-  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch` and `Network` domains (`Network` only for the
-  remote address of a response and of a WebSocket), never a cookie or password store, and a snapshot never shows a
+  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network` and `ServiceWorker` domains
+  (`Network` only for the remote address of a response and of a WebSocket, `IO` only for the body of the tab's
+  documents), never a cookie or password store, and a snapshot never shows a
   password field's value. The tab never reaches this computer - the browser's own developer endpoint, whose origin
   could read every cookie and tab, or the owner's local services: a `navigate` to an address of this computer
   (loopback, unspecified, link-local, its own addresses) or to the endpoint's port is refused, and while an operation
@@ -250,15 +251,21 @@ that lists the row, or the question the row names); **no** – not possible, wit
   this computer all the same (a name the browser resolved otherwise) or a WebSocket to it ends the operation and closes
   the tab - such a request may have reached the service once. A tab found at such an address is closed before the next
   operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). After every operation the tab
-  is frozen, so no timer, request or delayed popup of its page runs until the next operation; every popup the tab
-  opened is closed after each operation; the tab starts no worker at all - every document it loads gets the policy
+  is frozen, so no timer, request or delayed popup of its page runs until the next operation; the tab opens no window
+  that runs: while an operation runs every new page of the browser is attached paused before its first request, and
+  one the tab or its frames opened (`target=_blank`, also with `noopener`, `window.open`, a form) is closed right there,
+  while every other new page - the owner's - runs on untouched; a popup left from earlier is closed before and after
+  each operation; the tab starts no worker at all - every document it loads gets the policy
   `worker-src 'none'`, so the browser refuses dedicated, shared and service workers before they run, frames in
   processes of their own are attached before they run and get the same checks, a service worker registration that
-  appears during an operation for an origin the tab loaded is unregistered after it as a backstop, the tab's requests
-  bypass the site's existing service workers, and the bridge never closes a worker of the owner; `host off` and the
+  appears during an operation for an origin the tab, its frames or a popup loaded is unregistered after it as a
+  backstop, the tab's requests bypass the site's existing service workers, and the bridge never closes a worker of the
+  owner; a document is read in bounded parts and one larger than 8 MiB is failed before it runs, and a connection to
+  the browser lost during an operation (also by a message past the bridge's 32 MiB bound) fails closed - the bridge
+  connects again at once and closes its tab and popups before anything else; `host off` and the
   bridge's start and end close the tab and its popups,
   `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy (Review 1 of #1044 at
-  c68142f and its pass 2 at eb18f64). The script of `host.applescript`, the expression of `evaluate`, the typed text and
+  c68142f and its passes 2 to 5). The script of `host.applescript`, the expression of `evaluate`, the typed text and
   the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
   decision of 2026-12-12). Residual, accepted with this section: the tab has the owner's
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
@@ -266,7 +273,8 @@ that lists the row, or the question the row names); **no** – not possible, wit
   operation started in the tab resumes while a later operation runs (its popups are closed with that operation); a
   site that needs a worker does not work in the bridge's tab; a service worker registration of the owner's that
   appears in another tab during an operation for a site the tab loaded is unregistered as well (the site registers it
-  again on its next visit); and
+  again on its next visit); after a lost connection, a document or popup the browser let go of may start in the moment
+  until the bridge has connected again and closed it; and
   the owner's own addresses are found best effort (the names of the computer and its outgoing addresses). A session
   that waits
   with `wait_seconds` makes the hub notify the owner - the notification `host.waiting` of the task, in the app and as a
