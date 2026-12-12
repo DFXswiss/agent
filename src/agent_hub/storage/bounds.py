@@ -229,6 +229,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
+        "central_credential": (
+            "entity",
+            "one per model-access record of a user sealed only to the central executor (at most one live per kind);"
+            " a removed one stays, marked removed_at (ADR-1027, E-66)",
+        ),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
         "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),

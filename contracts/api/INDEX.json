@@ -5055,6 +5055,101 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-904"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/model-credentials",
+      "name": "me-model-credentials-list",
+      "section": "4.8a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-model-credentials-list.request.json",
+      "response": "api/me-model-credentials-list.response.json",
+      "read_resource": "me.model_credentials",
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/me/model-credentials/{kind}",
+      "name": "me-model-credential-put",
+      "section": "4.8a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "body",
+      "request": "api/me-model-credential-put.request.json",
+      "response": "api/me-model-credential-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/model-credentials/{kind}",
+      "name": "me-model-credential-delete",
+      "section": "4.8a",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "query",
+      "request": "api/me-model-credential-delete.request.json",
+      "response": "api/me-model-credential-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/model-credentials/{owner}/{kind}",
+      "name": "device-model-credential-get",
+      "section": "4.8a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "owner": "uuid",
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "query",
+      "request": "api/device-model-credential-get.request.json",
+      "response": "api/device-model-credential-get.response.json",
+      "read_resource": "device.model_credential",
+      "streaming": false,
+      "owner": "ADR-1027"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/model-credentials/{owner}/{kind}",
+      "name": "device-model-credential-put",
+      "section": "4.8a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "owner": "uuid",
+        "kind": "model_credential_kind"
+      },
+      "request_kind": "body",
+      "request": "api/device-model-credential-put.request.json",
+      "response": "api/device-model-credential-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1027"
     }
   ]
 }

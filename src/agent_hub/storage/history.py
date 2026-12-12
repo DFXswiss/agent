@@ -267,6 +267,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "credential_notice": (Kept((("owner", "owner_id"),), ("device_id", "owner_id", "kind")),),
+        # a model-access record sealed only to the central executor (ADR-1027): its user's; the ciphertext is a secret
+        "central_credential": (Kept(_user("owner_id"), ("id",), excluded=("ct",)),),
         # an org's notification belongs to the org, an account notification (no org) to its user
         "notification": (Kept((("org", "org_id"), ("user", "recipient_id")), ("id",)),),
         "push_subscription": (

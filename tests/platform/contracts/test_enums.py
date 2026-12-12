@@ -251,6 +251,9 @@ KOR56_AUDIT = "support.people support.write support.name"
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
 ADR538_AUDIT = "platform_central.put"
+# ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
+# stored or hidden
+ADR1027_AUDIT = "central_credential.put central_credential.remove"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/model.login.request.json",
+  "title": "device request body model.login",
+  "description": "Plaintext body of the device request kind model.login inside the HPKE ciphertext (04-crypto.md section 4.5). ADR-1027: the subscription login of a family, run by a central executor only in a login VM of its own host (the device-code or headless login of the agent program); the executor stores the record of the kind sealed to the central executors and answers done.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "openai_subscription",
+        "google_subscription"
+      ]
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false
+}
