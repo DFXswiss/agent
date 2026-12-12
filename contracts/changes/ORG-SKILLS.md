@@ -1,7 +1,9 @@
 # ORG-SKILLS – contract changes
 
-ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-433 (organization skill sets,
-rule E-68). This record replaces the placeholder that #422 left on `develop`.
+ADR-027 section 3 (additive: every message that was valid stays valid).
+Decision: ADR-433 (organization skill sets,
+rule E-68).
+This record replaces the placeholder that #422 left on `develop`.
 
 ## Common (`common.json`)
 - `event_kind` and the header kinds add `settings.skills`.
@@ -12,7 +14,8 @@ rule E-68). This record replaces the placeholder that #422 left on `develop`.
 ## Events (`events/`)
 - New kind `settings.skills` (`events/settings.skills.json`, `events/kinds.json`: org scope, users, `device_pull`
   true; `enums/event-kinds.json`: right `org_admin`, header `wg` and `task` empty, `ref` set): body
-  `{source: {repo, ref, manifest} | null}` (`objects.json#/$defs/body_settings_skills`, `skill_source`). `ref` = the
+  `{source: {repo, ref, manifest} | null}` (`objects.json#/$defs/body_settings_skills`, `skill_source`).
+  `ref` = the
   organization (its source) or a workgroup (its override); the newest event of a `ref` wins.
 - `body_session_status` adds the variant `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
   the skill set of one start of a session, sealed like every session event; `repo`, `ref` and `manifest` are null when
@@ -27,13 +30,15 @@ rule E-68). This record replaces the placeholder that #422 left on `develop`.
 ## Guest (`guest/sessions-create.request.json`)
 - `POST /v1/sessions` adds the optional `harness.skills` (1 to 64 skills): installed root-owned and read-only at
   `$CLAUDE_CONFIG_DIR/skills/`, and the `SKILL.md` of every skill rendered into the harness file under
-  `# Organization skills` (before the personal rules; the sandbox keeps the `Skill` tool from the model). Sent only to
+  `# Organization skills` (before the personal rules; the sandbox keeps the `Skill` tool from the model).
+  Sent only to
   guests with the change `ADR-433-skills`; a session whose organization has a source and whose guest lacks it fails
   `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
 - `mcp/objects.json#/$defs/session_notice` (hook answers): besides the one notice after a resume, a changed skills
   block of a resumed or restored conversation follows as further session notices, one piece of at most 3000
   characters on each following decorated hook answer (Claude Code adds at most 10 000 characters of a hook's
-  context, shared with the sender line, the draft pull request notice, the waiting instruction and a ping notice). The shape of a notice is unchanged; only its description names the pieces.
+  context, shared with the sender line, the draft pull request notice, the waiting instruction and a ping notice).
+  The shape of a notice is unchanged; only its description names the pieces.
 - Guest change `src/agent_guest/contract_changes/ADR-433-skills.json` (`scripts/guest_version.py --record`, ADR-491):
   the contracts the guest bundles change, so the derived guest version moves.
 
@@ -56,5 +61,6 @@ rule E-68). This record replaces the placeholder that #422 left on `develop`.
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
 migration `0076_skill_settings`), writes the `skills` status and the audit row, and fails a start with
 `skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0098_skill_sets` widens the
-notification kinds), serves the notification's detail and target and derives the attention record. An older hub refuses the new audit action and failure reason,
+notification kinds), serves the notification's detail and target and derives the attention record.
+An older hub refuses the new audit action and failure reason,
 so the roll-out is hub first, then the runners and the goldens (guest change `ADR-433-skills`).

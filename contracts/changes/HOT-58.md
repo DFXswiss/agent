@@ -10,10 +10,12 @@ absent), `base` (optional), `github_identity`; result `{repo, head_sha, base_sha
 
 The runner fetches the commits over Git's smart HTTP protocol (version 2) with the token of the resolved identity
 and imports them as one Git bundle (refs `refs/heads/head`, `refs/heads/base` when the base is another commit, `HEAD`)
-into the workspace. `git clone` of the bundle in the work VM is a clean checkout of `ref` with the file modes of the
+into the workspace.
+`git clone` of the bundle in the work VM is a clean checkout of `ref` with the file modes of the
 commit and the base commit present: what `agent a38 run` needs for the local CI report, also for a private repository
 and for the head of a pull request from a fork, while no credential reaches the session or the work VM.
 
 ## Guest
-Version 0.22.0: the bundled `ops/objects.json` gains `github.bundle`. An older guest refuses the type locally, as
+Version 0.22.0: the bundled `ops/objects.json` gains `github.bundle`.
+An older guest refuses the type locally, as
 with `github.rebase` (0.17.0).

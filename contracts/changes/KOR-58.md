@@ -1,6 +1,7 @@
 # KOR-58 – contract changes
 
-ADR-027 section 3 (additive: every message that was valid stays valid). Device failure (ADR-087): the active sessions
+ADR-027 section 3 (additive: every message that was valid stays valid).
+Device failure (ADR-087): the active sessions
 of a device that stays away beyond `AGENT_HUB_DEVICE_FAILOVER_SECONDS` are interrupted, their tasks move to another
 suitable device and continue there from the last synchronised checkpoint.
 
@@ -21,13 +22,16 @@ suitable device and continue there from the last synchronised checkpoint.
 Producer: the hub; consumers: web, `agent-platform`.
 
 - `api/objects.json#/$defs/session_row`: optional `interrupted_at` (time or null) and `failover_of` (session ID or
-  null). Older hubs leave them out; a client treats a missing field as null.
+  null).
+  Older hubs leave them out; a client treats a missing field as null.
 
 ## Device API
 
-Producer: the hub; consumer: the runner. Old runners ignore both fields.
+Producer: the hub; consumer: the runner.
+Old runners ignore both fields.
 
 - `api/device-state.response.json` (active device): optional `failover_seconds` (integer) and `failovers` (array of
   `{session_id, from_session, cancelled_runs}`): the live main sessions of this device that continue a session of a
-  failed device. The runner does not wait for a final checkpoint of `from_session` and tells the session that it
+  failed device.
+  The runner does not wait for a final checkpoint of `from_session` and tells the session that it
   continues after a device failure.

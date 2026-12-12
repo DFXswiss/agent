@@ -1,6 +1,7 @@
 # DBG-01 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-110 (sessions query the DFX debug endpoint through the platform).
+ADR-027 section 3 (additive).
+Decision: ADR-110 (sessions query the DFX debug endpoint through the platform).
 
 ## Credential body (`credentials/dfx_debug.json`)
 New kind `dfx_debug` (`common.json` `credential_kind`), one record per user: `address`, `signature`, `api_url`

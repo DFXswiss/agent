@@ -1,6 +1,7 @@
 # KOR-54 – vectors of the key model
 
-Additive, vectors only (no schema, endpoint or format changes). The key model (`docs/platform/key-model.md`) names the
+Additive, vectors only (no schema, endpoint or format changes).
+The key model (`docs/platform/key-model.md`) names the
 shared vectors of every rule; three rules had none:
 
 - `vectors/log-wraps.json`: negative `org_key_for_device_without_workgroup` (KM-10, ADR-007) with the positive control

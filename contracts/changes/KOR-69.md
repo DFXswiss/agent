@@ -1,6 +1,7 @@
 # KOR-69 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-090 (every Claude subscription logged in centrally).
+ADR-027 section 3 (additive).
+Decision: ADR-090 (every Claude subscription logged in centrally).
 
 ## Credential body (`credentials/claude_subscription.json`)
 - `token` becomes optional (a further subscription that is not logged in); new optional `name`, `note` and

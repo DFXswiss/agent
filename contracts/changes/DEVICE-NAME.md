@@ -6,4 +6,5 @@ Additive changes; an older hub never sends the new field, an older client ignore
 - `api/org-devices.response.json`, `api/monitoring-overview.response.json` (`devices[]`) and `api/objects.json`
   `device_ref` (`GET /v1/workgroups/{wg}` `devices[]`): optional `name_hint`, the hardware name the device's runner
   proposed with the header `Agent-Device-Name` of `GET /v1/device/ws` (a Mac: model and chip; Linux: maker and model;
-  else the host name). Absent while none is known.
+  else the host name).
+  Absent while none is known.

@@ -1,6 +1,7 @@
 # KOR-73 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-100 (parallel subscription logins, each in its own sandbox, own mailbox
+ADR-027 section 3 (additive).
+Decision: ADR-100 (parallel subscription logins, each in its own sandbox, own mailbox
 per subscription, registration).
 
 ## Credential body (`credentials/claude_subscription.json`)
@@ -15,5 +16,6 @@ per subscription, registration).
   optional `reason`; new progress stages `mail_code_received`, `registered`, `verified`.
 
 ## API
-- `POST /v1/device-requests`: new optional plaintext `slot` (UUID). An active root is replaced only by a new root of
+- `POST /v1/device-requests`: new optional plaintext `slot` (UUID).
+  An active root is replaced only by a new root of
   the same user, device, kind and slot (03-api.md section 4.10).

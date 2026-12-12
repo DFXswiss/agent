@@ -1,12 +1,14 @@
 # M12-PLACEMENT-STATE – contract changes
 
 Rule E-58 of KONZEPT (owner's decision of 2026-12-04): a business figure, state or rule is computed once, by the hub,
-and served; clients show it. Designs: ADR-075 addendum E-58, ADR-093 addendum E-58.
+and served; clients show it.
+Designs: ADR-075 addendum E-58, ADR-093 addendum E-58.
 
 - `api/objects.json`: `effective_placement` (the workgroup default as new tasks get it, `placement` or `null`) and
   `default_stale` (boolean); `vm_upgrade_view` (the device's `vm_upgrade` with the hub's `status` `switching`/`moves`/
   `held` and `without_state` `[{session_id, checkpoint_at|null}]`, both required); `vm_load.upgrade` is a
-  `vm_upgrade_view` (or `null`). The outbox `vm_upgrade` the device reports is unchanged.
+  `vm_upgrade_view` (or `null`).
+  The outbox `vm_upgrade` the device reports is unchanged.
 - `api/workgroup-get.response.json`: `placement`, `effective_placement` and `default_stale` required.
 - `api/workgroup-placement-get.response.json`, `api/workgroup-placement-put.response.json`: `effective_placement` and
   `default_stale` required.

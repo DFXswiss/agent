@@ -5,10 +5,13 @@ owners the caller's sessions may use is never cut - what a session may be placed
 
 ## API
 - `GET /v1/me/subscriptions` (`api/subscriptions-list.response.json`): `shared` lists every such subscription (no
-  longer at most 100). It is complete by design like the membership of an organization; the schema's bound, 5000, is
+  longer at most 100).
+  It is complete by design like the membership of an organization; the schema's bound, 5000, is
   the most one answer holds within the 8 MiB the signed clients accept (`agent_hub.subscriptions.shared.SHARED_ANSWER`,
-  about 0.6 KB a row), and the hub logs a caller above it instead of cutting (ADR-788 consequences). The field
-  `shared_truncated` is gone: the answer never cuts `shared`. A client ignores it from an older hub; the fixture
+  about 0.6 KB a row), and the hub logs a caller above it instead of cutting (ADR-788 consequences).
+  The field
+  `shared_truncated` is gone: the answer never cuts `shared`.
+  A client ignores it from an older hub; the fixture
   `invalid/shared-truncated.json` refuses it, `valid/shared.json` no longer carries it, and
   `invalid/shared-truncated-not-boolean.json` was removed with the field.
 - `GET /v1/me/subscriptions/summary` (`api/subscriptions-summary.response.json`): it counts every such subscription

@@ -3,7 +3,8 @@
 ADR-027 section 3 (additive), [ADR-103](../../docs/platform/adr/103-subscription-usage-per-person.md) section 7. The
 owner's decision of 2026-12-11 on the page "Who used how much": "diese darstellung macht überhaupt keinen sinn, ich will
 wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes
-detail". The hub computes the use per person across subscriptions (owner rule of 2026-12-10: nothing is computed in
+detail".
+The hub computes the use per person across subscriptions (owner rule of 2026-12-10: nothing is computed in
 the browser).
 
 ## API (`api/INDEX.json`, section 4.8 of 03-api.md)
@@ -16,7 +17,8 @@ the browser).
     subscriptions with a measured window (100 = one full window of one subscription; null without one, always for
     `range`) -, `quota_share` (over everybody's `quota_percent`; null with `quota_percent` null), `token_share` (over
     the tokens of everybody listed) and `subscriptions` (at least one `person_subscription` with `subscription_id`,
-    `tokens`, `token_share` and `estimated_percent`, the largest estimated share first). Order: `quota_percent`
+    `tokens`, `token_share` and `estimated_percent`, the largest estimated share first).
+    Order: `quota_percent`
     descending (null last), tokens descending, user ID.
   - `people_total`: `people`, the sums of the counts, `sessions` (distinct over everybody) and `quota_percent` (the
     sum; null when nobody has one).

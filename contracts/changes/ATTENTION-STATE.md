@@ -6,10 +6,15 @@ gehört."), ADR-076 section 9. What a client shows of an attention record is com
 
 ## API (`api/objects.json`)
 - `attention_row` adds six required fields, derived on every read from the stored category and reason (nothing of them
-  stored). One kind of old record differs: a `done/idle` record of a task that never had a session, written before
-  HOT-53 (#404). The web client read it as `none` and the hub serves `result` for it, but only until `attention.recheck`
-  re-derives it as `done/unstarted` (`none`, situation `todo`). That job has done so since the release of HOT-53, once
-  per record. Every other record reads with the same values. The six fields are:
+  stored).
+  One kind of old record differs: a `done/idle` record of a task that never had a session, written before
+  HOT-53 (#404).
+  The web client read it as `none` and the hub serves `result` for it, but only until `attention.recheck`
+  re-derives it as `done/unstarted` (`none`, situation `todo`).
+  That job has done so since the release of HOT-53, once
+  per record.
+  Every other record reads with the same values.
+  The six fields are:
   - `agent_state`: the one state word of the task (`working`, `result`, `question`, `merge`, `assigned`, `starting`,
     `failed`, `paused`, `closed`, `none`; 06-web.md section 4.0);
   - `since_kind`: the words of its "since" line (`working`, `done`, `needs_decision`, `starting`, `blocked`, `paused`,
@@ -34,7 +39,8 @@ gehört."), ADR-076 section 9. What a client shows of an attention record is com
 
 ## Rollout
 The hub and the web client are released together; the web client refuses a record without the new fields (it never
-derives them). `agent-platform` prints null for a field an older hub does not send.
+derives them).
+`agent-platform` prints null for a field an older hub does not send.
 
 > Changed by [E-78-A.md](E-78-A.md) (rule E-78, pull request #960): `blocked/device_failed` offers no `automatic`
 > any more, and nothing of the record depends on the task's chosen device.

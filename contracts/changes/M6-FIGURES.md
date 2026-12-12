@@ -1,7 +1,8 @@
 # M6-FIGURES – the hub serves the capacity, monitoring and fleet figures
 
 Owner's decision of 2026-12-04 ("Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
-gehört."): a figure is computed once, by the hub, and served; the web client and the agent tool show it. Additive for
+gehört."): a figure is computed once, by the hub, and served; the web client and the agent tool show it.
+Additive for
 the device lists and the overview's lists; the overview, the fleet and the series answer gain required fields, and the
 web client and the agent tool refuse an answer without them (the old form, see the invalid fixtures below).
 
@@ -13,8 +14,10 @@ web client and the agent tool refuse an answer without them (the old form, see t
   exactly when those reasons name the really free memory or an older runner's VM slots.
 - `api/objects.json#/$defs/metric_sample` gains `net_rx_rate`/`net_tx_rate` (`byte_rate`): the bytes per second since
   the entity's sample before, computed when the hub reads a sample (overview, fleet, SSE `metrics` frames), never
-  stored, so a sample stored before this change gets them as well. The outbox `metric_sample` a runner reports is
-  unchanged (the rates are not reported). Likewise it gains `mem_share`, `disk_share` and `guest_mem_available_share`
+  stored, so a sample stored before this change gets them as well.
+  The outbox `metric_sample` a runner reports is
+  unchanged (the rates are not reported).
+  Likewise it gains `mem_share`, `disk_share` and `guest_mem_available_share`
   (`fit_share`: used over present, null without both, without a positive present value or when the used value
   exceeds it; `agent_hub.monitoring.read.share`, which the fleet's `cpu_share` uses as well) and `stale_at` (`ts`
   plus 60 s, `agent_hub.monitoring.read.stale_at`: the web greys a value once its clock is past it, without a 60 s
@@ -50,9 +53,12 @@ web client and the agent tool refuse an answer without them (the old form, see t
 - The cost of a session stays `usage.cost_micro_usd`; the web shows it in USD (a unit conversion of the hub's value,
   presentation only).
 
-Roll-out: hub first, then the web client and the agent tool (they need the new fields). Runners are not touched.
+Roll-out: hub first, then the web client and the agent tool (they need the new fields).
+Runners are not touched.
 
-**Amended by [E-71.md](E-71.md) (ADR-819, 2026-12-08).** Of the figures of a device row `cpu_use` is removed; every
+**Amended by [E-71.md](E-71.md) (ADR-819, 2026-12-08).**
+Of the figures of a device row `cpu_use` is removed; every
 device row carries `load` instead (the device's load score with the CPU use and the RAM use it was computed from, the
-hub's time of the measurement and whether it is fresh; null for a device that never reported a measurement). A row
+hub's time of the measurement and whether it is fresh; null for a device that never reported a measurement).
+A row
 that still carries `cpu_use` is refused (`org-devices.response/invalid/cpu-use-removed.json`).
