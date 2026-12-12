@@ -203,7 +203,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "model_consent": row[16],
     }
     if row[19]:
-        item["model_required"] = True  # the requested or the task's model (ADR-641 section 2, ADR-818 section 5)
+        # the requested or the task's model (ADR-641 section 2, ADR-818 section 5); a role model or an executor model
+        # the hub chose is a preference and not required (ADR-1012 section 4, `access.REQUIRED_MODEL`)
+        item["model_required"] = True
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
     if row[18]:
@@ -245,7 +247,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
         " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
-        " s.requested_model IS NOT NULL OR t.model_id IS NOT NULL,"
+        f" {access.REQUIRED_MODEL},"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"

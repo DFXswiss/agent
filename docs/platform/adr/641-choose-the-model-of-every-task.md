@@ -8,8 +8,10 @@ Amended on 2026-12-12 (bug fix ordered by the owner, `contracts/changes/TASK-MOD
 5 - the feature gate `task.model` is gone; see "Amendment 2026-12-12" below.
 Amended by [ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) (2026-12-12): sections 1 and 2 - while the
 feature `task_handling` is on, a task without a chosen model gets the organization's role model when its first main
-session starts (marked `model_by_role`; like every chosen model it runs only on a device that announced `task.model`),
-and an orchestrator session's child without a `model_id` the executor model.
+session starts (marked `model_by_role`), and an orchestrator session's child without a `model_id` the executor model
+(`session.requested_by_role`); both are preferences, not choices: they do not count as chosen for the placement of
+section 2 as amended (any eligible device, also one without `task.model`) and are not required, so the access
+fallback applies; only a person's model is required and filters the placement.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no

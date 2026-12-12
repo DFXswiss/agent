@@ -182,7 +182,13 @@ def test_a_child_without_a_model_runs_on_the_executor_model(ops: Ops) -> None:
     assert _requested(ops, grandchild) is None
     state = ops.fleet.client(ops.device).get("/v1/device/state").json()
     entries = {item["session_id"]: item for item in state["sessions"]}
-    assert (entries[team]["model_id_pref"], entries[team]["model_required"]) == ("claude-sonnet-5-5", True)
+    # the executor model the hub chose is a preference (ADR-1012 section 4); the request's own model is required
+    assert entries[team]["model_id_pref"] == "claude-sonnet-5-5"
+    assert "model_required" not in entries[team]
+    assert (entries[own]["model_id_pref"], entries[own]["model_required"]) == ("claude-haiku-4-5", True)
+    assert ops.desk.rows(
+        "SELECT id::text, requested_by_role FROM hub.session WHERE id IN (%s, %s, %s) ORDER BY id", team, own, default
+    ) == sorted([(team, True), (own, False), (default, True)])
 
 
 def test_the_device_state_names_the_computed_profile_of_the_main_session_only(ops: Ops) -> None:

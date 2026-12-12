@@ -951,12 +951,12 @@ describe('the page "Task handling"', () => {
     await waitFor(() => expect(select('orchestratorModel')).toHaveDisplayValue('Fable 5.2'));
     expect(screen.getByLabelText('Orchestrator model')).toBe(select('orchestratorModel'));
     expect(screen.getByTestId('task-handling.orchestratorModel.where')).toHaveTextContent(
-      'The model of a task handled by an orchestrator session, when nobody chose one for it.',
+      'The model a task handled by an orchestrator session prefers, when nobody chose one for it.',
     );
     expect(screen.getByTestId('task-handling.orchestratorModel.default')).toHaveTextContent('Default: Fable 5.2');
     expect(screen.getByTestId('task-handling.executorModel.default')).toHaveTextContent('Default: Opus 5.5');
     expect(screen.getByTestId('task-handling.sessionModel.where')).toHaveTextContent(
-      'The model of a task handled by one session, when nobody chose one for it.',
+      'The model a task handled by one session prefers, when nobody chose one for it.',
     );
     expect(screen.getByTestId('task-handling.defaultHandling.default')).toHaveTextContent('Default: One session');
     expect(screen.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');

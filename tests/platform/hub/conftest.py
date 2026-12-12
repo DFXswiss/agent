@@ -41,6 +41,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_core.signing import b64url_decode, b64url_encode, format_time, request_text, response_text, sha256_hex
+from agent_hub import features
 from agent_hub.app import create_app
 from agent_hub.auth.keys import (
     DEVICE_PREFIX,
@@ -462,6 +463,11 @@ def hub_environ(database: HubDatabase | None = None, **overrides: str) -> dict[s
 
 SWITCHED_OFF = Switches("stg")
 """A hub in an environment where every feature is off (ADR-906 section 11)."""
+WITHOUT_TASK_HANDLING = Switches(
+    features.LOCAL, features.load().of(features.LOCAL).on - frozenset({features.TASK_HANDLING})
+)
+"""The test hub's own switches without `task_handling` (ADR-1012): for a test module about the models of ADR-641 and
+ADR-791 that names the owner's default, which a role model the hub stores while the feature is on would precede."""
 switched_off = pytest.mark.parametrize("switches", [SWITCHED_OFF], ids=["switched-off"])
 """Marks a test that runs against a hub with every feature off: it replaces the fixture `switches`, so `hub_config`,
 `hub` and every fixture built on them belong to that hub. Every package tests both states (rule 2 of

@@ -2749,7 +2749,8 @@ the client shows nothing of this section and sends no `handling`.
   always wins and is sent. "To-do only" (once chosen or preselected) sends the captured task (only `task.meta`), the
   other two the task with its prompt and `handling`; a request repeated after a lost answer keeps its `handling`, or
   its lack of one, until the person chooses. The model select (§4.1)
-  stays; without a chosen model the hub applies the organization's role model.
+  stays; without a chosen model the hub applies the organization's role model, a preference the session prefers (not a
+  required model: the owner's access fallback still applies, and any device may run the task, ADR-1012 §4).
 - **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
   main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main

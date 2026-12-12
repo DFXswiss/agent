@@ -374,14 +374,7 @@ def _handling(
     )
     if captured or special:
         return stored, model_id, False
-    model = handling_task.start_model(
-        connection,
-        org_id,
-        stored,
-        model_id,
-        switches=switches,
-        root_key=context.config.platform_root_key,
-    )
+    model = handling_task.start_model(connection, org_id, stored, model_id, switches=switches)
     return stored, model, model != model_id
 
 
@@ -489,16 +482,7 @@ def create_task(
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
-        # before the placement: a role model is the task's model, which only a device with `task.model` runs (ADR-641)
-        stored_handling, model_id, by_role = _handling(
-            context,
-            connection,
-            org_id,
-            named,
-            model_id,
-            captured=captured,
-            special=orchestrator or analysis is not None,
-        )
+        # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4)
         pin, decision = _placed(
             context,
             connection,
@@ -522,6 +506,15 @@ def create_task(
                 raise HubError("id_conflict")
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
         state = IDLE if captured else SCHEDULING
+        stored_handling, model_id, by_role = _handling(
+            context,
+            connection,
+            org_id,
+            named,
+            model_id,
+            captured=captured,
+            special=orchestrator or analysis is not None,
+        )
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
             " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id, handling,"
@@ -686,27 +679,20 @@ def _start_progress(
     *,
     running_only: bool = False,
     told: tuple[Switches, Effects],
-    first: HubContext | None = None,
+    first: bool = False,
 ) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
     change is a row `task.fields` of the task's history (ADR-455 section 1) and tells the task's watchers
     (`told`: the hub's switches and the effects of the request; ADR-906 section 9). True when the task reopens. A
     prompt with `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706). `first`
-    (the hub's context) for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012
-    section 1, `agent_hub.handling.task.on_first_start`)."""
+    for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012 section 1,
+    `agent_hub.handling.task.on_first_start`)."""
     if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
-    if first is not None:
-        handling_task.on_first_start(
-            connection,
-            task,
-            actor=actor,
-            now=now,
-            switches=first.config.features,
-            root_key=first.config.platform_root_key,
-        )
+    if first:
+        handling_task.on_first_start(connection, task, actor=actor, now=now, switches=told[0])
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
@@ -779,7 +765,7 @@ def add_prompt(
                 now,
                 running_only=running_only,
                 told=(context.config.features, outcome.effects),
-                first=context if main is None else None,
+                first=main is None,
             )
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)

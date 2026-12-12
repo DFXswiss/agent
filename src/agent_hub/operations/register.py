@@ -317,6 +317,14 @@ def _answer(
     return body
 
 
+def _requested(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> dict[str, Any]:
+    """The model a new child is started for, as the arguments of `children.create_child`: the request's own (required),
+    else for an orchestrator session's child the organization's executor model - a preference the hub chose
+    (`requested_by_role`, ADR-1012 section 4)."""
+    model, by_role = handling_settings.child_model(connection, task.org_id, parent.id, request.child_model)
+    return {"requested_model": model, "requested_by_role": by_role}
+
+
 def _with_profile(connection: Connection, request: RegistrationRequest) -> bool:
     """Whether the answer names the child's effective profile: for a registration that named one, and always for an
     orchestrator session's `subagent.request` (ADR-1012 section 2), so the runner starts the child with the child's own
@@ -773,8 +781,7 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
-            # an orchestrator session's child without a model of its own runs on the executor model (ADR-1012 §4)
-            requested_model=handling_settings.child_model(connection, task.org_id, parent.id, request.child_model),
+            **_requested(connection, task, parent, request),
             device=device_of_child,
         )
         if device_of_child is not None

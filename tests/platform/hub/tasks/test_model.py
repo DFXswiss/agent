@@ -20,13 +20,14 @@ import pytest
 
 from agent_hub.capacity import room
 from agent_hub.failover import sweep
+from agent_hub.features import Switches
 from agent_hub.scheduler import health, jobs, load
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.sessions.transitions import TransitionRefused
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.failover.test_sweep import fail as failover_fail
@@ -44,7 +45,13 @@ OPUS_48 = "claude-opus-4-8"
 FABLE = "claude-fable-5-2"
 NO_CONTRACT = {"extensions": {"contract": False}}
 TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
-pytestmark = switched_off
+
+
+@pytest.fixture
+def switches() -> Switches:
+    """The hub of these tests runs with every feature off (module docstring): the fixture `switches` of the hub, so
+    also the tests that need no hub run."""
+    return SWITCHED_OFF
 
 
 def _announce(desk: Desk, *devices: Actor) -> None:

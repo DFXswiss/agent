@@ -772,7 +772,15 @@ LOGS_READ = (
 (the rule of `logs_read` in the device state, `agent_hub.sessions.device_state.LOGS_READ_OUTCOME`, and of a refused
 claim, `agent_hub.loki.claims.READ`); the record is never deleted, so the mark outlives the task's close."""
 CHOSEN_MODEL = "s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
-"""A person chose the session's model: its `subagent.request` asked for one, or the task has one."""
+"""The session's model is named for it: its `subagent.request` asked for one or the hub chose the executor model of
+an orchestrator session's child, or the task has one (a person's or a role model); such a session takes no binding
+of its parent's."""
+REQUIRED_MODEL = (
+    "(s.requested_model IS NOT NULL AND NOT s.requested_by_role) OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"
+)
+"""A person chose the session's model, so it is required (ADR-641 section 2): its `subagent.request` asked for one, or
+a person chose the task's. A role model or an executor model the hub chose (ADR-1012 section 4) is a preference, like
+the owner's default: the access fallback still applies and an older device may run the session."""
 BOUND_FAMILY = "COALESCE(s.bound_family, f.bound_family, CASE WHEN NOT (" + CHOSEN_MODEL + ") THEN p.bound_family END)"
 """The provider family a session is bound to (ADR-791; `f` the session it continues, `p` its parent): its own binding,
 else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for a
@@ -786,13 +794,14 @@ BOUND_MODEL = (
 DECIDED_MODEL = (
     "CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + ""
     " ELSE COALESCE(s.requested_model, t.model_id, u.model_id) END,"
-    " CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + " IS NOT NULL ELSE " + CHOSEN_MODEL + " END"
+    " CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + " IS NOT NULL ELSE " + REQUIRED_MODEL + " END"
 )
 """The model the hub decides a session's access for, and whether it is required. A bound session runs the model it
 is bound to, as a required model - the family's default, no model and not required, when it is bound to none -,
 whatever the task and the owner name now (ADR-791: a session never changes its model). An unbound one (ADR-641
-section 2): the model its `subagent.request` asked for, else the task's - both required -, else the owner's default,
-a preference. (Not `MODEL`: that is the trigger of a decision made again for a task's model.)"""
+section 2): the model its `subagent.request` asked for, else the task's - both required when a person chose them,
+a preference when the hub chose them as a role or executor model (`REQUIRED_MODEL`, ADR-1012 section 4) -, else the
+owner's default, a preference. (Not `MODEL`: that is the trigger of a decision made again for a task's model.)"""
 BINDING_JOINS = " LEFT JOIN hub.session f ON f.id = s.failover_of LEFT JOIN hub.session p ON p.id = s.parent_session_id"
 SESSION = (
     "SELECT s.org_id, s.owner_id, s.device_id, s.depth, COALESCE(u.model_access, 'auto'), " + DECIDED_MODEL + ","

@@ -15,9 +15,12 @@ from uuid import UUID
 import pytest
 
 from agent_hub.handling import task as handling_task
+from agent_hub.scheduler import load
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import SWITCHED_OFF, switched_off
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.sessions.test_device_state import org_desk, state
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
 FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-5"
@@ -33,7 +36,8 @@ TEAM = {
 
 
 def _announce(desk: Desk) -> None:
-    """Both devices announce `task.model`: the organization passes the gate of a task's model (ADR-641 section 1)."""
+    """Both devices announce `task.model`: they run a task with a model, also a role model (ADR-641 section 2 as
+    amended 2026-12-12); a device without it is no candidate of such a task."""
     for device in (desk.scene.device, desk.scene.other_device):
         desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", device.id)
 
@@ -123,11 +127,59 @@ def test_a_repeat_replays_after_the_setting_changed_but_not_after_the_person_cho
     assert (refused.status_code, refused.json()) == (409, {"error": "id_conflict"})
 
 
-def test_without_the_model_gate_a_chosen_handling_stores_no_model(desk: Desk) -> None:
-    desk.execute("UPDATE hub.device SET features = '{}'")
+def _entry(fleet: Fleet, device: Actor, session: str) -> dict[str, Any]:
+    """The session's entry of the device's `GET /v1/device/state`."""
+    found = {item["session_id"]: item for item in state(fleet, device)["sessions"]}
+    return dict(found[session])
+
+
+def test_a_role_model_is_a_preference_placed_on_any_device_and_not_required(world: World, fleet: Fleet) -> None:
+    """ADR-1012 section 4: the role model the hub stored is a preference, not a choice - no device decides it, the
+    task is placed like one without a model (also on a device that has not announced `task.model`), and the device
+    state names it as `model_id_pref` without `model_required`, so the access fallback still applies."""
+    desk = org_desk(world)
+    desk.execute("UPDATE hub.device SET features = '{}'")  # no device of the workgroup runs a chosen model
     response, body = _create(desk, handling="orchestrator")
     assert response.status_code == 200, response.text
-    assert _stored(desk, body["task_id"]) == ("orchestrator", None)
+    task, session = body["task_id"], response.json()["session"]["session_id"]
+    assert desk.rows("SELECT handling, model_id, model_by_role FROM hub.task WHERE id = %s", task) == [
+        ("orchestrator", FABLE, True)
+    ]
+    assert response.json()["session"]["device_id"] == desk.scene.device.id
+    with desk.hub.pool.connection() as connection:
+        assert load.task_model(connection, task) is False
+    entry = _entry(fleet, desk.scene.device, session)
+    assert entry["model_id_pref"] == FABLE
+    assert "model_required" not in entry
+
+
+def test_a_persons_model_is_required_and_only_a_device_that_runs_it_takes_the_task(world: World, fleet: Fleet) -> None:
+    """A model a person chose - at creation, or with `PUT /v1/tasks/{task}/model` on a task with a role model, which
+    clears the mark - is a choice (ADR-641 section 2 as amended): required, and placed only on a device that announced
+    `task.model`; without one the task waits `device_outdated`."""
+    desk = org_desk(world)
+    desk.execute("UPDATE hub.device SET features = '{}'")
+    response, body = _create(desk, handling="session", model_id=FABLE)
+    assert response.status_code == 200, response.text
+    assert response.json()["session"]["device_id"] is None
+    assert desk.task(body["task_id"])["state_reason"] == "device_outdated"
+    # a role model the person then chooses as their own: the mark goes, and the placement filters from then on
+    response, body = _create(desk, handling="session")
+    task, session = body["task_id"], response.json()["session"]["session_id"]
+    assert response.json()["session"]["device_id"] == desk.scene.device.id
+    chosen = desk.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": OPUS})
+    assert chosen.status_code == 200, chosen.text
+    assert desk.rows("SELECT model_id, model_by_role FROM hub.task WHERE id = %s", task) == [(OPUS, False)]
+    with desk.hub.pool.connection() as connection:
+        assert load.task_model(connection, task) is True
+    # the start on the device without `task.model` is taken back, and its successor waits for a device that runs it
+    assert desk.session(session)["state"] == "failed"
+    assert desk.task(task)["state_reason"] == "device_outdated"
+    # with the feature announced the person's model is required in the device state
+    desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", desk.scene.device.id)
+    response, body = _create(desk, handling="session", model_id=FABLE)
+    entry = _entry(fleet, desk.scene.device, response.json()["session"]["session_id"])
+    assert (entry["model_id_pref"], entry["model_required"]) == (FABLE, True)
 
 
 @pytest.mark.parametrize(
@@ -250,10 +302,10 @@ def test_a_change_of_the_role_brings_its_model_unless_a_person_chose_one(desk: D
     assert _put(writer, same["task_id"], "orchestrator").status_code == 200
     assert _stored(desk, same["task_id"]) == ("orchestrator", OPUS)
     assert len(audit_rows(desk, "task.model")) == audited
-    # without the model gate the role model cannot apply: the model stays
+    # no device decides it any more: without a device that announced `task.model` the role model still follows
     desk.execute("UPDATE hub.device SET features = '{}'")
     assert _put(writer, body["task_id"], "session").status_code == 200
-    assert _stored(desk, body["task_id"]) == ("session", FABLE)
+    assert _stored(desk, body["task_id"]) == ("session", OPUS)
 
 
 def test_a_task_that_had_an_agent_never_becomes_a_to_do_again(desk: Desk) -> None:

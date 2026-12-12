@@ -137,10 +137,11 @@ def role_model(connection: Connection, org_id: UUID, handling: str) -> str | Non
     return None if field is None else current(connection, org_id)[field]
 
 
-def child_model(connection: Connection, org_id: UUID, parent: UUID, requested: str | None) -> str | None:
-    """The model a subagent is started for (module docstring): its request's own, else the organization's executor
-    model when its parent is an orchestrator session (ADR-1012 section 4), else none (the task's model or the owner's
-    default applies as before)."""
+def child_model(connection: Connection, org_id: UUID, parent: UUID, requested: str | None) -> tuple[str | None, bool]:
+    """The model a subagent is started for (module docstring) and whether the hub chose it: its request's own (a
+    required model), else the organization's executor model when its parent is an orchestrator session (ADR-1012
+    section 4; a preference, like a role model: `hub.session.requested_by_role`), else none (the task's model or the
+    owner's default applies as before)."""
     if requested is not None or not orchestrating(connection, parent):
-        return requested
-    return current(connection, org_id)["executor_model"]
+        return requested, False
+    return current(connection, org_id)["executor_model"], True

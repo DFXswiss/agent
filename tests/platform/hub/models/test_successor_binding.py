@@ -13,9 +13,11 @@ from typing import Any
 
 import pytest
 
+from agent_hub.config import HubConfig
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.models.access import SHARED
 from tests.platform.hub.capacity.test_moves import ROOM, Moves, _cut_scene
+from tests.platform.hub.conftest import WITHOUT_TASK_HANDLING
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
 from tests.platform.hub.models.support import Keys
@@ -26,6 +28,13 @@ from tests.platform.hub.tasks.support import Desk
 
 ON_DFX = ("platform", None, None)
 """`(kind, source, key)` of an order for DFX access."""
+
+
+@pytest.fixture
+def hub_config(hub_config: HubConfig) -> HubConfig:
+    """The sessions here run on the owner's default model, which a role model of ADR-1012 would precede: the billing
+    hub of this package without the feature `task_handling`."""
+    return replace(hub_config, features=WITHOUT_TASK_HANDLING)
 
 
 def _scene(keys: Keys) -> tuple[Desk, str]:

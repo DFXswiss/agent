@@ -104,16 +104,18 @@ def create_child(
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
     requested_model: str | None = None,
+    requested_by_role: bool = False,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` on `device` (`child_device`; module docstring); its
-    ID."""
+    ID. `requested_by_role`: `requested_model` is the organization's executor model the hub chose for an orchestrator
+    session's child (ADR-1012 section 4), a preference, not a model the request asked for."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     elsewhere = device != parent.device_id
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
-        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s)",
+        " requested_model, requested_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
+        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s)",
         (
             child,
             task.id,
@@ -132,6 +134,7 @@ def create_child(
             parent.id,
             snapshot(agent_profile),
             requested_model,
+            requested_by_role,
         ),
     )
     connection.execute(

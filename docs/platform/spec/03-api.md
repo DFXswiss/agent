@@ -1421,7 +1421,12 @@ with the computed built-in profile `task_orchestrator`, §4.13). The task row al
 
 The first prompt (or `start_agent`) of a `todo` task makes it `session` in the same transaction (audit
 `task.handling`); the first prompt of a captured task stores the role model of its handling when the task has no
-model (while the feature is on and the org passes the gate `task.model`). The `executor_model` is stored as `session.requested_model` of a child that a main session of an
+model (while the feature is on). A role model (`model_by_role`) and the executor model of an orchestrator session's
+child (`session.requested_by_role`) are preferences, not choices (ADR-1012 §4): the placement treats the task like one
+without a model (any eligible device, also one without `task.model`; never `device_outdated` or `model_not_allowed`
+for it), and the device state and the access decision name it without `model_required`, so the owner's fallback
+settings apply. A person's model (`PUT /v1/tasks/{task}/model`, which clears the mark, or a `model_id` of the request)
+stays required and placed by ADR-641 §2. The `executor_model` is stored as `session.requested_model` of a child that a main session of an
 `orchestrator` task requests without `model_id` (`child_model` of §8.3). `GET /v1/config` names the switch in
 `features.task_handling`.
 

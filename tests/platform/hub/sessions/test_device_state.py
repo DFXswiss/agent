@@ -8,15 +8,25 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.device.access import device_view
 from agent_hub.device.state import StateRequest
+from agent_hub.features import Switches
 from agent_hub.sessions import prompts
 from agent_hub.sessions.device_state import provide
+from tests.platform.hub.conftest import WITHOUT_TASK_HANDLING
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk
+
+
+@pytest.fixture
+def switches() -> Switches:
+    """The sessions here name the owner's default model, which a role model of ADR-1012 would precede."""
+    return WITHOUT_TASK_HANDLING
 
 
 def org_desk(world: World) -> Desk:

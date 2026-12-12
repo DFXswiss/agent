@@ -60,9 +60,11 @@ FIXED = ("orchestrator", "analysis")
 CONFLICTS = ("running", "started", "closed")
 """`detail.reason` of the hub's `409 conflict`, each shown as reason `handling_<reason>`."""
 APPLIES = {
-    "orchestrator_model": ("the model of a new task handled by an orchestrator session when no model is chosen for it"),
-    "executor_model": "the model of a subagent an orchestrator session starts without naming a model",
-    "session_model": "the model of a new task handled by one session when no model is chosen for it",
+    "orchestrator_model": (
+        "the model a new task handled by an orchestrator session prefers when no model is chosen for it"
+    ),
+    "executor_model": "the model a subagent prefers that an orchestrator session starts without naming a model",
+    "session_model": "the model a new task handled by one session prefers when no model is chosen for it",
     "default_handling": (
         "the handling preselected for a new task, and the hub's choice for a task with a prompt that names none "
         "(todo: such a task is handled by one session)"

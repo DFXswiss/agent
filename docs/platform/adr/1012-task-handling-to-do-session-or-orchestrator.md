@@ -156,13 +156,20 @@ orchestrator session delegates to a subagent.
   The setting applies at the moment named; a change never changes an existing task or a running session (ADR-791).
 - **Whose model it is.** `hub.task.model_by_role` is true while the task's model is one the hub stored as a role model.
   A change of the handling between `session` and `orchestrator` (section 1) then stores the new role's model, with the
-  feature on and the gate passed, else the model stays; `PUT /v1/tasks/{task}/model` (the person's choice, also of the
-  same model) clears the mark, and `model_id` of `POST /v1/tasks` never sets it, so a model a person chose always
+  feature on and a role model set, else the model stays; `PUT /v1/tasks/{task}/model` (the person's choice, also of
+  the same model) clears the mark, and `model_id` of `POST /v1/tasks` never sets it, so a model a person chose always
   stays.
-- **The model gate.** A role model is stored on a task only when the organization passes the feature gate
-  `task.model` (ADR-641 §1, `agent_hub.models.allowed.require_feature`); while it does not, the task keeps the owner's
-  default and no error is raised, since the person chose no model. This change does not touch that gate (pull request
-  #1011 does).
+- **A preference, not a choice.** A model the hub chose - the role model it stored on a task (`model_by_role`) and the
+  executor model of an orchestrator session's child (`hub.session.requested_by_role`) - is a preference, like the
+  owner's default; a model a person chose (`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`, `model_id`
+  of a `subagent.request`) is a choice. Since ADR-641 §2 as amended 2026-12-12 (pull request #1011) no device's
+  features decide whether a task may have a model; a role model is stored whatever the devices announced. For the
+  placement it does not count as chosen (`agent_hub.scheduler.load.task_model`): the task goes to any eligible device,
+  also one that has not announced `task.model`, and never waits `device_outdated` for it; a subagent of its session is
+  never refused `model_not_allowed`. The device state names it as `model_id_pref` without `model_required`, and the
+  access decision does not require it (`agent_hub.models.access.REQUIRED_MODEL`), so the fallback of the owner's
+  settings applies (`fallback_own_to_dfx`, `fallback_operator_to_platform`) and an access that cannot run it serves
+  the session on its own default. A person's choice clears the mark and is required and placed as ADR-641 says.
 
 ### 5. Clients
 
@@ -205,6 +212,10 @@ request, and the release pull requests carry it along `develop` → `staging` �
   content).
 - A task captured as to-do and started with a prompt runs as one session on the organization's single-session model
   unless a person chose the orchestrator or a model first.
+- A role model and an executor model are preferences (section 4): a person's choice of a model stays the only model
+  that is required and that filters the placement. So the DFX-access fallback of the owner's settings still applies
+  to a task nobody chose a model for, and a device with an older runner (no `task.model`) keeps running such tasks -
+  the organization's role models change which model a session prefers, never whether it can run at all.
 
 ## Open
 

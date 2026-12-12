@@ -14,17 +14,25 @@ import pytest
 
 from agent_hub.capacity import marks, rebalance, room
 from agent_hub.db.pool import transaction
+from agent_hub.features import Switches
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform.hub.capacity.test_moves import ROOM, SHORT, WARNING, Moves
+from tests.platform.hub.conftest import WITHOUT_TASK_HANDLING
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
 
 MODEL = "claude-opus-4-8"
 TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+
+
+@pytest.fixture
+def switches() -> Switches:
+    """The tasks here get their model from a person (an SQL write), never a role model of ADR-1012."""
+    return WITHOUT_TASK_HANDLING
 
 
 @pytest.fixture

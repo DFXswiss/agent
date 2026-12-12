@@ -9,8 +9,9 @@
   an analysis and every task while the feature is off, else the organization's `default_handling` (`session` when
   that is `todo`).
 - `start_model(connection, org, handling, model_id, ...)`: the model a task is stored with when its first main
-  session starts and the person chose none - the organization's role model while the feature is on and the
-  organization passes the gate `task.model` (ADR-641 section 1); otherwise none and no error.
+  session starts and the person chose none - the organization's role model while the feature is on; otherwise none.
+  No device decides it: like every chosen model, a role model runs only on a device that announced `task.model`, and
+  the hub's placement leaves the others out (ADR-641 section 2 as amended 2026-12-12).
 - `on_first_start(connection, task, ...)`: the first agent of a captured task: a `todo` becomes `session` (audit
   `task.handling`) and a task without a model gets its role model; called under the task lock before its first main
   session is created.
@@ -31,7 +32,6 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.features import TASK_HANDLING, Switches
 from agent_hub.handling.settings import HANDLINGS, SESSION, TODO, current, role_model
-from agent_hub.models.allowed import require_feature
 from agent_hub.profiles.model import ORCHESTRATOR as HOSTED
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import CLOSED, FINAL
@@ -74,42 +74,16 @@ def for_new_task(
     return SESSION if preselected == TODO else preselected
 
 
-def _gate_passes(connection: Connection, org_id: UUID, root_key: bytes) -> bool:
-    """Whether the organization passes the feature gate of a task's model (ADR-641 section 1)."""
-    try:
-        require_feature(connection, org_id, root_key)  # its one refusal is `409 peer_outdated`
-    except HubError:
-        return False
-    return True
-
-
 def start_model(
-    connection: Connection,
-    org_id: UUID,
-    handling: str,
-    model_id: str | None,
-    *,
-    switches: Switches,
-    root_key: bytes,
+    connection: Connection, org_id: UUID, handling: str, model_id: str | None, *, switches: Switches
 ) -> str | None:
-    """The model a task starts with (module docstring): the chosen one, else the role model where it applies."""
+    """The model a task starts with (module docstring): the chosen one, else the role model while the feature is on."""
     if model_id is not None or not switches.enabled(TASK_HANDLING):
         return model_id
-    found = role_model(connection, org_id, handling)
-    if found is None or not _gate_passes(connection, org_id, root_key):
-        return None
-    return found
+    return role_model(connection, org_id, handling)
 
 
-def on_first_start(
-    connection: Connection,
-    task: TaskRow,
-    *,
-    actor: Actor,
-    now: datetime,
-    switches: Switches,
-    root_key: bytes,
-) -> None:
+def on_first_start(connection: Connection, task: TaskRow, *, actor: Actor, now: datetime, switches: Switches) -> None:
     """The first agent of a task starts (module docstring): a `todo` becomes `session`, and a task without a chosen
     model gets the role model of its handling (ADR-1012 section 4)."""
     stored = cast(
@@ -121,7 +95,7 @@ def on_first_start(
         handling = SESSION
         connection.execute("UPDATE hub.task SET handling = %s WHERE id = %s", (handling, task.id))
         audit(connection, actor, AUDIT, task, now, detail={"handling": handling})
-    model = start_model(connection, task.org_id, handling, stored[1], switches=switches, root_key=root_key)
+    model = start_model(connection, task.org_id, handling, stored[1], switches=switches)
     if model != stored[1]:
         connection.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", (model, task.id))
 
@@ -166,14 +140,14 @@ def _role_switch(
     actor: Actor,
     now: datetime,
     switches: Switches,
-    root_key: bytes,
 ) -> None:
     """A model the hub stored as the role model of the old handling (`by_role`, None for a model a person chose or
     none) becomes the new handling's role model (ADR-1012 section 4); a model a person chose, every model while the
-    role model cannot apply, and a role model equal to the stored one stay, without a write or an audit row."""
+    role model cannot apply (the feature off, no role model set), and a role model equal to the stored one stay,
+    without a write or an audit row."""
     if by_role is None:
         return
-    model = start_model(connection, task.org_id, handling, None, switches=switches, root_key=root_key)
+    model = start_model(connection, task.org_id, handling, None, switches=switches)
     if model is None or model == by_role:
         return
     connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model, task.id))
@@ -189,7 +163,6 @@ def change(
     now: datetime,
     effects: Effects,
     switches: Switches,
-    root_key: bytes,
 ) -> dict[str, Any]:
     """`PUT /v1/tasks/{task}/handling` on a locked writable task (module docstring; the route's body allows only the
     three values); the answer `{task}`. A change between `session` and `orchestrator` of a task whose model the hub
@@ -208,7 +181,7 @@ def change(
         raise refused
     connection.execute("UPDATE hub.task SET handling = %s WHERE id = %s", (handling, task.id))
     audit(connection, actor, AUDIT, task, now, detail={"handling": handling})
-    _role_switch(connection, task, handling, stored[1], actor=actor, now=now, switches=switches, root_key=root_key)
+    _role_switch(connection, task, handling, stored[1], actor=actor, now=now, switches=switches)
     row = rows.task_json(connection, task.id) or {}
     effects.org_frame(task.org_id, "task", row)
     return {"task": row}
