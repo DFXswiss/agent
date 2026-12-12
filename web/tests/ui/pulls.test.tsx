@@ -1114,6 +1114,62 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     ).toHaveTextContent(/^Untitled task$/);
     expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
   });
+
+  it('names at most ten tasks of other workgroups and counts the rest in one line', async () => {
+    const t = await taskWorld({ member: true });
+    // eleven other workgroups, each with one linked task: one more than the answer names
+    const others: string[] = [];
+    for (let i = 0; i < 11; i += 1) others.push(await idOf(`other wg ${i}`));
+    await t.world.batch(
+      t.ada,
+      others.flatMap((wg) => [
+        { type: 'wg_create', wg, epoch: 1 },
+        { type: 'grant', subject: t.me.id, wg, access: 'read' },
+      ]),
+    );
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const row = (task: string, wg: string) => ({
+      task_id: task,
+      org_id: t.org,
+      wg_id: wg,
+      number: 41,
+      state: 'working',
+      owner_id: t.ada.id,
+      owner_kind: 'user',
+      person_id: t.ada.id,
+      title: null,
+      opened: [],
+      assignee_id: t.ada.id,
+    });
+    const place = (wg: string, link: Record<string, unknown>) => ({
+      wg_id: wg,
+      org_id: t.org,
+      epoch: 1,
+      tag: link.tag,
+      answer: { link, involved: [], truncated: false, tasks: [] },
+    });
+    const tasks = Array.from({ length: 11 }, (_, i) => `0190f000-0000-7000-8000-0000000001${String(i).padStart(2, '0')}`);
+    const places = [place(t.wg, await sealedRow(t, { task: TASK, ref: A }))];
+    for (const [i, task] of tasks.entries()) {
+      places.push(place(others[i]!, await sealedRow(t, { task, ref: A, wg: others[i], linkedBy: t.ada.id })));
+    }
+    t.client.on('GET /v1/me/pr-involvement', () => ({
+      places,
+      tasks: [row(TASK, t.wg), ...tasks.map((task, i) => row(task, others[i]!))],
+      unread: [],
+    }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
+    fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    expect(await screen.findByTestId('pulls.responsible.task')).toHaveAttribute('data-task', TASK);
+    expect(screen.getAllByTestId('pulls.responsible.other')).toHaveLength(10);
+    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
+      'Further tasks of other workgroups that took part: 1. Their workgroups show them.',
+    );
+  });
 });
 
 describe('Who worked on it (ADR-650)', () => {

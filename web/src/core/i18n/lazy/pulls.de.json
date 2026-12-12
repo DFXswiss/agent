@@ -148,6 +148,7 @@
   "auto-merge.saved": "Gespeichert.",
   "responsible.none": "Mit diesem Pull Request ist keine Aufgabe der Workgroups verknüpft, die du lesen kannst.",
   "responsible.others": "Beteiligte Aufgaben anderer Workgroups",
+  "responsible.others.more": "Weitere beteiligte Aufgaben anderer Workgroups: {count}. Ihre Workgroups zeigen sie.",
   "responsible.person.assignee": "Zuständig: {name} (zugewiesen)",
   "responsible.person.opener": "Zuständig: {name} (hat die Aufgabe eröffnet)",
   "responsible.title": "Zuständig",

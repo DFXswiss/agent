@@ -120,7 +120,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/pulls/Responsible.tsx': {
     count: 1,
     reason:
-      'the tasks of other workgroups that worked on one pull request (at most PLACES_MAX, 200, core/pulls/responsible.ts), only on request',
+      'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
+      'counted line), only on request',
   },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,

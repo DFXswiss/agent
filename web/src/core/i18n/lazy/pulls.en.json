@@ -148,6 +148,7 @@
   "auto-merge.saved": "Saved.",
   "responsible.none": "No task of the workgroups you read is linked to this pull request.",
   "responsible.others": "Tasks of other workgroups that took part",
+  "responsible.others.more": "Further tasks of other workgroups that took part: {count}. Their workgroups show them.",
   "responsible.person.assignee": "Responsible: {name} (assignee)",
   "responsible.person.opener": "Responsible: {name} (opened the task)",
   "responsible.title": "Responsible",

@@ -73,6 +73,10 @@ function TaskLine({
   );
 }
 
+/** The most tasks of other workgroups named here: their number is open (each place of a pull request may name up to
+ *  100 tasks), so the rest is counted in one line and stays in the views of their own workgroups (ADR-086 section 1). */
+const OTHERS_SHOWN = 10;
+
 /** The responsible part of the lookup (module comment); the other tasks of the view's workgroup `wg` stand in the list
  *  of who worked on it below, so only those of other workgroups are named here (every entry once, 06-web.md 12.3b). */
 export function ResponsibleAnswer({
@@ -86,6 +90,7 @@ export function ResponsibleAnswer({
 }) {
   const { t } = useI18n();
   const others = found.others.filter((task) => task.wgId !== wg);
+  const shown = others.slice(0, OTHERS_SHOWN);
   return (
     <section
       className="flex flex-col gap-2 text-sm"
@@ -107,10 +112,15 @@ export function ResponsibleAnswer({
         <>
           <h4 className="font-medium">{t('pulls.responsible.others')}</h4>
           <ul className="flex flex-col gap-2">
-            {others.map((task) => (
+            {shown.map((task) => (
               <TaskLine key={task.taskId} org={org} task={task} lead={false} />
             ))}
           </ul>
+          {others.length > shown.length && (
+            <p className="text-gray-800" data-testid="pulls.responsible.others.more">
+              {t('pulls.responsible.others.more', { count: String(others.length - shown.length) })}
+            </p>
+          )}
         </>
       )}
       {found.unverified > 0 && (
