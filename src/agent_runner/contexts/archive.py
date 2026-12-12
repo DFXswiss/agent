@@ -161,6 +161,9 @@ class Context:
     """What of the workspace git did not hold (`context.json` `unsaved`, `gitpart.Unsaved`); None when not counted."""
     references: tuple[Reference, ...] = ()
     """The repositories of `git.json` v2 (`gitpart.Reference`, `inspect`): the code to check out from git."""
+    referenced: bool = False
+    """The archive carries a `git.json` v2 (also one without repositories): the restore leaves it out before the
+    guest's stage, which takes no other top-level member (`gitpart.unreferenced`)."""
 
     @property
     def workspace_state(self) -> str:
@@ -389,14 +392,14 @@ def _context_member(entry: tarsafe.Entry, digest: Any) -> Context:
     return found
 
 
-def _git_member(entry: tarsafe.Entry, digest: Any) -> tuple[bool, tuple[Reference, ...]]:
+def _git_member(entry: tarsafe.Entry, digest: Any) -> tuple[bool, tuple[Reference, ...] | None]:
     """`(git, references)` of the `git.json` member (into `digest` as well): v1 of a checkpoint sealed before
-    2026-12-12 (`Context.git`), or the references of v2."""
+    2026-12-12 (`Context.git`, references None), or the references of v2."""
     raw, version = _git_reference(entry)
     digest.update(b"git\0" + raw)
     if version == GIT_VERSION:
         return False, parse_references(raw)
-    return True, ()
+    return True, None
 
 
 def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
@@ -409,7 +412,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     kinds: set[str] = set()
     ended: list[bool] = []
     git = False
-    references: tuple[Reference, ...] = ()
+    references: tuple[Reference, ...] | None = None
     folders: set[str] = set()
     bundles: set[str] = set()
     try:
@@ -453,7 +456,8 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         max_version=highest,
         content_sha256=digest.hexdigest(),
         git=git,
-        references=references,
+        references=references or (),
+        referenced=references is not None,
         turn_ended=bool(ended and ended[0]),
         conversation_sha256=spoken.hexdigest(),
         bundles=tuple(sorted(folders - bundles)),

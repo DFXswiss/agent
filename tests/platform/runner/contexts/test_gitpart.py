@@ -142,7 +142,7 @@ def test_strip_leaves_every_workspace_member_of_an_older_guest_out(tmp_path: Pat
         return [(folder, None), (link, None)]
 
     source = tmp_path / "older.tar"
-    source.write_bytes(rewrite(context_archive(work=work), links))
+    source.write_bytes(rewrite(context_archive(work=work, workspace_omitted=2), links))
     target = tmp_path / "stripped.tar"
     measured = gitpart.strip(source, target, [REFERENCE], tree(), LIMITS)
     found = members(target)
@@ -163,22 +163,29 @@ def test_strip_leaves_every_workspace_member_of_an_older_guest_out(tmp_path: Pat
     assert head["unsaved"] == {
         "changed": 3,
         "deleted": 1,
-        "outside": 1,
+        "outside": 2,  # notes.txt and the link `latest` (a link counts like a file whose content is its target)
+        "unread": 2,  # the entries the older guest left out (`workspace_omitted`)
         "paths": sorted(
-            [f"{REPO}/src/app.py", f"{REPO}/new/file.txt", f"{REPO}/.env", f"{REPO}/README.md", "notes.txt"]
+            [f"{REPO}/src/app.py", f"{REPO}/new/file.txt", f"{REPO}/.env", f"{REPO}/README.md", "notes.txt", "latest"]
         ),
     }
     assert measured.unsaved == gitpart.parse_unsaved(head["unsaved"])
     assert (measured.workspace_files, measured.repos) == (len(work), 1)
     assert "stored_workspace_bytes=0" in measured.line()
-    assert "unsaved=5" in measured.line()
+    assert "unsaved=8" in measured.line()
     # the runner's check of the stripped archive: no workspace, the reference, git does not hold everything
     with target.open("rb") as handle:
         checked = archive.inspect(handle, LIMITS)
     assert (checked.workspace, checked.workspace_state, checked.git) == ("none", "git_unsaved", False)
     assert checked.references == (REFERENCE,)
     assert checked.unsaved is not None
-    assert checked.unsaved.files == 5
+    assert checked.unsaved.files == 8
+    # the restore leaves the reference out before the guest's stage (it takes no other top-level member)
+    assert (checked.referenced, checked.references) == (True, (REFERENCE,))
+    unreferenced = tmp_path / "unreferenced.tar"
+    gitpart.unreferenced(target, unreferenced, LIMITS)
+    assert list(members(unreferenced)) == [name for name in found if name != "git.json"]
+    assert members(unreferenced)["context.json"] == found["context.json"]
 
 
 def test_a_clean_pushed_workspace_is_held_by_git_and_an_unpushed_commit_is_named(tmp_path: Path) -> None:
@@ -206,12 +213,14 @@ def test_a_sha256_repository_is_compared_with_sha256_blobs(tmp_path: Path) -> No
 
 def test_an_archive_of_a_guest_without_a_workspace_keeps_its_unsaved(tmp_path: Path) -> None:
     """A guest with `CONTEXT-NO-WORKSPACE` counted `unsaved` itself: `strip` keeps it and adds the reference."""
-    unsaved = {"changed": 1, "deleted": 0, "outside": 0, "paths": [f"{REPO}/x"]}
+    unsaved = {"changed": 1, "deleted": 0, "outside": 0, "unread": 1, "paths": [f"{REPO}/x"]}
     source = tmp_path / "new.tar"
     data = context_archive(work={}, workspace="none", workspace_files=4, workspace_bytes=9, unsaved=unsaved)
     source.write_bytes(no_work(data))
     measured = gitpart.strip(source, tmp_path / "s.tar", [REFERENCE], tree(), LIMITS)
-    assert measured.unsaved == Unsaved(1, 0, 0, (f"{REPO}/x",))
+    assert measured.unsaved == Unsaved(1, 0, 0, (f"{REPO}/x",), 1)
+    assert (measured.workspace_files, measured.workspace_bytes) == (4, 9)  # the guest's own counts
+    assert "workspace_files=4 workspace_bytes=9" in measured.line()
     head = context_of(tmp_path / "s.tar")
     assert (head["workspace"], head["workspace_files"], head["unsaved"]) == ("none", 4, unsaved)
     # without the reference no git.json is written, and a guest that counted nothing leaves it unknown
@@ -295,6 +304,24 @@ def test_the_unsaved_count() -> None:
     assert gone.result() == Unsaved(0, 2, 0, ("r/b.txt", "r/vendor/node_modules/a.js"))
 
 
+def test_a_tracked_link_of_an_older_guest_is_held_by_git(tmp_path: Path) -> None:
+    """Review 1 of #1042: a link git tracks counts like a file whose content is its target - unchanged it is saved and
+    never reported deleted, changed it is `changed`."""
+    files = {"README.md": b"r\n", "latest": b"README.md", "moved": b"README.md"}
+    links = []
+    for name, target in (("latest", "README.md"), ("moved", "elsewhere.md")):
+        link = tarfile.TarInfo(f"work/{REPO}/{name}")
+        link.type, link.linkname = tarfile.SYMTYPE, target
+        links.append(link)
+
+    def change(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+        return [(link, None) for link in links] if member.name == f"work/{REPO}/README.md" else []
+
+    data = rewrite(context_archive(work={f"{REPO}/README.md": b"r\n"}), change)
+    found, _files, _size = gitpart.unsaved_of(io.BytesIO(data), tree(files), {REPO: gitobj.SHA1}, LIMITS)
+    assert found == Unsaved(changed=1, paths=(f"{REPO}/moved",))
+
+
 def test_unsaved_of_reads_only_workspace_files(tmp_path: Path) -> None:
     folder = (f"work/{REPO}", None)  # the repository directory as a member: present, every path of it deleted
     alone = context_archive(work={}, extra=[folder])
@@ -342,11 +369,12 @@ def test_a_reference_round_trips_through_inspect() -> None:
     "broken",
     [
         [],
-        {"changed": 0, "deleted": 0, "outside": 0},
-        {"changed": -1, "deleted": 0, "outside": 0, "paths": []},
-        {"changed": True, "deleted": 0, "outside": 0, "paths": []},
-        {"changed": 0, "deleted": 0, "outside": 0, "paths": ["../x"]},
-        {"changed": 0, "deleted": 0, "outside": 0, "paths": ["x"] * (gitpart.UNSAVED_PATHS + 1)},
+        {"changed": 0, "deleted": 0, "outside": 0, "paths": []},
+        {"changed": 0, "deleted": 0, "outside": 0, "unread": -1, "paths": []},
+        {"changed": -1, "deleted": 0, "outside": 0, "unread": 0, "paths": []},
+        {"changed": True, "deleted": 0, "outside": 0, "unread": 0, "paths": []},
+        {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": ["../x"]},
+        {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": ["x"] * (gitpart.UNSAVED_PATHS + 1)},
     ],
 )
 def test_a_broken_unsaved_is_refused(broken: Any) -> None:
@@ -358,7 +386,7 @@ def test_a_broken_unsaved_is_refused(broken: Any) -> None:
 
 
 def test_unsaved_belongs_to_an_archive_without_workspace() -> None:
-    empty = {"changed": 0, "deleted": 0, "outside": 0, "paths": []}
+    empty = {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
     with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
         archive.parse_context(json.dumps(context_json(unsaved=empty)).encode())
     assert (

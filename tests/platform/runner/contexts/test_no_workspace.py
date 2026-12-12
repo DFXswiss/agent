@@ -61,6 +61,10 @@ def test_the_note_names_what_git_did_not_hold() -> None:
         " Lost because git did not hold them (never committed and pushed): 1 changed or new file in repositories"
         " - repos/o/r/a.py; redo what you still need."
     )
+    unread = restore.unsaved_text(Unsaved(unread=1, paths=("repos/o/r/pipe",)))
+    assert f"1 entry that could not be read ({restore.UNREAD_KINDS}) - repos/o/r/pipe;" in unread
+    two = restore.unsaved_text(Unsaved(unread=2))
+    assert f"2 entries that could not be read ({restore.UNREAD_KINDS}); redo what you still need." in two
     many = restore.unsaved_text(Unsaved(changed=2, deleted=3, outside=60, paths=("a", "b")))
     assert "2 changed or new files in repositories, 3 deleted files in repositories, 60 files outside" in many
     assert "- a, b and 63 more;" in many

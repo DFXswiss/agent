@@ -68,7 +68,7 @@
     },
     "unsaved": {
       "type": "object",
-      "description": "what of the workspace git does not hold (only with workspace none): changed or untracked files of the repository directories, paths of their newest commit the workspace no longer has, files outside them; at most 50 paths (sorted), never content",
+      "description": "what of the workspace git does not hold (only with workspace none): changed or untracked files of the repository directories, paths of their newest commit the workspace no longer has, files outside them, entries the walk could not read (special files, files of another owner, unreadable files or directories); at most 50 paths (sorted), never content",
       "properties": {
         "changed": {
           "$ref": "../common.json#/$defs/count"
@@ -77,6 +77,9 @@
           "$ref": "../common.json#/$defs/count"
         },
         "outside": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "unread": {
           "$ref": "../common.json#/$defs/count"
         },
         "paths": {
@@ -91,6 +94,7 @@
         "changed",
         "deleted",
         "outside",
+        "unread",
         "paths"
       ],
       "additionalProperties": false

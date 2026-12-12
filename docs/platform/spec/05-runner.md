@@ -919,7 +919,8 @@ orchestrator's main session the hub marks `orchestrator_kept` whose state is kep
 terminal is attached to, ADR-544) and judges again; one
 that cannot be paused holds the VM as `session_active`. It **may
 move** when every session on it that is not `stopped`/`failed` is a main session in `suspended` whose newest context
-checkpoint is complete: not due, taken with workspace state `full` or `empty` (`runner.context_session.
+checkpoint is complete: not due, taken with workspace state `git` (git holds the whole workspace, ADR-072 addendum
+2026-12-12) - or `full` or `empty` of a checkpoint sealed before - (`runner.context_session.
 checkpoint_state`, written with every taken or identical checkpoint, `dropped` when a request ended without one), its
 newest object in the local cache and no failed restore from that object (retire hook `checkpoints`, §6.6) – or that
 has nothing to save (HOT-24): it never worked (no prompt accepted for it on this device, `runner.prompt_delivery`) or
@@ -935,7 +936,9 @@ child on the VM that has not ended: it has its own workspace and no checkpoint; 
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
 VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
 until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
-`workspace_incomplete` (above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
+`workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries, or a
+walk above 100 000 entries; for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or
+entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
@@ -1378,8 +1381,10 @@ of the session user; it never exports settings, `.claude.json`, commands, agents
 workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12). With the request's `trees` (the
 blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
 file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
-`context.json` (`workspace: "none"`, `unsaved {changed, deleted, outside, paths}`, at most 50 paths); links, devices,
-foreign files and protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...) are not counted. A runner that
+`context.json` (`workspace: "none"`, `unsaved {changed, deleted, outside, unread, paths}`, at most 50 paths); a link
+counts like a file whose content is its target (git keeps it that way), and an entry the walk cannot read (a special
+file, a file of another owner, an unreadable file or directory) is `unread` with its path; only protected names (`.git`,
+`.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted. A runner that
 sends no `trees` gets `workspace: "empty"`. The stage and the restore still take the `work/` of a checkpoint sealed
 before (execute bits, empty directories, links inside it). A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
@@ -1911,8 +1916,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
   waits for a place - and ends a thread after 30 s without a step; separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
-  its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
-  unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
+  nothing of its workspace changed (its transcript does); only an archive whose transcript and `unsaved` are both
+  unchanged (and, of an older guest, its workspace members) ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` (with the object's sealed
   `size` when the desired state carries the section `contexts`, so the hub refuses an object above its limit before
   it stores a chunk; ADR-111, addendum "a refused checkpoint stores nothing") then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
@@ -1940,7 +1945,8 @@ null only for such a session resolved before the label was stored. Deltas of dif
   work VM), which the guest delivers with the current session facts as the session notice of §8 - not in the
   harness file, which a resumed model never reads. An archive whose conversation holds no complete turn is refused
   (`context_incomplete`): never sealed at the export, `context_invalid` (emergency path) at a restore. Audit
-  `session.context_restored {object_id, workspace, stale}` once the guest reports `agent_starting`;
+  `session.context_restored {object_id, workspace, stale, moved?, unsaved?}` (`workspace` `git`/`git_unsaved` with
+  `unsaved` for a hub with `contexts.api` 2, ADR-072 addendum 2026-12-12) once the guest reports `agent_starting`;
   otherwise `RESTART_LINE` and audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`,
   `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed`: `context_refused` with the
   reason `model_family`, ADR-791 - no checkpoint the hub holds and no cached one of a crossed session or of the other

@@ -52,7 +52,7 @@ import os
 import tarfile
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, Any, BinaryIO, cast
 
@@ -270,7 +270,7 @@ GIT_VERSION = 2
 """`git.json` v2: the pure reference (module docstring); v1 is the format of the checkpoints before 2026-12-12."""
 UNSAVED_PATHS = 50
 """The most paths `unsaved` names (sorted); the counts are complete."""
-UNSAVED_KEYS = frozenset({"changed", "deleted", "outside", "paths"})
+UNSAVED_KEYS = frozenset({"changed", "deleted", "outside", "unread", "paths"})
 WORKSPACE_NONE = "none"
 """`context.json` `workspace` of an archive without workspace members."""
 
@@ -297,13 +297,17 @@ class Unsaved:
     deleted: int = 0
     outside: int = 0
     paths: tuple[str, ...] = ()
+    unread: int = 0
+    """Entries the walk could not read: special files, files of another owner, unreadable files and directories (and,
+    of an older guest, the entries its export left out): unsaved as far as anyone can tell."""
 
     @property
     def files(self) -> int:
-        return self.changed + self.deleted + self.outside
+        return self.changed + self.deleted + self.outside + self.unread
 
     def json(self) -> dict[str, Any]:
-        return {"changed": self.changed, "deleted": self.deleted, "outside": self.outside, "paths": list(self.paths)}
+        counts = {"changed": self.changed, "deleted": self.deleted, "outside": self.outside, "unread": self.unread}
+        return {**counts, "paths": list(self.paths)}
 
 
 def _count(value: object) -> int:
@@ -319,7 +323,8 @@ def parse_unsaved(value: object) -> Unsaved:
     paths = value["paths"]
     if not _paths(paths) or len(paths) > UNSAVED_PATHS:
         raise ValueError("unsaved")
-    return Unsaved(_count(value["changed"]), _count(value["deleted"]), _count(value["outside"]), tuple(paths))
+    counts = (_count(value["changed"]), _count(value["deleted"]), _count(value["outside"]))
+    return Unsaved(*counts, tuple(paths), _count(value["unread"]))
 
 
 def parse_references(raw: bytes) -> tuple[Reference, ...]:
@@ -416,7 +421,7 @@ class UnsavedCount:
         self.tracked = {directory: _tracked_dirs(files) for directory, files in trees.items()}
         self.seen: dict[str, set[str]] = {directory: set() for directory in trees}
         self.found: set[str] = set()
-        self.changed = self.outside = 0
+        self.changed = self.outside = self.unread = 0
         self.paths: list[str] = []
 
     def owner(self, path: str) -> tuple[str, str] | None:
@@ -454,14 +459,16 @@ class UnsavedCount:
             for rel in sorted(set(self.trees[directory]) - self.seen[directory]):
                 deleted += 1
                 self.paths.append(f"{directory}/{rel}")
-        return Unsaved(self.changed, deleted, self.outside, tuple(sorted(self.paths)[:UNSAVED_PATHS]))
+        paths = tuple(sorted(self.paths)[:UNSAVED_PATHS])
+        return Unsaved(self.changed, deleted, self.outside, paths, self.unread)
 
 
 def unsaved_of(
     source: BinaryIO, trees: Mapping[str, Mapping[str, str]], formats: Mapping[str, str], limits: tarsafe.Limits
 ) -> tuple[Unsaved, int, int]:
     """`Unsaved` of an older guest's archive (its `work/` members, module docstring), with the number and the content
-    bytes of its workspace files. `formats` names the object format of each directory's commit."""
+    bytes of its workspace files. `formats` names the object format of each directory's commit. A link counts like a
+    file whose content is its target (git keeps a link that way)."""
     count = UnsavedCount(trees)
     files = size = 0
     for entry in tarsafe.entries(source, limits=limits, links="symlinks"):
@@ -472,14 +479,16 @@ def unsaved_of(
             if path in trees:
                 count.present(path)
             continue
-        if entry.kind != "file":
-            continue
-        files += 1
-        size += entry.size
         owned = count.owner(path)
+        fmt = None if owned is None else formats.get(owned[0], gitobj.SHA1)
+        if entry.kind == "symlink":
+            target = (entry.target or "").encode("utf-8", "surrogateescape")
+            count.file(path, None if fmt is None else gitobj.blob_sha(target, fmt))
+            continue
+        files += 1  # a file: the kinds are a directory, a link or a file
+        size += entry.size
         blob = None
-        if owned is not None:
-            fmt = formats.get(owned[0], gitobj.SHA1)
+        if fmt is not None:
             blob = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size, fmt=fmt)
         count.file(path, blob)
     return count.result(), files, size
@@ -558,8 +567,12 @@ def strip(
                 assert isinstance(context, dict)
                 if workspace or context.get("workspace") != WORKSPACE_NONE:
                     context = _without_workspace(context, counts)
-                elif "unsaved" in context:
-                    counts.unsaved = parse_unsaved(context["unsaved"])
+                else:
+                    # a guest without workspace counted it itself (`checkpoint_taken` names its counts)
+                    counts.workspace_files = _count(context.get("workspace_files", 0))
+                    counts.workspace_bytes = _count(context.get("workspace_bytes", 0))
+                    if "unsaved" in context:
+                        counts.unsaved = parse_unsaved(context["unsaved"])
                 info, data = _json_member(CONTEXT_JSON, context)
                 written.addfile(info, io.BytesIO(data))
                 if references:
@@ -576,12 +589,32 @@ def strip(
     return counts
 
 
+def unreferenced(source: Path, target: Path, limits: tarsafe.Limits) -> None:
+    """The archive `source` without its `git.json` v2 to `target`: the reference is the runner's (the restored session
+    adopts it, `gittree.adopt_references`), and a guest's stage takes only `context.json`, `transcript/` and `work/`
+    (`agent_guest.contexts`)."""
+    with (
+        sealfile.open_read(source) as first,
+        sealfile.open_write(target) as out,
+        tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
+    ):
+        for index, entry in enumerate(tarsafe.entries(first, limits=limits, links="symlinks")):
+            if index == 1 and entry.path == GIT_JSON:
+                continue
+            reader = _Exact(entry.reader, entry.size) if entry.kind == "file" and entry.reader is not None else None
+            written.addfile(_member(entry), reader)
+
+
 def _without_workspace(context: dict[str, Any], counts: Stripping) -> dict[str, Any]:
     """The `context.json` of an older guest's archive as a guest with `CONTEXT-NO-WORKSPACE` writes it: `workspace`
     `none`, the measured workspace, `unsaved` when it was counted (an archive whose workspace the guest left out, too
     large, has none: unknown)."""
     if counts.unsaved is None and context.get("workspace") == "empty":
         counts.unsaved = Unsaved()  # the guest found nothing in the workspace
+    omitted = context.get("workspace_omitted", 0)
+    if counts.unsaved is not None and isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0:
+        # entries the older guest left out (links leaving the workspace, devices, unreadable files): unsaved, unread
+        counts.unsaved = replace(counts.unsaved, unread=counts.unsaved.unread + omitted)
     found = {key: value for key, value in context.items() if key not in ("workspace_omitted", "unsaved")}
     found["workspace"] = WORKSPACE_NONE
     found["workspace_files"] = counts.workspace_files

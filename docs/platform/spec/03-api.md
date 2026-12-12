@@ -750,9 +750,11 @@ creation of the checkpoint's session at the hub, then by the object ID (UUIDv7) 
 of the commit, so a late upload of an earlier session never supersedes its successor's. When `context.session_id` is
 not `resume_from`, the final checkpoint of that session has not arrived yet; the runner waits for it a bounded time
 (same device: its local copy; another device: it reads the device state again) and otherwise restores the newest one
-and says so (`stale`). The runner restores the transcript and the workspace into the new sandbox and starts `claude
---resume` with the **same** Claude session ID; the session is told in one sentence what changed (VM or device,
-checkpoint time, workspace restored fully, partly or not, a work VM to be requested again) - as `restore.note`,
+and says so (`stale`). The runner restores the transcript into the new sandbox - no workspace: a checkpoint holds
+none, the hub stores no copies of code (ADR-072 addendum 2026-12-12); only a checkpoint sealed before brings its
+workspace back - and starts `claude --resume` with the **same** Claude session ID; the session is told what changed
+(VM or device, checkpoint time, the repositories to check out with `github.checkout` and what git did not hold, or for
+an older checkpoint the workspace restored fully, partly or not, a work VM to be requested again) - as `restore.note`,
 which the guest attaches with the current session facts once to the first hook answer of the resumed conversation;
 Claude Code ignores a new harness file on `--resume` (05-runner.md §8). It reports the outcome
 as the outbox audit `session.context_restored {object_id,workspace,stale,unsaved?}`; the hub stores `context_restore =

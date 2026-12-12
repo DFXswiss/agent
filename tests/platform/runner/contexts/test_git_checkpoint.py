@@ -12,19 +12,22 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agent_runner.contexts import gitpart, gittree, store
 from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.github import gitobj, tarsafe
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import WG, session_id
-from .kit import CONVERSATION, TURN, archive, ckit, context_json, tar_bytes
+from .kit import CONVERSATION, TURN, archive, ckit, context_json, real_stage, tar_bytes
 from .test_checkpoint import due_now, guest_changes, objects
 from .test_restore import forget_cache, name_context, start
 
@@ -106,6 +109,7 @@ def test_a_checkpoint_holds_no_workspace_only_the_reference_and_what_is_unsaved(
             "changed": 1,
             "deleted": 0,
             "outside": 1,
+            "unread": 0,
             "paths": ["notes.md", f"{REPO_DIR}/src/module_0.py"],
         }
         assert await checkpoint_state(ck, sid) == "git_unsaved"
@@ -133,6 +137,11 @@ def test_a_checkpoint_holds_no_workspace_only_the_reference_and_what_is_unsaved(
         ) in note
         staged = entries(ck.guest.staged[session_id(2)])
         assert not [name for name in staged if name.startswith("work")]
+        assert "git.json" not in staged  # the reference stays with the runner: the guest's stage takes none
+        assert real_stage(session_id(2), ck.guest.staged[session_id(2)])["files"] >= 1  # the guest's own stage
+        with pytest.raises(GuestRefused) as refused:  # an archive with the reference is what the guest refuses
+            real_stage(session_id(2), uploaded(ck, object_id))
+        assert refused.value.error == "request_invalid"
         async with ck.pk.env.pool.connection() as conn:
             [adopted] = await gittree.bases(conn, session_id(2))
             tips = await gittree.tips(conn, session_id(2))
@@ -157,7 +166,7 @@ def test_a_guest_without_workspace_gets_the_trees_and_its_count_is_kept(rig: Rig
         ck = await ckit(env)
         sid = await ck.pk.add_session(state="idle")
         await guest_changes(ck, guest_features.NO_WORKSPACE.name)
-        unsaved = {"changed": 0, "deleted": 0, "outside": 0, "paths": []}
+        unsaved = {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
         head_json = json.dumps(context_json(workspace="none", workspace_files=31, unsaved=unsaved)).encode()
         ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])  # no `work` member
         async with ck.pk.env.pool.connection() as conn:

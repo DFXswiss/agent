@@ -322,8 +322,11 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    path in the newest commit (`head`, else the pushed one), or that git does not track (untracked rebuildable
    directories such as `node_modules` excepted); `deleted` - paths of that commit the directory no longer has;
    `outside` - files outside every repository directory (notes, build output, `.env`; the bundles of `github.bundle`
-   and rebuildable directories excepted). The note names them ("Lost because git did not hold them ..."), or says that
-   they could not be counted. The checkpoint's state is `git` (nothing unsaved) or `git_unsaved`
+   and rebuildable directories excepted); `unread` - entries the walk could not read (special files, files of another
+   owner, unreadable files or directories; of an older guest the entries its export left out), with their paths. A
+   link counts like a file whose content is its target, as git keeps it, so a tracked link is never reported deleted.
+   An unreadable file never fails the checkpoint. The note names them ("Lost because git did not hold them ..."), or
+   says that they could not be counted. The checkpoint's state is `git` (nothing unsaved) or `git_unsaved`
    (`runner.context_session.checkpoint_state`); a paused session with `git_unsaved` holds a switch of its VM to a new
    golden (`workspace_incomplete`, ADR-093 section 1), so no golden switch drops unsaved work unseen. The harness rules
    tell every session to commit and push as it goes (draft pull request first, "A task that changes a repository").
@@ -332,11 +335,16 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    (hub migration `20261212145950_context_reason_from_git`), and the task shows "Continued with the full conversation;
    the code comes back from git ..." or "... but changes that were not committed and pushed are lost". A hub names that
    it knows them with `contexts.api` 2 in its device state; an older hub gets `full` or `partial` and no `unsaved`.
-6. **Existing data.** Nothing stored is changed or deleted (rule [E-66](../KONZEPT.md#e-66)): checkpoints sealed before
+6. **Older runners.** A checkpoint of a runner of this release (`workspace: "none"`, `git.json` v2) cannot be restored
+   by an older runner: its archive check refuses both, so that start takes the reported emergency path
+   (`context_invalid`). Runner devices are updated together with the hub (ADR-111), so a task does not move between
+   runner versions in practice. The restore of this release leaves `git.json` out before the guest's stage, which takes
+   only `context.json`, `transcript/` and `work/`; the reference stays with the runner (`gittree.adopt_references`).
+7. **Existing data.** Nothing stored is changed or deleted (rule [E-66](../KONZEPT.md#e-66)): checkpoints sealed before
    keep their workspace part until a newer checkpoint of their task replaces them under §6, and a restore from one works
    as before (`gitpart.expand` for `git.json` v1, the guest's `stage` still takes `work/`). The cleanup of the stored
    copies is the business of [ADR-111](111-bounded-hub-storage.md) and its umbrella work, not of this addendum.
-7. **Other storage.** The rule covers every store of the hub, not only checkpoints: events, journal records, logs and
+8. **Other storage.** The rule covers every store of the hub, not only checkpoints: events, journal records, logs and
    results carry no file contents either (the journal events `session.file` and `session.tool` are changed by their own
    pull request).
 

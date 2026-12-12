@@ -21,8 +21,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agent_guest import contexts as guest_contexts
+from agent_guest.files import FilesError
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv, install
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sync.http import HubTransportError
 
 from ..prompts.kit import CLAUDE_ID, PKit, PromptGuest, setup
@@ -143,8 +146,22 @@ class ContextGuest(PromptGuest):
         self.folder_keys[sid] = folder_key
         body = b"".join([piece async for piece in data])
         assert len(body) == size
+        done = real_stage(sid, body)
         self.staged[sid] = body
-        return {"files": 1, "bytes": size}
+        return done
+
+
+def real_stage(sid: str, body: bytes) -> dict[str, Any]:
+    """The guest's own stage of an archive (`agent_guest.contexts.stage`) in a scratch directory: the double refuses
+    what the guest refuses (REVIEW.md "a double that drifts" - review 1 of #1042 found a top-level `git.json` the
+    double took and the guest refused), with the guest's code as `GuestRefused`."""
+    root = Path(tempfile.mkdtemp(prefix="ctx-stage-"))
+    try:
+        return guest_contexts.stage(str(root), sid, io.BytesIO(body), now=0.0)
+    except FilesError as error:
+        raise GuestRefused("context_stage", 400, error.code) from None
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @dataclass

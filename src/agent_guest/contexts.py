@@ -9,12 +9,13 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    created_at, transcript_files, workspace: "none", workspace_files, workspace_bytes, unsaved?}``; ``cwd`` is the
    session's work directory, ``transcript_files`` the exported transcript paths relative to the session's Claude
    directory ``home/.claude`` (sorted), ``workspace_files`` and ``workspace_bytes`` what the workspace holds (counts
-   only), ``unsaved`` what of it git does not hold: ``{changed, deleted, outside, paths}`` against the ``trees`` the
-   runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent when the walk
-   exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a git blob and
-   nothing of it is kept; links, special files and protected names (``files.path_ok``) are not counted. A runner that
-   sends no ``trees`` (one before ``CONTEXT-NO-WORKSPACE``) gets ``workspace: "empty"`` with zero counts, which its
-   checks accept
+   only), ``unsaved`` what of it git does not hold: ``{changed, deleted, outside, unread, paths}`` against the
+   ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
+   when the walk exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a
+   git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
+   cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
+   protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
+   ``CONTEXT-NO-WORKSPACE``) gets ``workspace: "empty"`` with zero counts, which its checks accept
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
    the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
@@ -417,9 +418,45 @@ def _todos(claude: int, claude_session_id: str) -> list[str]:
 @dataclass
 class _UnsavedWalk(files._Export):
     """The walk of ``files._Export`` over the workspace without an archive: every regular file of the session user is
-    read once to count what git does not hold (``Unsaved``), nothing of it is kept (see the module docstring)."""
+    read once to count what git does not hold (``Unsaved``), nothing of it is kept (see the module docstring). A
+    symbolic link counts like a file whose content is its target (git keeps a link that way); an entry the walk cannot
+    read - a special file, a file of another owner, an unreadable file or directory, a directory deeper than
+    ``files.MAX_DEPTH`` - is counted as ``unread`` with its path, so nothing is lost silently."""
 
     counter: Unsaved | None = None
+
+    def skip(self, path: str, reason: str) -> None:
+        super().skip(path, reason)
+        assert self.counter is not None
+        self.counter.unread_entry(path)
+
+    def entry(self, parent: int, name: str, path: str, depth: int) -> None:
+        if files.path_ok(path) and path not in self.added:
+            try:
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(info.st_mode):
+                self.link(parent, name, path)
+                return
+        super().entry(parent, name, path, depth)
+
+    def link(self, parent: int, name: str, path: str) -> None:
+        """A symbolic link: its target is its content (the blob git keeps of it)."""
+        try:
+            target = os.readlink(name, dir_fd=parent).encode("utf-8", "surrogateescape")
+        except OSError:
+            self.skip(path, "unreadable")
+            return
+        assert self.counter is not None
+        tree = self.counter.tree_of(path)
+        blob = None
+        if tree is not None:
+            digest = hashlib.new(tree.algorithm)
+            digest.update(f"blob {len(target)}\0".encode("ascii") + target)
+            blob = digest.hexdigest()
+        self.added.add(path)
+        self.counter.file(path, blob)
 
     def add_file(self, fd: int, path: str) -> None:
         info = os.fstat(fd)
@@ -433,9 +470,13 @@ class _UnsavedWalk(files._Export):
             digest = hashlib.new(tree.algorithm)
             digest.update(f"blob {info.st_size}\0".encode("ascii"))
             size = 0
-            while data := os.read(fd, files.CHUNK):
-                size += len(data)
-                digest.update(data)
+            try:
+                while data := os.read(fd, files.CHUNK):
+                    size += len(data)
+                    digest.update(data)
+            except OSError:
+                self.skip(path, "unreadable")  # counted as unread, the checkpoint goes on (`files._Export`)
+                return
             blob = digest.hexdigest() if size == info.st_size else None  # a file that changed meanwhile: changed
         self.bytes += info.st_size
         self.added.add(path)
@@ -445,6 +486,12 @@ class _UnsavedWalk(files._Export):
     def directory(self, parent: int, name: str, path: str, depth: int) -> None:
         assert self.counter is not None
         self.counter.present(path)
+        if depth <= files.MAX_DEPTH:
+            try:
+                os.close(files.open_dir(parent, name))
+            except FilesError:
+                self.skip(path, "unreadable")  # a directory that does not open: its content is unread
+                return
         super().directory(parent, name, path, depth)
 
 
@@ -472,7 +519,8 @@ class Unsaved:
     a repository directory whose blob is not the one of its path in the tree, or that git does not track (an untracked
     ``REBUILDABLE`` directory excepted), is ``changed``; a path of the tree the directory no longer has is
     ``deleted``; a file outside every repository directory is ``outside`` (``bundles/<owner>/<name>/git.bundle`` of
-    ``github.bundle`` and ``REBUILDABLE`` directories excepted)."""
+    ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the walk could not read is ``unread`` (a
+    tracked one is never ``deleted``)."""
 
     def __init__(self, trees: list[Tree]) -> None:
         self.trees = {tree.dir: tree for tree in trees}
@@ -484,8 +532,20 @@ class Unsaved:
         }
         self.seen: dict[str, set[str]] = {tree.dir: set() for tree in trees}
         self.found: set[str] = set()
-        self.changed = self.outside = 0
+        self.changed = self.outside = self.unread = 0
         self.paths: list[str] = []
+
+    def unread_entry(self, path: str) -> None:
+        """An entry the walk could not read (``_UnsavedWalk.skip``): unsaved as far as anyone can tell, never
+        deleted."""
+        owned = self._owner(path)
+        if owned is not None:
+            self.found.add(owned[0])
+            self.seen[owned[0]].add(owned[1])
+            prefix = owned[1] + "/"  # an unreadable directory: the tracked paths below it are not deleted either
+            self.seen[owned[0]].update(rel for rel in self.trees[owned[0]].files if rel.startswith(prefix))
+        self.unread += 1
+        self.paths.append(path)
 
     def _owner(self, path: str) -> tuple[str, str] | None:
         for directory in self.trees:
@@ -536,7 +596,8 @@ class Unsaved:
                 deleted += 1
                 self.paths.append(f"{directory}/{rel}")
         paths = sorted(self.paths)[:UNSAVED_PATHS]
-        return {"changed": self.changed, "deleted": deleted, "outside": self.outside, "paths": paths}
+        found = {"changed": self.changed, "deleted": deleted, "outside": self.outside, "unread": self.unread}
+        return {**found, "paths": paths}
 
 
 def trees_of(request: list[dict[str, Any]]) -> list[Tree]:
@@ -561,7 +622,7 @@ def unsaved(session: Session, stage: str, trees: list[Tree]) -> tuple[dict[str, 
     try:
         root = files.open_workspace(session)
     except FilesError:
-        return {"changed": 0, "deleted": 0, "outside": 0, "paths": []}, 0, 0
+        return {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}, 0, 0
     try:
         walk.children(root, "", 0)
     except FilesError as error:

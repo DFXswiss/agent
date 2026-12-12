@@ -286,9 +286,13 @@ def test_export_holds_context_and_transcript_never_the_workspace(
         "unsaved": {
             "changed": 2,
             "deleted": 1,
-            "outside": 3,
+            "outside": 7,  # the three files and the four links outside the repository
+            "unread": 1,  # the FIFO
             "paths": sorted(
-                ["a.txt", "run.sh", "src/b.py", f"{REPO_DIR}/src/x.py", f"{REPO_DIR}/new.txt", f"{REPO_DIR}/gone.txt"]
+                [
+                    *("a.txt", "run.sh", "src/b.py", "abs", "inside", "link", "srclink", "pipe"),
+                    *(f"{REPO_DIR}/src/x.py", f"{REPO_DIR}/new.txt", f"{REPO_DIR}/gone.txt"),
+                ]
             ),
         },
     }
@@ -336,7 +340,7 @@ def test_a_clean_repository_and_a_missing_workspace_leave_nothing_unsaved(
     head = json.loads(
         members(control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body)["context.json"]
     )
-    assert head["unsaved"] == {"changed": 0, "deleted": 0, "outside": 0, "paths": []}
+    assert head["unsaved"] == {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
     assert (head["workspace"], head["workspace_files"]) == ("none", 1)
     shutil.rmtree(base / "work")
     head = json.loads(
@@ -471,7 +475,64 @@ def test_the_unsaved_walk_counts_what_changes_while_it_is_read(
     assert [item["path"] for item in walk.skipped] == ["src"]
     assert [item["path"] for item in foreign.skipped] == [f"{REPO_DIR}/README.md"]
     assert walk.counter is not None
-    assert walk.counter.result()["paths"] == [f"{REPO_DIR}/README.md", f"{REPO_DIR}/gone.txt", f"{REPO_DIR}/src/x.py"]
+    found = walk.counter.result()
+    assert found["paths"] == [f"{REPO_DIR}/README.md", f"{REPO_DIR}/gone.txt", f"{REPO_DIR}/src/x.py", "src"]
+    assert found["unread"] == 1  # the directory where a file was seen: counted, never silent
+
+
+def test_links_unreadable_files_and_directories_are_counted(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1042: a link counts like a file whose content is its target - a tracked link git holds is saved,
+    never deleted; a link that changed is changed -, and a file that cannot be read or a directory that does not open
+    is `unread` with its path: the checkpoint goes on, nothing is lost silently."""
+    base = build_session(manager, context)
+    repo = base / "work" / REPO_DIR
+    (repo / "docs").mkdir(parents=True)
+    (repo / "README.md").write_bytes(b"# r\n")
+    os.symlink("README.md", repo / "latest")
+    os.symlink("README.md", repo / "moved")
+    (repo / "locked").mkdir()
+    (repo / "locked" / "inner.txt").write_bytes(b"inner\n")
+    tree = {
+        "README.md": blob(b"# r\n"),
+        "latest": blob(b"README.md"),  # git keeps a link as the blob of its target
+        "moved": blob(b"elsewhere.md"),
+        "docs/guide.md": blob(b"guide\n"),
+        "locked/inner.txt": blob(b"inner\n"),
+    }
+    session = context.state.session(OLD)
+    assert session is not None
+    real_read, real_open_dir = os.read, files.open_dir
+
+    def read(fd: int, size: int) -> bytes:
+        if os.fstat(fd).st_size == len(b"# r\n"):
+            raise OSError(errno.EIO, "unreadable")
+        return real_read(fd, size)
+
+    def open_dir(parent: int, name: str) -> int:
+        if name == "locked":
+            raise FilesError("unavailable")
+        return real_open_dir(parent, name)
+
+    monkeypatch.setattr(os, "read", read)
+    monkeypatch.setattr(files, "open_dir", open_dir)
+    found, _count, _size = contexts.unsaved(
+        session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
+    )
+    assert found is not None
+    unread = [f"{REPO_DIR}/README.md", f"{REPO_DIR}/locked"]
+    assert (found["changed"], found["deleted"], found["unread"]) == (1, 1, 3)  # and the FIFO of the session
+    assert f"{REPO_DIR}/latest" not in found["paths"]  # a tracked link git holds: saved
+    assert {f"{REPO_DIR}/moved", f"{REPO_DIR}/docs/guide.md", *unread} <= set(found["paths"])
+    assert f"{REPO_DIR}/locked/inner.txt" not in found["paths"]  # below an unread directory: not deleted
+    monkeypatch.setattr(os, "readlink", lambda *args, **kwargs: (_ for _ in ()).throw(OSError(errno.EIO, "x")))
+    again, _count, _size = contexts.unsaved(
+        session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
+    )
+    assert again is not None
+    assert f"{REPO_DIR}/latest" in again["paths"]  # a link that cannot be read: unread, not deleted
+    assert again["deleted"] == 1
 
 
 def test_the_rules_of_unsaved() -> None:
@@ -494,6 +555,7 @@ def test_the_rules_of_unsaved() -> None:
         count.file(f"notes/{index:03d}.md", None)
     found = count.result()
     assert (found["changed"], found["deleted"], found["outside"]) == (2, 0, contexts.UNSAVED_PATHS + 6)
+    assert found["unread"] == 0
     assert len(found["paths"]) == contexts.UNSAVED_PATHS
     assert found["paths"] == sorted(found["paths"])
     assert found["paths"][0] == "bundles/o/n/notes.txt"

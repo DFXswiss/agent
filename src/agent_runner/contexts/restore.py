@@ -60,7 +60,9 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    lost (`unsaved_text`: counts and paths, or that it could not be counted). The session makes the checkout itself,
    through the platform's operation: the runner holds no credential (rule E-62, ADR-538), and `github.checkout`
    resolves the task's GitHub identity, checks the rights and records the result like every checkout. The restored
-   session gets the references as its own (`gittree.adopt_references`), so its next checkpoint names them again. A
+   session gets the references as its own (`gittree.adopt_references`), so its next checkpoint names them again; the
+   archive the guest stages leaves `git.json` out (`gitpart.unreferenced`: the guest's stage takes only `context.json`,
+   `transcript/` and `work/`). A
    checkpoint sealed before (`git.json` v1) is expanded as before (`gitpart.expand`): the committed files of each named
    repository come from the device's encrypted copies; a repository with a copy the device does not hold or cannot
    read is left `pending` - the archive's changes go to `restore-pending/<dir>/`, the note names the commit to check
@@ -174,6 +176,8 @@ MODEL_FAMILY_LINE = (
 )
 """The harness line of the emergency path `model_family_changed`, after `RESTART_LINE`."""
 OMITTED_KINDS = "protected names such as .git or AGENTS.md, links leaving the workspace, special or unreadable files"
+UNREAD_KINDS = "special files, files of another owner, unreadable files or directories"
+"""What `gitpart.Unsaved.unread` counts: entries the checkpoint's walk could not read - unsaved, never silent."""
 GIT_TEXT = (
     "your workspace starts empty, because the platform stores no copies of code - git holds it (bundles of"
     " github.bundle must be requested again too)"
@@ -270,11 +274,16 @@ def unsaved_text(unsaved: gitpart.Unsaved | None) -> str:
     if unsaved.files == 0:
         return " Git held all of your work at the checkpoint."
     counts = [
-        f"{number} {label}{'' if number == 1 else 's'}{where}"
-        for number, label, where in (
-            (unsaved.changed, "changed or new file", " in repositories"),
-            (unsaved.deleted, "deleted file", " in repositories"),
-            (unsaved.outside, "file", " outside repositories"),
+        f"{number} {one if number == 1 else many}"
+        for number, one, many in (
+            (unsaved.changed, "changed or new file in repositories", "changed or new files in repositories"),
+            (unsaved.deleted, "deleted file in repositories", "deleted files in repositories"),
+            (unsaved.outside, "file outside repositories", "files outside repositories"),
+            (
+                unsaved.unread,
+                f"entry that could not be read ({UNREAD_KINDS})",
+                f"entries that could not be read ({UNREAD_KINDS})",
+            ),
         )
         if number
     ]
@@ -784,11 +793,7 @@ class Restorer:
                 target = await records.agent_version(conn, session.vm_id)
             if not compatible(context, target):
                 raise RestoreFailed("version_incompatible")
-            staged = tar
-            if context.git:  # the files git holds come back from the device's copies (HOT-37)
-                # `inspect` checked the archive and its git.json; a blob the device lacks leaves its repository pending
-                staged = scratch / "expanded.tar"
-                expanded = await offload.expand(tar, staged, env.blobs, self._limits(), seal=seal)
+            staged, expanded = await self._for_stage(context, tar, seal)
             await self._stage(session, staged)
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
@@ -829,6 +834,21 @@ class Restorer:
             pending=tuple(expanded.pending),
             dropped=tuple(expanded.dropped),
         )
+
+    async def _for_stage(
+        self, context: archive.Context, tar: Path, seal: sealfile.Seal | None
+    ) -> tuple[Path, gitpart.Expanded | None]:
+        """The archive the guest stages: a checkpoint sealed before 2026-12-12 expanded from the device's copies
+        (HOT-37; a blob the device lacks leaves its repository pending), one with the reference of today without its
+        `git.json` (the guest's stage takes no other top-level member; the reference stays here), any other as it is."""
+        if context.git:
+            staged = tar.with_name("expanded.tar")
+            return staged, await offload.expand(tar, staged, self.env.blobs, self._limits(), seal=seal)
+        if context.referenced:
+            staged = tar.with_name("unreferenced.tar")
+            await offload.unreferenced(tar, staged, self._limits(), seal=seal)
+            return staged, None
+        return tar, None
 
     def _limits(self) -> Any:
         return archive.limits_for(self.env.transcript_bytes, self.env.workspace_bytes)

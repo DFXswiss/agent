@@ -17,6 +17,7 @@
     "changed": 1,
     "deleted": 0,
     "outside": 1,
+    "unread": 1,
     "paths": [
       "notes.md",
       "repos/o/r/src/a.py"

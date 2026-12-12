@@ -71,6 +71,15 @@ def strip_file(
         sealfile.unbind(source.parent)
 
 
+def unreferenced_file(source: Path, target: Path, *, limits: Any, seal: sealfile.Seal | None = None) -> None:
+    """`gitpart.unreferenced` (runs in the worker process)."""
+    _bind(source, seal)
+    try:
+        gitpart.unreferenced(source, target, limits)
+    finally:
+        sealfile.unbind(source.parent)
+
+
 def expand_file(
     source: Path, target: Path, *, root: Path, key: bytes, limit: int, limits: Any, seal: sealfile.Seal | None = None
 ) -> gitpart.Expanded | None:
@@ -123,6 +132,11 @@ async def strip(
     """`gitpart.strip` in a worker process (module docstring); `seal` the seal of the directory of both files."""
     plain = {directory: dict(files) for directory, files in trees.items()}
     return await _run(strip_file, source, target, references=list(references), trees=plain, limits=limits, seal=seal)
+
+
+async def unreferenced(source: Path, target: Path, limits: Any, *, seal: sealfile.Seal | None = None) -> None:
+    """`gitpart.unreferenced` in a worker process (module docstring); `seal` the seal of the directory of both files."""
+    await _run(unreferenced_file, source, target, limits=limits, seal=seal)
 
 
 async def expand(
