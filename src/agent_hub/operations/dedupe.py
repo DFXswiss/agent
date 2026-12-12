@@ -10,7 +10,10 @@ A slot is **held** while its operation is `accepted`, `executing` or `succeeded`
 - a slot whose window ended, or whose holder no longer holds it: the new operation takes it over.
 
 Slots are released (deleted) when their operation ends `failed` or `expired` (the outbox base handler and the expiry
-job); `rejected`, `denied` and `duplicate` operations never take one. Tags of different epochs never match: a key
+job); `rejected` and `duplicate` operations never take one. A `subagent.request` the registration denies after its
+claim (`model_not_allowed`: no child for the task's chosen model, `agent_hub.operations.register._child_placement`)
+keeps its row, which holds nothing - a `denied` holder no longer holds it - so the next operation of that tag takes it
+over. Tags of different epochs never match: a key
 rotation inside a window allows one duplicate (documented limitation of 04-crypto.md section 4.10).
 """
 

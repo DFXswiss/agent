@@ -280,11 +280,15 @@ class Plan:
     need_mib: int
     candidates: tuple[Placement, ...]
     judged: tuple[Candidate, ...]
+    model: bool = False
+    """The task's model was chosen when the candidates were judged (`load.task_model`): a plan judged for another
+    value is stale, and `pick` takes none of its candidates (ADR-641 section 2 as amended)."""
 
 
 def plan(connection: Connection, task: Any, source: Device, now: datetime, online_seconds: int) -> Plan:
     """The candidates of the task (`TaskRow`) off `source` that have room before any booking (module docstring), each
     as the placement the scheduler would make there."""
+    model = load.task_model(connection, task.id)  # the task's next session runs there
     found = load.elsewhere(
         connection,
         task.wg_id,
@@ -293,7 +297,7 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         task_id=task.id,
         owner=task.owner_id,
         online_seconds=online_seconds,
-        model=load.task_model(connection, task.id),  # the task's next session runs there
+        model=model,
     )
     need = need_mib(connection, task.id, now)
     ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]
@@ -303,12 +307,18 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         need,
         tuple(Placement(item.device_id, item.estimate_ms(fit)) for item, fit in ordered),
         tuple(item for item, _fit in ordered),
+        model,
     )
 
 
 def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | None = None) -> Placement | None:
     """The first candidate of the plan that still has room with the bookings read now (the caller holds the audit
-    lock); the device `prefer` (a stored target) is tested first."""
+    lock); the device `prefer` (a stored target) is tested first. None for a plan judged before the task's model was
+    chosen or cleared (`Plan.model`, read again now; a caller that places a session holds the task lock, so the model
+    cannot change after this read): its candidates may not run the model, so `moved_to` falls back to the scheduler
+    with the model and the release jobs (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
+    if load.task_model(connection, chosen.task_id) != chosen.model:
+        return None
     pairs = list(zip(chosen.candidates, chosen.judged, strict=True))
     pairs.sort(key=lambda pair: pair[0].device_id != prefer)
     for placement, item in pairs:

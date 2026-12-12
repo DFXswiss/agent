@@ -147,7 +147,10 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   follow-up, the successor after a failure or a failed start, a move off a failed device or a device short of room
   (ADR-087, ADR-631) and a child a parent whose device runs the model places on another device
   (`agent_hub.scheduler.load.with_model`; a device that did not announce it is not eligible, `outdated` in the
-  placement log). A task without a chosen model is placed as before. A device a platform operator chose for the task
+  placement log). A task without a chosen model is placed as before. The room of a move is computed before the locks
+  (`agent_hub.capacity.room.plan`) and remembers whether the model was chosen then (`Plan.model`); under the locks
+  `room.pick` takes none of its candidates when that changed meanwhile, so the next session is placed by the scheduler
+  with the model and the release jobs ask no release towards such a target. A device a platform operator chose for the task
   is a preference ([E-78](../KONZEPT.md#e-78) point 6): one that does not run the model is left like any device that is not
   eligible.
 - While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
