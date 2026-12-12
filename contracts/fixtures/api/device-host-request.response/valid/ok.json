@@ -2,10 +2,25 @@
   "outcome": "ok",
   "answer": {
     "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "0193002d-0000-7000-8000-0000000000d8",
+      "org": "0193002d-0000-7000-8000-0000000000d5",
+      "scope": "wg",
+      "scope_id": "0193002d-0000-7000-8000-0000000000d4",
+      "epoch": 1,
+      "wg": "0193002d-0000-7000-8000-0000000000d4",
+      "task": "0193002d-0000-7000-8000-0000000000d6",
+      "session": "0193002d-0000-7000-8000-0000000000d3",
+      "author": "0193002d-0000-7000-8000-0000000000d9",
       "kind": "host.answer",
-      "ref": "0193002d-0000-7000-8000-0000000000d1"
+      "ref": "0193002d-0000-7000-8000-0000000000d1",
+      "ts": "2026-12-12T08:00:00.000Z",
+      "lh": 3,
+      "salt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "nonce": "AAAAAAAAAAAAAAAA"
     },
-    "ct": "c2VhbGVk",
+    "ct": "c2VhbGVkLWFuc3dlci1vZi10aGUtYnJpZGdl",
     "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
   }
 }

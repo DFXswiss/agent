@@ -21,7 +21,8 @@ decides every use, the device decides nothing (rule E-76):
 
 A refused step 2 to 8 is `Refused` with the operation's error code and a sentence that names the remedy (E-05), audited
 `host.use` with result `denied`. An admitted attempt is stored in `hub.host_request` and audited `host.use` (outcome
-`started`). The bridge takes it with its next poll (`poll`, which also marks the bridge seen) and answers (`answer`):
+`started`). The bridge takes it with its next poll (`poll`, which also marks the bridge seen; audited `host.use` with
+the outcome `taken`) and answers (`answer`):
 the sealed envelope of its result, or one of the reasons of `REASONS`, a closed list that carries no content. A
 request the bridge does not take by `take_by` fails `host_offline`, one it does not answer within `ANSWER` after it took
 it fails `timeout` (`settle`): a command is never queued for later. Every end is audited `host.use` with the outcome
@@ -442,9 +443,7 @@ def finish(
 def settle(connection: Connection, request: Request, now: datetime) -> dict[str, Any] | None:
     """The answer of an admitted request when it ended - its sealed answer or its failure; a request past `take_by`
     or past `ANSWER` is ended here first - else None (still waiting or taken)."""
-    found = _row(connection, request.operation_id, request.attempt)
-    if found is None:
-        raise HubError("not_found")
+    found = cast(Stored, _row(connection, request.operation_id, request.attempt))  # `admit` ran: the row exists
     if found.state == "waiting" and now > found.take_by:
         finish(connection, found, "host_offline", now)
         return failed(*REASONS["host_offline"])
@@ -496,6 +495,18 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime) -> dict
         "UPDATE hub.host_request SET state = 'taken', taken_at = %s, agent_id = %s"
         " WHERE operation_id = %s AND attempt = %s",
         (now, agent, waiting.operation_id, waiting.attempt),
+    )
+    _audit(
+        connection,
+        org=waiting.org_id,
+        wg=waiting.wg_id,
+        task=waiting.task_id,
+        session=waiting.session_id,
+        operation_id=waiting.operation_id,
+        now=now,
+        result="ok",
+        detail={"attempt": waiting.attempt, "type": waiting.type, "outcome": "taken"},
+        agent=(user, agent),
     )
     return {"enabled": True, "request": _described(waiting)}
 

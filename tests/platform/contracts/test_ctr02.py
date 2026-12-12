@@ -925,6 +925,19 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-904 stage S4a: the laptop bridge of the owner's agent tool, no dedupe
+    "host.exec": (
+        "command cwd timeout_seconds stdin wait_seconds",
+        "exit_code stdout stderr stdout_bytes stderr_bytes truncated timed_out duration_ms",
+        "",
+        None,
+    ),
+    "host.file": (
+        "action path content encoding wait_seconds",
+        "action path bytes content encoding",
+        "",
+        None,
+    ),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

@@ -25,6 +25,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.audit import recorder
 from agent_hub.auth.fields import Uuid7
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -112,6 +113,8 @@ def _settle(context: HubContext, request: service.Request) -> dict[str, Any] | N
 @router.post("/v1/device/host/request", auth="device", right="device:session")
 async def post_request(context: Context, principal: ActiveDevice, body: DeviceRequest) -> dict[str, Any]:
     request = service.Request(UUID(body.operation_id), UUID(body.session_id), body.attempt, body.wait_seconds)
+    # a repeat that finds the request still open or already ended writes nothing; every change writes `host.use`
+    recorder.unchanged()
     refused = await asyncio.to_thread(_admit, context, device_id(principal), request)
     if refused is not None:
         return refused
@@ -181,6 +184,7 @@ async def post_answer(context: Context, principal: CurrentPrincipal, body: Answe
     user, agent = _agent(principal)
     if (body.answer is None) == (body.reason is None):
         raise HubError("request_invalid", detail={"pointers": ["/answer", "/reason"]})
+    recorder.unchanged()  # `recorded: false` changes nothing; a recorded answer writes `host.use`
     return await asyncio.to_thread(_answer, context, user, agent, body)
 
 

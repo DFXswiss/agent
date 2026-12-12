@@ -5062,13 +5062,13 @@
         "command": {
           "type": "string",
           "description": "the shell command line, without NUL",
-          "pattern": "^[^\\u0000]{1,8192}$",
+          "pattern": "^[^\u0000]{1,8192}$",
           "maxLength": 8192
         },
         "cwd": {
           "type": "string",
           "description": "the working directory (default ~/)",
-          "pattern": "^(/|~/)[^\\u0000-\\u001f]{0,1022}$",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
           "maxLength": 1024
         },
         "timeout_seconds": {
@@ -5108,7 +5108,7 @@
         "path": {
           "type": "string",
           "description": "an absolute path on the laptop or one that starts with ~/ (the owner's home), printable, no NUL",
-          "pattern": "^(/|~/)[^\\u0000-\\u001f]{0,1022}$",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
           "maxLength": 1024
         },
         "content": {

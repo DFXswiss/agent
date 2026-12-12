@@ -92,6 +92,7 @@ SPEC_OPERATION_ERRORS = (
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
+    " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -306,6 +307,8 @@ seeing, the web request."""
 ADR904_S1C_AUDIT = "vault.vm"
 """ADR-904 stage S1c (contracts/changes/ADR-904.md): the owner's release of a vault item into the VMs of a task."""
 ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
+# ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
+ADR904_S4A_AUDIT = "host.use host.switch host.release"
 """ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
 forwarding of an SSH key into a work VM job."""
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"

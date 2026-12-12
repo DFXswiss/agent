@@ -4,5 +4,6 @@
   "title": "GET /v1/me/host request",
   "description": "query parameters (03-api.md section 4.1, ADR-904 section 4): none",
   "type": "object",
+  "properties": {},
   "additionalProperties": false
 }

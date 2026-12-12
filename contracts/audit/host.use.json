@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/host.use.json",
   "title": "audit detail host.use",
-  "description": "detail of audit rows with action host.use: one attempt of a host operation (host.exec, host.file) of the owner's laptop bridge (ADR-904 section 4, stage S4a): the hub refused it (result denied, the operation's error code), admitted it (outcome started), or it ended (result ok with outcome ok, or failed with the reason) with its duration from the admission; the operation is target_id. Never a command, a path, a parameter or an output. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action host.use: one attempt of a host operation (host.exec, host.file) of the owner's laptop bridge (ADR-904 section 4, stage S4a): the hub refused it (result denied, the operation's error code), admitted it (outcome started), the owner's bridge took it (outcome taken), or it ended (result ok with outcome ok, or failed with the reason) with its duration from the admission; the operation is target_id. Never a command, a path, a parameter or an output. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "operation_id": {
@@ -24,6 +24,7 @@
       "type": "string",
       "enum": [
         "started",
+        "taken",
         "ok",
         "rights_denied",
         "host_offline",

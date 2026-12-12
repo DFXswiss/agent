@@ -54,7 +54,7 @@ CREATE TABLE hub.host_request (
   owner_id     uuid        NOT NULL,
   agent_id     uuid        NULL,
   state        text        NOT NULL CHECK (state IN ('waiting', 'taken', 'answered', 'failed')),
-  outcome      text        NULL CHECK (outcome ~ '^[a-z_]{2,40}$'),
+  outcome      text        NULL CHECK (outcome ~ '^[a-z_]+$' AND char_length(outcome) <= 40),
   answer       jsonb       NULL CHECK (answer IS NULL OR jsonb_typeof(answer) = 'object'),
   created_at   timestamptz NOT NULL,
   take_by      timestamptz NOT NULL CHECK (take_by > created_at),
