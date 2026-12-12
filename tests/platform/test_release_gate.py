@@ -130,9 +130,7 @@ def green_runs(head: str = HEAD) -> tuple[dict[str, list[dict[str, Any]]], dict[
     for number, name in enumerate((*LIGHT, *HEAVY), start=1):
         run_id = 1000 + number
         event = "push" if name in LIGHT else "workflow_dispatch"
-        runs[name] = [
-            {"id": run_id, "head_sha": head, "status": "completed", "conclusion": "success", "event": event}
-        ]
+        runs[name] = [{"id": run_id, "head_sha": head, "status": "completed", "conclusion": "success", "event": event}]
         jobs[str(run_id)] = [{"name": job, "conclusion": "success"} for job in JOBS[name]]
     return runs, jobs
 
@@ -215,7 +213,7 @@ def test_a_complete_stage_3_is_success(tmp_path: Path) -> None:
     assert statuses[-1]["target_url"] == "https://github.com/DFXswiss/agent/actions/runs/1"
 
 
-@pytest.mark.parametrize("workflow", (*LIGHT, *HEAVY))
+@pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
 def test_a_workflow_without_a_run_at_the_head_fails(tmp_path: Path, workflow: str) -> None:
     runs, jobs = green_runs()
     runs[workflow] = []
@@ -234,7 +232,7 @@ def test_a_heavy_suite_run_of_an_older_head_does_not_count(tmp_path: Path, workf
 
 
 @pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", "skipped", "neutral", "action_required"])
-@pytest.mark.parametrize("workflow", (*LIGHT, *HEAVY))
+@pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
 def test_a_newest_run_that_did_not_succeed_fails(tmp_path: Path, workflow: str, conclusion: str) -> None:
     runs, jobs = green_runs()
     runs[workflow][0]["conclusion"] = conclusion
@@ -268,7 +266,7 @@ def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("conclusion", ["skipped", "cancelled", "failure", None])
-@pytest.mark.parametrize("workflow", (*LIGHT, *HEAVY))
+@pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
 def test_a_job_that_did_not_succeed_fails_a_green_run(tmp_path: Path, workflow: str, conclusion: str | None) -> None:
     """A run's conclusion is `success` also when a job was skipped: the light jobs and the final jobs of the suites
     (`static`, `check`, `pytest`, `combine`, `web`, `e2e`) must have run and passed themselves."""
@@ -288,7 +286,7 @@ def test_only_the_guest_tests_of_platform_runner_may_be_skipped(tmp_path: Path) 
     assert final(run_release_gate(tmp_path / "plan", runs=runs, jobs=jobs)) == "failure"
 
 
-@pytest.mark.parametrize("workflow", (*LIGHT, *HEAVY))
+@pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
 def test_a_run_without_jobs_fails(tmp_path: Path, workflow: str) -> None:
     runs, jobs = green_runs()
     jobs[str(runs[workflow][0]["id"])] = []
@@ -355,7 +353,9 @@ def test_a_fail_record_of_a_poster_without_write_access_changes_nothing(tmp_path
 
 MALFORMED = {
     "duplicate-key": "<!-- A38-RELEASE-RECORD:v1 "
-    + '{"kind":"release-review","head":"' + HEAD + '","result":"fail","result":"pass"} -->',
+    + '{"kind":"release-review","head":"'
+    + HEAD
+    + '","result":"fail","result":"pass"} -->',
     "extra-key": record_body("release-review", note="x"),
     "missing-key": "<!-- A38-RELEASE-RECORD:v1 " + '{"kind":"release-review","head":"' + HEAD + '"} -->',
     "two-markers": record_body("release-review") + record_body("release-review"),
@@ -364,7 +364,9 @@ MALFORMED = {
     "unknown-kind": record_body("security-review"),
     "other-result": record_body("release-review", result="passed"),
     "boolean-result": "<!-- A38-RELEASE-RECORD:v1 "
-    + '{"kind":"release-review","head":"' + HEAD + '","result":true} -->',
+    + '{"kind":"release-review","head":"'
+    + HEAD
+    + '","result":true} -->',
     "other-version": record_body("release-review").replace(":v1 ", ":v2 "),
     "no-space-before-end": record_body("release-review").replace("} -->", "}-->"),
     "split-over-lines": record_body("release-review").replace(',"result"', ',\n"result"'),
@@ -446,11 +448,7 @@ def test_the_gate_covers_every_heavy_suite_of_the_repository() -> None:
     """No gap: every workflow that starts only by hand and is no control or gate workflow is a heavy suite the gate
     requires (`platform-guest-linux` runs inside `platform-runner`, whose `combine` requires it). A heavy suite added
     later fails here until the gate requires it."""
-    manual = {
-        name
-        for name, data in workflows().items()
-        if set(triggers(data)) == {"workflow_dispatch"}
-    }
+    manual = {name for name, data in workflows().items() if set(triggers(data)) == {"workflow_dispatch"}}
     assert set(script_constant("HEAVY")) == manual
     assert set(triggers(workflows()["platform-guest-linux.yml"])) == {"workflow_call", "workflow_dispatch"}
     assert "./.github/workflows/platform-guest-linux.yml" in GATE.with_name("platform-runner.yml").read_text()
@@ -477,7 +475,9 @@ def test_the_gate_starts_nothing_and_checks_out_nothing() -> None:
     data = workflows()["platform-release-gate.yml"]
     [job] = data["jobs"].values()
     assert [set(step) for step in job["steps"]] == [{"name", "shell", "env", "run"}]
-    assert "uses" not in job and "services" not in job and "container" not in job
+    assert "uses" not in job
+    assert "services" not in job
+    assert "container" not in job
     script = committed_script()
     for forbidden in ("workflow run", "/dispatches", "rerun", "checkout", "${{"):
         assert forbidden not in script, forbidden
@@ -514,7 +514,10 @@ def test_the_gate_runs_on_every_new_head_of_the_release_pull_request() -> None:
     """A newer commit of staging is a newer head: the pull request's `synchronize` runs the gate, which posts `pending`
     first, so the newer head is never without a judgement for longer than the run, and it starts without any status."""
     trigger = triggers(workflows()["platform-release-gate.yml"])["pull_request"]
-    assert trigger == {"branches": ["main"], "types": ["opened", "reopened", "synchronize", "edited", "ready_for_review"]}
+    assert trigger == {
+        "branches": ["main"],
+        "types": ["opened", "reopened", "synchronize", "edited", "ready_for_review"],
+    }
 
 
 # --- mutation proof: each change of one rule of the script makes a test of this file fail -------------------------
@@ -523,7 +526,7 @@ MUTATIONS = (
     ("drop-e2e", '"platform-web.yml", "platform-web-e2e.yml")', '"platform-web.yml")'),
     ("drop-light", 'LIGHT = ("platform-static.yml", "platform-pr-check.yml")', 'LIGHT = ("platform-static.yml",)'),
     ("drop-cloudflare", 'KINDS = ("release-review", "cloudflare-security-review")', 'KINDS = ("release-review",)'),
-    ("any-head", 'if found is None or found[1] != head:', "if found is None:"),
+    ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("oldest-run", 'run = max(runs, key=lambda item: item["id"])', 'run = min(runs, key=lambda item: item["id"])'),
     ("no-head-filter", 'if run.get("head_sha") == head]', "]"),
     ("no-job-check", "for job in jobs:", "for job in []:"),
