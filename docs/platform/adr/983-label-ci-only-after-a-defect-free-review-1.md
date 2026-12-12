@@ -87,7 +87,7 @@ a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR 
 ### 4. The contract
 
 - `enums/operation-error-codes.json` and `common.json#/$defs/operation_error_code`: `label_forbidden`, answered by the
-  hub only. A guest without the change `ADR-983` (`src/agent_guest/contract_changes/ADR-983.json`) gets
+  hub only, with its row in the register of `spec/15-prerequisites.md`. A guest without the change `ADR-983` (`src/agent_guest/contract_changes/ADR-983.json`) gets
   `params_invalid` instead (`agent_runner.subagents.guest_features.LABELS`).
 - `ops/objects.json`: the labels of `params_github_create_issue` never name `ci` in any case or with surrounding
   spaces (a pattern without lookahead, as `contracts/README.md` asks; the hub also judges every other whitespace), with
