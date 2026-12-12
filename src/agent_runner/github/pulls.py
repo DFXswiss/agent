@@ -1,7 +1,9 @@
 """Executors `github.get_pull_request` and `github.create_pull_request` (05-runner.md section 12.1, 03-api.md
 section 9).
 
-`get_pull_request` answers brief unless `brief` is false (`_brief`). The full answer: `GET /repos/{r}/pulls/{n}`,
+`get_pull_request` answers brief unless `brief` is false (`_brief`); a brief answer is read with one GraphQL query
+(`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is the same either way.
+The full answer: `GET /repos/{r}/pulls/{n}`,
 `GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
 while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the result
 travels in one encrypted event of at most 256 KiB, 04-crypto.md section 4.3); every patch left out sets `truncated`.
@@ -47,7 +49,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import merge, ops, pullbatch
+from agent_runner.github import merge, ops, pullbatch, pullquery
 from agent_runner.github.client import GitHubClient, GitHubError, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -167,11 +169,15 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
 
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
+    if ctx.params.get("brief") is not False:
+        queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)  # one GraphQL query, REST the fallback
+        pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
+        result, cut_title, _cut_body = _header(pull)
+        result.update(mergeability(pull))
+        return await _brief(client, repo, result, cut_title, state)
     pull = await read_pull(client, repo, number)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
-    if ctx.params.get("brief") is not False:
-        return await _brief(client, repo, result, cut_title)
     truncated = cut_title or cut_body
     files: list[tuple[dict[str, Any], str | None]] = []
     for item in await client.items(f"/repos/{repo}/pulls/{number}/files"):
@@ -333,16 +339,22 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     return {**_created(answer.data, False), **forked}
 
 
-async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool) -> dict[str, Any]:
+async def _brief(
+    client: GitHubClient, repo: str, result: dict[str, Any], cut_title: bool, state: str | None = None
+) -> dict[str, Any]:
     """`brief` true or absent (HOT-52; the default since 2026-12-09): the header without body, files and comments,
-    and the state of the head's checks (a request per hundred check runs and one for the statuses, as
-    `github.get_checks`) - small enough to read for any pull request. `truncated` names only a cut title (there is no
-    body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
+    and the state of the head's checks - `state` when the query of `pullquery.brief` named it, else read with REST (a
+    request per hundred check runs and one for the statuses, as `github.get_checks`) - small enough to read for any
+    pull request. `truncated` names only a cut title (there is no body). When GitHub refuses the reads of the checks
+    for good (no access to checks, an answer that
     cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the
     operation waits for GitHub, and so does a refused token or an SSO requirement, whose answer names the person's
     next step."""
     result.update(body=None, files=[], comments=[], truncated=cut_title, brief=True)
+    if state is not None:
+        result["checks"] = {"state": state}
+        return result
     try:
         found = await merge.checks_of(client, repo, str(result["head"]["sha"]))
     except GitHubError as error:

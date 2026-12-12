@@ -126,14 +126,19 @@ async def jwt_client(context: Any, found: app.App) -> AsyncIterator[GitHubClient
 @asynccontextmanager
 async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIterator[GitHubClient]:
     """A client with an installation token of the App for the scope (`app.AppTokens.grant`, ADR-681 section 2): the
-    rate gate of its installation (`installation:<id>`, HOT-52), `source` `app`. A `401` drops the token, so the next
-    client mints a new one; `app.NotInstalled` when the App is not installed on the scope's repository."""
+    rate gate of its installation (`installation:<id>`, HOT-52), `source` `app`. It reads with the read token of the
+    scope's repository (`app.AppTokens.reader`, one permission set and one key of kept answers for every operation type
+    of the repository) and writes with the scope's own token. A `401` drops both tokens, so the next client mints new
+    ones; `app.NotInstalled` when the App is not installed on the scope's repository."""
     settings = settings_for(context)
     tokens = app.tokens_for(settings)
     async with jwt_client(context, found) as signer:
         grant = await tokens.grant(signer, found, scope, settings.wall())
+        reader = await tokens.reader(signer, found, scope, settings.wall())
     # its kept answers are the installation's, repository's and permission set's, not the hourly token's (ADR-809)
     client = settings.client(grant.token, f"installation:{grant.installation_id}", cache_key=grant.cache_key)
+    if reader is not None and reader.cache_key is not None:
+        client.read_with(reader.token, reader.cache_key)
     client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
     client.app_permissions, client.app_lacking = dict(grant.permissions), grant.lacking
     async with client:
@@ -142,6 +147,8 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
         except GitHubError as error:
             if error.kind == "unauthorized":
                 tokens.drop(grant.token)
+                if reader is not None:
+                    tokens.drop(reader.token)
             raise
 
 

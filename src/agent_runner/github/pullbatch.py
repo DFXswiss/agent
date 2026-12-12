@@ -23,8 +23,15 @@ after the query (`quota.ResponseCache.generation`) ends them: every later read o
 **REST stays the fallback.** Nothing is given from the batch - the caller reads with REST as before - when: no round
 is running; the query failed (any GitHub failure, a refusal of the budget scheduler included, or an answer outside the
 form); GitHub answered the repository or a pull request with an error or `null` (not found, not accessible to the
-token); a pull request's `mergeable` is still `UNKNOWN` for a caller that reads it (`settled`); or a branch is not the
-base or head branch of a wanted pull request of the repository.
+token); or a branch is not the base or head branch of a wanted pull request of the repository.
+
+**`mergeable` while GitHub computes it** (ADR-1052 section 3). After a move of the base GitHub has not computed `mergeable` of the
+open pull requests yet (`UNKNOWN`); the query has started it. A caller that reads `mergeable` (`settled`) - the
+conflict watch - then gets it as a REST read would: the round asks the query again for the repository's open pull
+requests whose `mergeable` is unknown after 1 s and after another 2 s (`REREAD_DELAYS`, once per repository and key
+for every caller, `Batch.settle`), and passes on an answer that is still unknown after that as `null`, as REST does
+after its third read. Before, each such pull request was read again with REST, up to three counted `core` requests per
+pull request and move of the base. A failure of such a query leaves those pull requests to REST.
 """
 
 from __future__ import annotations
@@ -42,6 +49,9 @@ from agent_runner.github import gitobj
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.rules import branch_valid
 
+REREAD_DELAYS = (1.0, 2.0)
+"""Seconds before the query asks again for the open pull requests whose `mergeable` GitHub had not settled (as
+`pulls.REREAD_DELAYS` reads such a pull request again with REST)."""
 MAX_PULLS = 50
 """Pull requests per query; a repository with more wanted ones gets one query per `MAX_PULLS`."""
 NAME = "BackgroundPulls"
@@ -74,6 +84,9 @@ class Facts:
     pulls: dict[int, dict[str, Any]] = field(default_factory=dict)
     settled: dict[int, bool] = field(default_factory=dict)
     refs: dict[str, str] = field(default_factory=dict)
+    asked: bool = False
+    """The query asked again after `REREAD_DELAYS` for the pull requests GitHub had not settled (`Batch.settle`):
+    what is still unknown is passed on as `null`, as REST does after its last read."""
 
 
 def _oid(value: object) -> str | None:
@@ -139,6 +152,8 @@ class Batch:
     wanted: dict[str, set[int]] = field(default_factory=dict)
     """Repository (lower case) -> numbers of its wanted pull requests."""
     loads: dict[tuple[str, str], asyncio.Future[Facts | None]] = field(default_factory=dict)
+    settles: dict[tuple[str, str], asyncio.Future[bool]] = field(default_factory=dict)
+    """The asks again of a repository and key for the pull requests GitHub had not settled (`settle`)."""
     queries: int = 0
     """The queries the round sent (the monitoring of the meter counts them too, as `POST /graphql`)."""
 
@@ -169,9 +184,12 @@ class Batch:
         return found
 
     async def _load(self, client: GitHubClient, repo: str) -> Facts | None:
-        owner, name = repo.split("/", 1)
-        numbers = sorted(self.wanted[repo.lower()])
         found = Facts(client.cache.generation(f"/repos/{repo.lower()}"))
+        return found if await self._ask(client, repo, sorted(self.wanted[repo.lower()]), found) else None
+
+    async def _ask(self, client: GitHubClient, repo: str, numbers: list[int], found: Facts) -> bool:
+        """Ask the query for `numbers` of `repo` and keep what it answered in `found`; False when a query failed."""
+        owner, name = repo.split("/", 1)
         for start in range(0, len(numbers), MAX_PULLS):
             part = numbers[start : start + MAX_PULLS]
             variables: dict[str, object] = {"owner": owner, "name": name}
@@ -180,10 +198,10 @@ class Batch:
             try:
                 data, _errors = await client.graphql_read(query(len(part)), variables)
             except GitHubError:
-                return None  # any failure, the scheduler's refusal included: REST for the whole repository
+                return False  # any failure, the scheduler's refusal included: REST for the whole repository
             repository = data.get("repository") if isinstance(data, dict) else None
             if not isinstance(repository, dict):
-                return None  # GitHub does not show this repository to the token: REST, which names the refusal
+                return False  # GitHub does not show this repository to the token: REST, which names the refusal
             for index, number in enumerate(part):
                 answered = rest(repo, repository.get(f"p{index}"))
                 if answered is None or answered[0]["number"] != number:
@@ -192,7 +210,34 @@ class Batch:
                 found.pulls[number], found.settled[number] = pull, settled
                 for ref, oid in refs.items():
                     found.refs.setdefault(ref, oid)
-        return found
+        return True
+
+    async def settle(self, client: GitHubClient, repo: str, found: Facts) -> Facts | None:
+        """`found` after the query asked again for the open pull requests whose `mergeable` GitHub had not settled
+        (module docstring, "`mergeable` while GitHub computes it"): once per repository and key, every other caller
+        waits for it; None when such a query failed (REST for those pull requests)."""
+        key = (client.cache_key, repo.lower())
+        running = self.settles.get(key)
+        if running is None:
+            running = asyncio.get_running_loop().create_future()
+            self.settles[key] = running
+            done = False
+            try:
+                done = await self._settle(client, repo, found)
+            finally:
+                running.set_result(done)
+        return found if await asyncio.shield(running) else None
+
+    async def _settle(self, client: GitHubClient, repo: str, found: Facts) -> bool:
+        for delay in REREAD_DELAYS:
+            open_ = [n for n, pull in sorted(found.pulls.items()) if pull["state"] == "open" and not found.settled[n]]
+            if not open_:
+                break
+            await client.sleep(delay)
+            if not await self._ask(client, repo, open_, found):
+                return False
+        found.asked = True
+        return True
 
 
 ROUND: ContextVar[Batch | None] = ContextVar("github_pull_batch", default=None)
@@ -211,15 +256,18 @@ def running(batch: Batch) -> Iterator[Batch]:
 
 async def pull(client: GitHubClient, repo: str, number: int, *, settled: bool = True) -> dict[str, Any] | None:
     """The pull request from the round's batch in the form of `GET /pulls/{n}` (a copy of its own), None when the
-    caller reads it with REST (module docstring); `settled`: the caller reads `mergeable`, so an open pull request whose
-    `mergeable` GitHub had not settled is read with REST (which reads it again until it is)."""
+    caller reads it with REST (module docstring); `settled`: the caller reads `mergeable`, so for an open pull request
+    whose `mergeable` GitHub had not settled the query is asked again first (`Batch.settle`)."""
     batch = ROUND.get()
     found = None if batch is None else await batch.facts(client, repo)
-    if found is None or number not in found.pulls:
+    if batch is None or found is None or number not in found.pulls:
         return None
+    if settled and found.pulls[number]["state"] == "open" and not found.settled[number] and not found.asked:
+        if await batch.settle(client, repo, found) is None:
+            return None  # the query failed: REST, which reads it again until GitHub settled it
+        if client.cache.generation(f"/repos/{repo.lower()}") != found.generation:
+            return None  # a write of this daemon to the repository meanwhile: REST again
     answer = found.pulls[number]
-    if settled and answer["state"] == "open" and not found.settled[number]:
-        return None
     client.meter.count("POST /graphql", "batched")
     return copy.deepcopy(answer)
 
