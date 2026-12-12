@@ -12,6 +12,14 @@ lists every hour, also one without use, and `lines`: the same tokens per line of
 `view`, the lines of `subscriptions summary`, and `other`, the user's own use of subscriptions the page does not list;
 `provider`), one value per hour. The answer is the hub's with the range, `total` (the sum of the hours) and per line its
 `total`; an older hub sends no lines (none are given). A malformed answer of the hub is `response_invalid`.
+
+`subscriptions workspace-hours --org <org> [--range] [--minute]` (WS-HOURS, ADR-896 section 8; twin of
+`web/src/core/subscriptions/workspace-hours.ts` and the chart of a workspace on "My subscriptions") reads `GET
+/v1/orgs/{org}/usage/hours` for the same span: per hour the tokens of every session of the organization on any access,
+the hub's `total`, `people` (one line per person, the largest first), `categories` (one line per access kind) and
+`people_rest` / `categories_rest` (the hub's sum of the lines after the first three of a split with more than four,
+else null) - all figures the hub's, checked and given as they are. Any active member may read it; for anybody else, and
+while the hub has the feature `workspace_usage` off, the hub answers `404 not_found`.
 """
 
 from __future__ import annotations
@@ -24,6 +32,8 @@ from urllib.parse import urlencode
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
+from agent_platform.eventio import uuid_argument
+from agent_platform.hub import segment
 from agent_platform.inbox import now_ms
 from agent_platform.modelaccess import parsed_time
 from agent_platform.subsummary import DEFAULT_RANGE, RANGES
@@ -34,6 +44,10 @@ MINUTES = range(0, 60, 5)
 """The minutes an hour can begin with: the hub's slots of five minutes."""
 CATEGORIES = ("workspace", "view", "other")
 """The lines of the answer (ADR-896): the categories of "My subscriptions" and the user's use of the others."""
+ACCESS = ("pool", "shared", "own_subscription", "own_key", "platform", "unknown")
+"""The access kinds of the workspace's answer (`agent_hub.subscriptions.tokens.ACCESS`, ADR-896 section 8)."""
+REST_LEAST = 2
+"""The fewest lines a sum of further lines stands for (`people_rest`, `categories_rest`)."""
 
 
 def local_minute(now: int) -> int:
@@ -81,14 +95,7 @@ def _line(value: object, hours: int) -> dict[str, Any]:
 
 def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]:
     """`subscriptions hours` (module docstring)."""
-    if range_id not in RANGES:
-        raise PlatformError("invalid_argument", reason="range")
-    now = now_ms()
-    shift = local_minute(now) if minute is None else minute
-    if shift not in MINUTES:
-        raise PlatformError("invalid_argument", reason="minute")
-    since = hour_start(now - RANGES[range_id][0] * 1000, shift)
-    query = {"since": _text(since), "until": _text(now), "minute": str(shift)}
+    shift, query = _span(range_id, minute)
     answer = account.call("GET", f"/v1/me/subscriptions/usage/hours?{urlencode(query)}")
     listed = answer.get("hours")
     if not isinstance(listed, list) or any(parsed_time(answer.get(name)) is None for name in ("since", "until")):
@@ -108,8 +115,89 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
     }
 
 
+def _span(range_id: str, minute: int | None) -> tuple[int, dict[str, str]]:
+    """The minute the hours begin at and the query of the span of `range_id` up to now (module docstring)."""
+    if range_id not in RANGES:
+        raise PlatformError("invalid_argument", reason="range")
+    now = now_ms()
+    shift = local_minute(now) if minute is None else minute
+    if shift not in MINUTES:
+        raise PlatformError("invalid_argument", reason="minute")
+    since = hour_start(now - RANGES[range_id][0] * 1000, shift)
+    return shift, {"since": _text(since), "until": _text(now), "minute": str(shift)}
+
+
+def _counts(value: object, hours: int) -> list[int]:
+    if not isinstance(value, list) or len(value) != hours:
+        raise unverified("response_invalid")
+    return [_count(item) for item in value]
+
+
+def _split_line(value: object, key: str, valid: Any, hours: int) -> dict[str, Any]:
+    """A line of a split of the workspace's answer: its key (`user_id`, `category`), the hub's total, one count per
+    hour."""
+    if not isinstance(value, dict) or not valid(value.get(key)):
+        raise unverified("response_invalid")
+    return {key: value[key], "total": _count(value.get("total")), "tokens": _counts(value.get("tokens"), hours)}
+
+
+def _rest(value: object, hours: int) -> dict[str, Any] | None:
+    """The hub's sum of the further lines of a split (at least two), or None."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or _count(value.get("count")) < REST_LEAST:
+        raise unverified("response_invalid")
+    return {
+        "count": value["count"],
+        "total": _count(value.get("total")),
+        "tokens": _counts(value.get("tokens"), hours),
+    }
+
+
+def _person(value: object) -> bool:
+    return isinstance(value, str) and value != ""
+
+
+def _access(value: object) -> bool:
+    return value in ACCESS
+
+
+def workspace_hours(account: Account, org: str, range_id: str, minute: int | None) -> dict[str, Any]:
+    """`subscriptions workspace-hours` (module docstring): the hub's answer for the workspace `org` as it is, checked;
+    every figure and every sum is the hub's."""
+    shift, query = _span(range_id, minute)
+    path = f"/v1/orgs/{segment(uuid_argument(org))}/usage/hours?{urlencode(query)}"
+    answer = account.call("GET", path)
+    listed, people, kinds = answer.get("hours"), answer.get("people"), answer.get("categories")
+    if (
+        not isinstance(listed, list)
+        or not isinstance(people, list)
+        or not isinstance(kinds, list)
+        or any(parsed_time(answer.get(name)) is None for name in ("since", "until"))
+    ):
+        raise unverified("response_invalid")
+    found = [_hour(item) for item in listed]
+    return {
+        "org": org,
+        "range": range_id,
+        "since": answer["since"],
+        "until": answer["until"],
+        "minute": shift,
+        "total": _count(answer.get("total")),
+        "hours": found,
+        "people": [_split_line(item, "user_id", _person, len(found)) for item in people],
+        "categories": [_split_line(item, "category", _access, len(found)) for item in kinds],
+        "people_rest": _rest(answer.get("people_rest"), len(found)),
+        "categories_rest": _rest(answer.get("categories_rest"), len(found)),
+    }
+
+
 def _hours(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return hours(account, args.range, args.minute)
+
+
+def _workspace_hours(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    return workspace_hours(account, args.org, args.range, args.minute)
 
 
 def register(tree: Tree) -> None:
@@ -122,6 +210,26 @@ def register(tree: Tree) -> None:
         example="agent-platform subscriptions hours --range 24h",
         words="tokenverbrauch stunde balken diagramm abos tokens per hour hourly bar chart usage subscriptions",
     )
+    sub.add_argument("--range", default=DEFAULT_RANGE, help="1h, 5h, 24h (default), 7d, 30d or 90d")
+    sub.add_argument(
+        "--minute",
+        type=int,
+        default=None,
+        help="the minute after the full UTC hour the hours begin at (0 to 55 in steps of 5; default: the local zone's)",
+    )
+    sub = tree.command(
+        group,
+        "workspace-hours",
+        _workspace_hours,
+        "the tokens of every session of a workspace per hour, per person and per access kind (any member; feature "
+        '"workspace_usage")',
+        example="agent-platform subscriptions workspace-hours --org <org_id> --range 24h",
+        words=(
+            "tokenverbrauch gesamtverbrauch workspace stunde person zugang balken workspace total tokens per hour "
+            "per person per access whole organization usage"
+        ),
+    )
+    sub.add_argument("--org", required=True, help="the organization (workspace)")
     sub.add_argument("--range", default=DEFAULT_RANGE, help="1h, 5h, 24h (default), 7d, 30d or 90d")
     sub.add_argument(
         "--minute",

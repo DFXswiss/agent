@@ -352,7 +352,7 @@ def test_the_file_changes_of_a_run_carry_one_time(volume_module: ModuleType) -> 
     org.keys = {("wg", org.wg, 1): b"k" * 32}
     org.add("genesis", founder, subject=founder.id, pub=founder.identity.public(), default_wg=org.wg, private=False)
     task, session = str(volume_module.uuid7()), str(volume_module.uuid7())
-    file = {"path": "a.txt", "op": "write", "sha256": "0" * 64, "size": 1, "patch": "+a"}
+    file = {"path": "a.txt", "op": "write", "sha256": "0" * 64, "size": 1}
     status = {"state": "failed", "reason": "oom"}
     kinds = [
         ("session.status", status, session, ""),

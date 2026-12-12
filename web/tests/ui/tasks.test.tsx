@@ -1065,6 +1065,36 @@ describe('task page', () => {
     );
   });
 
+  it('notes a start ended on a device without the chosen model, not a device failure (ADR-641)', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'starting' }) as TaskRow;
+    putTasks(t.store, [row]);
+    const ended = '0190f000-0000-7000-8000-0000000000c1';
+    putSession(
+      t.store,
+      sessionRow(t, { state: 'requested', failover_of: ended, model_outdated: true }) as never,
+      [],
+      0,
+    );
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'en');
+    const note = screen.getByTestId('task.model-outdated');
+    expect(note).toHaveAttribute('data-from', ended);
+    expect(note).toHaveTextContent('Continued on a device that runs the chosen model');
+    expect(screen.queryByTestId('task.device-failure.failover')).toBeNull();
+    expect(screen.queryByTestId('task.move')).toBeNull();
+    // only the value true counts: anything else, also from older hubs, is a device failure as before
+    act(() =>
+      putSession(
+        t.store,
+        sessionRow(t, { state: 'requested', failover_of: ended, model_outdated: 'yes' }) as never,
+        [],
+        0,
+      ),
+    );
+    expect(screen.queryByTestId('task.model-outdated')).toBeNull();
+    expect(screen.getByTestId('task.device-failure.failover')).toHaveTextContent('Continued after a device failure');
+  });
+
   it('notes a cut turn repeated on the same device without a move (ADR-631 section 6 step 4)', async () => {
     const t = await taskWorld();
     const cutOne = '0190f000-0000-7000-8000-0000000000b1';

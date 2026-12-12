@@ -683,7 +683,9 @@ def test_get_pull_request_reads_mergeable_again_and_passes_null_on(store_dsn: st
             env.hub.records[(ALICE, "github")] = make_record(identity_body(token=TOKEN))
             await env.add_ck()
             gh.faults({"route": PULL_ROUTE, "kind": "mergeable_unknown", "times": 3})
-            result = await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": REPO, "number": 1}))
+            # REST's reads again (a brief read asks GraphQL first, ADR-1052 section 2; `test_quota_app_reads.py`)
+            params = {"repo": REPO, "number": 1, "brief": False}
+            result = await EXECUTORS["github.get_pull_request"](context_for(env, params))
             result_ok("github.get_pull_request", result)
             assert (result["mergeable"], result["mergeable_state"]) == (None, "unknown")
             assert env.clock.sleeps == [1.0, 2.0]

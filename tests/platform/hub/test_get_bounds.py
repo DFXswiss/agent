@@ -127,6 +127,12 @@ BOUNDS: dict[str, str] = {
     "/v1/me/subscriptions/usage/hours": (
         "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
     ),
+    # WS-HOURS (ADR-896 section 8), agent_hub.subscriptions.tokens.answer
+    "/v1/orgs/{org}/usage/hours": (
+        "structural: one row per hour of a span of at most 92 days (at most 2209), one line per person of the"
+        " organization who used it in the span (the membership, complete by design like /v1/orgs/{org}) and per access"
+        " kind (closed list), each line the numbers of those hours"
+    ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
         " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"

@@ -1,0 +1,6 @@
+{
+  "summary": "A session.tool record keeps the facts of a call only: no result text, an optional line count result_lines and the fact refused_by_kernel; a session.file record has no patch.",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}
