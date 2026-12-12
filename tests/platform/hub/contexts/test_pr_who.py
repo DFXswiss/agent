@@ -5,7 +5,6 @@ speed bound of the lookup."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID
@@ -16,7 +15,7 @@ from agent_hub.contexts import who
 from agent_hub.crypto import context
 from agent_hub.operations import limits
 from tests.platform.hub.agents.support import agent_client, stored_agent
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, rounds_within
 from tests.platform.hub.contexts.test_pr_involvement import done, involve, path, sealed, subagent
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
@@ -138,6 +137,51 @@ def test_an_agent_owner_names_its_person(checkpoints: Checkpoints, ops: Ops) -> 
     assert item["title"] is None
 
 
+def test_each_task_names_its_assignee_and_the_events_that_opened_it(checkpoints: Checkpoints, ops: Ops) -> None:
+    """PR-LIST-OPEN: the responsible person of a pull request is the task's assignee, else the person who opened the
+    task - the client reads it from the oldest `task.meta` events (`opened`, at most `OPENED_MAX`, oldest first,
+    exactly as stored) and `assignee_id`."""
+    scene, desk = ops.scene, ops.desk
+    task, _main, _review = created(checkpoints, ops, title=False)
+    titled(ops, task, who.OPENED_MAX + 1)
+    status, found = ask(scene.reader.browser, at(scene.wg))
+    assert status == 200
+    item = found["tasks"][0]
+    assert item["assignee_id"] is None
+    stored = desk.rows(
+        "SELECT scope_seq FROM hub.event WHERE task_id = %s AND kind = 'task.meta' ORDER BY scope_seq", UUID(task)
+    )
+    assert [event["scope_seq"] for event in item["opened"]] == [row[0] for row in stored[: who.OPENED_MAX]]
+    assert {event["event"]["header"]["author"] for event in item["opened"]} == {scene.writer.id}
+    assert item["title"]["scope_seq"] == stored[-1][0]
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", scene.reader.id, task)
+    assert ask(scene.reader.browser, at(scene.wg))[1]["tasks"][0]["assignee_id"] == scene.reader.id
+    # a task without a title event names no opener events
+    other, pusher = ops.session()
+    assert involve(ops, pusher, done(ops, pusher, "github.push"), "pushed") == (200, {"replayed": False})
+    tasks = {entry["task_id"]: entry for entry in ask(scene.reader.browser, at(scene.wg))[1]["tasks"]}
+    assert tasks[other]["opened"] == []
+
+
+def test_the_list_names_the_newest_title_of_each_listed_task(checkpoints: Checkpoints, ops: Ops) -> None:
+    """PR-LIST-OPEN: `GET /v1/workgroups/{wg}/pr-links` carries `titles` - per task of the page its newest `task.meta`
+    exactly as stored (null without one) - so a client names the listed tasks without reading every title event of the
+    workgroup."""
+    scene, desk = ops.scene, ops.desk
+    task, _main, _review = created(checkpoints, ops)  # two title events
+    titled(ops, task, 1)
+    path = f"/v1/workgroups/{scene.wg}/pr-links"
+    status, page = error(scene.reader.browser.get(path, params={"state": "open"}))
+    assert status == 200
+    newest = desk.rows("SELECT max(scope_seq) FROM hub.event WHERE task_id = %s AND kind = 'task.meta'", UUID(task))
+    assert list(page["titles"]) == [task]
+    assert page["titles"][task]["scope_seq"] == newest[0][0]
+    assert page["titles"][task]["event"]["header"]["task"] == task
+    # an empty page names no title
+    empty = error(scene.reader.browser.get(path, params={"state": "open", "task": new_id()}))[1]
+    assert (empty["items"], empty["titles"]) == ([], {})
+
+
 def test_a_workgroup_the_caller_does_not_read_is_never_looked_at(checkpoints: Checkpoints, ops: Ops) -> None:
     scene, desk = ops.scene, ops.desk
     hidden = hidden_workgroup(ops)
@@ -236,10 +280,12 @@ def test_the_lookup_answers_within_its_bound(checkpoints: Checkpoints, ops: Ops)
     # 30 workgroups of the org the reader does not read (their right check runs) and 30 unknown ones
     places += [at(hidden_workgroup(ops)) for _ in range(30)] + [at(new_id()) for _ in range(30)]
     assert ask(scene.reader.browser, *places)[0] == 200  # warm: the first read of a key writes its audit row
-    timings = []
-    for _ in range(5):
-        start = time.perf_counter()
+
+    def read() -> None:
         status, found = ask(scene.reader.browser, *places)
-        timings.append(time.perf_counter() - start)
         assert (status, len(found["places"]), len(found["unread"])) == (200, 1, 60)
-    assert sorted(timings)[len(timings) // 2] < BOUND_S, timings  # the median: one slow scheduling is no finding
+
+    # the median of five reads: one slow scheduling is no finding; a round slowed by the other workers of the parallel
+    # CI run is measured again (`rounds_within`), the bound unchanged
+    took = rounds_within(read, BOUND_S * 1000, percentile=50, warmup=0, runs=5)
+    assert took[-1] < BOUND_S * 1000, f"median per round {took} ms"

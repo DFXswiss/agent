@@ -253,6 +253,29 @@ def test_a_guest_without_the_host_bridge_reads_host_offline_as_upstream_error(ri
     run(rig, body)
 
 
+def test_a_guest_without_adr_983_reads_label_forbidden_as_params_invalid(rig: Rig) -> None:
+    """ADR-983 (`subagents.guest_features.LABELS`): a guest without the change knows no `label_forbidden`; it reads
+    `params_invalid` in `get_operation` and `list_operations`, a guest with the change the code itself."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "github.update_pull_request", error_code="label_forbidden")
+        error = {"code": "label_forbidden", "message": "Leave ci out of the labels."}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": op_id, "status": "failed", "error": error}
+            await op_records.update(conn, op_id, answer=answer)
+        found: list[object] = []
+        for changes in (["ADR-631", "HOST-BRIDGE"], ["ADR-631", "HOST-BRIDGE", "ADR-983"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (changes,))
+            found.append((await k.ok(sid, "get_operation", {"operation_id": op_id}))["error"])
+            found.append((await k.ok(sid, "list_operations"))["operations"][0]["error_code"])
+        older = {**error, "code": "params_invalid"}
+        assert found == [older, "params_invalid", error, "label_forbidden"]
+
+    run(rig, body)
+
+
 def test_the_older_forms_of_host_offline() -> None:
     """`without_host_codes` and `code_for` name `host_offline` `upstream_error` and leave the rest."""
     failed = {"operation_id": "x", "status": "failed", "error": {"code": "host_offline", "message": "m"}}

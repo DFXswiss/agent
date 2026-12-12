@@ -1,0 +1,10 @@
+{
+  "repo": "example-org/example-repo",
+  "title": "Login fails on Safari",
+  "body": "Steps to reproduce: ...",
+  "labels": [
+    "cic",
+    "ci-light",
+    "a ci"
+  ]
+}
