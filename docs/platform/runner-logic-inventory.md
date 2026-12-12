@@ -60,10 +60,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 78 | 192 |
-| total | 433 | 54 | 95 | 582 |
+| low | 92 | 22 | 79 | 193 |
+| total | 433 | 54 | 96 | 583 |
 
-582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
+583 items in 829 modules; 356 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -203,7 +203,7 @@ covers that.
 | GA-49 | high | moves | admit, policy-check | `src/agent_runner/github/merge.py` `guarded_push` (390) | refuses `github.push` to the repository's default branch while any merge criterion is active. | WP-29 |
 | GB-04 | high | moves | policy-check, rank, choose | `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872); `src/agent_runner/github/pull_status.py` `_migrations` (274-303) | whether a pull request is blocked for its migrations, which number or ID each file must take (`free`), which pull request keeps a shared ID (lowest number), and whether a rename is an allowed repair. | WP-28 |
 | GB-13 | high | moves | choose, policy-check, fallback | `src/agent_runner/github/ops.py` `data_client`, `_body`, `identity_body`, `identity_client`, `actor_client`, `client_of` (82-104, 201-257) | whether the operation acts with the resolved identity or the task owner's primary record, and refuses when the primary record or its owner changed since the pre-check. | WP-26 |
-| GB-28 | high | moves | admit, schedule, rank, measure-decide, threshold, local-state | `src/agent_runner/github/quota.py` `Budget.hold`, `Budget.low`, `Budget.fair`, `Budget.behind`, `Budget.spend`, `lane_of` (160-168, 202-276) | which request goes now and which waits: writes always, background work not below 30 %, reads not below 5 %, and below 50 % a session over its even share waits. | WP-30 |
+| GB-28 | high | moves | admit, schedule, rank, measure-decide, threshold, local-state | `src/agent_runner/github/quota.py` `Budget.hold`, `Budget.low`, `Budget.fair`, `Budget.behind`, `Budget.spend`, `lane_of` (160-168, 202-276) | which request goes now and which waits: writes always (sent once even at a closed rate gate), background work and reads not below the floors the hub decided on its view across the devices (ADR-1051, `agent_hub.github_budgets.view`), and only while the device holds no such view not below its own 40 % and 15 %; below 50 % a session over its even share of the sessions of every device waits. | WP-30 |
 | GB-34 | high | moves | elect, policy-check, local-state, retry-policy | `src/agent_runner/github/revoke.py` `remember`, `_skipped`, `revoke`, `subscribe` (56-116); `src/agent_runner/github/reconcile.py` `step` (20-21, 31) | whether a token is revoked at GitHub when its record is deleted: only by the device that minted it, only while that device is an eligible reader, never the operator's token or an App; a failed revocation is not retried (the hash is forgotten first). | WP-26 |
 | GB-35 | high | moves | local-state, fallback, choose | `src/agent_runner/github/selection.py` `store`, `enabled`, `choices`, `_task_choice`, `_child_choice`, `defaults` (97-197); `src/agent_runner/github/reconcile.py` `selection_step` (24-28, 31) | which identity a session acts with when the hub's last answer does not say: the stored answer stays without a desired state; an unlisted main session takes the task's identity from another session; an unlisted subagent takes the identity of its `subagent.request` or its parent's, else waits; a company record counts as enabled for every workgroup while the hub never sent the enablement list. | WP-26 |
 | GB-39 | high | moves | policy-check | `src/agent_runner/github/tarsafe.py` `protected`, `repack`, `_info` (100-102, 201-254) | which repository files are withheld from a session's workspace (the agent's instruction and configuration file names of `PROTECTED_SEGMENTS`, and `.gitconfig`) and kept unchanged by commits; links are skipped; modes are reduced to 0600/0700. | WP-27 |
@@ -608,6 +608,7 @@ covers that.
 | MQ-17 | low | moves | admit, threshold, policy-check | `src/agent_runner/ci/area.py` `Area._fixed_session` (570), `Area.browser` (589); `src/agent_runner/ci/setup.py` `AppSetup._person` (267), `person_needed` (144), `manifest` (120), `stored_state` (406) | the local controller may act in the platform browser only of a fixed task's open main session; the app's permissions and visibility; 30 minutes of waiting for a person. | WP-20 |
 | MQ-18 | low | moves | local-state, policy-check | `src/agent_runner/ci/controller.py` `target_of` (375), `Controller.audit_key` (448) | audit targets are HMACs under a random key that is new with every controller start, so the hub can neither name the pull request nor join rows across restarts or devices. | WP-20 |
 | MQ-52 | low | moves | schedule | `src/agent_runner/quota/further.py` `FurtherPoller.tick` (178-181) | before a measurement, re-seals a further subscription under the newest `CK` epoch the device holds, one try per 900 s. | WP-24 |
+| MQ-54 | low | stays | schedule, measure-decide | `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run` | the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`. No runner device runs it. | - |
 | RV-04 | low | moves | policy-check, choose | `src/agent_runner/mac/manager.py` `Macs.mac_of` (794) | that a subagent reaches only the Mac of its own session, and a main session its own, else the task's. | WP-05 |
 | RV-07 | low | moves | local-state, admit | `src/agent_guest/orchestrator.py` `Orchestrator.ended` (489), `Orchestrator.check` (506) | that the tool is stopped and its key deleted when the session is stopped or failed, or when a control process starts and the session does not run; that a claimed one of a paused session is kept. | WP-13 |
 | RV-08 | low | moves | measure-decide, fallback | `src/agent_guest/sessions.py` `SessionManager.reattach` (1233) | that a `sandbox_ready` session whose pending start was lost fails with `agent_start_failed`. | WP-10 |
@@ -909,6 +910,7 @@ covers that.
 | `src/agent_guest/profiles.py` | GU-03, GU-06 |
 | `src/agent_guest/prompts.py` | GU-18 |
 | `src/agent_guest/registry.py` | none - module discovery only |
+| `src/agent_guest/relay_grant.py` | none - opens the session grant with the boot key (a cryptographic format) |
 | `src/agent_guest/routing.py` | GU-14 |
 | `src/agent_guest/sandbox/__init__.py` | none - empty file |
 | `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement |
@@ -960,6 +962,7 @@ covers that.
 | `src/agent_runner/ci/area.py` | EA-03, EE-04, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17 |
 | `src/agent_runner/ci/attribution.py` | MQ-03 |
 | `src/agent_runner/ci/bounds.py` | MQ-05 |
+| `src/agent_runner/ci/budgets.py` | none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides) |
 | `src/agent_runner/ci/build.py` | none - the one fixed build command of ADR-865 section 3 (format) |
 | `src/agent_runner/ci/controller.py` | DW-01, EE-01, EE-02, EE-03, EE-04, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18 |
 | `src/agent_runner/ci/definition.py` | EE-02, MQ-06 |
@@ -1046,6 +1049,7 @@ covers that.
 | `src/agent_runner/crypto/platformkey.py` | CR-52, CR-53 |
 | `src/agent_runner/crypto/prnotice.py` | none - sealed notice format |
 | `src/agent_runner/crypto/recovery.py` | none - code and proof format |
+| `src/agent_runner/crypto/repos.py` | none - sealed format of the repository overview (ADR-1035) |
 | `src/agent_runner/crypto/request.py` | none - envelope format |
 | `src/agent_runner/crypto/runlog.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/signed.py` | none - sealed object shape |
@@ -1090,6 +1094,7 @@ covers that.
 | `src/agent_runner/github/artefacts.py` | GA-07 |
 | `src/agent_runner/github/automerge.py` | none - measures the facts of a pull request and carries out the merge the hub ordered (ADR-695 section 10; the hub decides) |
 | `src/agent_runner/github/branches.py` | GA-08 |
+| `src/agent_runner/github/budgets.py` | none - reports the GitHub budgets the device measured to the hub and keeps the view and floors the hub answers (ADR-1051; the hub decides) |
 | `src/agent_runner/github/bundle.py` | GA-09, GA-10 |
 | `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11 |
 | `src/agent_runner/github/client.py` | DW-02, GA-12, GA-13, GA-14, GA-15 |
@@ -1104,7 +1109,7 @@ covers that.
 | `src/agent_runner/github/gitobj.py` | none - hashing and parsing |
 | `src/agent_runner/github/gitwire.py` | none - wire parsing only |
 | `src/agent_runner/github/heavy.py` | none - docstring only, removed |
-| `src/agent_runner/github/hints.py` | none - routes the content-free hint `github_events` to the feed task |
+| `src/agent_runner/github/hints.py` | none - routes the content-free hints `github_events` and `repo_overview` to their tasks |
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
@@ -1124,6 +1129,7 @@ covers that.
 | `src/agent_runner/github/operator.py` | GB-09, GB-10, GB-11 |
 | `src/agent_runner/github/operator_audit.py` | GB-12 |
 | `src/agent_runner/github/ops.py` | GB-13, GB-14, GB-15, GB-16 |
+| `src/agent_runner/github/overview.py` | none - reads the entries the hub assigns at the timing the hub sends and applies the hub's class rule of ADR-1035 section 6; which of the hub's two intervals applies follows the webhook liveness of DW-02 |
 | `src/agent_runner/github/pages.py` | GB-17 |
 | `src/agent_runner/github/people.py` | GB-18 |
 | `src/agent_runner/github/precheck.py` | GB-19, GB-20 |
@@ -1270,6 +1276,7 @@ covers that.
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
 | `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
+| `src/agent_runner/model/relay.py` | none - carries out the hub's order in the relay form of ADR-538 section 3a: puts the grant the hub lists for the guest's boot key into the provisioning, reports the key the guest named (once per key, transport), and waits for the hub's answer for at most `GRANT_WAIT_S` (transport, `not-decisions.json`; the start then fails with the hub's code); the access, the model and the grant are the hub's and the central executor's |
 | `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |
 | `src/agent_runner/model/selection.py` | MQ-21, MQ-30 |
@@ -1411,6 +1418,17 @@ covers that.
 | `src/agent_runner/reconcile/wire.py` | none - parsing hub answers |
 | `src/agent_runner/reconcile/wraps.py` | SE-62 |
 | `src/agent_runner/registry.py` | none - extension discovery only (the reconcile step order is a code constant, the same on every device of one release) |
+| `src/agent_runner/relay/__init__.py` | none - package docstring |
+| `src/agent_runner/relay/book.py` | none - parsing of the hub's list and a lookup of the relay's state |
+| `src/agent_runner/relay/families.py` | none - the protocol of the provider families (a format) |
+| `src/agent_runner/relay/grants.py` | none - the session grant (a cryptographic format) |
+| `src/agent_runner/relay/keys.py` | none - says where a key comes from: the central secrets on a central executor, nothing while the hub names the function `secrets` (the hub's flag carried out), else the file as before |
+| `src/agent_runner/relay/loop.py` | MQ-54 |
+| `src/agent_runner/relay/resolver.py` | MQ-54 |
+| `src/agent_runner/relay/secrets.py` | MQ-54 |
+| `src/agent_runner/relay/server.py` | MQ-54 |
+| `src/agent_runner/relay/tasks.py` | MQ-54 |
+| `src/agent_runner/relay/wires.py` | none - the wires of the providers (a protocol format) |
 | `src/agent_runner/requests/__init__.py` | none - empty |
 | `src/agent_runner/requests/hints.py` | none - parsing hub hint |
 | `src/agent_runner/requests/reconcile.py` | none - step wiring only |
@@ -1550,11 +1568,11 @@ covers that.
 | `src/agent_runner/threads.py` | VM-57 |
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport) |
+| `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
+| `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76; `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |
 | `src/agent_runner/vaultuse/telegram.py` | none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off |
 | `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, through `operations/hold.py`, `decision_missing` without the hub's schedule) |
-| `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
 | `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
-| `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76; `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |
 | `src/agent_runner/vaultuse/web.py` | none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound |
 | `src/agent_runner/vm/__init__.py` | none - empty file |
 | `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06 |

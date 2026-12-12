@@ -17,6 +17,7 @@ the time the payload names (`sent_at`, for the lag). Everything else of the payl
   `pull_request.state`, time `pull_request.updated_at`.
 - `issue_comment`: number `issue.number` of a pull request's issue, time `comment.updated_at`.
 - `push`: head commit `after` (none for a deleted branch), time `head_commit.timestamp`.
+- `issues`: the repository only (ADR-1035: the count of open issues is read again).
 - `ping`: nothing.
 
 **Owner** (`owner_of`): the GitHub owner the delivery speaks for, in lower case - the owner part of
@@ -46,11 +47,12 @@ EVENTS = frozenset(
         "pull_request_review",
         "issue_comment",
         "push",
+        "issues",
         "ping",
     }
 )
-"""The events the platform subscribes to (the owner's checklist, ADR-798 A1.7); any other is acknowledged and
-dropped."""
+"""The events the platform subscribes to (the owner's checklist, ADR-798 A1.7; `issues` for the count of open issues of
+the repository overview, ADR-1035 section 3); any other is acknowledged and dropped."""
 PREFIX = "sha256="
 _HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")

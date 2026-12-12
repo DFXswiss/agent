@@ -116,7 +116,8 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 `agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
-`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**;
+`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
+§4.15e)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**. With ADR-563 the agent labels `agent-account\0` and
@@ -560,6 +561,24 @@ The hub only compares them (an ordered merge is carried out only when the device
 `facts_key` right before the merge call); like the conflict key they are runner-only and have no reference in
 `agent_hub/crypto`.
 
+### 4.11c Sealed fields of the repository overview **(new, ADR-1035)**
+
+Every key derives from the workgroup key `WK_e` of the watched entry's workgroup; `agent_runner.crypto.repos` and
+`web/src/core/crypto/repos.ts` implement them (the hub never opens them, no reference in `agent_hub/crypto`):
+
+- `k_rw = HKDF(WK_e, info=P‖"repo-watch")`: the name of a watched repository, `canonical({"repo": "<owner>/<name>"})`
+  zero-padded to 160 bytes, `sealed = b64u(nonce(12) ‖ AES-256-GCM(k_rw, padded, AAD))`,
+  `AAD = P‖"repo-watch\0"‖org‖"\0"‖wg‖"\0"‖epoch‖"\0"‖watch_id` (the client makes the entry's ID);
+- `k_rp = HKDF(WK_e, info=P‖"repo-pull")`: the body of a pull request, body JSON (sorted keys, no whitespace, UTF-8) of
+  `{author, base, head, number, repo, title, updated_at}` with the title cut to 300 characters, zero-padded to a multiple
+  of 256 bytes (at most 2048), `AAD = P‖"repo-pull\0"‖watch_id‖"\0"‖epoch‖"\0"‖tag`, sealed under the entry's epoch;
+- `k_rt = HKDF(WK_e, info=P‖"repo-pull-tag")`: `tag = b64u(HMAC-SHA256(k_rt, canonical({"number": n, "repo":
+  "<owner>/<name>"})))` with the repository in lower case; an opened body whose recomputed tag is not the row's is
+  `header_invalid`;
+- `k_rf = HKDF(WK_e, info=P‖"repo-pull-fp")`: `fp = b64u(HMAC-SHA256(k_rf, body))` over the unpadded body.
+
+A text of another form is `header_invalid`, one that does not open `decrypt_failed`.
+
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
@@ -759,6 +778,57 @@ item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
   one copy per certification, so an executor certified again with new keys gets a copy it can open.
 - From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then
   ends with the re-sealing that step describes.
+
+### 4.15d Session grant of the central model relay **(new, ADR-538 §3a, step P3 part 2, rule E-62)**
+
+The token with which the gateway of one session reaches the central model relay; issued by the central executor,
+sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner, which cannot open it
+(`agent_runner.relay.grants`, `agent_guest.relay_grant`):
+
+- **Document.** Body JSON (§1) `{"device_id", "executor", "family", "grant_id", "issued_at", "relay", "session_id",
+  "token", "v": 1, "wire"}`: `grant_id`, `session_id`, `device_id` (the session's runner device) and `executor` (the issuing
+  central executor) UUIDv7; `family` and `wire` the session's provider family and its wire (ADR-538 §3a); `relay` the
+  relay's base URL (`https`, or `http` to a loopback double in tests); `token` b64u of 32 random bytes; `issued_at` a
+  time of §1. Any other key, version or form is refused at the guest (below).
+- **Sealing.** The single-shot HPKE seal of §1 to the boot key named in the grant order, `enc(32) ‖ ct`, empty AAD,
+  `info = P‖"relay-grant\0"‖session_id` (the ASCII of the UUID), so a grant sealed for one session does not open as
+  another session's. A seal the boot key of this start cannot open (the open fails as §4.15b, `hpke_short`,
+  `decrypt_failed`: a grant for an earlier boot key) is answered `200 {"grant": "stale", "boot_key"}` with the guest's
+  current key, which the runner keeps as a start answer's (`runner.session.boot_key`) and reports (`relay_key`); a
+  document that opens but is not a grant of this session and
+  grant ID (another session, another grant ID, another key set, version or form) is `400 request_invalid` with the
+  pointer `/relay/sealed` (05-runner.md §10.2a, `agent_guest.control_routes.credential`).
+- **At the relay.** The central executor keeps `SHA-256(token)` only, with the session, the boot key and the times
+  (`runner.relay_grant`); a request carries `Authorization: Bearer <b64u(token)>` and is matched by the hash in
+  constant time. The token is never logged, journaled or written by the guest (memory of the API process only, as a
+  credential, 05-runner.md §10.2).
+- **Not authenticated**, as §4.15b says for every item sealed to the boot key: what a grant authorizes is decided by
+  the relay, which accepts only a token it issued for a session the hub lists, never by the fact that it opens.
+- **Vectors.** `contracts/vectors/relay-grant.json`: a boot key, a sealed grant and its document (open only; HPKE
+  sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
+  error.
+
+### 4.15e Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
+
+A secret of the operator - the platform key of DFX access, the management key of the DFX key issuer, a token of the
+operator's pool - sealed to the central executors and to nobody else (`agent_hub.central.secretformat`,
+`agent_runner.relay.secrets`). Before P5 "sealed to the central executor" means one entry per certified central
+executor, sealed to its device `kem` (ADR-538 §1); never to the platform key of §4.15, which every runner device holds
+until P6.
+
+- **Fields.** `{created_at, device, id, kind, name, version}`: `kind` `platform_model_key` (name `platform`),
+  `platform_management_key` (name `management`) or `operator_subscription` (name the label of the pool entry,
+  `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
+  `device` the recipient; `created_at` a time of §1. Anything else is `header_invalid`.
+- **Body.** Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
+  also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
+- **Sealing.** The single-shot HPKE seal of §1 to the recipient's device `kem` from the verified platform log, empty
+  AAD, `info = P‖"central-secret\0"‖canonical(fields)`.
+- **Signature.** Ed25519 of the platform root over `P‖"central-secret-sig\0"‖canonical({...fields, sealed})`: only the
+  operator authors one; the hub stores only items whose signature verifies and whose recipient is a valid central
+  executor now (§4.15a), and the recipient takes only such items addressed to itself.
+- **Vectors.** `contracts/vectors/central-secret.json` (`contracts/tools/make_relay_grant_vectors.py`): one item with
+  fixed keys, its opened body, and the refused cases.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
@@ -1288,6 +1358,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | Agent vault (ADR-101, ADR-904 S1a): per item its collection (scope and ID, so the number of items of a user's personal collection), kind, version, key epoch, expiry, policy (workgroup and task IDs, tool names), revocation, who wrote, changed and revoked it and when; per use the device, task, workgroup, tool and the reason of a refusal (`vault.use`); per web request with an item (ADR-904 S1b, `vault.web_request`) the operation, the item's scope, the method, the host, the HTTP status and the bytes read; per release into the VMs of a task (ADR-904 S1c, S1d) the task, its end, who set it, whether SSH needs a confirmation per session and the sessions confirmed; per SSH forwarding into a job (`vault.ssh`) the job, the item's scope, the count of its host entries, the connections, signatures and refusals and how it ended; never the name, purpose, tags or a field (a key or a host key among them), nor the path, query, headers or body of a request | routing, rights, policy, audit |
 | Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log); the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`) | direct admission without consent steps; the name of a device without a label |
 | Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b; never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`; never repository, number, branch, path or text | the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session) |
+| Repository overview (ADR-1035): per watched entry its ID, organization, workgroup, epoch, the sealed name (§4.11c), who added and removed it and when, the time, device and error code of the newest report; per repository snapshot whether it is private, the count of open issues and the CI state (`success`, `failure`, `pending`, `none` or absent) of `develop`, `staging` and `main`; per version of a pull request its opaque tag, `state`, `class`, `draft`, `release`, `counted`, `ci`, `mergeable`, `review`, the epoch, the sealed body, the opaque `fp` and the opaque `pr_link` tags of the pull request (which tie it to a task's link, ADR-608); every change (`opened`, `merged`, `closed`, a class change, a branch's CI change) with its time; never a repository, number, title, author or branch name | counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request |
 | GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends; per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason. The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15) | verifying GitHub's deliveries, replay guard, the feed of the platform devices, monitoring |
 | Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a); per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason) | storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task |
 | Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object | storage, quotas, removal of abandoned uploads |

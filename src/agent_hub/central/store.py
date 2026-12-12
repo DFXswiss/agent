@@ -28,7 +28,16 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
   of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`);
 - `measurement` (`central.measurement`, step P2): the election of the device that measures and renews an owner's
   subscriptions runs among such executors only (`measuring`, `agent_hub.usage.polling`), and the runner devices of
-  the platform hand their pending renewals to them (`agent_hub.central.renewals`).
+  the platform hand their pending renewals to them (`agent_hub.central.renewals`);
+- `relay` (`central.relay`, ADR-538 section 3a): the central model relay - the hub lists the sessions whose grants it
+  issues and serves, and stores the grants (`agent_hub.central.relay`);
+- `secrets` (`central.secrets`, ADR-538 sections 2 and 5): the operator's secrets sealed to the central executors
+  (`agent_hub.central.secrets`) - the platform key, the management key of the DFX key issuer and the operator's pool;
+  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named.
+
+The reader of the repository overview (`central.repo_overview`, ADR-1035) is chosen among the valid central executors
+by `agent_hub.repos.store.reader_of`; it is no function of the flag (every runner announces the feature, the hub
+assigns it only to a valid central executor).
 
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
@@ -50,7 +59,7 @@ the same holds for the mailbox of a writing mail operation (`mailboxes.store.use
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -68,11 +77,17 @@ from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
 REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
+RELAY, SECRETS = "relay", "secrets"
+PLATFORM_KEYS = ("platform_management_key", "platform_model_key")
+"""The kinds of central secret (`agent_hub.central.secretformat`) an executor must hold before the hub names `secrets`:
+the management key of the DFX key issuer and the platform key whose spend is measured."""
 FEATURES = {
     REQUESTS: "central.requests",
     OPERATIONS: "central.operations",
     PULL_OUTCOMES: "central.pull_outcomes",
     MEASUREMENT: "central.measurement",
+    RELAY: "central.relay",
+    SECRETS: "central.secrets",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"
@@ -138,6 +153,32 @@ def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID
     return _announced(connection, executors(connection, root_key), FEATURES[function])
 
 
+def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, online_seconds: int) -> list[UUID]:
+    """The devices among `devices` that are online at `now`, by ID: a live connection (`hub.device_presence`,
+    `disconnected_at` NULL) with a heartbeat within `online_seconds` (`AGENT_HUB_DEVICE_ONLINE_SECONDS`), the presence
+    rule of `agent_hub.stream.presence.online_devices`. The one online check of the central executors: the routing of
+    an operation (`route_operation`), the relay (`agent_hub.central.relay.serves`) and the function `secrets`
+    (`functions`) - a crashed or disconnected executor keeps its certificate and its announced features, but takes
+    nothing (ADR-538 section 1: any executor answers, none strands work)."""
+    from agent_hub.stream import presence  # noqa: PLC0415 - the stream area imports the device areas
+
+    wanted = sorted(set(devices))
+    found = presence.online_devices(connection, wanted, now, online_seconds)
+    return [device for device in wanted if device in found]
+
+
+def holds_platform_keys(connection: Connection, device: UUID) -> bool:
+    """`device` holds the newest version of both the platform key and the management key in `hub.central_secret`
+    (metadata only: kind, version and recipient; the hub opens nothing)."""
+    rows = connection.execute(
+        "SELECT DISTINCT s.kind FROM hub.central_secret s"
+        " JOIN (SELECT id, max(version) AS version FROM hub.central_secret GROUP BY id) n"
+        " ON n.id = s.id AND n.version = s.version WHERE s.device_id = %s AND s.kind = ANY(%s)",
+        (device, list(PLATFORM_KEYS)),
+    ).fetchall()
+    return {row[0] for row in rows} == set(PLATFORM_KEYS)
+
+
 def measuring(connection: Connection, root_key: bytes | None) -> list[UUID]:
     """The valid central executors that take the measurement and renewal of subscriptions (ADR-538 step P2), by ID;
     none while the hub's root key is not bound yet (`agent_hub.usage.binding`)."""
@@ -150,12 +191,30 @@ def is_platform_device(connection: Connection, device: UUID) -> bool:
     return row is not None and row[0] == "platform"
 
 
-def functions(connection: Connection, device: UUID, root_key: bytes) -> list[str]:
-    """The functions that run centrally for `device` (sorted): none for a device of an organization (D-538-1)."""
+def functions(
+    connection: Connection, device: UUID, root_key: bytes, *, now: datetime, online_seconds: int
+) -> list[str]:
+    """The functions that run centrally for `device` (sorted): none for a device of an organization (D-538-1).
+    `secrets` only while a valid central executor that announced `central.secrets` is online and holds the newest
+    version of both the platform key and the management key (`holds_platform_keys`): before the operator imported
+    them, the runner devices keep issuing DFX keys and measuring the spend with their own files (ADR-538 section 7
+    item 4). `relay` only while a valid central executor that announced `central.relay` is online (`online`): when the
+    only one crashed, the runners provision their sessions directly again (`agent_runner.model.relay`) instead of
+    waiting for a grant nobody issues, and return to the relay once an executor is online again (ADR-538 section 3a)."""
     if not is_platform_device(connection, device):
         return []
     valid = executors(connection, root_key)
-    return sorted(name for name, feature in FEATURES.items() if _announced(connection, valid, feature))
+    found = {
+        name
+        for name, feature in FEATURES.items()
+        if name not in (SECRETS, RELAY) and _announced(connection, valid, feature)
+    }
+    if online(connection, serving(connection, root_key, RELAY), now=now, online_seconds=online_seconds):
+        found.add(RELAY)
+    holders = online(connection, serving(connection, root_key, SECRETS), now=now, online_seconds=online_seconds)
+    if any(holds_platform_keys(connection, holder) for holder in holders):
+        found.add(SECRETS)
+    return sorted(found)
 
 
 # -- the certificate ------------------------------------------------------------------------------------------------
@@ -249,19 +308,18 @@ def route_operation(
         return None
     if not _announced(connection, [device], HANDOVER):
         return None
-    candidates = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
+    serving_now = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
+    candidates = online(connection, serving_now, now=now, online_seconds=online_seconds)
     if not candidates:
         return None
     row = connection.execute(
         "SELECT d.id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
-        " JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL AND d.id = ANY(%s::uuid[])"
-        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
         " ORDER BY d.id LIMIT 1",
-        (wg_id, [str(found) for found in candidates], now - timedelta(seconds=online_seconds)),
+        (wg_id, [str(found) for found in candidates]),
     ).fetchone()
     return None if row is None else cast(UUID, row[0])
