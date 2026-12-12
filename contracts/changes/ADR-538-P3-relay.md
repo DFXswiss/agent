@@ -71,7 +71,7 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
   the newest version of both the platform key and the management key: a runner device of the platform stops issuing DFX keys (`dfx_key_state
   {issuer: false}`) and measuring the platform key's spend while it is named.
 - `api/me-devices.response.json`: `features` of a device takes up to 40 tokens (before 32;
-  `agent_hub.device.features.MAX_FEATURES`): a fully set up central executor with the relay's settings announces 33
+  `agent_hub.device.features.MAX_FEATURES`): a fully set up central executor with the relay's settings announces 34
   (the two `sync.ws.CENTRAL_FEATURES` and the two `sync.ws.RELAY_FEATURES` among them).
 - Audit actions `read.platform.central_secrets`, `read.device.central_secrets` (group `read`, empty detail).
 - Operator command `agent-hub platform secret --kind platform-key|management-key|pool [--name LABEL --owner USER]
