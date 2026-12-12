@@ -12,6 +12,7 @@ import {
   type CostOverview,
   type OverviewScope,
   overviewTarget,
+  type ModelSort,
   type PeopleSort,
   type TaskSort,
   type PersonTask,
@@ -147,7 +148,7 @@ export function useCostOverview(
   org: string,
   query: CostQuery | null,
   scope: OverviewScope,
-  sort: PeopleSort | TaskSort | null = null,
+  sort: PeopleSort | TaskSort | ModelSort | null = null,
 ): CostRead<CostOverview> {
   const { app } = useAppEnv();
   // the request is the key of everything read for it (the period and the hub's order of the list)

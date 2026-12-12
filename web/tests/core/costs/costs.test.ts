@@ -369,6 +369,11 @@ describe('the requests', () => {
     );
     expect(overviewTarget(ORG, WEEK, 'tasks', 'number_asc')).toContain('&tasks=all&tasks_sort=number_asc');
     expect(overviewTarget(ORG, WEEK, 'tasks', 'computed_desc')).toBe(overviewTarget(ORG, WEEK, 'tasks'));
+    // the models in an order: the overview's first rows with `models_sort`
+    expect(overviewTarget(ORG, WEEK, 'models', 'tokens_desc')).toBe(
+      `/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&models_sort=tokens_desc`,
+    );
+    expect(overviewTarget(ORG, WEEK, 'models', 'computed_desc')).toBe(overviewTarget(ORG, WEEK));
     // the first rows of the overview are always the hub's default order
     expect(overviewTarget(ORG, WEEK, 'top', 'real_asc')).toBe(overviewTarget(ORG, WEEK));
     expect(personTarget(ORG, ADA, WEEK, 'c 1', 'real_asc')).toBe(

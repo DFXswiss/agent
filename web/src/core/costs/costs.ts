@@ -402,8 +402,8 @@ export function parsePerson(body: unknown): PersonView {
   return { ...shared, userId, tasks: rows(raw.tasks, personTask), next };
 }
 
-/** What the overview lists in full: the ten of each list (default), every person or every task. */
-export type OverviewScope = 'top' | 'people' | 'tasks';
+/** What the overview is read for: its first rows (default), every person, every task, or its models in an order. */
+export type OverviewScope = 'top' | 'people' | 'tasks' | 'models';
 
 /** The orders of the people the hub takes (`people_sort`, 03-api.md section 4.11b), its default first. */
 export const PEOPLE_SORTS = [
@@ -423,8 +423,18 @@ export const TASK_SORTS = [
   'number_desc',
   'number_asc',
 ] as const;
+/** The orders of the models the hub takes (`models_sort` of the overview), its default first. */
+export const MODEL_SORTS = [
+  'computed_desc',
+  'computed_asc',
+  'real_desc',
+  'real_asc',
+  'tokens_desc',
+  'tokens_asc',
+] as const;
 export type PeopleSort = (typeof PEOPLE_SORTS)[number];
 export type TaskSort = (typeof TASK_SORTS)[number];
+export type ModelSort = (typeof MODEL_SORTS)[number];
 
 /** The order `value` of `orders`, the hub's default (the first) for any other value. */
 export const sortOf = <T extends string>(orders: readonly T[], value: string): T =>
@@ -433,12 +443,12 @@ export const sortOf = <T extends string>(orders: readonly T[], value: string): T
 const orgPath = (org: string) => `/v1/orgs/${encodeURIComponent(org)}/costs`;
 
 /** The request target of the overview for `query` and `scope`; `sort`: the hub's order of the full list of `scope`
- *  (`people_sort` or `tasks_sort`; the default order is not sent). The hub orders, the client never. */
+ *  (`people_sort`, `tasks_sort` or `models_sort`; the default order is not sent). The hub orders, the client never. */
 export function overviewTarget(
   org: string,
   query: CostQuery,
   scope: OverviewScope = 'top',
-  sort: PeopleSort | TaskSort | null = null,
+  sort: PeopleSort | TaskSort | ModelSort | null = null,
 ): string {
   const params = queryParams(query);
   if (scope === 'people') params.set('people', 'all');
@@ -479,7 +489,7 @@ export function loadOverview(
   org: string,
   query: CostQuery,
   scope: OverviewScope = 'top',
-  sort: PeopleSort | TaskSort | null = null,
+  sort: PeopleSort | TaskSort | ModelSort | null = null,
 ): Promise<CostOverview> {
   return readOverview(context, overviewTarget(org, query, scope, sort));
 }

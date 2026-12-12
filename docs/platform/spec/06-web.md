@@ -2691,8 +2691,8 @@ task by its number and, where the caller reads it, its title.
      readable for you", without a title and without a link. "Show all" leads to `/o/:org/costs/tasks`.
 - **Search and order of the full lists** (C4 of §12.3c). The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
-  tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; each descending or
-  ascending), sends the chosen one to the hub (the default `computed_desc` is not sent) and shows the rows as the hub
+  tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; `models_sort` - computed or
+  real costs, tokens; each descending or ascending), sends the chosen one to the hub (the default `computed_desc` is not sent) and shows the rows as the hub
   answers them; the client orders nothing. The search (`#q=`) filters the rows the page holds, as every full list does:
   the hub reads no name and no title - people by their name, tasks by "Task N" and the responsible person's name.
 - **Every person** (`/o/:org/costs/people`, `?people=all`): `FullListPage` with the same columns as 4, the period of the
@@ -2705,8 +2705,8 @@ task by its number and, where the caller reads it, its title.
 - **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
 - **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
   computed first, the model not known last), each with the computed and the real amount, the hub's share as a
-  `UsageBar` and the tokens; a search by the model's name; the period of the overview kept in the address. It has no
-  order control: the hub offers no other order of `models`.
+  `UsageBar` and the tokens; a search by the model's name; the period of the overview kept in the address; the order
+  control as on the other full lists, sent as `models_sort` (computed or real costs, tokens).
 - **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
   answers `404 not_found` and the page shows "not found" like any unknown address.
 - **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's

@@ -78,6 +78,46 @@ describe('every task', () => {
   });
 });
 
+describe('every model', () => {
+  it('sends the order to the hub as models_sort and shows the models as the hub answers them', async () => {
+    const model = (id: string, tokens: number) => ({
+      model_id: id,
+      tokens,
+      computed_micro_usd: 1000,
+      share: 0.5,
+      real_micro_usd: 0,
+    });
+    const { targets, address } = open(`${COSTS}/models?period=7d`, (target) =>
+      overview({
+        extra: {
+          models:
+            paramsOf(target).models_sort === 'tokens_asc'
+              ? [model('small', 10), model('large', 900)]
+              : [model('large', 900), model('small', 10)],
+        },
+      }),
+    );
+    const names = () => screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
+    await waitFor(() => expect(names()).toEqual(['large', 'small']));
+    expect(paramsOf(targets()[0]!).models_sort).toBeUndefined();
+    const select = screen.getByTestId('costs.models.page.sort');
+    expect([...(select as HTMLSelectElement).options].map((option) => option.value)).toEqual([
+      'computed_desc',
+      'computed_asc',
+      'real_desc',
+      'real_asc',
+      'tokens_desc',
+      'tokens_asc',
+    ]);
+    fireEvent.change(select, { target: { value: 'tokens_asc' } });
+    await waitFor(() => expect(names()).toEqual(['small', 'large']));
+    expect(paramsOf(targets().at(-1)!)).toMatchObject({ models_sort: 'tokens_asc', period: '7d' });
+    // the models are read with the overview's first rows, never with every person or task
+    expect(paramsOf(targets().at(-1)!).people).toBeUndefined();
+    expect(address()).toBe(`${COSTS}/models?period=7d&sort=tokens_asc`);
+  });
+});
+
 describe("one person's tasks, in another order", () => {
   it('are read again from the first page: the cursor of the former order is dropped', async () => {
     const { targets } = open(`${COSTS}/people/${ADA}`, (target) => {

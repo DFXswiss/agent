@@ -72,6 +72,8 @@
   "sort.tasks_asc": "Fewest tasks first",
   "sort.number_desc": "Task number, highest first",
   "sort.number_asc": "Task number, lowest first",
+  "sort.tokens_desc": "Most tokens first",
+  "sort.tokens_asc": "Fewest tokens first",
   "tasks.search": "Search by task number or person",
   "person.search": "Search by task number",
   "models.page": "Tokens by model",

@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import {
+  MODEL_SORTS,
   overviewTarget,
   parseOverview,
   parsePerson,
@@ -48,12 +49,13 @@ describe('the requests of the client', () => {
   const query = { period: 'range', from: '2026-12-01T00:00:00.000Z', to: '2026-12-02T00:00:00.000Z', bucket: 'hour', tz: 'Europe/Zurich' } as const; // prettier-ignore
   const params = (target: string) => Object.fromEntries(new URL(target, 'https://hub.example').searchParams);
 
-  it('are overview requests the contract allows, with every order of the full lists', () => {
+  it('are overview requests the contract allows, with every order of the full lists and of the models', () => {
     const check = schema('api/org-costs.request.json');
     const targets = [
       overviewTarget(ORG, query),
       ...PEOPLE_SORTS.map((sort) => overviewTarget(ORG, query, 'people', sort)),
       ...TASK_SORTS.map((sort) => overviewTarget(ORG, query, 'tasks', sort)),
+      ...MODEL_SORTS.map((sort) => overviewTarget(ORG, query, 'models', sort)),
     ];
     for (const target of targets) expect(check(params(target)), JSON.stringify(check.errors)).toBe(true);
   });
