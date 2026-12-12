@@ -2080,6 +2080,13 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   longer a candidate reads "Automatic", one whose VM is gone the device alone).
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
+- **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
+  row in the hub's list carries `retired` is not in the list, in no count and in no device choice (composer, default
+  device, assignment). For an admin, a notice above the list names each retired **org** device that is still a member:
+  its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
+  reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
+  batch. A retired platform device is only left out (the root's decertification takes it out of the log, and the
+  rotation job unassigns it). Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
@@ -2146,6 +2153,19 @@ all still shown, in these places:
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
   (size, CPU, memory, uptime, organization, workgroup, sessions, network) open below the line on request.
+- **Retire a device** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); only while `features` of
+  `GET /v1/config` has `device_retirement` on, and only for a user whose verified platform log grants the role
+  `operator`): the one place of the action is the page of one device `/platform/fleet/:device`, at its end and apart
+  from every harmless control (§12.3c C13); not on the landing page or the full list. For an online device it is
+  disabled with the sentence that only an offline device can be retired. Its confirmation dialog says in words that the
+  device leaves every list, that its sessions end, that it can never connect again under this identity, that nothing is
+  deleted, and what stays owed for its kind; it asks for the reason (one line of 1-200 characters, the hub's rule) and a
+  confirmation box ("I understand that this cannot be undone"), and only both enable "Retire for good". The request is
+  `POST /v1/platform/devices/{device}/retire` with `confirm` = the ID of the device the page shows. After it the page
+  goes to `/platform/fleet` with a notice that names the hub's `owed`: for a platform device that the platform root
+  must still decertify it (the command in a copyable code block next to that sentence, C11), for an org device that an
+  admin of its organization must still remove it. A refusal is a catalog sentence (`403`, `404`, `409` `device_online`,
+  `400`), its code a detail on request. A retired device is in none of the three pages (the hub lists it no more).
 - No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
   of a work VM "one session", each with the copy control of its ID. A failed read is a sentence; its code is a detail
