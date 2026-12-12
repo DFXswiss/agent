@@ -187,6 +187,47 @@ class Estate:
                     {"session": self.session, "id": new_id()},
                 )
 
+    def _monitor(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
+        """The task's monitor (ADR-940, migration 20261211141501_monitor): its record, a sealed check version, a run
+        that opened a hit, the wake that told it and that telling."""
+        scene, run, hit, wake = self.scene, new_id(), new_id(), new_id()
+        digest = "D" * 43
+        return [
+            (
+                "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
+                " daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, cost_day, cost_base_micro_usd,"
+                " state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', 180, 6, 10000000, 1, %s, %s, %s, 0,"
+                " %s, %s, %s)",
+                (self.task, scene.org, scene.wg, now, now, now.date(), now, now, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)"
+                " VALUES (%s, 1, %s, %s, 6, %s, %s)",
+                (self.task, b"sealed", "a" * 64, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s,"
+                " ordered_at, started_at, ended_at, reported_at, operations, hits, woke, result_sealed, state_sealed)"
+                " VALUES (%s, %s, %s, %s, 1, 'ok', 90, %s, %s, %s, %s, 2, 1, true, %s, %s)",
+                (run, self.task, self.session, scene.device.id, now, now, now, now, b"result", b"state"),
+            ),
+            (
+                "INSERT INTO hub.monitor_hit (id, task_id, digest, fingerprint, severity, state, opened_run, opened_at,"
+                " told_at, told_wake) VALUES (%s, %s, %s, %s, 'warn', 'open', %s, %s, %s, %s)",
+                (hit, self.task, digest, digest, run, now, now, wake),
+            ),
+            (
+                "INSERT INTO hub.monitor_wake (id, task_id, run_id, kind, new_hits, changed_hits, cleared_hits,"
+                " ordered_at) VALUES (%s, %s, %s, 'hits', 1, 0, 0, %s)",
+                (wake, self.task, run, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)"
+                " VALUES (%s, %s, %s, NULL, NULL, %s)",
+                (wake, hit, self.task, now),
+            ),
+        ]
+
     def _rows(self) -> None:
         scene, now = self.scene, self.hub.clock()
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
@@ -252,6 +293,7 @@ class Estate:
                 " VALUES (%s, 'test', 1, 'on', %s, 'web', %s, %s)",
                 (self.task, writer.id, now, writer.id),
             ),
+            *self._monitor(now),
             (
                 # a captured task of the workgroup and its link to the task (ADR-455 section 4)
                 "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
@@ -416,6 +458,34 @@ class Estate:
                     now - timedelta(hours=1),
                     now,
                     now,
+                    now,
+                ),
+            ),
+            (
+                # the laptop bridge (ADR-904 stage S4a): the writer's switch, its release to the workgroup and one
+                # answered request of a session (its sealed answer, which only the workgroup's key holders open)
+                "INSERT INTO hub.host_bridge (user_id, agent_id, enabled, switched_at, seen_at)"
+                " VALUES (%s, %s, true, %s, %s)",
+                (writer.id, new_id(), now, now),
+            ),
+            (
+                "INSERT INTO hub.host_release (user_id, wg_id, org_id, enabled, set_at) VALUES (%s, %s, %s, true, %s)",
+                (writer.id, wg, org, now),
+            ),
+            (
+                "INSERT INTO hub.host_request (operation_id, attempt, type, org_id, wg_id, task_id, session_id,"
+                " device_id, owner_id, state, outcome, sealed, created_at, take_by, finished_at)"
+                " VALUES (%s, 1, 'host.exec', %s, %s, %s, %s, %s, %s, 'answered', 'ok', '{\"ct\": \"x\"}', %s, %s, %s)",
+                (
+                    new_id(),
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    device.id,
+                    writer.id,
+                    now,
+                    now + timedelta(seconds=30),
                     now,
                 ),
             ),
@@ -658,6 +728,27 @@ class Estate:
             (
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
+            ),
+            # its writing settings and a send held for the writer's confirmation in the one hold (ADR-904 stage S2a)
+            (
+                "INSERT INTO hub.mailbox_write (credential_id, owner_id, business, confirm, set_at)"
+                " VALUES (%s, %s, false, true, %s)",
+                (self.mailbox, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.vault_send (operation_id, subject, mailbox_id, org_id, wg_id, task_id, session_id,"
+                " asked_at, confirm_by, until) VALUES (%s, 'mailbox', %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    operation,
+                    self.mailbox,
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    now,
+                    writer.id,
+                    now + timedelta(minutes=15),
+                ),
             ),
             # an item of the writer's personal vault collection, released to the default workgroup (ADR-904 S1a)
             (

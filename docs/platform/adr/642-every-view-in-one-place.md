@@ -3,7 +3,9 @@
 Status: Accepted (2026-12-04); extended by [ADR-906](906-work-management.md) (planned): the tree of §2 gains the
 pages of work management – a topic with its views, dashboards and the configuration of the organization –, each
 entered by the package that builds it, and the third mode of the view switch "List | Table | Board" of §6 gets a
-label of its own; the package that changes a statement of this ADR names it in its own pull request
+label of its own; the package that changes a statement of this ADR names it in its own pull request; amended on
+2026-12-12 (pull request #1005): from `md` to `lg` the main navigation of §2 is an icon rail at the left instead of a
+row under the header, which wrapped into two lines (06-web.md §12.1)
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -44,7 +46,7 @@ shows only what it is given (`WindowedList`, `Chart`).
 
 ### 2. The navigation tree
 
-The main navigation (sidebar from `lg`, row from `md`, the bottom bar and "More" on a phone) lists the top level. A
+The main navigation (sidebar from `lg`, icon rail from `md`, the bottom bar and "More" on a phone) lists the top level. A
 category is one item that leads to its first visible page and is the current item on each of its pages; on each page of
 a category its pages are a bar above the screen (`shell/CategoryNav.tsx`, in the look of the light tab bar of the task
 page). Each page names its category in its navigation entry (`NavEntry.category`, `also` for the pages of the same

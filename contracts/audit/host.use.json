@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/host.use.json",
+  "title": "audit detail host.use",
+  "description": "detail of audit rows with action host.use: one attempt of a host operation (host.exec, host.file) of the owner's laptop bridge (ADR-904 section 4, stage S4a): the hub refused it (result denied, the operation's error code), admitted it (outcome started), the owner's bridge took it (outcome taken), or it ended (result ok with outcome ok, or failed with the reason) with its duration from the admission; the operation is target_id. Never a command, a path, a parameter or an output. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "host.exec",
+        "host.file"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "started",
+        "taken",
+        "ok",
+        "rights_denied",
+        "host_offline",
+        "limit_exceeded",
+        "timeout",
+        "off",
+        "released",
+        "closed",
+        "denied",
+        "refused_tool",
+        "unverified",
+        "invalid",
+        "not_found",
+        "no_permission",
+        "too_large",
+        "failed",
+        "hub_error"
+      ]
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "operation_id",
+    "attempt",
+    "type",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

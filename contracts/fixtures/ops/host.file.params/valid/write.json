@@ -1,0 +1,7 @@
+{
+  "action": "write",
+  "path": "/tmp/out.bin",
+  "content": "AAEC",
+  "encoding": "base64",
+  "wait_seconds": 60
+}

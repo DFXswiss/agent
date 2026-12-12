@@ -92,6 +92,7 @@ SPEC_OPERATION_ERRORS = (
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
+    " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -152,6 +153,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
+    " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -260,6 +262,7 @@ ADR715_AUDIT = "task.pin task.unpin"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
+MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -309,11 +312,18 @@ seeing, the web request."""
 ADR904_S1C_AUDIT = "vault.vm"
 """ADR-904 stage S1c (contracts/changes/ADR-904.md): the owner's release of a vault item into the VMs of a task."""
 ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
+ADR904_S2A_AUDIT = "mail.write mail.settings mail.use mail.confirm"
+"""ADR-904 stage S2a (contracts/changes/ADR-904.md): drafting, sending and labelling mail in a released mailbox, the
+owner's settings of it, the hub's decision on each use and the owner's confirmation of a held send."""
 """ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
 forwarding of an SSH key into a work VM job."""
+ADR953_AUDIT = "task.queue_wait"
+"""ADR-953 (contracts/changes/ADR-953.md): a work VM start of the task is stuck in its device's queue."""
 ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 """ADR-904 stage S2b (contracts/changes/ADR-904.md): reading and sending with the owner's Telegram account, the owner's
 confirmation per message switched on or off, and the owner's decision on a held send."""
+# ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
+ADR904_S4A_AUDIT = "host.use host.switch host.release"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -474,6 +484,8 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+DEVICE_RETIRE_AUDIT = "device.retire"
+"""ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})

@@ -266,12 +266,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
-  'src/ui/composer/DeviceChoice.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
-      '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
-  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
@@ -402,6 +396,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the org workgroups with their access (the invited accounts are a Picker)',
   },
   'src/ui/screens/devices/AddDevice.tsx': { count: 1, reason: 'the org workgroups as checkboxes' },
+  'src/ui/screens/devices/DevicesScreen.tsx': {
+    count: 1,
+    reason:
+      'the retired org devices an admin must still remove (ADR-1006): at most RETIRED_SHOWN (5) at a time, the rest ' +
+      'counted; each removal shows the next',
+  },
   'src/ui/screens/devices/dialogs.tsx': {
     count: 1,
     reason: 'native <option>s of the org workgroups (the candidates are a Picker)',
@@ -563,6 +563,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
       'people of a subscription and the sessions of a person are WindowedLists',
+  },
+  'src/ui/subscriptions/UsagePersons.tsx': {
+    count: 1,
+    reason:
+      "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
+      'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
   },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {

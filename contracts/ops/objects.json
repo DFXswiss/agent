@@ -1998,10 +1998,25 @@
           "$ref": "#/$defs/result_web_request"
         },
         {
+          "$ref": "#/$defs/result_host_exec"
+        },
+        {
+          "$ref": "#/$defs/result_host_file"
+        },
+        {
           "$ref": "#/$defs/result_telegram_find"
         },
         {
           "$ref": "#/$defs/result_telegram_send"
+        },
+        {
+          "$ref": "#/$defs/result_mail_draft"
+        },
+        {
+          "$ref": "#/$defs/result_mail_send"
+        },
+        {
+          "$ref": "#/$defs/result_mail_label"
         }
       ],
       "description": "result of any operation type"
@@ -5055,6 +5070,181 @@
       ],
       "additionalProperties": false
     },
+    "params_host_exec": {
+      "type": "object",
+      "description": "host.exec (ADR-904 section 4, stage S4a): one command in the task owner's account on the owner's laptop, run by its laptop bridge (part of the owner's agent tool) with /bin/sh -c in the working directory, with a timeout and a bounded output; only for the owner's own tasks in a workgroup the owner released the bridge to (rule E-72 point 1B, ADR-904 decisions 5 and 13). The owner's confirmation on the laptop is on by default. Never for GitHub, model access or SSH to company hosts: the bridge refuses the known credential tools (a best-effort list).",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "the shell command line, without NUL",
+          "pattern": "^[^\u0000]{1,8192}$",
+          "maxLength": 8192
+        },
+        "cwd": {
+          "type": "string",
+          "description": "the working directory (default ~/)",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
+          "maxLength": 1024
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "the command is stopped after this many seconds (default 60)",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "stdin": {
+          "type": "string",
+          "description": "text given on standard input (default none)",
+          "maxLength": 65536
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_file": {
+      "type": "object",
+      "description": "host.file (ADR-904 section 4, stage S4a): read or write one file the task owner's account may, on the owner's laptop, through its laptop bridge; the same access rules and confirmation as host.exec. read answers at most 128 KiB of content; write creates or replaces the file (not its directory) with content of at most 128 KiB. encoding utf8 (default) or base64 for other bytes.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "an absolute path on the laptop or one that starts with ~/ (the owner's home), printable, no NUL",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
+          "maxLength": 1024
+        },
+        "content": {
+          "type": "string",
+          "description": "write only: the new content",
+          "maxLength": 174764
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "action",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "result_host_exec": {
+      "type": "object",
+      "description": "the command's exit code (null when it was stopped by its timeout or a signal), its standard output and error as text (UTF-8, invalid bytes replaced), each within 64 KiB of the first bytes, their sizes in bytes, truncated when a stream was cut, timed_out when the timeout stopped it, and the duration",
+      "properties": {
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -255,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stdout": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "stderr": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "stdout_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stderr_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "exit_code",
+        "stdout",
+        "stderr",
+        "stdout_bytes",
+        "stderr_bytes",
+        "truncated",
+        "timed_out",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    },
+    "result_host_file": {
+      "type": "object",
+      "description": "read: the content (utf8: invalid bytes replaced; base64) and its size in bytes; write: the bytes written. The path is the one the session named.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 131072
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 174764
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "path",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
     "telegram_chat_ref": {
       "type": "string",
       "description": "a chat of the owner's account: me (the owner's own saved messages), @username of a user, group or channel, or a chat's ID as telegram.find answers it (a user positive, a basic group negative, a channel or supergroup -100...)",
@@ -5302,6 +5492,273 @@
         "chat",
         "message_id",
         "date"
+      ],
+      "additionalProperties": false
+    },
+    "mail_mailbox_name": {
+      "type": "string",
+      "description": "name or ID of a mailbox released to the session's workgroup (the form of mail.find)",
+      "pattern": "^[A-Za-z0-9._-]{1,64}$"
+    },
+    "mail_address": {
+      "type": "string",
+      "description": "one address (addr-spec without display name): a dot-atom before the @ (atext, single dots between; at most 64 characters, checked by the runner), a host name after it; never `=?`, the start of an RFC 2047 encoded word a header parser would decode into other addresses (every run of `=` is followed by atext other than `?` or ends an atom)",
+      "maxLength": 254,
+      "pattern": "^(?:(?:[A-Za-z0-9!#$%&'*+/?^_`{|}~-]|=+[A-Za-z0-9!#$%&'*+/^_`{|}~-])+=*|=+)(?:\\.(?:(?:[A-Za-z0-9!#$%&'*+/?^_`{|}~-]|=+[A-Za-z0-9!#$%&'*+/^_`{|}~-])+=*|=+))*@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){0,8}$"
+    },
+    "mail_recipients": {
+      "type": "array",
+      "description": "addresses; to, cc and bcc together name at most 50 (the runner checks the sum, params_invalid)",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/mail_address"
+      }
+    },
+    "mail_subject": {
+      "type": "string",
+      "description": "the subject: one line of at most 998 characters (RFC 5322) without a character that ends a line - C0 controls, DEL, NEL (U+0085), LINE and PARAGRAPH SEPARATOR (U+2028, U+2029), which a mail header refuses",
+      "maxLength": 998,
+      "pattern": "^[^\u0000-\u001f\u007f\u0085\u2028\u2029]*$"
+    },
+    "mail_body": {
+      "type": "string",
+      "description": "the plain-text body (UTF-8); no attachments in ADR-904 stage S2a",
+      "maxLength": 65536
+    },
+    "params_mail_draft": {
+      "type": "object",
+      "description": "mail.draft (ADR-904 stage S2a): store a plain-text draft in the drafts folder of a mailbox released to the session's workgroup (IMAP APPEND with the \\Draft flag; the folder found by its \\Drafts flag, else by its name). Executed by the central executor; the hub decides each use (ADR-904 decisions 8 and 13).",
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/mail_mailbox_name"
+        },
+        "to": {
+          "$ref": "#/$defs/mail_recipients"
+        },
+        "cc": {
+          "$ref": "#/$defs/mail_recipients"
+        },
+        "bcc": {
+          "$ref": "#/$defs/mail_recipients"
+        },
+        "subject": {
+          "$ref": "#/$defs/mail_subject"
+        },
+        "body": {
+          "$ref": "#/$defs/mail_body"
+        }
+      },
+      "required": [
+        "mailbox"
+      ],
+      "additionalProperties": false
+    },
+    "params_mail_send": {
+      "type": "object",
+      "description": "mail.send (ADR-904 stage S2a, decision 8): send a plain-text mail as the mailbox's owner over the mailbox's SMTP server (implicit TLS, the mailbox's sign-in) and store a copy in its sent folder unless the record says the server stores it itself. Executed by the central executor; the hub decides each use and, where the mailbox's owner switched it on, holds the send until the owner confirms the message (ADR-904 decisions 8 and 13).",
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/mail_mailbox_name"
+        },
+        "to": {
+          "type": "array",
+          "description": "at least one address; to, cc and bcc together name at most 50 (the runner checks the sum, params_invalid)",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/mail_address"
+          }
+        },
+        "cc": {
+          "$ref": "#/$defs/mail_recipients"
+        },
+        "bcc": {
+          "$ref": "#/$defs/mail_recipients"
+        },
+        "subject": {
+          "$ref": "#/$defs/mail_subject"
+        },
+        "body": {
+          "$ref": "#/$defs/mail_body"
+        }
+      },
+      "required": [
+        "mailbox",
+        "to",
+        "subject",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "mail_flag": {
+      "type": "string",
+      "description": "seen, flagged or answered (the IMAP system flags) or a keyword",
+      "pattern": "^\\$?[A-Za-z0-9_-]{1,63}$"
+    },
+    "mail_flags": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/mail_flag"
+      }
+    },
+    "params_mail_label": {
+      "type": "object",
+      "description": "mail.label (ADR-904 stage S2a): set or clear flags and keywords of one mail of a mail.find answer and/or move it to another folder (IMAP UID STORE and UID MOVE; the folder found by its special-use flag, else by its name); at least one of add, remove and move (the runner checks it, params_invalid). Executed by the central executor; the hub decides each use.",
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/mail_mailbox_name"
+        },
+        "id": {
+          "$ref": "#/$defs/mail_message_id"
+        },
+        "add": {
+          "$ref": "#/$defs/mail_flags"
+        },
+        "remove": {
+          "$ref": "#/$defs/mail_flags"
+        },
+        "move": {
+          "type": "string",
+          "enum": [
+            "inbox",
+            "spam",
+            "archive",
+            "trash"
+          ]
+        }
+      },
+      "required": [
+        "mailbox",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "mail_mailbox": {
+      "type": "object",
+      "description": "the mailbox an operation used (the form of mail.find)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "mail_message_header_id": {
+      "type": "string",
+      "description": "the Message-ID header of the stored or sent mail",
+      "maxLength": 256,
+      "pattern": "^<[!-~]{1,254}>$"
+    },
+    "result_mail_draft": {
+      "type": "object",
+      "description": "the draft is stored in the mailbox's drafts folder",
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/mail_mailbox"
+        },
+        "message_id": {
+          "$ref": "#/$defs/mail_message_header_id"
+        },
+        "drafted": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "mailbox",
+        "message_id",
+        "drafted"
+      ],
+      "additionalProperties": false
+    },
+    "result_mail_send": {
+      "type": "object",
+      "description": "the SMTP server took the mail: recipients the addresses it accepted, refused those it refused (when it refuses every one nothing is sent and the operation fails); sent_copy: a copy is in the sent folder (stored by the executor, or by the server itself where the mailbox's record says so)",
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/mail_mailbox"
+        },
+        "message_id": {
+          "$ref": "#/$defs/mail_message_header_id"
+        },
+        "recipients": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "refused": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 49
+        },
+        "sent_copy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mailbox",
+        "message_id",
+        "recipients",
+        "refused",
+        "sent_copy"
+      ],
+      "additionalProperties": false
+    },
+    "result_mail_label": {
+      "type": "object",
+      "description": "the flags are set and cleared; moved_to names the folder the mail is in now when the request asked for a move (null: no move was asked); id is the mail as the request named it (a moved mail has a new id in its folder, which mail.find answers)",
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/mail_mailbox"
+        },
+        "id": {
+          "$ref": "#/$defs/mail_message_id"
+        },
+        "moved_to": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "inbox",
+                "spam",
+                "archive",
+                "trash"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "mailbox",
+        "id",
+        "moved_to"
       ],
       "additionalProperties": false
     }

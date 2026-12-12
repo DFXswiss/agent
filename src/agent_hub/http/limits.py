@@ -35,7 +35,12 @@ ROOT_PER_MINUTE = 600
 FAILED_PER_MINUTE = 30
 MAX_BUCKETS = 100_000
 SECONDS_PER_MINUTE = 60.0
-MAX_STREAMS_PER_USER = 8
+# Open live streams of one user in one hub process (03-api.md section 5): sized for every client a person runs at once,
+# not as a quota of tabs - the tabs of one browser profile share one stream per query (web `core/net/shared.ts`). About
+# 8 clients (two browser profiles, a second browser, phone, tablet, native app, CLI, a local orchestrator), each with up
+# to 3 queries at once (the org view, one watching platform browsers, one with monitoring), are 24; the rest covers a
+# hand-over, where a closed stream keeps its place until its next heartbeat (15 s). It still bounds a runaway client.
+MAX_STREAMS_PER_USER = 32
 
 PER_MINUTE = {
     "anonymous": ANONYMOUS_PER_MINUTE,

@@ -146,6 +146,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
+        "monitor": ("latest", "one row per task that had the mode monitor: its newest state and settings (ADR-940)"),
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),
@@ -232,13 +233,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
         "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),
+        "host_bridge": ("entity", "one per user who switched the laptop bridge on once (ADR-904 stage S4a)"),
+        "host_release": ("entity", "one per user and workgroup the laptop bridge was released to (ADR-904)"),
         "github_app": ("entity", "one per company GitHub account that holds a GitHub App"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),
+        "mailbox_write": ("latest", "the writing settings of a mailbox, replaced by the newest (ADR-904 S2a)"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "vault_item": ("entity", "one per item of the agent vault (ADR-101), never removed"),
-        "vault_send": ("record", "one per telegram.send and item the hub was asked about (ADR-904 stage S2b)"),
+        "vault_send": (
+            "record",
+            "one per telegram.send and item the hub was asked about (ADR-904 stage S2b) and per mail.send and mailbox"
+            " it held for the owner's confirmation (stage S2a)",
+        ),
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
@@ -325,6 +333,23 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
         ),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
+        "host_request": (
+            "record",
+            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
+        ),
+        "monitor_check": ("record", "one per published version of a monitor's sealed check (ADR-940), append-only"),
+        "monitor_run": (
+            "record",
+            "one per run the hub ordered for a monitor (ADR-940), at most one per interval of at least 60 s and"
+            " monitor, never deleted; readers load the newest of one task only",
+        ),
+        "monitor_hit": ("record", "one per opening of a hit of a monitor by its digest (ADR-940), never deleted"),
+        "monitor_wake": ("record", "one per wake of a monitor's session, at most its wake cap per hour (ADR-940)"),
+        "monitor_tell": (
+            "record",
+            "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
+            " append-only",
+        ),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"

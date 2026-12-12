@@ -78,6 +78,11 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,31}$",
       "description": "query parameter text: a hub field of the query language that counts are grouped by (contracts/query/fields.json, group true: workgroup, topic, status, priority, assignee, reporter, state); the answer then holds groups; only while the feature work_management is on"
+    },
+    "people": {
+      "type": "string",
+      "const": "1",
+      "description": "query parameter text: 1 adds people to the answer, the open tasks (status todo or inProgress) per responsible person - the task's person, else the person who opened it, an agent read as its user - matching every other filter, and how many of them work now (agent_hub.tasks.people); only while the feature work_management is on"
     }
   },
   "additionalProperties": false

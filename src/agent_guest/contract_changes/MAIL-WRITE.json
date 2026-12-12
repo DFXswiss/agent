@@ -1,0 +1,11 @@
+{
+  "summary": "The operations mail.draft, mail.send and mail.label on a mailbox released to the workgroup: their parameters and results (ADR-904 stage S2a); a guest before this change refuses them locally with unknown_type.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/mail_mailbox",
+    "contracts/ops/objects.json#/$defs/mail_message_header_id",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_mail_draft",
+    "contracts/ops/objects.json#/$defs/result_mail_label",
+    "contracts/ops/objects.json#/$defs/result_mail_send"
+  ]
+}

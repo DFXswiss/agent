@@ -40,7 +40,7 @@ import {
   withLabelChanges,
   withValue,
 } from '../../../core/tasks/fields';
-import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
+import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -108,7 +108,9 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
-import { type GroupProps, GroupHeader } from './Grouping';
+import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import { useOpenerPulls } from './usePeopleCounts';
+import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
@@ -1121,8 +1123,11 @@ export function TableView(props: TableViewProps) {
     useMemo(() => (groupBy === null ? noGroupKeys : selectGroupKeys(filtered, groupBy)), [groupBy, filtered]),
     app.store,
   );
-  const groups =
-    group === null ? null : groupRows(filtered, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
+  useOpenerPulls(filtered, groupBy === PERSON);
+  const keyOf = (row: TaskRow) => groupKeys.get(row.task_id)!;
+  const groups = group === null ? null : arranged(groupRows(filtered, group.by, keyOf, group.name), group);
+  // by person: the tasks no group takes (their opener can never be known) are named above the table
+  const unresolved = group === null ? [] : ungrouped(filtered, keyOf);
   // the entries in the order shown – one per group and task (a task with two labels is two entries), collapsed groups
   // have none – and the window of them rendered
   const entries = (
@@ -1291,6 +1296,7 @@ export function TableView(props: TableViewProps) {
           {t('tasks.loading')}
         </p>
       )}
+      <UnresolvedOpeners rows={unresolved} />
       {/* positioned: visually hidden labels of an editor (`sr-only`, absolute) stay inside the scrolling frame */}
       <div className="relative w-full overflow-x-auto rounded border border-gray-200" data-testid="table.frame">
         <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
@@ -1381,6 +1387,8 @@ export function TableView(props: TableViewProps) {
                         count={members.length}
                         collapsed={collapsed}
                         onToggle={() => group!.onToggle(key)}
+                        person={group!.people?.counts.get(key) ?? null}
+                        shown={openRows(members)}
                       />
                     </th>
                   </tr>

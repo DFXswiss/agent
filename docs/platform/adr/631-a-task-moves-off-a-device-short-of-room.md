@@ -150,7 +150,7 @@ what stays bound to its device is section 5:
 - no operation of the task is `accepted` or `executing` (a `test.run`, a `subagent.request`, a `human.question`,
   ...); no work VM job or tool call of the task runs - only the device knows this and checks it when it decides
   (section 3);
-- it is not pinned (ADR-075 section 6), holds no dedicated Mac (ADR-325), and its main session is not the main
+- it holds no dedicated Mac (ADR-325) - a device chosen by hand no longer binds (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond) -, and its main session is not the main
   orchestrator's (the exclusions of `suspend_idle`, `agent_runner/prompts/deliver.py:761`);
 - the runner does not hold a continuation of the session: a credit or model pause, or a due turn retry, keeps a
   suspended main session to be continued by the runner (`kept_parents`, `agent_runner/subagents/turns.py:90`,
@@ -282,7 +282,7 @@ still wait while another device has room. Each case names why; nothing else wait
   between turns after that;
 - **a task with a dedicated Mac:** the box is in the stock of that device and is steered by its runner (ADR-325); the
   task moves after `mac.release`;
-- **a pinned task:** a person bound it to that device (ADR-075 section 6);
+- *(a pinned task: removed (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond))*
 - **a task of an organization with its own devices** when none of them has room: its tasks run only on its own devices
   (the scheduler's candidates);
 - **a turn that had an effect outside the platform** (section 6): cutting it could do that effect twice; it runs to its
@@ -523,7 +523,8 @@ the source and the target device.
 Six pull requests, each with its tests, stacked on the contracts of 1. 3, 4 and 5 compute short and room behind one
 function of today's terms (`Capacity.low` and the free RAM) that #626's terms replace once it is merged. The hub's
 switch `AGENT_HUB_CAPACITY_MOVE` stays off until 5 is merged (decided 2026-12-04), so no task moves before subagents
-and test runs can go elsewhere as well.
+and test runs can go elsewhere as well. Amended by [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md)
+decision 4: a task whose work VM start is stuck for 600 s moves also with the switch off.
 
 1. Contracts (hub first): the release request with `cut` and `prompt_event_id`, the item `session.release` with the
    outcomes `releasing`, `cutting` (with `prompt_event_id`) and `busy`, the transition reason `device_short` (the
@@ -638,7 +639,8 @@ docs) keeps every guarantee of this decision. Where it differs from the text abo
 open, it is recorded here; the sections above stay as accepted.
 
 1. **The switch.** Everything is behind the hub's `AGENT_HUB_CAPACITY_MOVE`, which stays off until step 5 (#674) is
-   merged (decided 2026-12-04). The hub sends `capacity_move` to devices only from then on, so a runner never meets a
+   merged (decided 2026-12-04). Amended by ADR-953 decision 4: the move of a task whose work VM start is stuck is
+   asked whatever the switch says, and every hub sends `queue_move`, for which a runner answers release requests. The hub sends `capacity_move` to devices only from then on, so a runner never meets a
    hub that accepts only part of what it sends. Without `capacity_move` no runner changes anything. With the switch
    off the hub asks for no release, holds no prompt back for an open mark and refuses no operation, but it still clears
    an open mark (the job's timeout, the session's end), still holds the prompts of a session `stopping` for the move
