@@ -21,8 +21,11 @@ const written = (mark: string, values: URLSearchParams): string => {
   return text === '' ? '' : `${mark}${text}`;
 };
 
+/** Changes of an address, any number of keys at once: null or an empty text removes a key, a key not named stays. */
+export type AddressChanges = Readonly<Record<string, string | null>>;
+
 /** A copy of `values` with `changes` applied: null or an empty text removes its key, every other key stays. */
-export function withQuery(values: URLSearchParams, changes: Readonly<Record<string, string | null>>): URLSearchParams {
+export function withQuery(values: URLSearchParams, changes: AddressChanges): URLSearchParams {
   const next = new URLSearchParams(values);
   for (const [key, value] of Object.entries(changes)) {
     if (value === null || value === '') next.delete(key);
@@ -41,7 +44,7 @@ export function readAddress(address: AddressParts, keys: readonly string[]): Rec
 
 /** The parts of an address with `changes` applied (null or '' removes a key): the search text goes to the fragment,
  *  every other key to the query; what else stands in either part stays. */
-export function withAddress(address: AddressParts, changes: Readonly<Record<string, string | null>>): AddressParts {
+export function withAddress(address: AddressParts, changes: AddressChanges): AddressParts {
   const { [SEARCH_KEY]: text, ...rest } = changes;
   return {
     search: written('?', withQuery(params(address.search), rest)),
