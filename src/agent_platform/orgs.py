@@ -150,6 +150,8 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
     state = log.state
     names = account.names(org)
     me = state.member(account.user_id)
+    # ADR-1006 C6: a device the hub marks retired is in no list or count, although the log still names it
+    retired = retired_devices(account, org)
     members = [
         {
             "principal_id": p.id,
@@ -161,10 +163,8 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
             "name_given_by": names.sources.get(p.id, {}).get("by"),
         }
         for p in sorted(state.principals.values(), key=lambda p: p.joined_seq)
-        if p.active
+        if p.active and not (p.kind == DEVICE and p.id in retired)
     ]
-    # ADR-1006 C6: a device the hub marks retired is in no list or count, although the log still names it
-    retired = retired_devices(account, org)
     devices = [p.id for p in state.principals.values() if p.kind == DEVICE and p.id not in retired]
     workgroups = [
         {

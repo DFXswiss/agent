@@ -378,24 +378,29 @@ def test_list_does_not_take_a_malformed_mark(tool: Tool, hub: HubFake, account: 
 
 
 def test_org_show_leaves_retired_devices_out(tool: Tool, hub: HubFake, account: User) -> None:
-    """`org show` counts no retired device: neither among a workgroup's devices nor among the devices of the whole
-    organization, although the verified log still names them (C6)."""
+    """`org show` counts no retired device: neither among its members nor among a workgroup's devices nor among the
+    devices of the whole organization, although the verified log still names them (C6); `wg list` shows the same
+    workgroups. A mark only ever hides a device: a hub row that marks a user hides nobody."""
     org = team(tool)
     wg = hub.orgs[org].log.state.default_wg
     kept, retired = org_device(hub, org, account, [wg]), org_device(hub, org, account, [wg])
     whole = org_device(hub, org, account, [])
     assert tool.run("device", "assign", "--org", org, "--device", whole)[1]["ok"] is True
+    extra(hub).hub_devices.append({"device_id": account.id})  # a row naming the admin, marked below
 
-    def shown() -> tuple[list[str], list[str]]:
+    def shown() -> tuple[list[str], list[str], list[str]]:
         document = tool.run("org", "show", "--org", org)[1]
         (default,) = [item for item in document["workgroups"] if item["wg_id"] == wg]
-        return default["devices"], document["org_devices"]
+        assert tool.run("wg", "list", "--org", org)[1]["workgroups"] == document["workgroups"]
+        members = sorted(item["principal_id"] for item in document["members"])
+        return default["devices"], document["org_devices"], members
 
-    assert shown() == (sorted([kept, retired, whole]), [whole])  # the org's device reaches every workgroup
-    retired_rows(hub, org, {retired: mark(account.id), whole: mark(account.id)})
-    assert shown() == ([kept], [])
+    everyone = sorted([account.id, kept, retired, whole])
+    assert shown() == (sorted([kept, retired, whole]), [whole], everyone)  # the org's device reaches every workgroup
+    retired_rows(hub, org, {retired: mark(account.id), whole: mark(account.id), account.id: mark(account.id)})
+    assert shown() == ([kept], [], sorted([account.id, kept]))
     retired_rows(hub, org, {})
-    assert shown() == (sorted([kept, retired, whole]), [whole])
+    assert shown() == (sorted([kept, retired, whole]), [whole], everyone)
     hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = answering(200, {"devices": [{"device_id": kept, "retired": 1}]})
     assert tool.run("org", "show", "--org", org)[1]["reason"] == "response_invalid"
 
