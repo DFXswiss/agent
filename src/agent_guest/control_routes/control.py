@@ -85,6 +85,9 @@ def interrupt(context: ControlContext, session_id: str) -> None:
         raise StateError("state_conflict")
     if not _first_interrupt(context, session_id):
         return
+    if sessions.manager(context).agent_kind(session_id) != "claude":
+        sessions.manager(context).interrupt_codex(session_id)
+        return
     try:
         delivery.manager(context).interrupt(session_id)
     except (tmux.TmuxError, OSError, subprocess.SubprocessError):
@@ -101,6 +104,8 @@ def suspend(context: ControlContext, session_id: str) -> None:
     if state == "suspended":
         return
     if state not in SUSPENDABLE:
+        raise StateError("state_conflict")
+    if sessions.manager(context).agent_kind(session_id) != "claude":
         raise StateError("state_conflict")
     # Under the pane lock: a delivery never types into a session that is being suspended.
     with delivery.manager(context).pane_lock(session_id):

@@ -46,6 +46,7 @@ import { Nav } from '../../src/ui/shell/Nav';
 import { type CredWorld, storedRecord } from '../core/credentials/world';
 import { idOf } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
+import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 
@@ -607,6 +608,30 @@ describe('situation view', () => {
       expect(within(entry(task)).queryByTestId('attention.actions')).toBeNull();
     }
     expect(t.client.of(`PUT /v1/tasks/${E}/placement`)).toHaveLength(0);
+  });
+
+  it('reads the links of a conflict_untold task without own links and shows the reason (ADR-608)', async () => {
+    // review 2 of PR 1048, defect 3: the entry of a task whose record is `blocked/conflict_untold` loads its list
+    // (`?task=`) although the hub names no link of its own (`pr_links` 0): the untold link is a closed task's that it
+    // works on (`watching_task_id`)
+    const untold = { category: 'blocked', reason: 'conflict_untold', ref_kind: 'session' };
+    const t = await world((w) => ({
+      'situation:stuck': [item(w, E, untold, { pr_links: 0, pr_open: 0 }), item(w, F, untold, { pr_links: 0 })],
+    }));
+    const row = await sealedRow(t, { task: OP, ref: { repo: 'Org/App', number: 7 } });
+    const shown = { since: '2026-11-21T11:00:00.000Z', basis: 'conflict', reason: 'device_away' };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => ({
+      items: target.includes(`task=${E}`) ? [{ ...row, untold: shown, watching_task_id: E }] : [],
+      next_cursor: null,
+    }));
+    mount(t, `/o/${t.org}?show=stuck`);
+    const line = await within(await waitFor(() => entry(E))).findByTestId('attention.pull.untold');
+    expect(line).toHaveAttribute('data-reason', 'device_away');
+    expect(within(entry(E)).getByTestId('attention.pull')).toHaveAttribute('data-pull', 'Org/App#7');
+    const reads = t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target);
+    expect(reads).toContain(`/v1/workgroups/${t.wg}/pr-links?task=${E}&limit=100`);
+    expect(reads).toContain(`/v1/workgroups/${t.wg}/pr-links?task=${F}&limit=100`);
+    expect(within(entry(F)).queryByTestId('attention.pull')).toBeNull(); // nothing listed for it: no line
   });
 
   it('tells a member who cannot assign a computer who can, and shows read-only users no controls', async () => {

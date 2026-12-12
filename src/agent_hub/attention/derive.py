@@ -34,7 +34,10 @@
    `working/working`;
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
-   (ref: the user it is assigned to); a task with a pull request of its own that is neither merged nor closed
+   (ref: the user it is assigned to); a task with a link in a stored conflict that no session was told of past the
+   bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
+   claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
+   session, if any); a task with a pull request of its own that is neither merged nor closed
    (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
    entry names its pull requests itself); a task that never had a main session (a captured task nobody started) →
    `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise `done/idle`.
@@ -103,6 +106,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "vm_set_aside",
                 "quota_wait",
                 "skills_unavailable",
+                "conflict_untold",
             ),
         ),
         WORKING: (
@@ -123,6 +127,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),
         "unassigned": (NEEDS_DECISION, "device_missing"),
         "model_access_unavailable": (BLOCKED, "model_access_missing"),
+        # the task's pinned combination cannot run (ADR-1027): no record, no relay, or the feature is off
+        "combination_unavailable": (BLOCKED, "model_access_missing"),
         "device_offline": (BLOCKED, "device_unreachable"),
         "device_shutdown": (BLOCKED, "device_unreachable"),
         "vm_start_failed": (BLOCKED, "guest_error"),
@@ -167,6 +173,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         # waiting for a device (03-api.md section 4.6.2, KOR-41): someone must provide or reach one
         "no_device": (NEEDS_DECISION, "device_missing"),
         "platform_access_required": (NEEDS_DECISION, "device_missing"),
+        # no device of the workgroup runs the task's pinned program (ADR-1027): someone must provide one
+        "combination_unavailable": (NEEDS_DECISION, "device_missing"),
         "device_offline": (BLOCKED, "device_unreachable"),
         "placement_offline": (BLOCKED, "device_unreachable"),
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),
@@ -197,6 +205,10 @@ UNSTARTED = "unstarted"
 """Rule 6 (HOT-53): a task that never had a main session - nobody started an agent on it."""
 MERGE: Outcome = (NEEDS_DECISION, "merge")
 """Rule 6 (HOT-53): an idle task whose own pull request is neither merged nor closed waits for the merge."""
+CONFLICT_UNTOLD: Outcome = (BLOCKED, "conflict_untold")
+"""Rule 6 (ADR-608 amendment of 2026-12-12): an idle task with a link in a stored conflict that no session was told of
+past the bound (`agent_hub.contexts.watch.task_untold`); the link names why. A link nobody read claims no conflict
+and does not make it. It comes before the merge: a conflicting pull request cannot be merged."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -459,6 +471,9 @@ class Inputs:
     overload or a server error ended (FIX-02 amendment 2026-12-11), else None."""
     pulls_open: bool = False
     """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
+    conflict_untold: bool = False
+    """A link the task watches is in a stored conflict that no session was told of past the bound (ADR-608 amendment
+    of 2026-12-12, rule 6, `agent_hub.contexts.watch.task_untold`)."""
 
 
 @dataclass(frozen=True)
@@ -535,6 +550,8 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(credit, inputs.main_id)
     if inputs.main_id is None and inputs.assigned_to is not None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
+    if inputs.conflict_untold:
+        return _session(CONFLICT_UNTOLD, inputs.main_id)
     if inputs.pulls_open:
         return Attention(*MERGE)
     if inputs.main_id is None:
