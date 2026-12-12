@@ -279,7 +279,9 @@ def test_a_complete_stage_3_is_success(tmp_path: Path, event: str, ref: str) -> 
     assert statuses[-1]["target_url"] == "https://github.com/DFXswiss/agent/actions/runs/1"
 
 
-@pytest.mark.parametrize("ref", ["refs/heads/develop", "refs/heads/staging", "refs/heads/feature", "refs/heads/Main", ""])
+@pytest.mark.parametrize(
+    "ref", ["refs/heads/develop", "refs/heads/staging", "refs/heads/feature", "refs/heads/Main", ""]
+)
 def test_a_dispatch_outside_main_is_refused_and_posts_nothing(tmp_path: Path, ref: str) -> None:
     """A dispatch runs the workflow file of its branch: only main's copy may judge (a feature branch could carry a
     changed one). The job condition skips such a dispatch; the script refuses it as well."""
@@ -892,9 +894,7 @@ def listed_bot_record(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def edited_record(tmp_path: Path, script: str) -> bool:
-    return _with_release_review(
-        tmp_path, script, comment(record_body("release-review"), ident=101, updated=EDITED_AT)
-    )
+    return _with_release_review(tmp_path, script, comment(record_body("release-review"), ident=101, updated=EDITED_AT))
 
 
 @scenario
