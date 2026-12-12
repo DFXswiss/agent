@@ -332,10 +332,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",
         ),
         "log_query": ("record", "one per attempt of a log query the hub ran for a session (ADR-775), never deleted"),
-        "host_request": (
-            "record",
-            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
-        ),
         "monitor_check": ("record", "one per published version of a monitor's sealed check (ADR-940), append-only"),
         "monitor_run": (
             "record",
@@ -348,6 +344,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
             " append-only",
+        ),
+        "monitor_notice": (
+            "record",
+            "one per brake, stale, recovery or told end of a turn of a monitor (ADR-940 section 7), never deleted;"
+            " the device state lists at most 100 undelivered of an owner",
+        ),
+        "host_request": (
+            "record",
+            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
         ),
         "ci_handover": (
             "record",

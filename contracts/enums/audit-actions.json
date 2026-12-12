@@ -1298,6 +1298,22 @@
       "group": "task"
     },
     {
+      "action": "monitor.check_set",
+      "group": "task"
+    },
+    {
+      "action": "monitor.mute",
+      "group": "task"
+    },
+    {
+      "action": "monitor.notice",
+      "group": "task"
+    },
+    {
+      "action": "monitor.turn",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },
@@ -1311,6 +1327,14 @@
     },
     {
       "action": "read.monitors",
+      "group": "read"
+    },
+    {
+      "action": "read.device.monitor.check",
+      "group": "read"
+    },
+    {
+      "action": "read.device.monitor.run",
       "group": "read"
     },
     {

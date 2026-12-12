@@ -823,6 +823,7 @@ covers that.
 | `src/agent_guest/control_routes/journal.py` | none - journal transport |
 | `src/agent_guest/control_routes/journal_checkpoint.py` | AG-03 |
 | `src/agent_guest/control_routes/metrics.py` | none - reports metrics |
+| `src/agent_guest/control_routes/monitor.py` | none - carries out the hub's run (ADR-940) |
 | `src/agent_guest/control_routes/notice.py` | none - hands out notice |
 | `src/agent_guest/control_routes/orchestrator.py` | GU-28 |
 | `src/agent_guest/control_routes/pending.py` | AG-01, GU-06 |
@@ -899,6 +900,9 @@ covers that.
 | `src/agent_guest/mcp_tools/workvm_sync.py` | none - one-line work-VM forwarder |
 | `src/agent_guest/memory.py` | none - own process memory |
 | `src/agent_guest/metrics.py` | none - measures and reports |
+| `src/agent_guest/monitor.py` | none - carries out the hub's run; bounds of a contract (ADR-940, ADR-820 section 3) |
+| `src/agent_guest/monitorkit/__init__.py` | none - package docstring only |
+| `src/agent_guest/monitorkit/agent_monitor.py` | none - helper of a check, runs inside its run |
 | `src/agent_guest/ogg.py` | none - format: an Ogg page parser that reads the audio's length; `MAX_CRC_CANDIDATES` only bounds its CPU |
 | `src/agent_guest/orchestrator.py` | DV-06, EC-04, GU-28, RV-07 |
 | `src/agent_guest/peer.py` | none - socket owner lookup |
@@ -1282,6 +1286,16 @@ covers that.
 | `src/agent_runner/modes/reconcile.py` | MI-25, MI-29 |
 | `src/agent_runner/modes/session_request.py` | none - formats hub's modes |
 | `src/agent_runner/modes/state.py` | MI-29 |
+| `src/agent_runner/monitor/__init__.py` | none - package docstring only |
+| `src/agent_runner/monitor/executors.py` | none - carries out the operation (ADR-940) |
+| `src/agent_runner/monitor/notices.py` | none - delivers the hub's notices |
+| `src/agent_runner/monitor/parts.py` | none - reads and opens sealed parts |
+| `src/agent_runner/monitor/reconcile.py` | none - starts what the hub ordered |
+| `src/agent_runner/monitor/runs.py` | none - carries out the hub's runs and reports them |
+| `src/agent_runner/monitor/seal.py` | none - sealing and digests |
+| `src/agent_runner/monitor/session_state.py` | none - marks the end of the turn each accepted prompt started |
+| `src/agent_runner/monitor/turns.py` | none - reports the end of the turns the hub watches |
+| `src/agent_runner/monitor/wakes.py` | none - delivers the hub's wakes |
 | `src/agent_runner/operations/__init__.py` | none - empty |
 | `src/agent_runner/operations/checks.py` | SE-40 |
 | `src/agent_runner/operations/cli.py` | SE-51 |

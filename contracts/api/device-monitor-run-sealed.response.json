@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-run-sealed.response.json",
+  "title": "GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed response",
+  "description": "A run of the task with its sealed result and state as the device reported them (ADR-940 sections 3 and 4; the hub never opens them): for the next run's state, the wake's prompt and monitor.result.",
+  "type": "object",
+  "properties": {
+    "run_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "ok",
+        "error",
+        "timeout"
+      ]
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "check_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "result_sealed": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "b64u of the sealed bytes (canonical base64url without padding)",
+          "pattern": "^[A-Za-z0-9_-]{2,524288}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "state_sealed": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "b64u of the sealed bytes (canonical base64url without padding)",
+          "pattern": "^[A-Za-z0-9_-]{2,524288}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "run_id",
+    "state",
+    "error_code",
+    "check_version",
+    "result_sealed",
+    "state_sealed"
+  ],
+  "additionalProperties": false
+}

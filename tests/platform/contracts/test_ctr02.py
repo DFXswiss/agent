@@ -104,6 +104,17 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     # a voice message, transcribed by the guest (ADR-835)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
+    # a picture or file for the hosted orchestrator (ADR-908)
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
+        "data name type caption album prompt_id",
+        "event_id scope_seq session_id",
+    ),
+    # a monitor's check (ADR-940 P2)
+    ("POST", "/v1/sessions/{id}/monitor/check"): ("path", "script size"),
+    ("POST", "/v1/sessions/{id}/monitor/run"): (
+        "run_id task_id interpreter script salt last_ok_at state timeout_s",
+        "outcome error_code started_at ended_at hits state note operations",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
@@ -213,7 +224,8 @@ JOURNAL_ADDITIONS = {
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",
-    "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
+    # contracts/changes/GST-07.md (05-runner.md section 12 step 1); origin: a monitor's door (ADR-940 section 3)
+    "operation.request": "local_check local_error origin",
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
 SPEC_JOURNAL_RECORD = "seq ts session_id kind body"
@@ -926,6 +938,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-940 section 8 (P2): the operations of a monitor's session, no dedupe
+    "monitor.set_check": ("path interpreter", "version size sha256", "", None),
+    "monitor.result": ("run_id", "run_id outcome error_code hits note", "", None),
+    "monitor.mute": ("key hours ack", "acked muted_until", "", None),
+    "monitor.configure": ("interval_s", "interval_s", "", None),
     # ADR-904 stage S2a: writing to a mailbox released to the workgroup, no dedupe (mail.send: an idempotency key)
     "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
     "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),

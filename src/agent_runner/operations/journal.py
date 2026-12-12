@@ -5,7 +5,9 @@ The guest journals every `request_operation` call as `operation.request {pending
 idempotency_key?, requested_at, local_check?, local_error?}`. The handler runs inside the journal page's transaction
 (`sessions.consume`): for a session that runs on this VM it records the operation in state `received`
 (`records.insert`, idempotent on the operation ID, so a re-read page records nothing twice) with the acting user of
-the session's turn at this point of the journal (`credentials.acting.stamp`, HOT-14) and sends `NOTIFY
+the session's turn at this point of the journal (`credentials.acting.stamp`, HOT-14) - for a request of a monitor's
+check through its door (`origin: "monitor"`, ADR-940 section 3) the person who chose the mode (`acting_user`) - and
+sends `NOTIFY
 runner_operation`, which reaches the pipeline's listener after the commit. Everything else - checks, registration,
 execution, the answer - happens in the pipeline, never in the journal transaction.
 
@@ -37,8 +39,22 @@ from agent_runner.sessions.moving import moves_of, session_moving
 CHANNEL = "runner_operation"
 KIND = "operation.request"
 KEYS = frozenset(
-    {"pending_id", "operation_id", "type", "params", "idempotency_key", "requested_at", "local_check", "local_error"}
+    {
+        "pending_id",
+        "operation_id",
+        "type",
+        "params",
+        "idempotency_key",
+        "requested_at",
+        "local_check",
+        "local_error",
+        "origin",
+    }
 )
+MONITOR = "monitor"
+"""`origin` of a request of a monitor's check through its door (ADR-940 section 3; set only by the guest's control
+process): its acting user is the person who chose the mode `monitor` for the task, not the user of the session's turn
+(`acting_user`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _CODE_RE = re.compile(r"^[a-z][a-z_]{0,63}$")
 _TIME_RE = re.compile(r"^[0-9T:.Z-]{1,40}$")
@@ -103,6 +119,7 @@ def parse(body: Mapping[str, Any]) -> dict[str, Any]:
         and isinstance(requested_at, str)
         and _TIME_RE.fullmatch(requested_at) is not None
         and (key is None or (isinstance(key, str) and 1 <= len(key) <= 128))
+        and body.get("origin", MONITOR) == MONITOR
         and storable(dict(body))
     )
     if not valid:
@@ -118,11 +135,29 @@ def parse(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+async def acting_user(
+    context: Any, conn: AsyncConnection[Any], session: Any, origin: object
+) -> tuple[str | None, bool]:
+    """The acting user of the request and whether its turn was typed: for a request of a monitor's door the person
+    who chose the mode `monitor` (`runner.task_mode`, the hub's section `task_modes`) while that person still writes in
+    the workgroup (`acting.still_acting`; else nobody), never a typed turn; otherwise the user of the session's turn
+    (`acting.stamp`, `acting.typed_turn`)."""
+    if origin != MONITOR:
+        return await acting.stamp(conn, session), await acting.typed_turn(conn, session.id)
+    cursor = await conn.execute(
+        "SELECT chosen_by::text FROM runner.task_mode WHERE task_id = %s AND mode = %s", (session.task_id, MONITOR)
+    )
+    found = await cursor.fetchone()
+    chooser = None if found is None else str(found[0])
+    return await acting.still_acting(context, conn, session.id, chooser), False
+
+
 async def operation_request(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
         return
     fields = parse(record.body)
+    actor, typed = await acting_user(journal.env.context, conn, session, record.body.get("origin"))
     moves = moves_of(journal.env.context)
     if moves.closed(session.task_id, session.id) or await session_moving(conn, session.id):
         # the task moves (ADR-631): the pipeline ends it unregistered with `moving.MOVING`, a cut does not count it
@@ -134,8 +169,8 @@ async def operation_request(journal: Any, conn: AsyncConnection[Any], record: Jo
         wg_id=session.wg_id,
         org_id=session.org_id,
         vm_id=journal.vm.id,
-        actor_id=await acting.stamp(conn, session),
-        actor_typed=await acting.typed_turn(conn, session.id),
+        actor_id=actor,
+        actor_typed=typed,
         **fields,
     )
     if stored:

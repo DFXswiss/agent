@@ -252,6 +252,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_hit", TASK_ROWS),
     TableRule("monitor_wake", TASK_ROWS),
     TableRule("monitor_tell", TASK_ROWS, append_only=True),
+    # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
+    # 20261211195311_monitor_notice)
+    TableRule("monitor_notice", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
