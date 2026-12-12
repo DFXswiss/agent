@@ -1826,7 +1826,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   repository (a fork) says that "Fix conflicts" is not available. A link the hub knows as merged or closed (its
   `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
-  "Check again" still reads it.
+  "Check again" still reads it. Every other row shows the merge state the platform keeps (`watch` of the row,
+  ADR-608) at once, before any device answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for a
+  device. A row reads by itself only a link whose kept state the hub does not call current ("Updating…" beside it),
+  one without a kept state and a kept conflict ("Fix conflicts" needs the pull request itself, a fork is not fixable;
+  `readsByItself`); the read runs in the background and its answer replaces the kept state in the row as it arrives,
+  while a failed read leaves the kept state with the failure's reason. When the platform's own watch reads a pull
+  request (the device of the task's session, ADR-608) and its state changes, the hub sends the live frame `pr_watch`
+  to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`),
+  also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
+  over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
@@ -1866,6 +1875,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
   commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
+  which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
+  task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
+  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from one
+  `GET /v1/me/pr-involvement` over every workgroup of the organization the user reads (200 places per request, none
+  left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
+  else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
+  as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
+  then the tasks of other workgroups that took part; then who worked on it in this workgroup from the same read. A
+  person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
+  as unknown or as a code; no linked task is said so,
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
