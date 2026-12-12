@@ -637,7 +637,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, 0) for item in found])
     parent = UUID(keys.device.id)
 
-    def child_device() -> UUID:
+    def child_device() -> UUID | None:
         with keys.hub.pool.connection() as connection:
             pinned_task = lock_task(connection, task)
             assert pinned_task is not None
