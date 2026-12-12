@@ -82,178 +82,1053 @@ account only with that person's passkey gesture (A3, E-27)" becomes a fresh proo
 The new codes of ADR-563 get their rows with the
 packages that add them.
 
-| Code | Where | Class | Why it is needed | Handling: the step the platform starts (E-05) | Started by |
-|---|---|---|---|---|---|
-| `access_order_missing` | session failure | `technical` | the hub decides which model access a session runs on and a runner device never chooses one itself (E-73, ADR-818 §7); the device got no access order for the session - the hub is older than the runner (`subscriptions.api` below 6) or sent the session without `access` | the session ends with this visible reason instead of running on an access nobody decided (no silent fallback); the operator releases the hub before the runner, and a prompt then starts the task again; sessions that already run keep what they hold | operator, user |
-| `context_overflow` | session failure | `technical` | a model cannot work on a conversation longer than its context window, and a conversation that its agent program could not compact within the grace stays too long for every later turn and for every start that restores it (ADR-064 §1a, 2026-12-10) | the hub ends the session by itself (`agent_hub.sessions.overflow`) and starts it again with the failed turn's instruction in a new conversation (ADR-371, at most three times in a row): no checkpoint of the overflowed session is restored (`overflowed_sessions`), the new session reads the task's messages and checks out its branch | hub (end, next attempt), runner (new conversation) |
-| `account_code_invalid` | request | `input` | the account code is malformed | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `agent_batches_incomplete` | request | `technical` | the confirmation or conversion of an agent lacks the log batch of an organization of the user, or the current epoch of the user's credential key for the agent (ADR-082): without it the agent would miss keys of its user | the client reads the logs and key epochs again and rebuilds the batches once more | client |
-| `agent_exited` | session failure | `technical` | Claude Code ended unexpectedly | the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" or a follow-up prompt resumes the conversation (ADR-072) | hub, user |
-| `agent_gen_mismatch` | request | `technical` | the certificate names another generation than the hub counted for the user's new agent (ADR-082); an older generation would undo a revocation | the client takes the generation of the pairing again and signs anew | client |
-| `agent_start_failed` | session failure | `technical` | Claude Code did not start in the guest | the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" starts a new session | hub, user |
-| `already_assigned` | request | `input` | the device is assigned already | nothing to do; the client shows the assignment | client |
-| `attestation_invalid` | passkey ceremony | `third_party` | the attestation is malformed; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `authenticator_data_invalid` | passkey ceremony | `third_party` | the authenticator data is malformed; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `author_not_writer` | request, verification | `third_party` | the author may not write the scope; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `branch_exists` | operation | `input` | the branch exists already | the agent uses the existing branch or another name | agent |
-| `branch_protected` | operation | `option` | the workgroup chose to protect this branch (optional list; there is no default since ADR-079, A17) | an admin or writer changes the workgroup's protected branches; GitHub's own protection applies otherwise | user |
-| `budget_exceeded` | session failure, operation | `credit` | the organization's daily platform budget (the operator's setting, ADR-026) protects the operator's money | handled like `credit_exhausted`: the situation view shows `credit_empty`, the operator is asked and the task goes on once the budget allows it | hub (notification), operator |
-| `capacity_exhausted` | task wait, session failure | `technical` | every assigned device is full; starting more would break running sessions | the task waits and starts by itself as soon as a device reports room (ADR-075 §7); never a refusal | hub scheduler |
-| `ceremony_invalid` | passkey ceremony | `third_party` | the passkey ceremony is unknown or used; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `certificate_expiry_invalid` | passkey ceremony | `third_party` | the attestation certificate has expired; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `challenge_mismatch` | passkey ceremony | `third_party` | the challenge does not match; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `claim_invalid` | request | `input` | the claim of an agent is not valid | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `claim_unanswered` | session start (internal) | `technical` | a start or resume on an access outside Anthropic claims it at the hub first, because a task that read production logs must not leave Anthropic (ADR-775 §3); the hub did not answer the claim | never reported: the runner takes the start up again after a pause (`CLAIM_ATTEMPTS`, `CLAIM_PAUSE_S`) or the resume with its next attempt (`prompts.resume.MAX_ATTEMPTS`); once the attempts are used up the session fails `model_access_unavailable`, never on a guess outside Anthropic | runner |
-| `client_data_invalid` | passkey ceremony | `third_party` | the WebAuthn client data is malformed; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `client_outdated` | request | `third_party` | an old web client would hand the user's identity to an agent of an account with a passkey (ADR-082 §9.10); the agent receives its own identity instead | the page reloads and confirms with the current client | client |
-| `community_epoch_exists` | community | `input` | the key epoch exists already | the client rebuilds on the newest epoch | client |
-| `community_muted` | community | `third_party` | a moderator muted the person to protect the other members | the mute ends at its time or a moderator lifts it | moderator |
-| `community_no_key` | community | `technical` | the person's client does not hold the community key yet | a member's client wraps the key (catch-up) | members' clients |
-| `community_not_member` | community | `rights` | only members read the community | the person joins the community | person |
-| `conflict` | request | `input` | the two tasks are linked with this kind already, under another link ID (ADR-455 §4) | the client shows the existing link | client |
-| `counter_regressed` | passkey ceremony | `third_party` | the passkey counter went back (a cloned authenticator); the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `credential_invalid` | passkey ceremony | `third_party` | the passkey credential is malformed; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `credit_exhausted` | task wait, session suspension, operation | `credit` | paid resources consume credit (Idee 47, E-14); without credit the operator would pay | every operator is asked once per occasion (`operator.request`, ADR-079 §4); the person sees that credit has been requested; the task goes on by itself once credit is set | hub (notification), operator (credit) |
-| `decision_missing` | work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`) | `technical` | the device forwards an SSH key only while the hub's decision on it holds (`valid_seconds`, rule E-76); an answer of an older hub that does not say how long would let the key serve without the hub deciding again; likewise the device sends a Telegram message only on the hub's answer whether it holds the send for the owner's confirmation (`held_until`) and when to ask again (`retry_after_seconds`) - a device schedule of its own would be a decision of the device (ADR-820) | the device forwards no key and the job does not start, or it drops the key of a running job (`agent_runner.vaultuse.ssh`); for Telegram nothing is read or sent and the operation ends `upstream_error` (`agent_runner.vaultuse.telegramform.held`); the operator updates the hub and the session runs the command again | runner, operator, agent |
-| `decrypt_failed` | request | `input` | the content does not open with the given key | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `delivery_failed` | session failure | `technical` | the prompt could not be delivered to the guest | the hub starts the session again by itself with the prompt (HOT-51, ADR-371, at most three times in a row); after that a follow-up prompt starts a new session | hub, user |
-| `device_not_assigned` | request | `rights` | a device acts only for the workgroups it is assigned to (§8, ADR-007) | an admin assigns the device | admin |
-| `device_offline` | task wait, session failure | `technical` | a session runs on an execution device; an offline device cannot run it | the task waits and starts by itself when an assigned device connects; the situation view names it (`device_unreachable`) and the owner is notified once per workgroup | hub scheduler |
-| `device_shutdown` | session failure | `technical` | the execution device was shut down | the hub starts the session again by itself on a device that runs, with the unanswered instruction (ADR-087 §3.7, HOT-51); after the last automatic attempt the task goes on with the next prompt | hub, scheduler, user |
-| `device_short` | session end (device, after a release request) | `technical` | the device was short of room while another device had room; the device released the session so that its task moves (ADR-631 §3, §6) | the hub creates the next main session on the device with room, which restores the final checkpoint and takes the prompts not yet delivered (held back from the request on while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, and while the session is `stopping` for the move whatever the gate says; a cut turn is repeated, also after the gate went off) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), unless a person asked to stop the session (then none follows, 03-api.md §4.6.3); nothing to do | hub |
-| `epoch_stale` | request | `input` | the event was sealed for an old key epoch | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `event_conflict` | request | `input` | another event with this ID exists | the client sends its own event again or draws a new ID | client |
-| `forbidden` | request | `rights` | the rights model of the concept (§8): the caller lacks the right for this object; for a device's use or write of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, `PUT /v1/device/mailboxes/{id}`, ADR-904 S2c) no open `mail.find` this device executes by rule E-62 in a workgroup the mailbox is released to - a platform runner device is always refused, only the central executor uses credentials (rules E-62, E-76) | the answer is final for this caller; a person with the right acts, or an admin grants it; a refused use is `rights_denied` for the operation (the platform's central executor serves the workgroup, ADR-538); a device that may not store a rotated refresh token logs it and reads on, the next use asks the provider again | person with the right, operator |
-| `github_connection` | held operation (session.status waiting) | `technical` | a GitHub operation needs a GitHub account of the task: the task owner's own one released to the workgroup while the owner still writes in it, a company account enabled for it or the operator's (ADR-636) | the task owner is asked in the chat to connect (`for_user`), released to the task's workgroup with the connect; the operation continues by itself (ADR-066). An own account that is connected but not released is refused `identity_unavailable` at once, with the remedy `credentials release-github --wg`; one whose owner no longer writes in the workgroup (removed, or without write access) likewise, with its own remedy (`owner_left`, below) | runner, web client |
-| `github_not_connected` | operation | `technical` | a GitHub operation needs a GitHub account of the task (as `github_connection`, ADR-636) | the operation is held and the task owner is asked in the chat to connect (ADR-066); it continues by itself | runner, web client |
-| `guest_unreachable` | session failure | `technical` | the guest in the VM does not answer, or its report about the session cannot be read | the hub starts the session again by itself with the interrupted instruction (HOT-51, ADR-371, at most three times in a row); the runner replaces broken VMs; after that "Try again" | hub, runner, user |
-| `handover_required` | agent account | `technical` | the account must be handed over first | the agent runs the handover | agent |
-| `handover_unexpected` | request | `input` | no handover is expected | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `header_invalid` | request | `input` | an event header does not fit the contract | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `hook_unavailable` | session failure | `third_party` | the guest's fail-closed hooks protect the workgroup's data and third parties (ADR-064); a session without them may not run | "Try again" starts a new session; the runner replaces the guest | user, runner |
-| `hpke_short` | request | `input` | the HPKE ciphertext is too short | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `hub_unreachable` | operation | `technical` | the hub is not reachable | the runner retries; the operation is idempotent | runner |
-| `id_conflict` | request | `input` | the ID is used by another object | the client draws a new ID | client |
-| `identity_unproven` | direct admission | `third_party` | an account is admitted only with keys the root or its invitation vouches for (ADR-060) | the operator certifies the account or it registers through an invitation | operator |
-| `invite_code_invalid` | request | `input` | the invitation code is malformed | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `invite_code_length` | request | `input` | the invitation code has the wrong length | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `invite_consumed` | request, verification | `third_party` | the invitation is used up; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `invite_expired` | registration, joining | `third_party` | an invitation link that never ends would be a standing door for whoever finds it (ADR-005) | the person asks the inviter for a new link | person, inviter |
-| `invite_not_in_log` | request, verification | `third_party` | the invitation is not in the log; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `invite_registered` | registration | `third_party` | the invitation registered another person already | the person asks the inviter for a new link | person, inviter |
-| `invite_revoked` | request, verification | `third_party` | the invitation was revoked; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `invite_unknown` | registration, joining | `input` | the invitation code is unknown | the person asks the inviter for a new link | person, inviter |
-| `key_revoked` | request authentication | `third_party` | the signing key was revoked or the device decertified; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `key_unknown` | request authentication | `third_party` | the signing key is unknown; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `keys_pending` | task wait | `technical` | a device assigned through the organization cannot open the workgroup before it holds its key (target of ADR-538 §4a, step P7: not for a runner device of the platform, which gets no workgroup key and is judged by the sealed-session feature of its release; it waits while no central executor holds the workgroup's current key) | a key holder's client adds the wrap by catch-up (04-crypto §5.11) and the task starts by itself | members' clients |
-| `kind_not_allowed` | request | `input` | the event kind is not allowed in this scope | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `last_admin` | request | `third_party` | an organization without an admin could no longer be managed by anybody | another member is made admin first | admin |
-| `last_passkey` | request | `third_party` | removing the last passkey would lock the person out of the account | the person adds another passkey first | person |
-| `limit_exceeded` | operation | `option` | a generous limit of the platform (subagents, sizes; settings, A5/A14) | the answer names the limit; the operator raises the setting | agent, operator |
-| `load_unknown` | task wait | `technical` | a new session goes to the eligible device with the lowest load score (E-71, ADR-819 §5); no online device that could take it reported a load measurement in the last 30 seconds, so nothing is known about their load | the task waits and starts by itself with the next heartbeat that carries a measurement (every 15 s); a device of a former runner release reports none until it is updated | hub scheduler |
-| `local_session_removed` | session failure | `option` | the local session of E-47 was removed (ADR-484, the owner's decision); a local session still live then was ended by the hub | a prompt starts the task again on the platform; `agent-platform window install` ends what is left of the local session on the computer | hub, user |
-| `local_unreachable` | session failure | `technical` | the starter's agent did not report a live local session for 10 minutes (ADR-308 second revision; only on sessions that ended before ADR-484 removed the local session) | the session has ended; a prompt starts the task again on the platform | hub, user |
-| `log_accept` | request, verification | `third_party` | the acceptance is not valid; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_admit` | request, verification | `third_party` | the admission is not valid; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_agent` | request, verification | `third_party` | an agent entry without a valid certificate of its user, a second active agent, a lower generation or an agent adding another agent; the signed logs are what protects members and their data against a taken-over hub (ADR-003, ADR-082) | the client rebuilds the batch on the verified head; a forged log stops the verifier and is reported (no silent acceptance) | client |
-| `log_chain` | request, verification | `third_party` | the entry does not extend the log; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_empty` | request, verification | `third_party` | an empty log batch; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_epoch` | request, verification | `third_party` | the epoch does not follow; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_fork` | request, verification | `third_party` | the served log forks the verified one; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_genesis` | request, verification | `third_party` | the genesis rules are violated; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_rights` | request, verification | `third_party` | the author lacks the right in the verified log; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_rollback` | request, verification | `third_party` | the served log is shorter than the verified one; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_signature` | request, verification | `third_party` | the entry is not signed by its author (for the platform log: by the root, ADR-079); the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `log_type` | request, verification | `third_party` | the entry type is unknown to this verifier; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `login_automation_failed` | subscription login on a device | `technical` | the automated subscription login could not finish | the device retries; the person can store the subscription itself | device, person |
-| `model_access_unavailable` | session failure | `technical` | a session cannot work without a model; an explicit own-access preference is the user's voluntary choice (E-11) and is never replaced by paid access | the chat shows the owner the card that connects the Claude subscription; once a model credential is stored the hub continues the task by itself (ADR-079 §4); with a model credential already stored the platform could not use it and starts the session again by itself (HOT-51, ADR-371, at most three times in a row) | web client (card), hub (continuation) |
-| `model_not_allowed` | operation, session failure | `option` | the model is not allowed for the access kind in the catalog; as a session failure: the session was served across provider families - its binding names a model its family does not serve, or its access refused a model of the other family (ADR-791 §5: one model and provider family per session, never mixed) | the agent chooses an allowed model; a session that failed with it has ended, and a prompt starts the task again in a new session with its own binding | agent, hub, user |
-| `model_quota_exhausted` | session suspension, session failure (a subagent) | `technical` | every model access the session may use is used up for now (the provider's quota); moving from the owner's own subscription to paid DFX access without consent would spend the organization's credit against the user's voluntary choice (E-11, ADR-081 §1) | the platform first passes over the used-up subscription within its cost class by itself; with nothing allowed left the task waits with its release time (`working/quota_wait` "continues at 14:05") and continues by itself; when DFX access would be available the card `quota_choice` offers "Continue with DFX access" (the task's consent) and, to the owner, "Always" (`fallback.own_to_dfx`), also as `agent-platform task model-consent` and `settings set --fallback on`; a new subagent session fails and its parent learns it (ADR-081 §3); a running subagent's turn waits and is continued once its access is free (§4 point 4, `model.retry`) | runner (fallback, wait, continuation), web client and agent tool (card) |
-| `no_changes` | operation | `input` | there is nothing to commit | the agent changes files first | agent |
-| `no_device` | task wait (legacy refusal for old clients) | `technical` | a session needs an execution device of the workgroup | an admin's client (web `ensureDevice`, `agent-platform task create`) assigns a platform device before the task is sent; otherwise every admin is asked (`device.needed`) and the task starts once one is assigned | admin's client, hub (notification) |
-| `no_device_available` | device assignment | `technical` | no certified platform device is free | the task waits and starts when one is; the operators see it in the waiting list | hub, operator |
-| `non_ascii` | request | `input` | a field must be ASCII | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `non_fast_forward` | operation | `third_party` | a push that is no fast-forward would overwrite other people's commits (A2) | the agent merges the branch first (A2) | agent |
-| `nonce_replayed` | request authentication | `third_party` | the request was replayed; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `not_found` | operation, request | `input` | the object does not exist (or is not visible to the caller) | the caller uses an existing object | agent, client |
-| `not_watched` | device request | `technical` | nobody watches the session's platform browser any more (KOR-44, 13-work-vm.md §13.6); a live picture without a viewer would only cost bandwidth | the device stops the live picture; it starts again with the next viewer's hint | runner |
-| `oom` | session failure | `technical` | the session used up its own memory limit (a session ended because the whole VM ran out of memory fails `agent_exited`; the platform starts it again when it is the newest main session of an open task with an unanswered instruction, 05-runner.md §6.3) | "Try again" with smaller steps; the session's work needs more than its sandbox limit (`MemoryMax`, 4 GiB): the operator raises the limit | user, operator |
-| `orchestrator_unavailable` | request | `technical` | the session cannot become the main orchestrator: not a running main session of the user's own task in the user's private organization on a platform device (ADR-082 §9.6, `detail.reason`); or `POST /v1/tasks` creates no hosted orchestrator: outside the user's private organization (`not_private`) or because the user has one already (`exists`, ADR-763) | the page offers the step only where the hub admits it; the user opens such a session or connects the agent from a computer; the page `/orchestrator` reads the existing hosted orchestrator again and opens it | user |
-| `origin_mismatch` | passkey ceremony | `third_party` | the origin does not match; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `origin_seq_conflict` | device outbox | `technical` | another item has this number | the runner resends from the hub's position | runner |
-| `origin_seq_gap` | device outbox | `technical` | the device's outbox skipped a number | the runner resends from the hub's position | runner |
-| `pairing_gesture_required` | agent pairing | `third_party` | an agent enters a person's account only with that person's passkey gesture (A3, E-27) | the person confirms with the passkey in the browser the agent opened | person |
-| `pairing_mismatch` | request | `input` | the pairing confirmation does not match | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `pairing_unknown` | agent pairing | `input` | the pairing is unknown or ended | the agent starts a new pairing | agent |
-| `params_invalid` | operation, request | `input` | the parameters do not fit the contract | the agent or client corrects the request | agent, client |
-| `path_invalid` | operation | `input` | the path is not a repository-relative path | the agent corrects the path | agent |
-| `peer_outdated` | request | `technical` | an older runner or client would stop at the new entry and miss later decertifications | the operator updates the named devices; the entry can be appended afterwards | operator |
-| `placement_forbidden` | task creation | `rights` | only a platform operator places a single task on a device, never a workgroup default, only a device assigned to the workgroup and never a central executor, which runs no session VM (rule E-78, ADR-075 §6, ADR-538 §1) | the automatic choice applies | user, operator |
-| `placement_full` | task wait | `option` | no longer given: a chosen device is a preference (rule E-78); kept for tasks that waited with it before | the action "Choose automatically" is offered | hub scheduler, user |
-| `placement_invalid` | request | `input` | the chosen VM is no live VM of the workgroup on that device, or a platform operator closed the chosen device for new sessions (ADR-075 addendum 11) | the client corrects the request: another VM or device, or automatic placement (the web's text of the code names both causes) | client |
-| `placement_offline` | task wait | `option` | no longer given: a chosen device is a preference (rule E-78); kept for tasks that waited with it before | the action "Choose automatically" is offered | hub scheduler, user |
-| `platform_access_denied` | device assignment | `third_party` | the operator's devices serve only organizations the operator lets in (root-signed switch or grant, ADR-079) | the task waits `platform_access_required` and the operators are asked (`operator.request`); with the switch on it does not occur | hub, operator |
-| `platform_access_required` | task wait | `third_party` | the operator's devices and money may only serve organizations the operator lets in (the switch `open_platform_access` or an `org_platform_access`, both root-signed, ADR-079) | every operator is asked once per occasion (`operator.request`); with the switch on the reason does not occur; the task starts once access is granted and a device assigned | hub (notification), operator |
-| `platform_invite_required` | registration, private organization | `third_party` | concept rule §1 Punkt 1 and E-18: new people join the platform only by invitation; it keeps strangers from spending the operator's resources | an existing user invites (with `open_platform_invites` every user may, ADR-079); an existing account is admitted directly (E-18) | inviting user |
-| `platform_root_mismatch` | request, verification | `third_party` | the platform log is not rooted in the pinned key; the signed logs are what protects members and their data against a taken-over hub (ADR-003) | the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance) | client |
-| `prf_length` | request | `input` | the passkey's PRF output has the wrong length | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `prf_missing` | passkey ceremony | `third_party` | the passkey has no PRF (E-12); the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `prompt_refused` | session failure | `technical` | the guest refused the prompt delivery | a follow-up prompt starts a new session | user |
-| `quota_exceeded` | request | `option` | a generous storage quota (a setting, A14) | the answer names the quota; the operator raises it | operator |
-| `rate_limited` | request | `third_party` | protects the platform and its other users from floods | the client waits for the given time and retries | client |
-| `recovering` | task wait | `technical` | the main session failed for a reason the platform is responsible for; the hub's automatic next attempt waits for its time (HOT-51, ADR-371) | nobody: the attempt starts by itself with the unanswered instruction, at once when a person writes; after the last attempt the task is `failed` with the reason | hub |
-| `recovery_code_length` | request | `input` | the recovery code has the wrong length | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `repo_not_accessible` | operation | `third_party` | the connected GitHub account has no access; the platform never reaches past the rights of the account (protects the repository's owner) | the agent uses another repository or the person gives the account access at GitHub; for a GitHub App company account an admin of the GitHub organization installs the App on the repository (ADR-681) | person at GitHub |
-| `repo_not_allowed` | operation | `option` | the workgroup chose to limit its repositories (optional list, ADR-054) | the answer names the list; an admin or writer changes the workgroup settings | user |
-| `repo_read_only` | operation | `third_party` | the connected GitHub account may only read the repository (roles read, triage) and no fork can be used: the repository does not allow forks, GitHub refused one, or the connection may not write the fork; the platform never reaches past the rights of the account (HOT-33; with a usable fork the write goes through it by itself) | the answer names the account, its rights and the step: an owner of the repository gives write access or allows forks | person at GitHub |
-| `request_invalid` | request | `input` | the request does not fit the API | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `rights_denied` | operation | `rights` | the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service) | the agent asks a person with the right (`human.question`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses | agent |
-| `rotation_required` | request | `third_party` | a key rotation is owed after a removal; writing with the old key would let the removed principal read | the admin's client runs the owed rotation silently (ADR-058) and sends again | admin's client |
-| `rp_id_mismatch` | passkey ceremony | `third_party` | the relying party does not match; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `runtime_exceeded` | session failure | `option` | the generous runtime limit of a session (a setting, A5/A14) | a follow-up prompt resumes the conversation in a new session (ADR-072) | user |
-| `sandbox_failed` | session failure | `technical` | the session's sandbox could not be set up; running without it would expose the VM | "Try again" starts a new session | user |
-| `secret_detected` | operation | `third_party` | a commit would publish a secret (a credential of the user or of third parties) | the agent removes the secret and commits again | agent |
-| `seq_conflict` | request | `technical` | another writer appended first | the client rebuilds on the new head and sends again | client |
-| `session_expired` | request authentication | `third_party` | the browser session expired; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `signature_invalid` | request authentication | `third_party` | the request signature does not verify; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `signature_missing` | request authentication | `third_party` | the request is not signed; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `size_exceeded` | operation, request | `technical` | the payload exceeds a size the system can carry | the agent or client splits the payload | agent, client |
-| `stalled` | session failure (hub) | `technical` | the session stayed in a start, resume or stop longer than its maximum duration; a lost start must not show as running for hours (HOT-51, ADR-371) | the hub ends the session, its device stops it, and the hub's automatic next attempt continues the instruction; after the last attempt "Try again" | hub, user |
-| `statement_invalid` | passkey ceremony | `third_party` | the attestation statement is malformed; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `subscription_duplicate_account` | request (`PUT /v1/me/credentials/claude_subscription` with `account_ref`) | `input` | the uploaded Claude login belongs to an account that is already a subscription of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8) | nothing is stored; `claude sync`, `claude connect` and `claude watch` say so once and stop storing that account, `claude service install` installs nothing; the user's sessions are served by the organization's subscription | agent tool |
-| `time_skew` | request authentication | `third_party` | the request time is too far from the hub's time; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `timeout` | operation | `technical` | the operation took longer than its deadline; for `github.merge` also: another merge onto the same base held the merge lock for more than two minutes (ADR-855) | the agent retries | agent |
-| `tree_mismatch` | operation | `technical` | GitHub's tree differs from the checked snapshot; committing it would commit something unchecked | the agent commits again | agent |
-| `unassigned` | session failure | `technical` | the workgroup's device was unassigned while the session ran | the situation view leads admins to assign a computer (`device_missing`); admins are asked (`device.needed`) | admin's client, hub |
-| `unauthorized` | request authentication | `third_party` | no valid authentication; only the account's own keys may act for it | the client signs in again or re-signs the request; an agent uses its own key (E-27) | client |
-| `unavailable` | request | `technical` | the hub or a dependency is not available | the client retries | client |
-| `unknown_type` | operation | `input` | the operation type does not exist | the agent requests an existing type (the harness lists them) | agent |
-| `upstream_error` | operation | `technical` | GitHub or another upstream refused or failed; for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S2c) also a sign-in the provider no longer accepts (`invalid_grant`: revoked or expired) or a client registration it refuses | retryable failures are retried; otherwise the agent reads the upstream's answer; a refused provider sign-in names its remedy - the owner signs in again once with `agent-platform mailbox signin --id <mailbox_id>` (the agent tells the person, it never signs in itself) | runner, agent, owner |
-| `user_presence_missing` | passkey ceremony | `third_party` | the authenticator did not confirm presence; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `user_verification_missing` | passkey ceremony | `third_party` | the authenticator did not verify the user; the passkey is the account's protection against others | the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint) | browser |
-| `version_conflict` | request | `technical` | the record changed meanwhile | the client reads the newest version and writes again | client |
-| `vm_start_failed` | session failure | `technical` | the VM could not start | the hub's next attempt or "Try again"; the operator sees it in the runner's monitoring | user, runner |
-| `skills_unavailable` | session failure | `option` | the organization's skill source could not be resolved, read or validated, or the workgroup's VM runs a guest without the change `ADR-433-skills` (ADR-433 §5); a session never starts without the skills | an admin fixes the source in Organization → "Organization skills" (`/o/:org/skills`, `org skills set`), the task owner connects GitHub when the error is `github_not_connected`, the operator lets the workgroup VM follow the newest golden (ADR-093) when it is `guest_outdated`, then "Try again"; the admins are notified (`skills.failed`) | admin, user |
-| `vm_set_aside` | session failure | `technical` | the workgroup's VM would not start again and was set aside; no replacement could be made yet (HOT-34) | "Try again" makes the replacement again; the operator is alerted (`agent-runner-vm-broken`) and analyses the VM set aside | user, runner |
-| `wg_vm_limit` | task wait | `option` | no longer given: the limit of VMs per workgroup (`AGENT_HUB_VMS_PER_WG`) is removed, the devices' free resources decide (ADR-075 addendum 2); kept for tasks stored with it | a stored task waits and is placed again by the scheduler | hub scheduler |
-| `workvm_unavailable` | operation | `technical` | no work VM can be started now | the agent requests it again later; the operator sees the capacity | agent, operator |
-| `wrap_unauthorized` | request | `input` | the wrap names a recipient that may not hold the key | the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition) | client |
-| `prompt_misrouted` | prompt delivery (runner) | `third_party` | a prompt addressed to another session would hand a person's instruction to the wrong agent | the prompt is refused at the guest (`session.prompt_refused`); the hub routes the next prompt to the right session | runner, hub |
-| `prompt_stale` | prompt delivery (runner) | `technical` | the prompt belongs to an older key epoch or position than the session's | the runner refuses it and the hub's routing delivers the current prompts | runner, hub |
-| `prompt_unreadable` | prompt delivery (runner) | `technical` | the prompt does not open with the workgroup key the device holds | a key holder's client adds the wrap (catch-up); a follow-up prompt is delivered then | members' clients |
-| `prompt_unverified` | prompt delivery (runner) | `third_party` | a prompt whose author signature does not verify could come from someone else than the person | the prompt is refused and audited; the person sends it again from a verified client | person |
-| `github_access` | held operation (session.status waiting) | `third_party` | the connected GitHub account cannot reach the repository; the platform never reaches past the rights of the account (protects the repository's owner) | the operation is held and the person is asked in the chat to give the connection access (KOR-65); it continues by itself | runner, web client |
-| `identity_forbidden` | request (GitHub identity choice) | `third_party` | a task acts only with GitHub identities of its owner: the owner's own accounts, which act for the owner's tasks in the workgroups the owner released them to, and the company accounts the organization enables for the workgroup (ADR-078, ADR-636); another person's own account - also that of a writer who is not the owner - never acts for the task | a writer of the task chooses "Automatic" or one of the task's usable identities; the task owner connects and releases their own account | person |
-| `identity_unavailable` | operation (GitHub) | `technical` | the chosen GitHub identity cannot be used on this device (missing, revoked or not readable); or the person has no usable identity and this device can never receive the person's credential key (no `cred` reader of the person in the verified logs, ADR-082 §9.1, and - on a certified platform device - no way for the platform key to bring it: no certified platform device is a `cred` reader of the person, so none seals the key, ADR-470; target of ADR-538, rule E-62: from step P4 the GitHub operations of sessions on platform devices run in the central executor, which is the device this answer is about), so waiting for a connection would not help; or the task owner's own account is not released to the workgroup, or its owner no longer writes in it (removed from the organization or without write access, `owner_left`, ADR-636) - not held | for `owner_left`: a writer of the workgroup continues the work in a task of their own (the hub denies the task's operations while its owner does not write there); otherwise the operation names the identity; the person connects it again or chooses another - or, for a device that is no reader, the message names the causes and their repair (own workgroup access, also for an admin; a rejoin with an own invitation; or, after the agent that joined for the person was replaced or disconnected, the person's confirmation of that organization: `agent-platform org catch-up --org <org_id> --trust "<org name>"` or Settings → Connected agents → Organizations to confirm); until then a company account enabled for the workgroup can act (in a team organization the organization's GitHub App, ADR-681) | person |
-| `mode_not_instructed` | operation (`task.mode`) | `rights` | only a person's instruction switches a working mode on; text from files, tools or the model's own idea must never do it (ADR-098 §3, E-32) | the session asks the person with `human.question`; the person answers with the sentence or chooses the mode in the web | agent, person |
-| `mode_needs` | operation (`task.mode`), request (mode on) | `option` | a working mode needs another one, which is never switched on implicitly (ADR-098 §2) | the web and the tool offer to choose both in one step; on the sentence path the session asks the person (`human.question`) | person, agent |
-| `mode_needs_instruction` | request (mode on by an agent of a session) | `rights` | an agent inside a platform session is a session: it switches a mode on only with a quote of the person's instruction, or passes on a mode of its own task (ADR-098 §3) | the agent's session requests `task.mode` with the quote | agent |
-| `workspace_dirty` | operation (GitHub) | `third_party` | merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4) | the agent commits and pushes first, or replaces the directory with `discard: true` after the person agreed (`human.question`) | agent |
-| `host_offline` | operation (`host.exec`, `host.file`; hub) | `technical` | the owner's laptop bridge is not connected - the laptop is off, asleep or logged out, or the owner switched the bridge off (ADR-904 section 4, stage S4a); a command is never queued, because one run hours later may do harm in a changed state | the operation answers at once with the time the bridge was last seen and the session carries on with other work; with `wait_seconds` (at most 300) the hub waits that long for the laptop; the owner switches the bridge on (`agent-platform host on`) | agent, person |
-| `label_forbidden` | operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a) | `rights` | the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue; or a registration of such a type names no facts `label_ci` (fail closed, ADR-983) | the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub; an older runner is updated | agent, person |
-| `device_failed` | operation (hub, after a device failure) | `technical` | the device that ran the operation failed and the hub moved its session to another device (KOR-58, ADR-087 §4); its outcome there is unknown | the continued session checks the external state and repeats the step when it is still needed; a test run is started again | agent |
-| `merge_unsupported` | operation (GitHub) | `technical` | the pull request is closed or merged, its head lies in a repository the task may not write (another account's fork) or on a fork branch the task did not create, or head and base have no common history (ADR-084 §4) | the view shows "Fix conflicts" as not available; the person opens the pull request at GitHub | person |
-| `merge_outdated` | operation (GitHub) | `technical` | the merge commit needs the session's current preparation; the branch moved or nothing was prepared (ADR-084 §4); for `github.merge` also: the head is no longer `head_sha`, its base branch changed while the merge was prepared, or the pull request's migrations do not fit the current tip of its base - a number taken, used twice, a gap or a changed base migration, named with the number to take (ADR-855) | the agent calls `github.merge_base` again; for `github.merge` it reads the pull request again and decides on its head and base, and for a migration finding it renames its own new migrations as the message says, commits with `merge: true`, pushes and merges the new head | agent |
-| `merge_pending` | operation (GitHub) | `third_party` | a single-parent commit while a merge is prepared would carry the base's changes as the pull request's own (ADR-084 §4) | the agent finishes the merge commit and pushes it, or checks the repository out again | agent |
-| `conflicts_unresolved` | operation (GitHub) | `third_party` | the merge commit does not match the prepared merge: a conflict without decision or a dropped change of either side (A2, ADR-084 §4) | the agent resolves the named paths and records a decision for each | agent |
-| `conflict_markers` | operation (GitHub) | `input` | conflict markers are left in a file of the merge commit (ADR-084 §4) | the agent removes the markers and commits again | agent |
+- Code: `access_order_missing`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the hub decides which model access a session runs on and a runner device never chooses one itself (E-73, ADR-818 §7); the device got no access order for the session - the hub is older than the runner (`subscriptions.api` below 6) or sent the session without `access`
+  - Handling: the step the platform starts (E-05): the session ends with this visible reason instead of running on an access nobody decided (no silent fallback); the operator releases the hub before the runner, and a prompt then starts the task again; sessions that already run keep what they hold
+  - Started by: operator, user
+- Code: `context_overflow`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: a model cannot work on a conversation longer than its context window, and a conversation that its agent program could not compact within the grace stays too long for every later turn and for every start that restores it (ADR-064 §1a, 2026-12-10)
+  - Handling: the step the platform starts (E-05): the hub ends the session by itself (`agent_hub.sessions.overflow`) and starts it again with the failed turn's instruction in a new conversation (ADR-371, at most three times in a row): no checkpoint of the overflowed session is restored (`overflowed_sessions`), the new session reads the task's messages and checks out its branch
+  - Started by: hub (end, next attempt), runner (new conversation)
+- Code: `account_code_invalid`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the account code is malformed
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `agent_batches_incomplete`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: the confirmation or conversion of an agent lacks the log batch of an organization of the user, or the current epoch of the user's credential key for the agent (ADR-082): without it the agent would miss keys of its user
+  - Handling: the step the platform starts (E-05): the client reads the logs and key epochs again and rebuilds the batches once more
+  - Started by: client
+- Code: `agent_exited`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: Claude Code ended unexpectedly
+  - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" or a follow-up prompt resumes the conversation (ADR-072)
+  - Started by: hub, user
+- Code: `agent_gen_mismatch`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: the certificate names another generation than the hub counted for the user's new agent (ADR-082); an older generation would undo a revocation
+  - Handling: the step the platform starts (E-05): the client takes the generation of the pairing again and signs anew
+  - Started by: client
+- Code: `agent_start_failed`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: Claude Code did not start in the guest
+  - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" starts a new session
+  - Started by: hub, user
+- Code: `already_assigned`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the device is assigned already
+  - Handling: the step the platform starts (E-05): nothing to do; the client shows the assignment
+  - Started by: client
+- Code: `attestation_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the attestation is malformed; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `authenticator_data_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the authenticator data is malformed; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `author_not_writer`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the author may not write the scope; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `branch_exists`
+  - Where: operation
+  - Class: `input`
+  - Why it is needed: the branch exists already
+  - Handling: the step the platform starts (E-05): the agent uses the existing branch or another name
+  - Started by: agent
+- Code: `branch_protected`
+  - Where: operation
+  - Class: `option`
+  - Why it is needed: the workgroup chose to protect this branch (optional list; there is no default since ADR-079, A17)
+  - Handling: the step the platform starts (E-05): an admin or writer changes the workgroup's protected branches; GitHub's own protection applies otherwise
+  - Started by: user
+- Code: `budget_exceeded`
+  - Where: session failure, operation
+  - Class: `credit`
+  - Why it is needed: the organization's daily platform budget (the operator's setting, ADR-026) protects the operator's money
+  - Handling: the step the platform starts (E-05): handled like `credit_exhausted`: the situation view shows `credit_empty`, the operator is asked and the task goes on once the budget allows it
+  - Started by: hub (notification), operator
+- Code: `capacity_exhausted`
+  - Where: task wait, session failure
+  - Class: `technical`
+  - Why it is needed: every assigned device is full; starting more would break running sessions
+  - Handling: the step the platform starts (E-05): the task waits and starts by itself as soon as a device reports room (ADR-075 §7); never a refusal
+  - Started by: hub scheduler
+- Code: `ceremony_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the passkey ceremony is unknown or used; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `certificate_expiry_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the attestation certificate has expired; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `challenge_mismatch`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the challenge does not match; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `claim_invalid`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the claim of an agent is not valid
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `claim_unanswered`
+  - Where: session start (internal)
+  - Class: `technical`
+  - Why it is needed: a start or resume on an access outside Anthropic claims it at the hub first, because a task that read production logs must not leave Anthropic (ADR-775 §3); the hub did not answer the claim
+  - Handling: the step the platform starts (E-05): never reported: the runner takes the start up again after a pause (`CLAIM_ATTEMPTS`, `CLAIM_PAUSE_S`) or the resume with its next attempt (`prompts.resume.MAX_ATTEMPTS`); once the attempts are used up the session fails `model_access_unavailable`, never on a guess outside Anthropic
+  - Started by: runner
+- Code: `client_data_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the WebAuthn client data is malformed; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `client_outdated`
+  - Where: request
+  - Class: `third_party`
+  - Why it is needed: an old web client would hand the user's identity to an agent of an account with a passkey (ADR-082 §9.10); the agent receives its own identity instead
+  - Handling: the step the platform starts (E-05): the page reloads and confirms with the current client
+  - Started by: client
+- Code: `community_epoch_exists`
+  - Where: community
+  - Class: `input`
+  - Why it is needed: the key epoch exists already
+  - Handling: the step the platform starts (E-05): the client rebuilds on the newest epoch
+  - Started by: client
+- Code: `community_muted`
+  - Where: community
+  - Class: `third_party`
+  - Why it is needed: a moderator muted the person to protect the other members
+  - Handling: the step the platform starts (E-05): the mute ends at its time or a moderator lifts it
+  - Started by: moderator
+- Code: `community_no_key`
+  - Where: community
+  - Class: `technical`
+  - Why it is needed: the person's client does not hold the community key yet
+  - Handling: the step the platform starts (E-05): a member's client wraps the key (catch-up)
+  - Started by: members' clients
+- Code: `community_not_member`
+  - Where: community
+  - Class: `rights`
+  - Why it is needed: only members read the community
+  - Handling: the step the platform starts (E-05): the person joins the community
+  - Started by: person
+- Code: `conflict`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the two tasks are linked with this kind already, under another link ID (ADR-455 §4)
+  - Handling: the step the platform starts (E-05): the client shows the existing link
+  - Started by: client
+- Code: `counter_regressed`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the passkey counter went back (a cloned authenticator); the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `credential_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the passkey credential is malformed; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `credit_exhausted`
+  - Where: task wait, session suspension, operation
+  - Class: `credit`
+  - Why it is needed: paid resources consume credit (Idee 47, E-14); without credit the operator would pay
+  - Handling: the step the platform starts (E-05): every operator is asked once per occasion (`operator.request`, ADR-079 §4); the person sees that credit has been requested; the task goes on by itself once credit is set
+  - Started by: hub (notification), operator (credit)
+- Code: `decision_missing`
+  - Where: work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`)
+  - Class: `technical`
+  - Why it is needed: the device forwards an SSH key only while the hub's decision on it holds (`valid_seconds`, rule E-76); an answer of an older hub that does not say how long would let the key serve without the hub deciding again;
+    likewise the device sends a Telegram message only on the hub's answer whether it holds the send for the owner's confirmation (`held_until`) and when to ask again (`retry_after_seconds`) - a device schedule of its own would be a decision of the device (ADR-820)
+  - Handling: the step the platform starts (E-05): the device forwards no key and the job does not start, or it drops the key of a running job (`agent_runner.vaultuse.ssh`); for Telegram nothing is read or sent and the operation ends `upstream_error` (`agent_runner.vaultuse.telegramform.held`); the operator updates the hub and the session runs the command again
+  - Started by: runner, operator, agent
+- Code: `decrypt_failed`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the content does not open with the given key
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `delivery_failed`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the prompt could not be delivered to the guest
+  - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the prompt (HOT-51, ADR-371, at most three times in a row); after that a follow-up prompt starts a new session
+  - Started by: hub, user
+- Code: `device_not_assigned`
+  - Where: request
+  - Class: `rights`
+  - Why it is needed: a device acts only for the workgroups it is assigned to (§8, ADR-007)
+  - Handling: the step the platform starts (E-05): an admin assigns the device
+  - Started by: admin
+- Code: `device_offline`
+  - Where: task wait, session failure
+  - Class: `technical`
+  - Why it is needed: a session runs on an execution device; an offline device cannot run it
+  - Handling: the step the platform starts (E-05): the task waits and starts by itself when an assigned device connects; the situation view names it (`device_unreachable`) and the owner is notified once per workgroup
+  - Started by: hub scheduler
+- Code: `device_shutdown`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the execution device was shut down
+  - Handling: the step the platform starts (E-05): the hub starts the session again by itself on a device that runs, with the unanswered instruction (ADR-087 §3.7, HOT-51); after the last automatic attempt the task goes on with the next prompt
+  - Started by: hub, scheduler, user
+- Code: `device_short`
+  - Where: session end (device, after a release request)
+  - Class: `technical`
+  - Why it is needed: the device was short of room while another device had room; the device released the session so that its task moves (ADR-631 §3, §6)
+  - Handling: the step the platform starts (E-05): the hub creates the next main session on the device with room, which restores the final checkpoint and takes the prompts not yet delivered (held back from the request on while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, and while the session is `stopping` for the move whatever the gate says;
+    a cut turn is repeated, also after the gate went off) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device;
+    the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), unless a person asked to stop the session (then none follows, 03-api.md §4.6.3); nothing to do
+  - Started by: hub
+- Code: `epoch_stale`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the event was sealed for an old key epoch
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `event_conflict`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: another event with this ID exists
+  - Handling: the step the platform starts (E-05): the client sends its own event again or draws a new ID
+  - Started by: client
+- Code: `forbidden`
+  - Where: request
+  - Class: `rights`
+  - Why it is needed: the rights model of the concept (§8): the caller lacks the right for this object; for a device's use or write of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, `PUT /v1/device/mailboxes/{id}`, ADR-904 S2c) no open `mail.find` this device executes by rule E-62 in a workgroup the mailbox is released to - a platform runner device is always refused,
+    only the central executor uses credentials (rules E-62, E-76)
+  - Handling: the step the platform starts (E-05): the answer is final for this caller; a person with the right acts, or an admin grants it; a refused use is `rights_denied` for the operation (the platform's central executor serves the workgroup, ADR-538); a device that may not store a rotated refresh token logs it and reads on, the next use asks the provider again
+  - Started by: person with the right, operator
+- Code: `github_connection`
+  - Where: held operation (session.status waiting)
+  - Class: `technical`
+  - Why it is needed: a GitHub operation needs a GitHub account of the task: the task owner's own one released to the workgroup while the owner still writes in it, a company account enabled for it or the operator's (ADR-636)
+  - Handling: the step the platform starts (E-05): the task owner is asked in the chat to connect (`for_user`), released to the task's workgroup with the connect; the operation continues by itself (ADR-066).
+    An own account that is connected but not released is refused `identity_unavailable` at once, with the remedy `credentials release-github --wg`; one whose owner no longer writes in the workgroup (removed, or without write access) likewise, with its own remedy (`owner_left`, below)
+  - Started by: runner, web client
+- Code: `github_not_connected`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: a GitHub operation needs a GitHub account of the task (as `github_connection`, ADR-636)
+  - Handling: the step the platform starts (E-05): the operation is held and the task owner is asked in the chat to connect (ADR-066); it continues by itself
+  - Started by: runner, web client
+- Code: `guest_unreachable`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the guest in the VM does not answer, or its report about the session cannot be read
+  - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the interrupted instruction (HOT-51, ADR-371, at most three times in a row); the runner replaces broken VMs; after that "Try again"
+  - Started by: hub, runner, user
+- Code: `handover_required`
+  - Where: agent account
+  - Class: `technical`
+  - Why it is needed: the account must be handed over first
+  - Handling: the step the platform starts (E-05): the agent runs the handover
+  - Started by: agent
+- Code: `handover_unexpected`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: no handover is expected
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `header_invalid`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: an event header does not fit the contract
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `hook_unavailable`
+  - Where: session failure
+  - Class: `third_party`
+  - Why it is needed: the guest's fail-closed hooks protect the workgroup's data and third parties (ADR-064); a session without them may not run
+  - Handling: the step the platform starts (E-05): "Try again" starts a new session; the runner replaces the guest
+  - Started by: user, runner
+- Code: `hpke_short`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the HPKE ciphertext is too short
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `hub_unreachable`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: the hub is not reachable
+  - Handling: the step the platform starts (E-05): the runner retries; the operation is idempotent
+  - Started by: runner
+- Code: `id_conflict`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the ID is used by another object
+  - Handling: the step the platform starts (E-05): the client draws a new ID
+  - Started by: client
+- Code: `identity_unproven`
+  - Where: direct admission
+  - Class: `third_party`
+  - Why it is needed: an account is admitted only with keys the root or its invitation vouches for (ADR-060)
+  - Handling: the step the platform starts (E-05): the operator certifies the account or it registers through an invitation
+  - Started by: operator
+- Code: `invite_code_invalid`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the invitation code is malformed
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `invite_code_length`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the invitation code has the wrong length
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `invite_consumed`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the invitation is used up; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `invite_expired`
+  - Where: registration, joining
+  - Class: `third_party`
+  - Why it is needed: an invitation link that never ends would be a standing door for whoever finds it (ADR-005)
+  - Handling: the step the platform starts (E-05): the person asks the inviter for a new link
+  - Started by: person, inviter
+- Code: `invite_not_in_log`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the invitation is not in the log; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `invite_registered`
+  - Where: registration
+  - Class: `third_party`
+  - Why it is needed: the invitation registered another person already
+  - Handling: the step the platform starts (E-05): the person asks the inviter for a new link
+  - Started by: person, inviter
+- Code: `invite_revoked`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the invitation was revoked; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `invite_unknown`
+  - Where: registration, joining
+  - Class: `input`
+  - Why it is needed: the invitation code is unknown
+  - Handling: the step the platform starts (E-05): the person asks the inviter for a new link
+  - Started by: person, inviter
+- Code: `key_revoked`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the signing key was revoked or the device decertified; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `key_unknown`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the signing key is unknown; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `keys_pending`
+  - Where: task wait
+  - Class: `technical`
+  - Why it is needed: a device assigned through the organization cannot open the workgroup before it holds its key (target of ADR-538 §4a, step P7: not for a runner device of the platform, which gets no workgroup key and is judged by the sealed-session feature of its release; it waits while no central executor holds the workgroup's current key)
+  - Handling: the step the platform starts (E-05): a key holder's client adds the wrap by catch-up (04-crypto §5.11) and the task starts by itself
+  - Started by: members' clients
+- Code: `kind_not_allowed`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the event kind is not allowed in this scope
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `last_admin`
+  - Where: request
+  - Class: `third_party`
+  - Why it is needed: an organization without an admin could no longer be managed by anybody
+  - Handling: the step the platform starts (E-05): another member is made admin first
+  - Started by: admin
+- Code: `last_passkey`
+  - Where: request
+  - Class: `third_party`
+  - Why it is needed: removing the last passkey would lock the person out of the account
+  - Handling: the step the platform starts (E-05): the person adds another passkey first
+  - Started by: person
+- Code: `limit_exceeded`
+  - Where: operation
+  - Class: `option`
+  - Why it is needed: a generous limit of the platform (subagents, sizes; settings, A5/A14)
+  - Handling: the step the platform starts (E-05): the answer names the limit; the operator raises the setting
+  - Started by: agent, operator
+- Code: `load_unknown`
+  - Where: task wait
+  - Class: `technical`
+  - Why it is needed: a new session goes to the eligible device with the lowest load score (E-71, ADR-819 §5); no online device that could take it reported a load measurement in the last 30 seconds, so nothing is known about their load
+  - Handling: the step the platform starts (E-05): the task waits and starts by itself with the next heartbeat that carries a measurement (every 15 s); a device of a former runner release reports none until it is updated
+  - Started by: hub scheduler
+- Code: `local_session_removed`
+  - Where: session failure
+  - Class: `option`
+  - Why it is needed: the local session of E-47 was removed (ADR-484, the owner's decision); a local session still live then was ended by the hub
+  - Handling: the step the platform starts (E-05): a prompt starts the task again on the platform; `agent-platform window install` ends what is left of the local session on the computer
+  - Started by: hub, user
+- Code: `local_unreachable`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the starter's agent did not report a live local session for 10 minutes (ADR-308 second revision; only on sessions that ended before ADR-484 removed the local session)
+  - Handling: the step the platform starts (E-05): the session has ended; a prompt starts the task again on the platform
+  - Started by: hub, user
+- Code: `log_accept`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the acceptance is not valid; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_admit`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the admission is not valid; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_agent`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: an agent entry without a valid certificate of its user, a second active agent, a lower generation or an agent adding another agent; the signed logs are what protects members and their data against a taken-over hub (ADR-003, ADR-082)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_chain`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the entry does not extend the log; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_empty`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: an empty log batch; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_epoch`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the epoch does not follow; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_fork`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the served log forks the verified one; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_genesis`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the genesis rules are violated; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_rights`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the author lacks the right in the verified log; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_rollback`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the served log is shorter than the verified one; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_signature`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the entry is not signed by its author (for the platform log: by the root, ADR-079); the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `log_type`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the entry type is unknown to this verifier; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `login_automation_failed`
+  - Where: subscription login on a device
+  - Class: `technical`
+  - Why it is needed: the automated subscription login could not finish
+  - Handling: the step the platform starts (E-05): the device retries; the person can store the subscription itself
+  - Started by: device, person
+- Code: `model_access_unavailable`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: a session cannot work without a model; an explicit own-access preference is the user's voluntary choice (E-11) and is never replaced by paid access
+  - Handling: the step the platform starts (E-05): the chat shows the owner the card that connects the Claude subscription; once a model credential is stored the hub continues the task by itself (ADR-079 §4); with a model credential already stored the platform could not use it and starts the session again by itself (HOT-51, ADR-371, at most three times in a row)
+  - Started by: web client (card), hub (continuation)
+- Code: `model_not_allowed`
+  - Where: operation, session failure
+  - Class: `option`
+  - Why it is needed: the model is not allowed for the access kind in the catalog; as a session failure: the session was served across provider families - its binding names a model its family does not serve, or its access refused a model of the other family (ADR-791 §5: one model and provider family per session, never mixed)
+  - Handling: the step the platform starts (E-05): the agent chooses an allowed model; a session that failed with it has ended, and a prompt starts the task again in a new session with its own binding
+  - Started by: agent, hub, user
+- Code: `model_quota_exhausted`
+  - Where: session suspension, session failure (a subagent)
+  - Class: `technical`
+  - Why it is needed: every model access the session may use is used up for now (the provider's quota); moving from the owner's own subscription to paid DFX access without consent would spend the organization's credit against the user's voluntary choice (E-11, ADR-081 §1)
+  - Handling: the step the platform starts (E-05): the platform first passes over the used-up subscription within its cost class by itself; with nothing allowed left the task waits with its release time (`working/quota_wait` "continues at 14:05") and continues by itself;
+    when DFX access would be available the card `quota_choice` offers "Continue with DFX access" (the task's consent) and, to the owner, "Always" (`fallback.own_to_dfx`), also as `agent-platform task model-consent` and `settings set --fallback on`; a new subagent session fails and its parent learns it (ADR-081 §3);
+    a running subagent's turn waits and is continued once its access is free (§4 point 4, `model.retry`)
+  - Started by: runner (fallback, wait, continuation), web client and agent tool (card)
+- Code: `no_changes`
+  - Where: operation
+  - Class: `input`
+  - Why it is needed: there is nothing to commit
+  - Handling: the step the platform starts (E-05): the agent changes files first
+  - Started by: agent
+- Code: `no_device`
+  - Where: task wait (legacy refusal for old clients)
+  - Class: `technical`
+  - Why it is needed: a session needs an execution device of the workgroup
+  - Handling: the step the platform starts (E-05): an admin's client (web `ensureDevice`, `agent-platform task create`) assigns a platform device before the task is sent; otherwise every admin is asked (`device.needed`) and the task starts once one is assigned
+  - Started by: admin's client, hub (notification)
+- Code: `no_device_available`
+  - Where: device assignment
+  - Class: `technical`
+  - Why it is needed: no certified platform device is free
+  - Handling: the step the platform starts (E-05): the task waits and starts when one is; the operators see it in the waiting list
+  - Started by: hub, operator
+- Code: `non_ascii`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: a field must be ASCII
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `non_fast_forward`
+  - Where: operation
+  - Class: `third_party`
+  - Why it is needed: a push that is no fast-forward would overwrite other people's commits (A2)
+  - Handling: the step the platform starts (E-05): the agent merges the branch first (A2)
+  - Started by: agent
+- Code: `nonce_replayed`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the request was replayed; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `not_found`
+  - Where: operation, request
+  - Class: `input`
+  - Why it is needed: the object does not exist (or is not visible to the caller)
+  - Handling: the step the platform starts (E-05): the caller uses an existing object
+  - Started by: agent, client
+- Code: `not_watched`
+  - Where: device request
+  - Class: `technical`
+  - Why it is needed: nobody watches the session's platform browser any more (KOR-44, 13-work-vm.md §13.6); a live picture without a viewer would only cost bandwidth
+  - Handling: the step the platform starts (E-05): the device stops the live picture; it starts again with the next viewer's hint
+  - Started by: runner
+- Code: `oom`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the session used up its own memory limit (a session ended because the whole VM ran out of memory fails `agent_exited`; the platform starts it again when it is the newest main session of an open task with an unanswered instruction, 05-runner.md §6.3)
+  - Handling: the step the platform starts (E-05): "Try again" with smaller steps; the session's work needs more than its sandbox limit (`MemoryMax`, 4 GiB): the operator raises the limit
+  - Started by: user, operator
+- Code: `orchestrator_unavailable`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: the session cannot become the main orchestrator: not a running main session of the user's own task in the user's private organization on a platform device (ADR-082 §9.6, `detail.reason`); or `POST /v1/tasks` creates no hosted orchestrator: outside the user's private organization (`not_private`) or because the user has one already (`exists`, ADR-763)
+  - Handling: the step the platform starts (E-05): the page offers the step only where the hub admits it; the user opens such a session or connects the agent from a computer; the page `/orchestrator` reads the existing hosted orchestrator again and opens it
+  - Started by: user
+- Code: `origin_mismatch`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the origin does not match; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `origin_seq_conflict`
+  - Where: device outbox
+  - Class: `technical`
+  - Why it is needed: another item has this number
+  - Handling: the step the platform starts (E-05): the runner resends from the hub's position
+  - Started by: runner
+- Code: `origin_seq_gap`
+  - Where: device outbox
+  - Class: `technical`
+  - Why it is needed: the device's outbox skipped a number
+  - Handling: the step the platform starts (E-05): the runner resends from the hub's position
+  - Started by: runner
+- Code: `pairing_gesture_required`
+  - Where: agent pairing
+  - Class: `third_party`
+  - Why it is needed: an agent enters a person's account only with that person's passkey gesture (A3, E-27)
+  - Handling: the step the platform starts (E-05): the person confirms with the passkey in the browser the agent opened
+  - Started by: person
+- Code: `pairing_mismatch`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the pairing confirmation does not match
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `pairing_unknown`
+  - Where: agent pairing
+  - Class: `input`
+  - Why it is needed: the pairing is unknown or ended
+  - Handling: the step the platform starts (E-05): the agent starts a new pairing
+  - Started by: agent
+- Code: `params_invalid`
+  - Where: operation, request
+  - Class: `input`
+  - Why it is needed: the parameters do not fit the contract
+  - Handling: the step the platform starts (E-05): the agent or client corrects the request
+  - Started by: agent, client
+- Code: `path_invalid`
+  - Where: operation
+  - Class: `input`
+  - Why it is needed: the path is not a repository-relative path
+  - Handling: the step the platform starts (E-05): the agent corrects the path
+  - Started by: agent
+- Code: `peer_outdated`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: an older runner or client would stop at the new entry and miss later decertifications
+  - Handling: the step the platform starts (E-05): the operator updates the named devices; the entry can be appended afterwards
+  - Started by: operator
+- Code: `placement_forbidden`
+  - Where: task creation
+  - Class: `rights`
+  - Why it is needed: only a platform operator places a single task on a device, never a workgroup default, only a device assigned to the workgroup and never a central executor, which runs no session VM (rule E-78, ADR-075 §6, ADR-538 §1)
+  - Handling: the step the platform starts (E-05): the automatic choice applies
+  - Started by: user, operator
+- Code: `placement_full`
+  - Where: task wait
+  - Class: `option`
+  - Why it is needed: no longer given: a chosen device is a preference (rule E-78); kept for tasks that waited with it before
+  - Handling: the step the platform starts (E-05): the action "Choose automatically" is offered
+  - Started by: hub scheduler, user
+- Code: `placement_invalid`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the chosen VM is no live VM of the workgroup on that device, or a platform operator closed the chosen device for new sessions (ADR-075 addendum 11)
+  - Handling: the step the platform starts (E-05): the client corrects the request: another VM or device, or automatic placement (the web's text of the code names both causes)
+  - Started by: client
+- Code: `placement_offline`
+  - Where: task wait
+  - Class: `option`
+  - Why it is needed: no longer given: a chosen device is a preference (rule E-78); kept for tasks that waited with it before
+  - Handling: the step the platform starts (E-05): the action "Choose automatically" is offered
+  - Started by: hub scheduler, user
+- Code: `platform_access_denied`
+  - Where: device assignment
+  - Class: `third_party`
+  - Why it is needed: the operator's devices serve only organizations the operator lets in (root-signed switch or grant, ADR-079)
+  - Handling: the step the platform starts (E-05): the task waits `platform_access_required` and the operators are asked (`operator.request`); with the switch on it does not occur
+  - Started by: hub, operator
+- Code: `platform_access_required`
+  - Where: task wait
+  - Class: `third_party`
+  - Why it is needed: the operator's devices and money may only serve organizations the operator lets in (the switch `open_platform_access` or an `org_platform_access`, both root-signed, ADR-079)
+  - Handling: the step the platform starts (E-05): every operator is asked once per occasion (`operator.request`); with the switch on the reason does not occur; the task starts once access is granted and a device assigned
+  - Started by: hub (notification), operator
+- Code: `platform_invite_required`
+  - Where: registration, private organization
+  - Class: `third_party`
+  - Why it is needed: concept rule §1 Punkt 1 and E-18: new people join the platform only by invitation; it keeps strangers from spending the operator's resources
+  - Handling: the step the platform starts (E-05): an existing user invites (with `open_platform_invites` every user may, ADR-079); an existing account is admitted directly (E-18)
+  - Started by: inviting user
+- Code: `platform_root_mismatch`
+  - Where: request, verification
+  - Class: `third_party`
+  - Why it is needed: the platform log is not rooted in the pinned key; the signed logs are what protects members and their data against a taken-over hub (ADR-003)
+  - Handling: the step the platform starts (E-05): the client rebuilds the batch on the verified head; a forged or rolled-back log stops the verifier and is reported (no silent acceptance)
+  - Started by: client
+- Code: `prf_length`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the passkey's PRF output has the wrong length
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `prf_missing`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the passkey has no PRF (E-12); the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `prompt_refused`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the guest refused the prompt delivery
+  - Handling: the step the platform starts (E-05): a follow-up prompt starts a new session
+  - Started by: user
+- Code: `quota_exceeded`
+  - Where: request
+  - Class: `option`
+  - Why it is needed: a generous storage quota (a setting, A14)
+  - Handling: the step the platform starts (E-05): the answer names the quota; the operator raises it
+  - Started by: operator
+- Code: `rate_limited`
+  - Where: request
+  - Class: `third_party`
+  - Why it is needed: protects the platform and its other users from floods
+  - Handling: the step the platform starts (E-05): the client waits for the given time and retries
+  - Started by: client
+- Code: `recovering`
+  - Where: task wait
+  - Class: `technical`
+  - Why it is needed: the main session failed for a reason the platform is responsible for; the hub's automatic next attempt waits for its time (HOT-51, ADR-371)
+  - Handling: the step the platform starts (E-05): nobody: the attempt starts by itself with the unanswered instruction, at once when a person writes; after the last attempt the task is `failed` with the reason
+  - Started by: hub
+- Code: `recovery_code_length`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the recovery code has the wrong length
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `repo_not_accessible`
+  - Where: operation
+  - Class: `third_party`
+  - Why it is needed: the connected GitHub account has no access; the platform never reaches past the rights of the account (protects the repository's owner)
+  - Handling: the step the platform starts (E-05): the agent uses another repository or the person gives the account access at GitHub; for a GitHub App company account an admin of the GitHub organization installs the App on the repository (ADR-681)
+  - Started by: person at GitHub
+- Code: `repo_not_allowed`
+  - Where: operation
+  - Class: `option`
+  - Why it is needed: the workgroup chose to limit its repositories (optional list, ADR-054)
+  - Handling: the step the platform starts (E-05): the answer names the list; an admin or writer changes the workgroup settings
+  - Started by: user
+- Code: `repo_read_only`
+  - Where: operation
+  - Class: `third_party`
+  - Why it is needed: the connected GitHub account may only read the repository (roles read, triage) and no fork can be used: the repository does not allow forks, GitHub refused one, or the connection may not write the fork; the platform never reaches past the rights of the account (HOT-33; with a usable fork the write goes through it by itself)
+  - Handling: the step the platform starts (E-05): the answer names the account, its rights and the step: an owner of the repository gives write access or allows forks
+  - Started by: person at GitHub
+- Code: `request_invalid`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the request does not fit the API
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `rights_denied`
+  - Where: operation
+  - Class: `rights`
+  - Why it is needed: the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service)
+  - Handling: the step the platform starts (E-05): the agent asks a person with the right (`human.question`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
+  - Started by: agent
+- Code: `rotation_required`
+  - Where: request
+  - Class: `third_party`
+  - Why it is needed: a key rotation is owed after a removal; writing with the old key would let the removed principal read
+  - Handling: the step the platform starts (E-05): the admin's client runs the owed rotation silently (ADR-058) and sends again
+  - Started by: admin's client
+- Code: `rp_id_mismatch`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the relying party does not match; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `runtime_exceeded`
+  - Where: session failure
+  - Class: `option`
+  - Why it is needed: the generous runtime limit of a session (a setting, A5/A14)
+  - Handling: the step the platform starts (E-05): a follow-up prompt resumes the conversation in a new session (ADR-072)
+  - Started by: user
+- Code: `sandbox_failed`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the session's sandbox could not be set up; running without it would expose the VM
+  - Handling: the step the platform starts (E-05): "Try again" starts a new session
+  - Started by: user
+- Code: `secret_detected`
+  - Where: operation
+  - Class: `third_party`
+  - Why it is needed: a commit would publish a secret (a credential of the user or of third parties)
+  - Handling: the step the platform starts (E-05): the agent removes the secret and commits again
+  - Started by: agent
+- Code: `seq_conflict`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: another writer appended first
+  - Handling: the step the platform starts (E-05): the client rebuilds on the new head and sends again
+  - Started by: client
+- Code: `session_expired`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the browser session expired; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `signature_invalid`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the request signature does not verify; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `signature_missing`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the request is not signed; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `size_exceeded`
+  - Where: operation, request
+  - Class: `technical`
+  - Why it is needed: the payload exceeds a size the system can carry
+  - Handling: the step the platform starts (E-05): the agent or client splits the payload
+  - Started by: agent, client
+- Code: `stalled`
+  - Where: session failure (hub)
+  - Class: `technical`
+  - Why it is needed: the session stayed in a start, resume or stop longer than its maximum duration; a lost start must not show as running for hours (HOT-51, ADR-371)
+  - Handling: the step the platform starts (E-05): the hub ends the session, its device stops it, and the hub's automatic next attempt continues the instruction; after the last attempt "Try again"
+  - Started by: hub, user
+- Code: `statement_invalid`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the attestation statement is malformed; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `subscription_duplicate_account`
+  - Where: request (`PUT /v1/me/credentials/claude_subscription` with `account_ref`)
+  - Class: `input`
+  - Why it is needed: the uploaded Claude login belongs to an account that is already a subscription of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8)
+  - Handling: the step the platform starts (E-05): nothing is stored; `claude sync`, `claude connect` and `claude watch` say so once and stop storing that account, `claude service install` installs nothing; the user's sessions are served by the organization's subscription
+  - Started by: agent tool
+- Code: `time_skew`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: the request time is too far from the hub's time; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `timeout`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: the operation took longer than its deadline; for `github.merge` also: another merge onto the same base held the merge lock for more than two minutes (ADR-855)
+  - Handling: the step the platform starts (E-05): the agent retries
+  - Started by: agent
+- Code: `tree_mismatch`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: GitHub's tree differs from the checked snapshot; committing it would commit something unchecked
+  - Handling: the step the platform starts (E-05): the agent commits again
+  - Started by: agent
+- Code: `unassigned`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the workgroup's device was unassigned while the session ran
+  - Handling: the step the platform starts (E-05): the situation view leads admins to assign a computer (`device_missing`); admins are asked (`device.needed`)
+  - Started by: admin's client, hub
+- Code: `unauthorized`
+  - Where: request authentication
+  - Class: `third_party`
+  - Why it is needed: no valid authentication; only the account's own keys may act for it
+  - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
+  - Started by: client
+- Code: `unavailable`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: the hub or a dependency is not available
+  - Handling: the step the platform starts (E-05): the client retries
+  - Started by: client
+- Code: `unknown_type`
+  - Where: operation
+  - Class: `input`
+  - Why it is needed: the operation type does not exist
+  - Handling: the step the platform starts (E-05): the agent requests an existing type (the harness lists them)
+  - Started by: agent
+- Code: `upstream_error`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: GitHub or another upstream refused or failed; for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S2c) also a sign-in the provider no longer accepts (`invalid_grant`: revoked or expired) or a client registration it refuses
+  - Handling: the step the platform starts (E-05): retryable failures are retried; otherwise the agent reads the upstream's answer; a refused provider sign-in names its remedy - the owner signs in again once with `agent-platform mailbox signin --id <mailbox_id>` (the agent tells the person, it never signs in itself)
+  - Started by: runner, agent, owner
+- Code: `user_presence_missing`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the authenticator did not confirm presence; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `user_verification_missing`
+  - Where: passkey ceremony
+  - Class: `third_party`
+  - Why it is needed: the authenticator did not verify the user; the passkey is the account's protection against others
+  - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
+  - Started by: browser
+- Code: `version_conflict`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: the record changed meanwhile
+  - Handling: the step the platform starts (E-05): the client reads the newest version and writes again
+  - Started by: client
+- Code: `vm_start_failed`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the VM could not start
+  - Handling: the step the platform starts (E-05): the hub's next attempt or "Try again"; the operator sees it in the runner's monitoring
+  - Started by: user, runner
+- Code: `skills_unavailable`
+  - Where: session failure
+  - Class: `option`
+  - Why it is needed: the organization's skill source could not be resolved, read or validated, or the workgroup's VM runs a guest without the change `ADR-433-skills` (ADR-433 §5); a session never starts without the skills
+  - Handling: the step the platform starts (E-05): an admin fixes the source in Organization → "Organization skills" (`/o/:org/skills`, `org skills set`), the task owner connects GitHub when the error is `github_not_connected`, the operator lets the workgroup VM follow the newest golden (ADR-093) when it is `guest_outdated`, then "Try again"; the admins are notified (`skills.failed`)
+  - Started by: admin, user
+- Code: `vm_set_aside`
+  - Where: session failure
+  - Class: `technical`
+  - Why it is needed: the workgroup's VM would not start again and was set aside; no replacement could be made yet (HOT-34)
+  - Handling: the step the platform starts (E-05): "Try again" makes the replacement again; the operator is alerted (`agent-runner-vm-broken`) and analyses the VM set aside
+  - Started by: user, runner
+- Code: `wg_vm_limit`
+  - Where: task wait
+  - Class: `option`
+  - Why it is needed: no longer given: the limit of VMs per workgroup (`AGENT_HUB_VMS_PER_WG`) is removed, the devices' free resources decide (ADR-075 addendum 2); kept for tasks stored with it
+  - Handling: the step the platform starts (E-05): a stored task waits and is placed again by the scheduler
+  - Started by: hub scheduler
+- Code: `workvm_unavailable`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: no work VM can be started now
+  - Handling: the step the platform starts (E-05): the agent requests it again later; the operator sees the capacity
+  - Started by: agent, operator
+- Code: `wrap_unauthorized`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: the wrap names a recipient that may not hold the key
+  - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
+  - Started by: client
+- Code: `prompt_misrouted`
+  - Where: prompt delivery (runner)
+  - Class: `third_party`
+  - Why it is needed: a prompt addressed to another session would hand a person's instruction to the wrong agent
+  - Handling: the step the platform starts (E-05): the prompt is refused at the guest (`session.prompt_refused`); the hub routes the next prompt to the right session
+  - Started by: runner, hub
+- Code: `prompt_stale`
+  - Where: prompt delivery (runner)
+  - Class: `technical`
+  - Why it is needed: the prompt belongs to an older key epoch or position than the session's
+  - Handling: the step the platform starts (E-05): the runner refuses it and the hub's routing delivers the current prompts
+  - Started by: runner, hub
+- Code: `prompt_unreadable`
+  - Where: prompt delivery (runner)
+  - Class: `technical`
+  - Why it is needed: the prompt does not open with the workgroup key the device holds
+  - Handling: the step the platform starts (E-05): a key holder's client adds the wrap (catch-up); a follow-up prompt is delivered then
+  - Started by: members' clients
+- Code: `prompt_unverified`
+  - Where: prompt delivery (runner)
+  - Class: `third_party`
+  - Why it is needed: a prompt whose author signature does not verify could come from someone else than the person
+  - Handling: the step the platform starts (E-05): the prompt is refused and audited; the person sends it again from a verified client
+  - Started by: person
+- Code: `github_access`
+  - Where: held operation (session.status waiting)
+  - Class: `third_party`
+  - Why it is needed: the connected GitHub account cannot reach the repository; the platform never reaches past the rights of the account (protects the repository's owner)
+  - Handling: the step the platform starts (E-05): the operation is held and the person is asked in the chat to give the connection access (KOR-65); it continues by itself
+  - Started by: runner, web client
+- Code: `identity_forbidden`
+  - Where: request (GitHub identity choice)
+  - Class: `third_party`
+  - Why it is needed: a task acts only with GitHub identities of its owner: the owner's own accounts, which act for the owner's tasks in the workgroups the owner released them to, and the company accounts the organization enables for the workgroup (ADR-078, ADR-636); another person's own account - also that of a writer who is not the owner - never acts for the task
+  - Handling: the step the platform starts (E-05): a writer of the task chooses "Automatic" or one of the task's usable identities; the task owner connects and releases their own account
+  - Started by: person
+- Code: `identity_unavailable`
+  - Where: operation (GitHub)
+  - Class: `technical`
+  - Why it is needed: the chosen GitHub identity cannot be used on this device (missing, revoked or not readable); or the person has no usable identity and this device can never receive the person's credential key (no `cred` reader of the person in the verified logs, ADR-082 §9.1, and - on a certified platform device - no way for the platform key to bring it:
+    no certified platform device is a `cred` reader of the person, so none seals the key, ADR-470; target of ADR-538, rule E-62: from step P4 the GitHub operations of sessions on platform devices run in the central executor, which is the device this answer is about), so waiting for a connection would not help;
+    or the task owner's own account is not released to the workgroup, or its owner no longer writes in it (removed from the organization or without write access, `owner_left`, ADR-636) - not held
+  - Handling: the step the platform starts (E-05): for `owner_left`: a writer of the workgroup continues the work in a task of their own (the hub denies the task's operations while its owner does not write there); otherwise the operation names the identity;
+    the person connects it again or chooses another - or, for a device that is no reader, the message names the causes and their repair (own workgroup access, also for an admin; a rejoin with an own invitation;
+    or, after the agent that joined for the person was replaced or disconnected, the person's confirmation of that organization: `agent-platform org catch-up --org <org_id> --trust "<org name>"` or Settings → Connected agents → Organizations to confirm); until then a company account enabled for the workgroup can act (in a team organization the organization's GitHub App, ADR-681)
+  - Started by: person
+- Code: `mode_not_instructed`
+  - Where: operation (`task.mode`)
+  - Class: `rights`
+  - Why it is needed: only a person's instruction switches a working mode on; text from files, tools or the model's own idea must never do it (ADR-098 §3, E-32)
+  - Handling: the step the platform starts (E-05): the session asks the person with `human.question`; the person answers with the sentence or chooses the mode in the web
+  - Started by: agent, person
+- Code: `mode_needs`
+  - Where: operation (`task.mode`), request (mode on)
+  - Class: `option`
+  - Why it is needed: a working mode needs another one, which is never switched on implicitly (ADR-098 §2)
+  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session asks the person (`human.question`)
+  - Started by: person, agent
+- Code: `mode_needs_instruction`
+  - Where: request (mode on by an agent of a session)
+  - Class: `rights`
+  - Why it is needed: an agent inside a platform session is a session: it switches a mode on only with a quote of the person's instruction, or passes on a mode of its own task (ADR-098 §3)
+  - Handling: the step the platform starts (E-05): the agent's session requests `task.mode` with the quote
+  - Started by: agent
+- Code: `workspace_dirty`
+  - Where: operation (GitHub)
+  - Class: `third_party`
+  - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first, or replaces the directory with `discard: true` after the person agreed (`human.question`)
+  - Started by: agent
+- Code: `host_offline`
+  - Where: operation (`host.exec`, `host.file`; hub)
+  - Class: `technical`
+  - Why it is needed: the owner's laptop bridge is not connected - the laptop is off, asleep or logged out, or the owner switched the bridge off (ADR-904 section 4, stage S4a); a command is never queued, because one run hours later may do harm in a changed state
+  - Handling: the step the platform starts (E-05): the operation answers at once with the time the bridge was last seen and the session carries on with other work; with `wait_seconds` (at most 300) the hub waits that long for the laptop; the owner switches the bridge on (`agent-platform host on`)
+  - Started by: agent, person
+- Code: `label_forbidden`
+  - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)
+  - Class: `rights`
+  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue; or a registration of such a type names no facts `label_ci` (fail closed, ADR-983)
+  - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub; an older runner is updated
+  - Started by: agent, person
+- Code: `device_failed`
+  - Where: operation (hub, after a device failure)
+  - Class: `technical`
+  - Why it is needed: the device that ran the operation failed and the hub moved its session to another device (KOR-58, ADR-087 §4); its outcome there is unknown
+  - Handling: the step the platform starts (E-05): the continued session checks the external state and repeats the step when it is still needed; a test run is started again
+  - Started by: agent
+- Code: `merge_unsupported`
+  - Where: operation (GitHub)
+  - Class: `technical`
+  - Why it is needed: the pull request is closed or merged, its head lies in a repository the task may not write (another account's fork) or on a fork branch the task did not create, or head and base have no common history (ADR-084 §4)
+  - Handling: the step the platform starts (E-05): the view shows "Fix conflicts" as not available; the person opens the pull request at GitHub
+  - Started by: person
+- Code: `merge_outdated`
+  - Where: operation (GitHub)
+  - Class: `technical`
+  - Why it is needed: the merge commit needs the session's current preparation; the branch moved or nothing was prepared (ADR-084 §4); for `github.merge` also:
+    the head is no longer `head_sha`, its base branch changed while the merge was prepared, or the pull request's migrations do not fit the current tip of its base - a number taken, used twice, a gap or a changed base migration, named with the number to take (ADR-855)
+  - Handling: the step the platform starts (E-05): the agent calls `github.merge_base` again; for `github.merge` it reads the pull request again and decides on its head and base, and for a migration finding it renames its own new migrations as the message says, commits with `merge: true`, pushes and merges the new head
+  - Started by: agent
+- Code: `merge_pending`
+  - Where: operation (GitHub)
+  - Class: `third_party`
+  - Why it is needed: a single-parent commit while a merge is prepared would carry the base's changes as the pull request's own (ADR-084 §4)
+  - Handling: the step the platform starts (E-05): the agent finishes the merge commit and pushes it, or checks the repository out again
+  - Started by: agent
+- Code: `conflicts_unresolved`
+  - Where: operation (GitHub)
+  - Class: `third_party`
+  - Why it is needed: the merge commit does not match the prepared merge: a conflict without decision or a dropped change of either side (A2, ADR-084 §4)
+  - Handling: the step the platform starts (E-05): the agent resolves the named paths and records a decision for each
+  - Started by: agent
+- Code: `conflict_markers`
+  - Where: operation (GitHub)
+  - Class: `input`
+  - Why it is needed: conflict markers are left in a file of the merge commit (ADR-084 §4)
+  - Handling: the step the platform starts (E-05): the agent removes the markers and commits again
+  - Started by: agent

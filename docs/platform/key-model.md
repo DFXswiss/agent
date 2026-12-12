@@ -498,58 +498,236 @@ Evidence: `file.json#name` is a vector of `contracts/vectors/` (a negative vecto
 test of a rule that only one component enforces, as `path::test name`.
 `gap <package>` (for example `gap KOR-55` or `gap AUTH-05`) marks a rule that is not built yet.
 
-| Rule | Statement | Enforced by | Evidence |
-|---|---|---|---|
-| KM-01 | A user identity is drawn by the browser at registration; the hub stores only public keys and bundle slots sealed under a KEK from one passkey's PRF output (32 bytes) or from the 16-byte recovery code, bound to user and slot. | web; hub stores | `bundle.json#other_slot`; `bundle.json#other_user`; `kdf.json#prf_31_bytes`; `kdf.json#recovery_code_15_bytes` |
-| KM-02 | Only a passkey that yields PRF is kept: a registration (or an added passkey) without PRF output is withdrawn ([E-12](KONZEPT.md#e-12)); no recovery-code step at registration ([E-13](KONZEPT.md#e-13)). Built state; replaced by KM-47 when AUTH-06 is built ([E-55](KONZEPT.md#e-55)). | web, hub | test:`web/e2e/invite-platform.spec.ts::a passkey without PRF is refused`; test:`tests/platform/hub/auth/test_jobs.py::test_the_registered_user_withdraws_an_unfinished_registration`; test:`web/tests/ui/passkeys.test.tsx::adds a passkey on this device; another passkey answering and refusals are reported` |
-| KM-03 | The identity bound to a code is proven, not asserted: registration proves the invitation code (`inv_sig`), an identity anchor is a root `user_certify` or an `id_sig` of the platform invitation of exactly that account. | hub, all verifiers | `invite.json#register_other_code`; `log.json#admit_invitation_without_proof`; `log.json#admit_proof_of_other_code`; `log.json#admit_proof_for_other_account` |
-| KM-04 | Every scope key is random (never derived from another) and has an epoch; it reaches a recipient as an HPKE wrap whose info binds scope, scope ID, epoch and recipient, signed by the wrapper – or, for an invitee, inside the invitation package sealed under the code's `package_key` (KM-26). | all | `wrap.json#other_recipient_id`; `wrap.json#other_epoch`; `wrap.json#other_scope`; `wrap.json#signature_other_wrapper`; `invite.json#package_other_code` |
-| KM-05 | A wrap is accepted only for a recipient the verified log entitles now (W2) and from the recipient itself (W1) or a holder of that epoch; the hub stores it only under its own log state (W3), recipients check again. | all | `log-wraps.json#recipient_not_entitled`; `log-wraps.json#hub_forges_wrap`; `log-wraps.json#epoch_in_future`; `log-wraps.json#W2_former_holder_of_old_epoch` |
-| KM-06 | Only principals of the verified log receive wraps: an ID outside it (an agent, a support person without a release, anything the hub names) is never a recipient, while the same wrapper and epoch are valid for a principal of the log. | all | `log-wraps.json#principal_outside_log_is_no_recipient`; `log-wraps.json#W2_creator_for_device` |
-| KM-07 | Membership is decided only by the signed, hash-chained org log, verified against the pinned founder key (L1–L8); the hub cannot inject a member, swap keys or forge an entry. | all | `log.json#L4_hub_injects_member`; `log.json#accept_swapped_keys`; `log.json#L3_founder_not_pinned`; `log.json#admit_forged_by_hub` |
-| KM-08 | A client stores the verified head and refuses a log that does not extend it (L9); an event beyond the head forces a refresh, a missing head is a fork (L10). | all | `log.json#L9_shorter`; `log.json#L9_fork`; `log.json#L10_lh_beyond_head` |
-| KM-09 | Platform devices, platform invitations, user certifications, the role `inviter` and the platform access of a **team** org exist only as root-signed platform-log entries; the hub cannot extend that log. (A private org's platform access comes from its genesis, which only the hub binds to an invitation: KM-31.) | all | `platform-log.json#P4_hub_certifies_device`; `platform-log.json#P3_root_not_pinned`; `log.json#assign_without_platform_access` |
-| KM-10 | Org key: members and devices assigned to at least one workgroup of the org; a device without a workgroup is no reader of the org key ([ADR-007](adr/007-devices-receive-org-key.md)). | all | `log-wraps.json#W2_org_key_for_device_with_workgroup`; `log-wraps.json#org_key_for_device_without_workgroup` |
-| KM-11 | Workgroup key: explicit members, members on the default workgroup, every active admin by inheritance (read only, all epochs, archived workgroups too), assigned devices. | all | `log-wraps.json#W2_admin_by_inheritance_for_member`; `log-wraps.json#W2_for_admin_on_archived_workgroup`; `log-wraps.json#admin_catch_up` |
-| KM-12 | Writing a workgroup needs explicit `write` at the author's `lh` and at receipt (the hub; the runner for a `prompt`, in its verified head); the inherited read never writes. | all | `log-events.json#E5_reader_prompts`; `log-events.json#hub_E5_at_receipt`; `log-events.json#E5_archived_workgroup`; test:`tests/platform/runner/prompts/test_inbound.py::test_a_prompt_of_an_author_without_the_right_in_the_verified_head_is_kept_only_as_history` |
-| KM-13 | Credential key: the owner and devices assigned to a workgroup with the owner's **explicit** access; never through an admin's inherited read. | all | `log-wraps.json#cred_owner_for_device`; `log-wraps.json#cred_admin_inherited_read_not_eligible`; `log-wraps.json#cred_user_not_owner` |
-| KM-14 | A device holds keys only of what it is assigned to: never the `WK` of another workgroup; a decertified platform device is no recipient. | all | `log-wraps.json#recipient_not_entitled`; `log-wraps.json#recipient_decertified`; `log.json#assign_decertified_device` |
-| KM-15 | An organization that admitted a user without the user's consent ([ADR-060](adr/060-direct-admission-of-existing-accounts.md)) gets none of the user's credentials: its devices are no `CK` recipients, while a consented member's `CK` reaches the same device. | all | `log.json#cred_device_of_org_without_consent`; `log-wraps.json#cred_device_of_org_with_consent` |
-| KM-16 | A direct admission names two identity anchors in the platform log (the subject's and the admitting admin's) and carries the wraps of the current org and default-workgroup epochs. | all | `log.json#admit_hub_swaps_keys`; `log.json#admit_admitter_unproven`; `log.json#admit_batch_without_wraps` |
-| KM-17 | Losing the right to read a scope rotates it in the same atomic batch (R); leaving and self-demotion leave R `pending` for the others; the hub refuses any other batch. | all | `log-rotation.json#rotate_missing`; `log-rotation.json#rotate_extra`; `log-rotation.json#admin_demoted_without_rotation`; `log-rotation.json#leave_without_rotation` |
-| KM-18 | New epochs are wrapped for every remaining reader in the same batch, never for the removed principal. | all | `log-rotation.json#wrap_missing_for_remaining_recipient`; `log-rotation.json#wrap_for_removed_member`; `log-rotation.json#admin_demoted_wrap_for_demoted` |
-| KM-19 | A new workgroup's first epoch is wrapped in the creating batch for every reader, every admin included. | all | `log-rotation.json#wg_create_without_wraps`; `log-rotation.json#wg_create_without_admin_wrap` |
-| KM-20 | `CK` is never in R; a device losing eligibility makes the owner's browser rotate `CK` and re-encrypt the records. | web | `log-rotation.json#main_15_device_unassign`; test:`web/tests/core/jobs/credential-rewrap.test.ts::finds devices that lost eligibility and when` |
-| KM-21 | A removed or excluded principal authors nothing (entries, events, new wraps); an event in the previous epoch is accepted for 600 s after a rotation only from an author that still has the right at receipt. | all | `log.json#L8_removed_author`; `log-events.json#author_removed_at_lh`; `log-events.json#E5_decertified_device`; `log-wraps.json#removed_wrapper_at_hub`; `log-events.json#hub_E5_at_receipt`; `log-events.json#hub_E6_grace_over` |
-| KM-22 | Every event is encrypted under a per-event key from the scope key, AAD = canonical header, signed by its author over header and raw ciphertext; kinds are bound to scope and author kind. | all | `event.json#header_changed_after_signing`; `event.json#other_author_key`; `log-events.json#E3_prompt_by_device`; `log-events.json#E3_hook_by_user` |
-| KM-23 | A platform session has no key: what it produces is sealed and signed by the device that runs it, only for a session on that device. | all; runner | `log-events.json#hub_E7_session_on_other_device`; `log-events.json#E7_reader_other_session_device`; `log-events.json#E5_device_not_assigned` |
-| KM-24 | Credential records are sealed under `k_cred` from the owner's `CK` and signed by the owner or an eligible device acting on the owner's request; device requests are sealed to one device and signed by the user. | all | `credential.json#other_ck`; `credential.json#version_bumped`; `request.json#signed_by_device`; `request.json#other_device_key` |
-| KM-25 | The runner keeps scope keys and outbox content only under its storage key, derived from the device identity. | runner | `kdf.json#storage_key`; test:`tests/platform/runner/crypto/test_storage.py::test_storage_key_matches_the_shared_vector` |
-| KM-26 | Invitation code: one use, expiry, revocation; the sealed package opens only with the code and carries `OK` and the keys of the invited and default workgroups. | all | `invite.json#package_other_code`; `log.json#L7_accept_twice`; `log.json#invite_revoked`; `log.json#invite_of_removed_admin`; `log.json#invite_of_demoted_admin`; `log.json#invite_expired`; `log.json#L5_invite_default_wg` |
-| KM-27 | Org and platform device identities are bound to their invitation by `enroll_sig` and `inv_sig` over the enrollment text. | all | `enroll.json#other_invite_key`; `enroll.json#enroll_sig_missing`; `platform-log.json#certify_swapped_key` |
-| KM-28 | The agent of a person never receives the person's identity: it holds its own key pair and receives the user's public keys and its delegation certificate sealed to its key **and** bound to a handover secret the hub never sees; its label is sealed to the user ([ADR-082](adr/082-agent-own-identity.md)). | all (agent tool, hub, web) | `agent.json#user_anchor_other_agent`; `agent.json#cert_other_user`; `agent.json#cert_other_gen`; `agent.json#label_to_agent_key` |
-| KM-29 | Any number of active orchestrators per user ([ADR-432](adr/432-any-number-of-orchestrators.md)); every new pairing needs a passkey gesture and replaces none; revocation refuses that agent's key at once and deletes its sealed identity, the user's other agents stay. (With AUTH-07 the gesture becomes the fresh proof of any sign-in method of the account, KM-50.) | hub | test:`tests/platform/hub/agents/test_pairing.py::test_a_new_confirmation_leaves_the_other_orchestrators`; test:`tests/platform/hub/agents/test_pairing.py::test_concurrent_confirmations_of_one_user_leave_both_orchestrators`; test:`tests/platform/hub/agents/test_revoke.py::test_the_session_revokes_one_agent_at_once` |
-| KM-30 | Revoking or replacing the agent rotates it out: its removal (or its replacement by a higher generation) puts every scope it read into R of the same batch, a removed, replaced or superseded agent is no recipient of any scope or of `CK`, and the user's client rotates `CK` afterwards. An agent that held the user's identity before its conversion keeps that copy (no rekey, [ADR-082](adr/082-agent-own-identity.md) §5). | all | `log-rotation.json#agent_removed_by_user_without_rotation`; `log-rotation.json#agent_replaced_by_higher_gen`; `log-wraps.json#wrap_to_removed_agent`; `log-wraps.json#wrap_to_replaced_agent`; `log-wraps.json#cred_superseded_agent_is_no_reader` |
-| KM-31 | A platform device trusts an org (founder, platform access) only on evidence it verifies itself against the root key. | runner | gap KOR-55 |
-| KM-32 | Write access to the default workgroup can be reduced to read by an admin (R stays empty: the member still reads; E5 refuses its writes); new members still start with write. | – | gap KOR-55 |
-| KM-33 | A support person reads or writes a workgroup only through an explicit, revocable release of that workgroup to support in the log plus a valid root-signed support role bound to its root certification; the release is given only by an admin or a writer, support never receives `OK` or `CK`, writes only prompts and the workgroup whiteboard under a `write` release, and revocation rotates. | all | `log.json#support_grant_by_reader`; `log.json#support_grant_forged_by_hub`; `platform-log.json#support_role_without_certification`; `log-wraps.json#support_wrap_without_release`; `log-wraps.json#support_wrap_org_scope`; `log-wraps.json#support_wrap_unknown_to_reader`; `log-wraps.json#support_wrap_after_role_end`; `log-wraps.json#support_person_reads_released_workgroup`; `log-rotation.json#support_revoke_without_rotation`; `log-rotation.json#support_revoke_new_epoch_wrapped_to_support`; `log-events.json#support_event_read_release`; `log-events.json#support_writes_support_info`; `log-events.json#support_event_hub_after_role_end`; test:`tests/platform/hub/support/test_support.py::test_revocation_rotates_and_shuts_the_person_out` |
-| KM-34 | A session reads only its own workgroup and the organization level, whoever instructs it ([E-72](KONZEPT.md#e-72) point 2C, [§8](#8-reading-across-workgroups)); the person of the turn is named in the audit only. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](KONZEPT.md#e-62), last steps of P7): the central executor evaluates and answers the read with the keys it holds; the assignment of the session's device stays the condition. | runner | test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_a_session_reads_only_its_own_workgroup_whoever_instructs_it`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_person_captured_when_the_read_arrived_is_named_in_the_audit` |
-| KM-35 | Credentials owned by an organization (a company identity) are readable by the devices that run its tasks, never by every member: the organization's `cred` scope has its assigned member devices as its only readers; an admin wraps each epoch without being a reader ([ADR-078](adr/078-github-identities.md)). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1. | all | `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper` |
-| KM-36 | The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials and, ADR-775, its read login at the log store); a full flow leaves no canary in its database or logs. | hub | test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage` |
-| KM-37 | VMs hold no scope key and no platform credential at rest: no session account can reach the guest agent's cryptography library in `/opt/agent-guest/crypto` or the boot key, which lives only in the memory of the guest's control process, the guest holds no key but its boot key (the second exception below), and a work VM holds none of the platform's credentials. Two stated exceptions. First (KM-41, [ADR-082](adr/082-agent-own-identity.md) §9.7): the system account `agent-orch` of a session VM holds the main orchestrator's agent tool with its cryptography library in `/opt/agent-orch` (`0750` of root and that account): the packages `agent_platform`, `agent_runner` and `agent_guest` (the tool imports the runner's `crypto`, `encoding`, `errors`, `install`, `login`, `sessions` (`clip`, for the text log of local sessions) and `sync` modules and the guest's `tmux`, `transcript` and `scanner`; the rest of both packages is shipped there unused), `agent_cli.keys` and the wheels pinned in `images/versions.json` (`cryptography`, `cffi`, `httpx` and their dependencies) and, while that session is the orchestrator, the agent's own key (`/var/lib/agent-orch`, `0700`); the session (Claude Code) can neither read the key nor start the tool. Second ([ADR-538](adr/538-a-runner-is-only-hardware.md) §3, rule [E-62](KONZEPT.md#e-62), built with step P3; [04-crypto.md](spec/04-crypto.md) §4.15b): the guest's control process draws an X25519 **boot key** at each of its starts and holds the private key in its memory only - never in a file, the journal, a log or a socket -, names the public key in its session start answer and opens items sealed to it; for that it loads the pinned `cryptography` wheel (with `cffi` and `pycparser`, the pins of `images/versions.json` the first exception uses) from `/opt/agent-guest/crypto`, which belongs to root - the account of the control process; the guest agent has no other account besides `platform` of its API process - with no access for group or others, so neither `platform`, `agent-orch` nor a session account can import or read it, and the control process takes the library from that directory or does not start. The system's own `python3-cryptography` package of the base image (`/usr/lib/python3/dist-packages`, a dependency of cloud-init on Ubuntu 24.04) may exist and be readable by session accounts; it is not the guest agent's library and holds no key: the control process refuses every copy but the file in `/opt/agent-guest/crypto` (`bootkey._library`, the `samefile` check). The guest package stays stdlib-only except for the one module `agent_guest/bootkey.py`, which imports the library inside its functions and which only the control process imports. The boot key is no scope key and no credential: until something is sealed to it (the session grant of the central model relay, ADR-538 §3) it opens nothing. Target of ADR-538 §4a: from P7 the guest also holds the session keys of its own sessions, in memory and for the current boot only. | runner, guest | test:`tests/platform/test_import_boundaries.py::test_guest_and_doubles_use_the_standard_library_only`; test:`tests/platform/test_import_boundaries.py::test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made`; test:`tests/platform/guest/test_bootkey.py::test_the_private_key_has_no_accessor_and_no_text`; test:`tests/platform/guest/sessions/test_bootkey_answer.py::test_the_boot_key_is_written_nowhere`; test:`tests/platform/images/test_provisioning.py::test_the_guest_agents_cryptography_is_the_pinned_wheel_for_the_control_process_alone`; test:`tests/platform/images/test_workvm_attack_probes.py::test_credential_search_reports_counts_and_paths_never_the_secret`; test:`tests/platform/images/test_provisioning.py::test_the_agent_tool_wheels_cover_its_third_party_imports`; test:`tests/platform/guest_linux/test_orchestrator_linux.py::test_a_session_user_cannot_read_the_key_or_reach_the_relay` |
-| KM-38 | A remembered browser keeps the identity only under a non-extractable key of that browser profile; "Forget" deletes it there. | web | test:`web/tests/core/persist/device-key.test.ts::stores the key itself non-extractable`; test:`web/tests/core/persist/device-key.test.ts::remembers, survives a reload, unlocks the same identity and forgets` |
-| KM-39 | The agent is a sub-principal of its user in every membership log: added only with a delegation certificate signed by the user's identity (by the user or by the certified agent itself), any number of active agents per user: an agent added `alongside` ([ADR-432](adr/432-any-number-of-orchestrators.md)) takes a generation no other agent of the user has and above every agent added without it, an agent added without it has a strictly higher generation than any earlier one and replaces the user's active agents, never re-added after a removal other than together with its user; an agent cannot add another agent and a hub cannot insert one. | all | `log.json#agent_add_cert_by_other_key`; `log.json#agent_add_cert_for_other_pub`; `log.json#agent_adds_another_agent`; `log.json#agent_add_second_agent_same_gen`; `log.json#agent_add_lower_gen`; `log.json#agent_add_removed_agent_again`; `log.json#alongside_generation_taken`; `log.json#alongside_older_than_replacing_agent`; `log.json#alongside_revoked_agent_again`; `log.json#alongside_false` |
-| KM-40 | The active agent receives exactly what its user receives and authors with exactly its user's rights: every scope and epoch (also older ones and inherited reads), the user's `CK`, nothing its user cannot read. | all | `log-wraps.json#W2_user_for_its_agent`; `log-wraps.json#W2_older_epoch_for_agent`; `log-wraps.json#agent_receives_no_scope_its_user_cannot_read`; `log-wraps.json#cred_owner_for_its_agent`; `log-events.json#prompt_by_agent_of_writer`; `log.json#agent_of_member_invites` |
-| KM-41 | The orchestrator on platform hardware draws its key in the session VM under an account of its own, only in the user's private organization on a platform device, receives the handover signed by the user and ends with the session. | runner, guest | test:`tests/platform/runner/orchestrator/test_work.py::test_keys_only_for_a_running_main_session_of_a_private_org_on_a_platform_device`; test:`tests/platform/runner/orchestrator/test_work.py::test_a_handover_not_signed_by_the_task_owner_is_refused`; test:`tests/platform/runner/orchestrator/test_relay.py::test_a_relay_of_any_other_session_is_refused_and_never_reaches_the_hub`; test:`tests/platform/guest/orchestrator/test_orchestrator.py::test_keys_only_for_an_active_running_main_session`; test:`tests/platform/guest/orchestrator/test_routes.py::test_only_the_claimed_orchestrator_reaches_the_tool`; test:`tests/platform/guest/orchestrator/test_orchestrator.py::test_the_orchestrator_ends_with_a_stopped_or_failed_session_only`; test:`tests/platform/guest_linux/test_orchestrator_linux.py::test_a_session_user_cannot_read_the_key_or_reach_the_relay`; test:`tests/platform/runner/contexts/test_orchestrator_session.py::test_an_orchestrator_session_is_never_checkpointed` |
-| KM-42 | The platform key (ADR-470): every certified platform device - never a device of an organization - receives the platform key, certified by the root and confirmed against the certificate, and through it every user's `CK`; a `CK` is accepted only from a certified platform device (its key from the verified platform log), and new secrets are sealed only for an epoch with no later decertification. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), open deviation in [part D](KONZEPT.md#d-offen)): from step P5 new secrets go to a central platform key held only by central executors, and runner devices hold no platform key after the strip (P6); this row describes the state built today. | hub, runner | test:`tests/platform/hub/platformkey/test_platformkey.py::test_the_operator_is_refused`; test:`tests/platform/hub/platformkey/test_platformkey.py::test_a_device_is_refused`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_a_platform_device_takes_the_key_and_the_credential_keys`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_refused_wraps_are_never_stored`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_pages_refusals_and_the_usable_rule`; test:`tests/platform/hub/crypto/test_platformkey.py::test_a_device_opens_only_the_certified_key` |
-| KM-43 | One identity per account, one slot per sign-in method ([ADR-563](adr/563-one-account-model.md) §2): `passkey:` (PRF), `passphrase:` (passkey without PRF), `password`, `key:` and the optional `recovery`, each bound to user and slot (AAD, HPKE info); no method creates a second identity, nothing is re-encrypted. | all | `opaque.json#password_slot_other_user`; `opaque.json#password_slot_as_passphrase_slot`; `access-key.json#slot_other_user`; `access-key.json#slot_other_key_id`; `method.json#method_other_slot` |
-| KM-44 | A method or slot is added or replaced only with `method_sig` of the identity over kind, method, the hash of the method's public material, slot and the hash of the slot ciphertext, plus a fresh proof of a method of the account; the hub verifies it, so no server path grants decryption ([04 §4.18](spec/04-crypto.md#418-method-add-signature-and-proof-new-adr-563-7-built-by-auth-02-and-auth-03)); required on the new methods' paths from AUTH-03 and on the legacy passkey and recovery writes from AUTH-07. | hub, all clients | gap AUTH-03 |
-| KM-45 | Password and passphrase use OPAQUE: the hub holds the record, never the secret, the export key or a KEK; without the server setup, which is never in the database or a backup, a copy of either allows no offline guess; an unknown handle gets a fake answer; with the setup each guess costs one Argon2id run (64 MiB, 3 passes, 4 lanes). | hub, web, agent tool | `opaque.json#login_unknown_identity_fake_answer`; gap AUTH-05 |
-| KM-46 | An access key opens its slot `key:<key_id>` with its X25519 half (HPKE) and signs in with its Ed25519 half; the key file holds both seeds and nothing of the hub. | web, agent tool, hub | gap AUTH-04 |
-| KM-47 | A passkey without PRF opens the identity only through its passphrase slot (or a remembered browser, KM-38); a passphrase slot of an existing account is written only from an unlocked identity (KM-44). | web | gap AUTH-06 |
-| KM-48 | An email handle opens nothing: verifying or changing it never yields a slot, a key or a session without the password; there is no reset path (route inventory test). | hub | gap AUTH-05 |
-| KM-49 | A password or passphrase is accepted only at ≥ 2^60 estimated guesses or as ≥ 5 generated words of a 7776-word list, with the same vectors in the web client and the agent tool. | web, agent tool | gap AUTH-05 |
-| KM-50 | No rule depends on an account type: an access key is a sign-in method of the account, a delegated agent key never holds or opens the identity (KM-28), and confirming a delegated agent needs a fresh proof of a sign-in method of the account, never the agent key alone. | hub, web, agent tool | gap AUTH-07 |
+- Rule: KM-01
+  - Statement: A user identity is drawn by the browser at registration; the hub stores only public keys and bundle slots sealed under a KEK from one passkey's PRF output (32 bytes) or from the 16-byte recovery code, bound to user and slot.
+  - Enforced by: web; hub stores
+  - Evidence: `bundle.json#other_slot`; `bundle.json#other_user`; `kdf.json#prf_31_bytes`; `kdf.json#recovery_code_15_bytes`
+- Rule: KM-02
+  - Statement: Only a passkey that yields PRF is kept: a registration (or an added passkey) without PRF output is withdrawn ([E-12](KONZEPT.md#e-12)); no recovery-code step at registration ([E-13](KONZEPT.md#e-13)).
+    Built state; replaced by KM-47 when AUTH-06 is built ([E-55](KONZEPT.md#e-55)).
+  - Enforced by: web, hub
+  - Evidence: test:`web/e2e/invite-platform.spec.ts::a passkey without PRF is refused`; test:`tests/platform/hub/auth/test_jobs.py::test_the_registered_user_withdraws_an_unfinished_registration`; test:`web/tests/ui/passkeys.test.tsx::adds a passkey on this device; another passkey answering and refusals are reported`
+- Rule: KM-03
+  - Statement: The identity bound to a code is proven, not asserted: registration proves the invitation code (`inv_sig`), an identity anchor is a root `user_certify` or an `id_sig` of the platform invitation of exactly that account.
+  - Enforced by: hub, all verifiers
+  - Evidence: `invite.json#register_other_code`; `log.json#admit_invitation_without_proof`; `log.json#admit_proof_of_other_code`; `log.json#admit_proof_for_other_account`
+- Rule: KM-04
+  - Statement: Every scope key is random (never derived from another) and has an epoch; it reaches a recipient as an HPKE wrap whose info binds scope, scope ID, epoch and recipient, signed by the wrapper – or, for an invitee, inside the invitation package sealed under the code's `package_key` (KM-26).
+  - Enforced by: all
+  - Evidence: `wrap.json#other_recipient_id`; `wrap.json#other_epoch`; `wrap.json#other_scope`; `wrap.json#signature_other_wrapper`; `invite.json#package_other_code`
+- Rule: KM-05
+  - Statement: A wrap is accepted only for a recipient the verified log entitles now (W2) and from the recipient itself (W1) or a holder of that epoch; the hub stores it only under its own log state (W3), recipients check again.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#recipient_not_entitled`; `log-wraps.json#hub_forges_wrap`; `log-wraps.json#epoch_in_future`; `log-wraps.json#W2_former_holder_of_old_epoch`
+- Rule: KM-06
+  - Statement: Only principals of the verified log receive wraps: an ID outside it (an agent, a support person without a release, anything the hub names) is never a recipient, while the same wrapper and epoch are valid for a principal of the log.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#principal_outside_log_is_no_recipient`; `log-wraps.json#W2_creator_for_device`
+- Rule: KM-07
+  - Statement: Membership is decided only by the signed, hash-chained org log, verified against the pinned founder key (L1–L8); the hub cannot inject a member, swap keys or forge an entry.
+  - Enforced by: all
+  - Evidence: `log.json#L4_hub_injects_member`; `log.json#accept_swapped_keys`; `log.json#L3_founder_not_pinned`; `log.json#admit_forged_by_hub`
+- Rule: KM-08
+  - Statement: A client stores the verified head and refuses a log that does not extend it (L9); an event beyond the head forces a refresh, a missing head is a fork (L10).
+  - Enforced by: all
+  - Evidence: `log.json#L9_shorter`; `log.json#L9_fork`; `log.json#L10_lh_beyond_head`
+- Rule: KM-09
+  - Statement: Platform devices, platform invitations, user certifications, the role `inviter` and the platform access of a **team** org exist only as root-signed platform-log entries; the hub cannot extend that log.
+    (A private org's platform access comes from its genesis, which only the hub binds to an invitation: KM-31.)
+  - Enforced by: all
+  - Evidence: `platform-log.json#P4_hub_certifies_device`; `platform-log.json#P3_root_not_pinned`; `log.json#assign_without_platform_access`
+- Rule: KM-10
+  - Statement: Org key: members and devices assigned to at least one workgroup of the org; a device without a workgroup is no reader of the org key ([ADR-007](adr/007-devices-receive-org-key.md)).
+  - Enforced by: all
+  - Evidence: `log-wraps.json#W2_org_key_for_device_with_workgroup`; `log-wraps.json#org_key_for_device_without_workgroup`
+- Rule: KM-11
+  - Statement: Workgroup key: explicit members, members on the default workgroup, every active admin by inheritance (read only, all epochs, archived workgroups too), assigned devices.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#W2_admin_by_inheritance_for_member`; `log-wraps.json#W2_for_admin_on_archived_workgroup`; `log-wraps.json#admin_catch_up`
+- Rule: KM-12
+  - Statement: Writing a workgroup needs explicit `write` at the author's `lh` and at receipt (the hub; the runner for a `prompt`, in its verified head); the inherited read never writes.
+  - Enforced by: all
+  - Evidence: `log-events.json#E5_reader_prompts`; `log-events.json#hub_E5_at_receipt`; `log-events.json#E5_archived_workgroup`; test:`tests/platform/runner/prompts/test_inbound.py::test_a_prompt_of_an_author_without_the_right_in_the_verified_head_is_kept_only_as_history`
+- Rule: KM-13
+  - Statement: Credential key: the owner and devices assigned to a workgroup with the owner's **explicit** access; never through an admin's inherited read.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#cred_owner_for_device`; `log-wraps.json#cred_admin_inherited_read_not_eligible`; `log-wraps.json#cred_user_not_owner`
+- Rule: KM-14
+  - Statement: A device holds keys only of what it is assigned to: never the `WK` of another workgroup; a decertified platform device is no recipient.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#recipient_not_entitled`; `log-wraps.json#recipient_decertified`; `log.json#assign_decertified_device`
+- Rule: KM-15
+  - Statement: An organization that admitted a user without the user's consent ([ADR-060](adr/060-direct-admission-of-existing-accounts.md)) gets none of the user's credentials: its devices are no `CK` recipients, while a consented member's `CK` reaches the same device.
+  - Enforced by: all
+  - Evidence: `log.json#cred_device_of_org_without_consent`; `log-wraps.json#cred_device_of_org_with_consent`
+- Rule: KM-16
+  - Statement: A direct admission names two identity anchors in the platform log (the subject's and the admitting admin's) and carries the wraps of the current org and default-workgroup epochs.
+  - Enforced by: all
+  - Evidence: `log.json#admit_hub_swaps_keys`; `log.json#admit_admitter_unproven`; `log.json#admit_batch_without_wraps`
+- Rule: KM-17
+  - Statement: Losing the right to read a scope rotates it in the same atomic batch (R); leaving and self-demotion leave R `pending` for the others; the hub refuses any other batch.
+  - Enforced by: all
+  - Evidence: `log-rotation.json#rotate_missing`; `log-rotation.json#rotate_extra`; `log-rotation.json#admin_demoted_without_rotation`; `log-rotation.json#leave_without_rotation`
+- Rule: KM-18
+  - Statement: New epochs are wrapped for every remaining reader in the same batch, never for the removed principal.
+  - Enforced by: all
+  - Evidence: `log-rotation.json#wrap_missing_for_remaining_recipient`; `log-rotation.json#wrap_for_removed_member`; `log-rotation.json#admin_demoted_wrap_for_demoted`
+- Rule: KM-19
+  - Statement: A new workgroup's first epoch is wrapped in the creating batch for every reader, every admin included.
+  - Enforced by: all
+  - Evidence: `log-rotation.json#wg_create_without_wraps`; `log-rotation.json#wg_create_without_admin_wrap`
+- Rule: KM-20
+  - Statement: `CK` is never in R; a device losing eligibility makes the owner's browser rotate `CK` and re-encrypt the records.
+  - Enforced by: web
+  - Evidence: `log-rotation.json#main_15_device_unassign`; test:`web/tests/core/jobs/credential-rewrap.test.ts::finds devices that lost eligibility and when`
+- Rule: KM-21
+  - Statement: A removed or excluded principal authors nothing (entries, events, new wraps); an event in the previous epoch is accepted for 600 s after a rotation only from an author that still has the right at receipt.
+  - Enforced by: all
+  - Evidence: `log.json#L8_removed_author`; `log-events.json#author_removed_at_lh`; `log-events.json#E5_decertified_device`; `log-wraps.json#removed_wrapper_at_hub`; `log-events.json#hub_E5_at_receipt`; `log-events.json#hub_E6_grace_over`
+- Rule: KM-22
+  - Statement: Every event is encrypted under a per-event key from the scope key, AAD = canonical header, signed by its author over header and raw ciphertext; kinds are bound to scope and author kind.
+  - Enforced by: all
+  - Evidence: `event.json#header_changed_after_signing`; `event.json#other_author_key`; `log-events.json#E3_prompt_by_device`; `log-events.json#E3_hook_by_user`
+- Rule: KM-23
+  - Statement: A platform session has no key: what it produces is sealed and signed by the device that runs it, only for a session on that device.
+  - Enforced by: all; runner
+  - Evidence: `log-events.json#hub_E7_session_on_other_device`; `log-events.json#E7_reader_other_session_device`; `log-events.json#E5_device_not_assigned`
+- Rule: KM-24
+  - Statement: Credential records are sealed under `k_cred` from the owner's `CK` and signed by the owner or an eligible device acting on the owner's request; device requests are sealed to one device and signed by the user.
+  - Enforced by: all
+  - Evidence: `credential.json#other_ck`; `credential.json#version_bumped`; `request.json#signed_by_device`; `request.json#other_device_key`
+- Rule: KM-25
+  - Statement: The runner keeps scope keys and outbox content only under its storage key, derived from the device identity.
+  - Enforced by: runner
+  - Evidence: `kdf.json#storage_key`; test:`tests/platform/runner/crypto/test_storage.py::test_storage_key_matches_the_shared_vector`
+- Rule: KM-26
+  - Statement: Invitation code: one use, expiry, revocation; the sealed package opens only with the code and carries `OK` and the keys of the invited and default workgroups.
+  - Enforced by: all
+  - Evidence: `invite.json#package_other_code`; `log.json#L7_accept_twice`; `log.json#invite_revoked`; `log.json#invite_of_removed_admin`; `log.json#invite_of_demoted_admin`; `log.json#invite_expired`; `log.json#L5_invite_default_wg`
+- Rule: KM-27
+  - Statement: Org and platform device identities are bound to their invitation by `enroll_sig` and `inv_sig` over the enrollment text.
+  - Enforced by: all
+  - Evidence: `enroll.json#other_invite_key`; `enroll.json#enroll_sig_missing`; `platform-log.json#certify_swapped_key`
+- Rule: KM-28
+  - Statement: The agent of a person never receives the person's identity: it holds its own key pair and receives the user's public keys and its delegation certificate sealed to its key **and** bound to a handover secret the hub never sees; its label is sealed to the user ([ADR-082](adr/082-agent-own-identity.md)).
+  - Enforced by: all (agent tool, hub, web)
+  - Evidence: `agent.json#user_anchor_other_agent`; `agent.json#cert_other_user`; `agent.json#cert_other_gen`; `agent.json#label_to_agent_key`
+- Rule: KM-29
+  - Statement: Any number of active orchestrators per user ([ADR-432](adr/432-any-number-of-orchestrators.md)); every new pairing needs a passkey gesture and replaces none; revocation refuses that agent's key at once and deletes its sealed identity, the user's other agents stay.
+    (With AUTH-07 the gesture becomes the fresh proof of any sign-in method of the account, KM-50.)
+  - Enforced by: hub
+  - Evidence: test:`tests/platform/hub/agents/test_pairing.py::test_a_new_confirmation_leaves_the_other_orchestrators`; test:`tests/platform/hub/agents/test_pairing.py::test_concurrent_confirmations_of_one_user_leave_both_orchestrators`; test:`tests/platform/hub/agents/test_revoke.py::test_the_session_revokes_one_agent_at_once`
+- Rule: KM-30
+  - Statement: Revoking or replacing the agent rotates it out: its removal (or its replacement by a higher generation) puts every scope it read into R of the same batch, a removed, replaced or superseded agent is no recipient of any scope or of `CK`, and the user's client rotates `CK` afterwards.
+    An agent that held the user's identity before its conversion keeps that copy (no rekey, [ADR-082](adr/082-agent-own-identity.md) §5).
+  - Enforced by: all
+  - Evidence: `log-rotation.json#agent_removed_by_user_without_rotation`; `log-rotation.json#agent_replaced_by_higher_gen`; `log-wraps.json#wrap_to_removed_agent`; `log-wraps.json#wrap_to_replaced_agent`; `log-wraps.json#cred_superseded_agent_is_no_reader`
+- Rule: KM-31
+  - Statement: A platform device trusts an org (founder, platform access) only on evidence it verifies itself against the root key.
+  - Enforced by: runner
+  - Evidence: gap KOR-55
+- Rule: KM-32
+  - Statement: Write access to the default workgroup can be reduced to read by an admin (R stays empty: the member still reads; E5 refuses its writes); new members still start with write.
+  - Enforced by: –
+  - Evidence: gap KOR-55
+- Rule: KM-33
+  - Statement: A support person reads or writes a workgroup only through an explicit, revocable release of that workgroup to support in the log plus a valid root-signed support role bound to its root certification; the release is given only by an admin or a writer, support never receives `OK` or `CK`, writes only prompts and the workgroup whiteboard under a `write` release, and revocation rotates.
+  - Enforced by: all
+  - Evidence: `log.json#support_grant_by_reader`; `log.json#support_grant_forged_by_hub`; `platform-log.json#support_role_without_certification`; `log-wraps.json#support_wrap_without_release`; `log-wraps.json#support_wrap_org_scope`; `log-wraps.json#support_wrap_unknown_to_reader`; `log-wraps.json#support_wrap_after_role_end`; `log-wraps.json#support_person_reads_released_workgroup`;
+    `log-rotation.json#support_revoke_without_rotation`; `log-rotation.json#support_revoke_new_epoch_wrapped_to_support`; `log-events.json#support_event_read_release`; `log-events.json#support_writes_support_info`; `log-events.json#support_event_hub_after_role_end`; test:`tests/platform/hub/support/test_support.py::test_revocation_rotates_and_shuts_the_person_out`
+- Rule: KM-34
+  - Statement: A session reads only its own workgroup and the organization level, whoever instructs it ([E-72](KONZEPT.md#e-72) point 2C, [§8](#8-reading-across-workgroups)); the person of the turn is named in the audit only.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](KONZEPT.md#e-62), last steps of P7): the central executor evaluates and answers the read with the keys it holds; the assignment of the session's device stays the condition.
+  - Enforced by: runner
+  - Evidence: test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_decision_table`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_a_session_reads_only_its_own_workgroup_whoever_instructs_it`; test:`tests/platform/runner/queries/test_cross_workgroup.py::test_the_person_captured_when_the_read_arrived_is_named_in_the_audit`
+- Rule: KM-35
+  - Statement: Credentials owned by an organization (a company identity) are readable by the devices that run its tasks, never by every member: the organization's `cred` scope has its assigned member devices as its only readers; an admin wraps each epoch without being a reader ([ADR-078](adr/078-github-identities.md)).
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P6): among platform devices only the central executors are readers; devices of an organization stay readers until D-538-1.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
+- Rule: KM-36
+  - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials and, ADR-775, its read login at the log store); a full flow leaves no canary in its database or logs.
+  - Enforced by: hub
+  - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
+- Rule: KM-37
+  - Statement: VMs hold no scope key and no platform credential at rest: no session account can reach the guest agent's cryptography library in `/opt/agent-guest/crypto` or the boot key, which lives only in the memory of the guest's control process, the guest holds no key but its boot key (the second exception below), and a work VM holds none of the platform's credentials.
+    Two stated exceptions.
+    First (KM-41, [ADR-082](adr/082-agent-own-identity.md) §9.7): the system account `agent-orch` of a session VM holds the main orchestrator's agent tool with its cryptography library in `/opt/agent-orch` (`0750` of root and that account):
+    the packages `agent_platform`, `agent_runner` and `agent_guest` (the tool imports the runner's `crypto`, `encoding`, `errors`, `install`, `login`, `sessions` (`clip`, for the text log of local sessions) and `sync` modules and the guest's `tmux`, `transcript` and `scanner`;
+    the rest of both packages is shipped there unused), `agent_cli.keys` and the wheels pinned in `images/versions.json` (`cryptography`, `cffi`, `httpx` and their dependencies) and, while that session is the orchestrator, the agent's own key (`/var/lib/agent-orch`, `0700`); the session (Claude Code) can neither read the key nor start the tool.
+    Second ([ADR-538](adr/538-a-runner-is-only-hardware.md) §3, rule [E-62](KONZEPT.md#e-62), built with step P3; [04-crypto.md](spec/04-crypto.md) §4.15b):
+    the guest's control process draws an X25519 **boot key** at each of its starts and holds the private key in its memory only - never in a file, the journal, a log or a socket -, names the public key in its session start answer and opens items sealed to it;
+    for that it loads the pinned `cryptography` wheel (with `cffi` and `pycparser`, the pins of `images/versions.json` the first exception uses) from `/opt/agent-guest/crypto`, which belongs to root - the account of the control process;
+    the guest agent has no other account besides `platform` of its API process - with no access for group or others, so neither `platform`, `agent-orch` nor a session account can import or read it, and the control process takes the library from that directory or does not start.
+    The system's own `python3-cryptography` package of the base image (`/usr/lib/python3/dist-packages`, a dependency of cloud-init on Ubuntu 24.04) may exist and be readable by session accounts; it is not the guest agent's library and holds no key: the control process refuses every copy but the file in `/opt/agent-guest/crypto` (`bootkey._library`, the `samefile` check).
+    The guest package stays stdlib-only except for the one module `agent_guest/bootkey.py`, which imports the library inside its functions and which only the control process imports.
+    The boot key is no scope key and no credential: until something is sealed to it (the session grant of the central model relay, ADR-538 §3) it opens nothing.
+    Target of ADR-538 §4a: from P7 the guest also holds the session keys of its own sessions, in memory and for the current boot only.
+  - Enforced by: runner, guest
+  - Evidence: test:`tests/platform/test_import_boundaries.py::test_guest_and_doubles_use_the_standard_library_only`; test:`tests/platform/test_import_boundaries.py::test_the_guests_cryptography_is_imported_only_when_a_boot_key_is_made`; test:`tests/platform/guest/test_bootkey.py::test_the_private_key_has_no_accessor_and_no_text`;
+    test:`tests/platform/guest/sessions/test_bootkey_answer.py::test_the_boot_key_is_written_nowhere`; test:`tests/platform/images/test_provisioning.py::test_the_guest_agents_cryptography_is_the_pinned_wheel_for_the_control_process_alone`; test:`tests/platform/images/test_workvm_attack_probes.py::test_credential_search_reports_counts_and_paths_never_the_secret`;
+    test:`tests/platform/images/test_provisioning.py::test_the_agent_tool_wheels_cover_its_third_party_imports`; test:`tests/platform/guest_linux/test_orchestrator_linux.py::test_a_session_user_cannot_read_the_key_or_reach_the_relay`
+- Rule: KM-38
+  - Statement: A remembered browser keeps the identity only under a non-extractable key of that browser profile; "Forget" deletes it there.
+  - Enforced by: web
+  - Evidence: test:`web/tests/core/persist/device-key.test.ts::stores the key itself non-extractable`; test:`web/tests/core/persist/device-key.test.ts::remembers, survives a reload, unlocks the same identity and forgets`
+- Rule: KM-39
+  - Statement: The agent is a sub-principal of its user in every membership log: added only with a delegation certificate signed by the user's identity (by the user or by the certified agent itself), any number of active agents per user:
+    an agent added `alongside` ([ADR-432](adr/432-any-number-of-orchestrators.md)) takes a generation no other agent of the user has and above every agent added without it, an agent added without it has a strictly higher generation than any earlier one and replaces the user's active agents, never re-added after a removal other than together with its user;
+    an agent cannot add another agent and a hub cannot insert one.
+  - Enforced by: all
+  - Evidence: `log.json#agent_add_cert_by_other_key`; `log.json#agent_add_cert_for_other_pub`; `log.json#agent_adds_another_agent`; `log.json#agent_add_second_agent_same_gen`; `log.json#agent_add_lower_gen`; `log.json#agent_add_removed_agent_again`; `log.json#alongside_generation_taken`; `log.json#alongside_older_than_replacing_agent`; `log.json#alongside_revoked_agent_again`;
+    `log.json#alongside_false`
+- Rule: KM-40
+  - Statement: The active agent receives exactly what its user receives and authors with exactly its user's rights: every scope and epoch (also older ones and inherited reads), the user's `CK`, nothing its user cannot read.
+  - Enforced by: all
+  - Evidence: `log-wraps.json#W2_user_for_its_agent`; `log-wraps.json#W2_older_epoch_for_agent`; `log-wraps.json#agent_receives_no_scope_its_user_cannot_read`; `log-wraps.json#cred_owner_for_its_agent`; `log-events.json#prompt_by_agent_of_writer`; `log.json#agent_of_member_invites`
+- Rule: KM-41
+  - Statement: The orchestrator on platform hardware draws its key in the session VM under an account of its own, only in the user's private organization on a platform device, receives the handover signed by the user and ends with the session.
+  - Enforced by: runner, guest
+  - Evidence: test:`tests/platform/runner/orchestrator/test_work.py::test_keys_only_for_a_running_main_session_of_a_private_org_on_a_platform_device`; test:`tests/platform/runner/orchestrator/test_work.py::test_a_handover_not_signed_by_the_task_owner_is_refused`; test:`tests/platform/runner/orchestrator/test_relay.py::test_a_relay_of_any_other_session_is_refused_and_never_reaches_the_hub`;
+    test:`tests/platform/guest/orchestrator/test_orchestrator.py::test_keys_only_for_an_active_running_main_session`; test:`tests/platform/guest/orchestrator/test_routes.py::test_only_the_claimed_orchestrator_reaches_the_tool`; test:`tests/platform/guest/orchestrator/test_orchestrator.py::test_the_orchestrator_ends_with_a_stopped_or_failed_session_only`;
+    test:`tests/platform/guest_linux/test_orchestrator_linux.py::test_a_session_user_cannot_read_the_key_or_reach_the_relay`; test:`tests/platform/runner/contexts/test_orchestrator_session.py::test_an_orchestrator_session_is_never_checkpointed`
+- Rule: KM-42
+  - Statement: The platform key (ADR-470): every certified platform device - never a device of an organization - receives the platform key, certified by the root and confirmed against the certificate, and through it every user's `CK`;
+    a `CK` is accepted only from a certified platform device (its key from the verified platform log), and new secrets are sealed only for an epoch with no later decertification.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), open deviation in [part D](KONZEPT.md#d-offen)): from step P5 new secrets go to a central platform key held only by central executors, and runner devices hold no platform key after the strip (P6); this row describes the state built today.
+  - Enforced by: hub, runner
+  - Evidence: test:`tests/platform/hub/platformkey/test_platformkey.py::test_the_operator_is_refused`; test:`tests/platform/hub/platformkey/test_platformkey.py::test_a_device_is_refused`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_a_platform_device_takes_the_key_and_the_credential_keys`;
+    test:`tests/platform/runner/platformkey/test_platformkey.py::test_refused_wraps_are_never_stored`; test:`tests/platform/runner/platformkey/test_platformkey.py::test_pages_refusals_and_the_usable_rule`; test:`tests/platform/hub/crypto/test_platformkey.py::test_a_device_opens_only_the_certified_key`
+- Rule: KM-43
+  - Statement: One identity per account, one slot per sign-in method ([ADR-563](adr/563-one-account-model.md) §2): `passkey:` (PRF), `passphrase:` (passkey without PRF), `password`, `key:` and the optional `recovery`, each bound to user and slot (AAD, HPKE info); no method creates a second identity, nothing is re-encrypted.
+  - Enforced by: all
+  - Evidence: `opaque.json#password_slot_other_user`; `opaque.json#password_slot_as_passphrase_slot`; `access-key.json#slot_other_user`; `access-key.json#slot_other_key_id`; `method.json#method_other_slot`
+- Rule: KM-44
+  - Statement: A method or slot is added or replaced only with `method_sig` of the identity over kind, method, the hash of the method's public material, slot and the hash of the slot ciphertext, plus a fresh proof of a method of the account;
+    the hub verifies it, so no server path grants decryption ([04 §4.18](spec/04-crypto.md#418-method-add-signature-and-proof-new-adr-563-7-built-by-auth-02-and-auth-03)); required on the new methods' paths from AUTH-03 and on the legacy passkey and recovery writes from AUTH-07.
+  - Enforced by: hub, all clients
+  - Evidence: gap AUTH-03
+- Rule: KM-45
+  - Statement: Password and passphrase use OPAQUE: the hub holds the record, never the secret, the export key or a KEK; without the server setup, which is never in the database or a backup, a copy of either allows no offline guess; an unknown handle gets a fake answer; with the setup each guess costs one Argon2id run (64 MiB, 3 passes, 4 lanes).
+  - Enforced by: hub, web, agent tool
+  - Evidence: `opaque.json#login_unknown_identity_fake_answer`; gap AUTH-05
+- Rule: KM-46
+  - Statement: An access key opens its slot `key:<key_id>` with its X25519 half (HPKE) and signs in with its Ed25519 half; the key file holds both seeds and nothing of the hub.
+  - Enforced by: web, agent tool, hub
+  - Evidence: gap AUTH-04
+- Rule: KM-47
+  - Statement: A passkey without PRF opens the identity only through its passphrase slot (or a remembered browser, KM-38); a passphrase slot of an existing account is written only from an unlocked identity (KM-44).
+  - Enforced by: web
+  - Evidence: gap AUTH-06
+- Rule: KM-48
+  - Statement: An email handle opens nothing: verifying or changing it never yields a slot, a key or a session without the password; there is no reset path (route inventory test).
+  - Enforced by: hub
+  - Evidence: gap AUTH-05
+- Rule: KM-49
+  - Statement: A password or passphrase is accepted only at ≥ 2^60 estimated guesses or as ≥ 5 generated words of a 7776-word list, with the same vectors in the web client and the agent tool.
+  - Enforced by: web, agent tool
+  - Evidence: gap AUTH-05
+- Rule: KM-50
+  - Statement: No rule depends on an account type: an access key is a sign-in method of the account, a delegated agent key never holds or opens the identity (KM-28), and confirming a delegated agent needs a fresh proof of a sign-in method of the account, never the agent key alone.
+  - Enforced by: hub, web, agent tool
+  - Evidence: gap AUTH-07
 
 ## 10. Concordance with the concept
 
@@ -560,161 +738,659 @@ Status: **carried** (the key model supports it as built), **carried
 **decision needed** (a tension this comparison cannot resolve, [§11](#decisions-for-the-orchestrator)), **none** (no
 bearing on keys).
 
-| Concept | Bearing on the key model | Status | Section |
-|---|---|---|---|
-| [Grundprinzip](KONZEPT.md#k-gp) | Encrypted platform; hierarchy organization → workgroup → task gives the scopes; no task key. | carried | [§3](#3-scopes) |
-| [§1](KONZEPT.md#k-1) | Users and devices only by invitation code. | carried | [§4](#4-who-receives-which-scope-when), KM-26 |
-| [§1 point 4](KONZEPT.md#k-1-b4) | Devices authenticate with a device key "similar to SSH". | carried | KM-27 |
-| [§2](KONZEPT.md#k-2) | Private org at the first login: genesis gives the founder `OK_1`, `WK_1`. | carried | [§4](#4-who-receives-which-scope-when) |
-| [§3](KONZEPT.md#k-3) | Several VMs and devices per workgroup: every device of the workgroup is a `WK` reader. | carried | [§6](#6-where-plaintext-lies), KM-14 |
-| [§3 point 3](KONZEPT.md#k-3-b3) | DFX devices by default, own hardware optional: both are devices of §1. | carried | [§1](#1-principals) |
-| [§4](KONZEPT.md#k-4) | Own Claude or API credentials under `CK`; DFX access is the operator's token on platform devices. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): the operator's credentials are records used by the central executor only, behind the central model relay (P3). | carried | [§2](#2-keys-per-principal), KM-24 |
-| [§5](KONZEPT.md#k-5) | Encryption and trust boundaries: the whole document; points 1–5 in the rows below. | carried | this document |
-| [§5 point 1](KONZEPT.md#k-5-b1) | Client-side encryption of prompts, answers, whiteboards, credentials. | carried | KM-22, KM-24 |
-| [§5 point 2](KONZEPT.md#k-5-b2) | The hub sees no confidential plaintext (an active hub serving malicious JavaScript remains a residual risk), except the query text and the relayed result of a `loki.query` ([ADR-775](adr/775-production-logs-through-the-hub.md)). | carried | [§7](#7-what-the-hub-sees), KM-36 |
-| [§5 point 3](KONZEPT.md#k-5-b3) | Decryption only by authorised users and devices; a hub-invented org on a platform device remains. | gap → KOR-55 | KM-05, KM-31 |
-| [§5 point 4](KONZEPT.md#k-5-b4) | The chosen execution device sees plaintext. | carried | [§6](#6-where-plaintext-lies) |
-| [§5 point 5](KONZEPT.md#k-5-b5) | Derivation, release and device distribution defined. | carried | this document |
-| [§6](KONZEPT.md#k-6) | Events encrypted locally, synced encrypted; counters in clear ([A4](KONZEPT.md#a-4)). | carried | KM-22, [§7](#7-what-the-hub-sees) |
-| [§7](KONZEPT.md#k-7) | Monitoring: metrics are metadata, no keys. | none | – |
-| [§8](KONZEPT.md#k-8) | Persons at org and workgroup level: `accept`/`admit` and `grant` entitle. | carried | [§4](#4-who-receives-which-scope-when) |
-| [§8 point 1](KONZEPT.md#k-8-b1) | Adding persons at both levels entitles them to the scopes. | carried | [§4](#4-who-receives-which-scope-when) |
-| [§8 point 2](KONZEPT.md#k-8-b2) | Member = read (org scope), admin = write. | carried | [§3](#3-scopes) |
-| [§8 point 3](KONZEPT.md#k-8-b3) | Default workgroup write "by default": today not reducible. | gap → KOR-55 | KM-32 |
-| [§8 point 4](KONZEPT.md#k-8-b4) | Rights enforced in the backend and by every reader. | carried | KM-07, KM-12 |
-| [§8 point 5](KONZEPT.md#k-8-b5) | Sessions read within their rights, no blanket view of other workgroups. | carried | [§8](#8-reading-across-workgroups), KM-34 |
-| [§8 point 6](KONZEPT.md#k-8-b6) | Reads logged; reads of plaintext happen on the device and are logged there. | carried | [§8](#8-reading-across-workgroups) |
-| [§9](KONZEPT.md#k-9) | GitHub token under `CK`, used only on the device. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): used only by the central executor from P4; on no runner device of the platform from P6. | carried | KM-13, KM-24 |
-| [§10](KONZEPT.md#k-10) | Sessions execute nothing and hold no keys. | carried | KM-23, KM-37 |
-| [§11](KONZEPT.md#k-11) | Operation parameters encrypted, dedupe tags from `dk_e`. | carried | [§3](#3-scopes) |
-| [§12](KONZEPT.md#k-12) | Whiteboards per level: org whiteboard under `OK`, workgroup and task whiteboards under `WK`; pings are content-free. | carried | [§3](#3-scopes) |
-| [§13](KONZEPT.md#k-13) | Other open decisions: no key bearing. | none | – |
-| [§13 point 1](KONZEPT.md#k-13-1) | Passkey-based key management and distribution of decryption rights. | carried | this document |
-| [§14](KONZEPT.md#k-14) | Repositories. | none | – |
-| [§15](KONZEPT.md#k-15) | The extensions 26–47: one row per idea below. | none | – |
-| [§16](KONZEPT.md#k-16) | Other final decisions. | none | – |
-| [§16 point 7](KONZEPT.md#k-16-b7) | "Synchronisation and key model" still to be checked: this document; cross-device resume needs the `WK` on the second device. | gap → KOR-58 | [§11](#kor-58--resume-after-a-device-failure) |
-| [Idea 26](KONZEPT.md#k-idee-26) | Subagents are platform sessions: no keys, rights of the parent ([A1](KONZEPT.md#a-1)). | carried | [§1](#1-principals) |
-| [Idea 27](KONZEPT.md#k-idee-27) | Test VMs hold no keys; results stored as workgroup content. | carried | KM-37 |
-| [Idea 28](KONZEPT.md#k-idee-28) | Browser VMs hold no keys. | carried | KM-37 |
-| [Idea 29](KONZEPT.md#k-idee-29) | Support release with cryptographic rights and revocation. | carried | KM-33 |
-| [Idea 30](KONZEPT.md#k-idee-30) | Encryption by default, passkey the only visible release, admins read every workgroup, inheritance and distribution described; revocation of the agent and of support built; read plaintext stays. | carried | KM-11, KM-30, KM-33, [§5](#5-revocation-and-rotation-case-by-case) |
-| [Idea 31](KONZEPT.md#k-idee-31) | Humans, main agents and subagents distinguishable: humans and devices are principals with keys, main agents and subagents are platform sessions without keys; names and GitHub mapping are not keys (KOR-52, KOR-47). | carried | [§1](#1-principals) |
-| [Idea 32](KONZEPT.md#k-idee-32) | Autonomous-first: catch-up needs no human online. | carried | [§4](#4-who-receives-which-scope-when) |
-| [Idea 33](KONZEPT.md#k-idee-33) | Analysis session reads authorised logs: a platform session, same rules. | carried | KM-23 |
-| [Idea 34](KONZEPT.md#k-idee-34) | Delegated orchestrators (any number since [E-63](KONZEPT.md#e-63)) with own identity, passkey approval, audit, revocation; local or on DFX hardware. | carried | KM-28, KM-29, KM-30, KM-39, KM-41 |
-| [Idea 35](KONZEPT.md#k-idee-35) | Own hardware for a workgroup or the whole org: the device necessarily holds the keys of what it serves, which is data access of the device (not of people). | decision needed | [§6](#6-where-plaintext-lies) |
-| [Idea 36](KONZEPT.md#k-idee-36) | Every writer can continue a session: writers hold `WK`, their prompts are signed by themselves. | carried | KM-12, KM-22 |
-| [Idea 37](KONZEPT.md#k-idee-37) | GitHub identities of the org: company credentials live in the organization's `cred` scope, readable by its devices only (KOR-47). | carried | KM-35 |
-| [Idea 38](KONZEPT.md#k-idee-38) | Device choice: only devices assigned to the workgroup hold its key. | carried | KM-14 |
-| [Idea 39](KONZEPT.md#k-idee-39) | Cleanup: keys stay on the device; the VM held none. | carried | KM-37 |
-| [Idea 40](KONZEPT.md#k-idee-40) | Resume on another VM: context checkpoints under a key from `WK`. | carried (pending KOR-33) | [§3](#3-scopes) |
-| [Idea 41](KONZEPT.md#k-idee-41) | PR conflict fix by resume; PR → task tag from `WK`. | carried (pending KOR-33) | [§3](#3-scopes) |
-| [Idea 42](KONZEPT.md#k-idee-42) | Roles restrict operations, not keys. | none | – |
-| [Idea 43](KONZEPT.md#k-idee-43) | Fresh context per task; "authorised platform data can still be retrieved" across workgroups. | carried | [§8](#8-reading-across-workgroups), KM-34 |
-| [Idea 44](KONZEPT.md#k-idee-44) | Resume after device failure needs a second device that holds the workgroup's key. | gap → KOR-58 | [§11](#kor-58--resume-after-a-device-failure) |
-| [Idea 45](KONZEPT.md#k-idee-45) | Free with own resources. | none | – |
-| [Idea 46](KONZEPT.md#k-idee-46) | Usage counters in clear ([A4](KONZEPT.md#a-4)). | none | – |
-| [Idea 47](KONZEPT.md#k-idee-47) | Prepaid credit. | none | – |
-| [E-01](KONZEPT.md#e-01) | The full concept is the basis of this concordance. | carried | this section |
-| [E-02](KONZEPT.md#e-02) | No upper limit: catch-up and wraps scale with principals, no fixed count. | carried | [§4](#4-who-receives-which-scope-when) |
-| [E-03](KONZEPT.md#e-03) | The user creates only a passkey; the agent sets up everything with its own identity and its user's rights. | carried | KM-28, KM-40 |
-| [E-04](KONZEPT.md#e-04) | The agent can do everything the user can: as a sub-principal it receives and authors exactly what its user does. | carried | KM-39, KM-40, [§6](#6-where-plaintext-lies) |
-| [E-05](KONZEPT.md#e-05) | A missing key is shown as "being unlocked" and delivered by catch-up; a key the device cannot get triggers the assignment. | carried | [§4](#4-who-receives-which-scope-when), [§8](#8-reading-across-workgroups) |
-| [E-06](KONZEPT.md#e-06) | Operator GitHub account: a company account of the operator's organization in its device-only `cred` scope (KOR-47, ADR-078 §7); copies for listed users outside it stay in their `CK`. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): the token file of the runner devices is replaced by that record, used by the central executor only (P4, P6). | carried | [§2](#2-keys-per-principal) |
-| [E-07](KONZEPT.md#e-07) | Operator subscriptions on platform devices, outside the scope keys. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): records used by the central executor only, behind the central model relay; no token file on a runner device from P6. | carried | [§2](#2-keys-per-principal) |
-| [E-08](KONZEPT.md#e-08) | Work VM without credentials and keys. | carried | KM-37 |
-| [E-09](KONZEPT.md#e-09) | Nothing monitored in the work VM; it holds no platform key. | carried | [§6](#6-where-plaintext-lies) |
-| [E-10](KONZEPT.md#e-10) | Egress of work VMs. | none | – |
-| [E-11](KONZEPT.md#e-11) | No release as precondition: key distribution needs no confirmation (catch-up); a key a device cannot hold is technically required, so its absence triggers the step (E-05). | carried | [§8](#8-reading-across-workgroups) |
-| [E-12](KONZEPT.md#e-12) | Only PRF passkeys (replaced by E-55: a passkey without PRF keeps a passphrase slot, KM-47; built state until AUTH-06). | carried | KM-02 |
-| [E-13](KONZEPT.md#e-13) | No recovery-code step; the unset recovery slot. | carried | KM-02 |
-| [E-14](KONZEPT.md#e-14) | Credit set by the operator. | none | – |
-| [E-15](KONZEPT.md#e-15) | Prices. | none | – |
-| [E-16](KONZEPT.md#e-16) | USD. | none | – |
-| [E-17](KONZEPT.md#e-17) | CHF equivalent. | none | – |
-| [E-18](KONZEPT.md#e-18) | Direct admission with identity anchors, no credential sharing without consent. | carried | KM-15, KM-16 |
-| [E-19](KONZEPT.md#e-19) | Every rule here names its check; new vectors close found gaps. | carried | [§9](#9-rules-and-their-evidence) |
-| [E-20](KONZEPT.md#e-20) | Community key for all users. | carried (pending KOR-26) | [§3](#3-scopes) |
-| [E-21](KONZEPT.md#e-21) | Task overview. | none | – |
-| [E-22](KONZEPT.md#e-22) | One repository: one set of vectors for three verifiers. | carried | [§9](#9-rules-and-their-evidence) |
-| [E-23](KONZEPT.md#e-23) | Concept file. | none | – |
-| [E-24](KONZEPT.md#e-24) | No access layer in front: the platform protects itself (passkey, signed requests, keys). | carried | KM-07, KM-36 |
-| [E-25](KONZEPT.md#e-25) | No unordered protection layers. | none | – |
-| [E-26](KONZEPT.md#e-26) | Simple and efficient use by AI agents. | none | – |
-| [E-27](KONZEPT.md#e-27) | An agent account without a human: created by invitation, signed in with the agent's own key, no passkey (restated by E-55: an ordinary account with an access key, KM-46, KM-50). | carried (pending KOR-62) | [§1](#1-principals) |
-| [E-28](KONZEPT.md#e-28) | Personal message of the requester at the consent. | none | – |
-| [E-29](KONZEPT.md#e-29) | GitHub with every repository the account can reach (the token stays a `github` credential under the user's `CK`). | none | – |
-| [E-30](KONZEPT.md#e-30) | Overview of all own subscriptions (readings only; the hub sees numbers and times, no address or name). | none | – |
-| [E-31](KONZEPT.md#e-31) | Every subscription is a `claude_subscription` record under the user's `CK`, logged in and renewed by an eligible device; its use is sealed in the record (ADR-090). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P2): the eligible device is the central executor, never a runner device. | none | – |
-| [E-32](KONZEPT.md#e-32) | Working modes chosen per session or task, nothing on the user's computer; the keys a mode needs are decided with that mode (KOR-72). | none | – |
-| [E-33](KONZEPT.md#e-33) | Platform operations in parallel, each in its own isolated environment; a mailbox credential belongs to its subscription (KOR-73 decides its keys). | none | – |
-| [E-34](KONZEPT.md#e-34) | Self-hosted CI runs through the platform (concept): CI VMs (concept) hold no scope key and no device key; placement of the CI app key is open (spec/16 D-4; recommendation: never in a VM or at the hub). | decision needed | KM-37 |
-| [E-35](KONZEPT.md#e-35) | One shared capacity: the rule itself names no key; with [E-36](KONZEPT.md#e-36) a pool device holds the keys of the workgroups it serves while CI VMs run on it (data access of the device, as for idea 35). | decision needed | [§6](#6-where-plaintext-lies) |
-| [E-36](KONZEPT.md#e-36) | CI jobs, also with foreign PR code, share the devices with the work VMs (no own CI device): a pool device holds the plaintext and keys of the workgroups it serves while CI VMs run on it; the separating measures (gate U, spec/16 D-7, D-20) stay a recommendation. | decision needed | [§6](#6-where-plaintext-lies) |
-| [E-37](KONZEPT.md#e-37) | Platform tools instead of VMs; a session names a credential (a mailbox) and the device uses its secret, the session never holds it (KOR-74 decides the keys). Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P4): the device that uses the secret is the central executor, never a runner device. | none | – |
-| [E-38](KONZEPT.md#e-38) | Agent vault (concept only, ADR-101 Proposed): items sealed under the scope key of their collection, used on the execution device, never held by a session. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): the device that uses the secret is the central executor, never a runner device. | none | – |
-| [E-39](KONZEPT.md#e-39) | Remote control for checks for humans: pictures sealed to the owner, clicks accepted only from the user's own identity (KOR-73). | none | – |
-| [E-40](KONZEPT.md#e-40) | Stay signed in: the identity bundle is kept under the browser's non-extractable device key (ADR-006), so a reload unlocks without the passkey; how the session key renews itself is decided with the build. | none | – |
-| [E-41](KONZEPT.md#e-41) | Recorded tasks: their fields are task content and sealed like its title; which of them the hub may read as metadata for the filters is decided with the build. | none | – |
-| [E-42](KONZEPT.md#e-42) | Public landing page: no keys; nothing of a user is read before sign-in. | none | – |
-| [E-43](KONZEPT.md#e-43) | Claude Code view of a task: the terminal chunks are read with the workgroup's scope key as in the session detail, the web input sends the same sealed, signed `prompt` as the chat; no new key (the ban on a keystroke path is removed by [E-52](KONZEPT.md#e-52)). | none | – |
-| [E-45](KONZEPT.md#e-45) | Files and images attached to prompts (ADR-109): each sealed by the browser under a key derived from the workgroup key `WK` and a salt (04-crypto.md §4.14), bound by the signed prompt; read by the members and the assigned device that hold `WK`, the hub stores ciphertext only; no new key holder. | none | – |
-| [E-46](KONZEPT.md#e-46) | Text only, no screen, terminal or video recording: the sealed `session.terminal` chunks are gone and stored ones are deleted; the session's text log is sealed with the workgroup's scope key as before; no new key, no new key holder. | none | – |
-| [E-47](KONZEPT.md#e-47) | Local agent desktop launcher (ADR-308; removed by ADR-484, the stored events stay readable as below): the session runs on the user's own Mac; its own runner seals the session's text log (`session.output`, `session.tool`; no terminal recording, E-46) with the workgroup's scope key as for every session, and the starter's text messages (`session.input`) are sealed under `WK` and signed by the browser like a prompt; no new key, no new key holder. | none | – |
-| E-48 (entry in KONZEPT.md pending) | Personal harness rules (ADR-344): one credential record `personal_rules` of the user, sealed under the user's `CK` like the user's other credential records; opened by the user's clients and by every device the user's `CK` reaches (as for the other records), the hub stores ciphertext only; no new key, no new key holder. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): from P4 the central executor opens it and hands the rules sealed to the guest; from P6 no runner device of the platform holds `CK`. | none | – |
-| [E-49](KONZEPT.md#e-49) | An agent has its user's standing: as a sub-principal it receives every scope of its user and authors what its user may (KM-39, KM-40); an agent with its own identity is attributed to its user. No new key. | carried | KM-39, KM-40, [E-04](KONZEPT.md#e-04) |
-| [E-50](KONZEPT.md#e-50) | Every person's credentials are usable on every platform device without a step per device: the platform key gives every certified platform device every user's `CK` (KM-42); devices of an organization keep receiving `CK` by W2 and only with consent. Sharpened by [E-62](KONZEPT.md#e-62) ([ADR-538](adr/538-a-runner-is-only-hardware.md)): every session on every device can use what it needs, but from step P6 only the central executors hold a platform key and, among platform devices, `CK`; the platform key on every platform device is the built state and an open deviation in [part D](KONZEPT.md#d-offen). | carried | KM-42, [ADR-470](adr/470-platform-key.md) |
-| [E-51](KONZEPT.md#e-51) | The cloud task window (changed by [E-56](KONZEPT.md#e-56)): `window log` reads the task's text log with the keys of the paired agent as `task follow` does; the window itself attaches over SSH (E-56 row); no new key holder. | none | – |
-| [E-52](KONZEPT.md#e-52) | Typing into a session's terminal is allowed: a typed turn is no signed event and opens nothing; prompts of the platform stay sealed and signed; no new key. | none | – |
-| [E-53](KONZEPT.md#e-53) | The landing page is first built with Opus 5.5 and then improved with Fable 5.2; no key. | none | – |
-| [E-54](KONZEPT.md#e-54) | Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners. | none | – |
-| [E-55](KONZEPT.md#e-55) | One account model ([ADR-563](adr/563-one-account-model.md)): one identity per account, one slot per sign-in method (passkey with PRF, passphrase of a passkey without PRF, password through OPAQUE, access key), every slot written only with the identity's `method_sig`; no account type, a delegated agent never holds the identity; nothing on the hub opens a slot without a secret of the account; the platform key stays a named exception for `CK` (AUTH-X1). | gap → AUTH-03, AUTH-04, AUTH-05, AUTH-06, AUTH-07 | KM-43, KM-44, KM-45, KM-46, KM-47, KM-48, KM-49, KM-50 |
-| [E-56](KONZEPT.md#e-56) | The window is a `tmux attach` over SSH: the agent tool makes an Ed25519 key for one connection that never leaves the computer and is gone with it; the VM's SSH host key reaches the tool only inside the device's sealed response; the tunnel key of ADR-106's records is fresh per connection and travels sealed; the hub and the runner see SSH ciphertext only; no stored key, no new key holder. | none | – |
-| [E-57](KONZEPT.md#e-57) | The business agent is an ordinary task with the working mode `business` (concept, [ADR-640](adr/640-business-agent.md)): it holds what every task holds, reads figures only, and its daily report mail to the owner carries no key; no new key holder. | none | – |
-| [E-58](KONZEPT.md#e-58) | Domain values (quotas, credit, prices, states, limits) are computed once by the hub and served on a route; end-to-end sealed content and the hub-independent check of the verified log stay in the client with the keys they already need; no new key holder. | none | – |
-| [E-59](KONZEPT.md#e-59) | The full test suite of a pull request runs only after the defect-free Review 1 comment of its head ([ADR-655](adr/655-full-suite-after-review-1.md), [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md)): the hold reads comments and checks of the pull request; no key. | none | – |
-| [E-60](KONZEPT.md#e-60) | Auto-merge per task and per pull request (concept, [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md)): a driver of the platform merges with the GitHub identity of the task as any merge does; no new key holder. | none | – |
-| [E-61](KONZEPT.md#e-61) | Every view of the web app exists once, in one place ([ADR-642](adr/642-every-view-in-one-place.md)): only navigation, categories, routes and links change; no key. | none | – |
-| [E-62](KONZEPT.md#e-62) | A runner device is only hardware ([ADR-538](adr/538-a-runner-is-only-hardware.md)): the central executor becomes the only holder of the platform keys (a second family, the central platform key, from P5) and, among platform devices, of `CK`, `cred`, organization and workgroup keys (P6, P7, each with a one-time rotation); the guest gets a boot key (P3) and session keys (P7); runner devices of the platform hold none; devices of an organization are the recorded exception until D-538-1; the open deviation is in [part D](KONZEPT.md#d-offen), the owner's decisions D-538-1, D-538-3, D-538-4 and D-538-5 are open; D-538-2 (the host of the central executor: a host of its own, neither the hub host nor a runner device) was decided on 2026-12-12, and no machine is named yet. | decision needed | KM-35, KM-37, KM-42 |
-| [E-63](KONZEPT.md#e-63) | Any number of orchestrators per person (ADR-432): each agent keeps its own key pair and the person's certificate over exactly its keys and generation; agents added `alongside` supersede nobody, so every active, not revoked agent of a user is a reader of the user's scopes and `CK` and a valid author; the revocation of one agent rotates what it read and the user's `CK` and leaves the others readers. No new key, no new key holder kind. | carried | KM-28, KM-39, [§1](#1-principals) |
-| [E-64](KONZEPT.md#e-64) | A GitHub step acts only with an identity of the task or of its owner ([ADR-628](adr/628-github-identity-of-the-task-owner.md)): the device opens the task owner's own `github` record (or a company record the owner may use) under the owner's `CK`, never the record of the person who gave the instruction; no new key holder. | carried | KM-13, KM-15 |
-| [E-65](KONZEPT.md#e-65) | The model of a task ([ADR-641](adr/641-choose-the-model-of-every-task.md)) is a choice stored in clear at the hub (`task.model_id`, a model ID of the catalog) and sent to the device with the desired state; the list of models is metadata the hub already holds: the catalog, the quota readings, which credential records the caller has (never opened), the caller's settings and the organization's pool; no key, no secret and no new key holder. | none | – |
-| [E-66](KONZEPT.md#e-66) | The hub does not delete data it received that is informative or useful; it keeps what it stores as it is (ciphertext stays ciphertext). No new key, no new key holder. | none | – |
-| [E-67](KONZEPT.md#e-67) | The hub stores what it needs and nothing twice, and deletes nothing: a checkpoint no longer carries Claude Code's `file-history`, a checkpoint is at most 32 MiB and a larger one stays on its runner device ([ADR-111](adr/111-bounded-hub-storage.md), addendum 2026-12-08). The hub stores less ciphertext it cannot read; no new key, no new key holder. | none | – |
-| [E-68](KONZEPT.md#e-68) | Organization skill sets (ADR-433): the source (repository, ref, manifest) is a `settings.skills` event sealed under the organization's scope key and signed by an admin; the skills are repository content the device reads with the task owner's own GitHub connection (released to the session's workgroup, [E-72](KONZEPT.md#e-72) point 1B) and hands to the session, never to the hub, which sees the commit SHA, counts and error codes only; no new key, no new key holder. | none | – |
-| [E-69](KONZEPT.md#e-69) | Telegram as a second channel of the hosted orchestrator ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md)): the bot token stays in the user's `CK`-sealed `telegram_bot` record and the executing device's memory, never in a session, a VM or a log; the linked accounts' texts become prompts signed by the user's agent, and so do the transcripts of their voice messages ([ADR-835](adr/835-telegram-voice-messages-and-files.md)); no new key, no new key holder. The runner device that serves the orchestrator opens the token and handles the chat texts in plaintext, and it downloads a linked account's voice messages with the token (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which transcribes it offline: the open deviation from [E-62](KONZEPT.md#e-62) named in ADR-706 (ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through; the chat texts are session content under ADR-538 §4a / P7, D-538-3). | decision needed | KM-24, KM-42 |
-| [E-70](KONZEPT.md#e-70) | Calm pages ([ADR-796](adr/796-calm-pages.md)): how much a page shows at first and where the whole list stands; only presentation of what the web client already reads. No new key, no new key holder. | none | – |
-| [E-71](KONZEPT.md#e-71) | One load score per device ([ADR-819](adr/819-one-load-score-per-device.md)): the device reports its CPU use and RAM use in whole percent in clear with its heartbeat, and the hub stores every measurement (`hub.device_load`) and places a new session on the eligible device with the lowest stored score. Two figures of the hardware, metadata the hub reads like the capacity; no content, no key, no secret and no new key holder. | none | – |
-| [E-72](KONZEPT.md#e-72) | A session's agent acts as the agent of its task ([ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md)): operations open only the task owner's records (the owner's GitHub connection only where released to the workgroup), reads stay in the own workgroup and the organization level; no new key holder, no `CK` of another person. | carried | KM-13, KM-34 |
-| [E-73](KONZEPT.md#e-73) | The hub chooses the model access of every session ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) on metadata it already holds - record IDs, quota readings, limit states, releases, key eligibility - and opens no credential; the runner device opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9). No new key, no new key holder. | none | – |
-| [E-74](KONZEPT.md#e-74) | A hosted session with the owner's full capabilities ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), stages S1 to S4 not built): the owner's credentials are re-issued into the agent vault ([E-38](KONZEPT.md#e-38)), in collections sealed under their scope key or in personal collections sealed under the owner's `CK` like the owner's other credential records; the central executor opens them and puts them in place ([E-62](KONZEPT.md#e-62)), never a runner device; an item the owner allows one by one may reach the work VM masked or as a file, limited in time and audited (ADR-904 §3). No new key, no new key holder. | none | – |
-| [E-75](KONZEPT.md#e-75) | Every member of a workspace sees the whole use of the workspace's subscriptions ([ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)): the use rows stay in clear in `hub.subscription_usage` as before, the hub answers with user IDs and figures only, and the clients name the people from the member lists they already read under the organization's scope key. No new key, no new key holder. | none | – |
-| [E-76](KONZEPT.md#e-76) | A device decides nothing ([ADR-820](adr/820-a-device-decides-nothing.md)): decisions move from the runner device and the guest agent to the hub, which sends the result; where a decision needs content the hub may not read, the central executor of [E-62](KONZEPT.md#e-62) takes it with the keys it already holds ([ADR-538](adr/538-a-runner-is-only-hardware.md)). It moves decisions, not keys or content. No new key, no new key holder. | none | – |
-| [E-77](KONZEPT.md#e-77) | Work management as in Jira ([ADR-906](adr/906-work-management.md)): boards, workflows, sprints and reports over tasks; its concept names no key of its own here, each work package writes its own specification. | none | – |
-| [E-78](KONZEPT.md#e-78) | Runner devices are plain, interchangeable VM hosts: all private keys and the key management lie centrally, with those that open content at the central executor, and the hub application stays blind ([A25](KONZEPT.md#a-25)); a device holds only the key it signs in with. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) P5 to P7; what devices hold until then is an open deviation ([E-62](KONZEPT.md#e-62)). | none | – |
-| [E-79](KONZEPT.md#e-79) | A customer orders the CPU cores and RAM of a VM: a size, metadata the hub reads. No new key, no new key holder. | none | – |
-| [E-80](KONZEPT.md#e-80) | The A38 standard on all DFX work: the platform checks texts before they reach GitHub with the A38 guard's code and the identity the operation already acts with. No new key, no new key holder. | none | – |
-| [A1](KONZEPT.md#a-1) | Subagents have the parent's rights and no keys. | carried | [§1](#1-principals) |
-| [A2](KONZEPT.md#a-2) | Conflict fix by merge commit. | none | – |
-| [A3](KONZEPT.md#a-3) | The hardening is built: the agent has its own identity as a sub-principal and is rotated out on revocation (ADR-082); the rekey of the user's identity for copies made before is a decision of the owner. | decision needed | KM-28, KM-30, KM-39 |
-| [A4](KONZEPT.md#a-4) | Counters in clear at the hub. | carried | [§7](#7-what-the-hub-sees) |
-| [A5](KONZEPT.md#a-5) | Limits as settings. | none | – |
-| [A6](KONZEPT.md#a-6) | Test and browser VMs as platform operations, no keys inside. | carried | KM-37 |
-| [A7](KONZEPT.md#a-7) | Content of a task on a DFX device lies there in clear; support is different. | carried | [§6](#6-where-plaintext-lies) |
-| [A8](KONZEPT.md#a-8) | A test run's log is encrypted workgroup content of the operation; the VM holds no key. | carried | KM-37 |
-| [A9](KONZEPT.md#a-9) | One throw-away VM per test run. | none | – |
-| [A10](KONZEPT.md#a-10) | Subagents continue: still platform sessions without keys. | carried | KM-23 |
-| [A11](KONZEPT.md#a-11) | Decided by [E-72](KONZEPT.md#e-72) point 2C: a session reads its own workgroup and the organization level only. | carried | [§8](#8-reading-across-workgroups), KM-34 |
-| [A12](KONZEPT.md#a-12) | Support is its own principal with a platform role; the device is not support. | carried | KM-33 |
-| [A13](KONZEPT.md#a-13) | Default-workgroup write is a default an admin can lower to read (no rotation: the member still reads). | gap → KOR-55 | KM-32 |
-| [A14](KONZEPT.md#a-14) | No fixed limits. | none | – |
-| [A15](KONZEPT.md#a-15) | As amended by [E-64](KONZEPT.md#e-64) ([ADR-628](adr/628-github-identity-of-the-task-owner.md)) and [E-72](KONZEPT.md#e-72): the task owner's own credentials are usable on the session's device (the owner's GitHub connection only where the owner released it to the workgroup): the owner has explicit access to the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for). | carried | KM-13, KM-15 |
-| [A16](KONZEPT.md#a-16) | Workflow files are not blocked. | none | – |
-| [A17](KONZEPT.md#a-17) | Protected branches. | none | – |
-| [A18](KONZEPT.md#a-18) | Blocked attempts are logged. | none | – |
-| [A20](KONZEPT.md#a-20) | One throw-away VM per CI job; no bearing of its own on keys (the keys around CI VMs: row E-34). | none | – |
-| [A21](KONZEPT.md#a-21) | That the runner runs on the same devices as the work VMs is decided by [E-36](KONZEPT.md#e-36); that it is a VM stays interpretation [A20](KONZEPT.md#a-20). The pool device holds the keys of the workgroups it serves while CI VMs run on it. | decision needed | [§6](#6-where-plaintext-lies) |
+- Concept: [Grundprinzip](KONZEPT.md#k-gp)
+  - Bearing on the key model: Encrypted platform; hierarchy organization → workgroup → task gives the scopes; no task key.
+  - Status: carried
+  - Section: [§3](#3-scopes)
+- Concept: [§1](KONZEPT.md#k-1)
+  - Bearing on the key model: Users and devices only by invitation code.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when), KM-26
+- Concept: [§1 point 4](KONZEPT.md#k-1-b4)
+  - Bearing on the key model: Devices authenticate with a device key "similar to SSH".
+  - Status: carried
+  - Section: KM-27
+- Concept: [§2](KONZEPT.md#k-2)
+  - Bearing on the key model: Private org at the first login: genesis gives the founder `OK_1`, `WK_1`.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when)
+- Concept: [§3](KONZEPT.md#k-3)
+  - Bearing on the key model: Several VMs and devices per workgroup: every device of the workgroup is a `WK` reader.
+  - Status: carried
+  - Section: [§6](#6-where-plaintext-lies), KM-14
+- Concept: [§3 point 3](KONZEPT.md#k-3-b3)
+  - Bearing on the key model: DFX devices by default, own hardware optional: both are devices of §1.
+  - Status: carried
+  - Section: [§1](#1-principals)
+- Concept: [§4](KONZEPT.md#k-4)
+  - Bearing on the key model: Own Claude or API credentials under `CK`; DFX access is the operator's token on platform devices.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): the operator's credentials are records used by the central executor only, behind the central model relay (P3).
+  - Status: carried
+  - Section: [§2](#2-keys-per-principal), KM-24
+- Concept: [§5](KONZEPT.md#k-5)
+  - Bearing on the key model: Encryption and trust boundaries: the whole document; points 1–5 in the rows below.
+  - Status: carried
+  - Section: this document
+- Concept: [§5 point 1](KONZEPT.md#k-5-b1)
+  - Bearing on the key model: Client-side encryption of prompts, answers, whiteboards, credentials.
+  - Status: carried
+  - Section: KM-22, KM-24
+- Concept: [§5 point 2](KONZEPT.md#k-5-b2)
+  - Bearing on the key model: The hub sees no confidential plaintext (an active hub serving malicious JavaScript remains a residual risk), except the query text and the relayed result of a `loki.query` ([ADR-775](adr/775-production-logs-through-the-hub.md)).
+  - Status: carried
+  - Section: [§7](#7-what-the-hub-sees), KM-36
+- Concept: [§5 point 3](KONZEPT.md#k-5-b3)
+  - Bearing on the key model: Decryption only by authorised users and devices; a hub-invented org on a platform device remains.
+  - Status: gap → KOR-55
+  - Section: KM-05, KM-31
+- Concept: [§5 point 4](KONZEPT.md#k-5-b4)
+  - Bearing on the key model: The chosen execution device sees plaintext.
+  - Status: carried
+  - Section: [§6](#6-where-plaintext-lies)
+- Concept: [§5 point 5](KONZEPT.md#k-5-b5)
+  - Bearing on the key model: Derivation, release and device distribution defined.
+  - Status: carried
+  - Section: this document
+- Concept: [§6](KONZEPT.md#k-6)
+  - Bearing on the key model: Events encrypted locally, synced encrypted; counters in clear ([A4](KONZEPT.md#a-4)).
+  - Status: carried
+  - Section: KM-22, [§7](#7-what-the-hub-sees)
+- Concept: [§7](KONZEPT.md#k-7)
+  - Bearing on the key model: Monitoring: metrics are metadata, no keys.
+  - Status: none
+  - Section: –
+- Concept: [§8](KONZEPT.md#k-8)
+  - Bearing on the key model: Persons at org and workgroup level: `accept`/`admit` and `grant` entitle.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when)
+- Concept: [§8 point 1](KONZEPT.md#k-8-b1)
+  - Bearing on the key model: Adding persons at both levels entitles them to the scopes.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when)
+- Concept: [§8 point 2](KONZEPT.md#k-8-b2)
+  - Bearing on the key model: Member = read (org scope), admin = write.
+  - Status: carried
+  - Section: [§3](#3-scopes)
+- Concept: [§8 point 3](KONZEPT.md#k-8-b3)
+  - Bearing on the key model: Default workgroup write "by default": today not reducible.
+  - Status: gap → KOR-55
+  - Section: KM-32
+- Concept: [§8 point 4](KONZEPT.md#k-8-b4)
+  - Bearing on the key model: Rights enforced in the backend and by every reader.
+  - Status: carried
+  - Section: KM-07, KM-12
+- Concept: [§8 point 5](KONZEPT.md#k-8-b5)
+  - Bearing on the key model: Sessions read within their rights, no blanket view of other workgroups.
+  - Status: carried
+  - Section: [§8](#8-reading-across-workgroups), KM-34
+- Concept: [§8 point 6](KONZEPT.md#k-8-b6)
+  - Bearing on the key model: Reads logged; reads of plaintext happen on the device and are logged there.
+  - Status: carried
+  - Section: [§8](#8-reading-across-workgroups)
+- Concept: [§9](KONZEPT.md#k-9)
+  - Bearing on the key model: GitHub token under `CK`, used only on the device.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): used only by the central executor from P4; on no runner device of the platform from P6.
+  - Status: carried
+  - Section: KM-13, KM-24
+- Concept: [§10](KONZEPT.md#k-10)
+  - Bearing on the key model: Sessions execute nothing and hold no keys.
+  - Status: carried
+  - Section: KM-23, KM-37
+- Concept: [§11](KONZEPT.md#k-11)
+  - Bearing on the key model: Operation parameters encrypted, dedupe tags from `dk_e`.
+  - Status: carried
+  - Section: [§3](#3-scopes)
+- Concept: [§12](KONZEPT.md#k-12)
+  - Bearing on the key model: Whiteboards per level: org whiteboard under `OK`, workgroup and task whiteboards under `WK`; pings are content-free.
+  - Status: carried
+  - Section: [§3](#3-scopes)
+- Concept: [§13](KONZEPT.md#k-13)
+  - Bearing on the key model: Other open decisions: no key bearing.
+  - Status: none
+  - Section: –
+- Concept: [§13 point 1](KONZEPT.md#k-13-1)
+  - Bearing on the key model: Passkey-based key management and distribution of decryption rights.
+  - Status: carried
+  - Section: this document
+- Concept: [§14](KONZEPT.md#k-14)
+  - Bearing on the key model: Repositories.
+  - Status: none
+  - Section: –
+- Concept: [§15](KONZEPT.md#k-15)
+  - Bearing on the key model: The extensions 26–47: one row per idea below.
+  - Status: none
+  - Section: –
+- Concept: [§16](KONZEPT.md#k-16)
+  - Bearing on the key model: Other final decisions.
+  - Status: none
+  - Section: –
+- Concept: [§16 point 7](KONZEPT.md#k-16-b7)
+  - Bearing on the key model: "Synchronisation and key model" still to be checked: this document; cross-device resume needs the `WK` on the second device.
+  - Status: gap → KOR-58
+  - Section: [§11](#kor-58--resume-after-a-device-failure)
+- Concept: [Idea 26](KONZEPT.md#k-idee-26)
+  - Bearing on the key model: Subagents are platform sessions: no keys, rights of the parent ([A1](KONZEPT.md#a-1)).
+  - Status: carried
+  - Section: [§1](#1-principals)
+- Concept: [Idea 27](KONZEPT.md#k-idee-27)
+  - Bearing on the key model: Test VMs hold no keys; results stored as workgroup content.
+  - Status: carried
+  - Section: KM-37
+- Concept: [Idea 28](KONZEPT.md#k-idee-28)
+  - Bearing on the key model: Browser VMs hold no keys.
+  - Status: carried
+  - Section: KM-37
+- Concept: [Idea 29](KONZEPT.md#k-idee-29)
+  - Bearing on the key model: Support release with cryptographic rights and revocation.
+  - Status: carried
+  - Section: KM-33
+- Concept: [Idea 30](KONZEPT.md#k-idee-30)
+  - Bearing on the key model: Encryption by default, passkey the only visible release, admins read every workgroup, inheritance and distribution described; revocation of the agent and of support built; read plaintext stays.
+  - Status: carried
+  - Section: KM-11, KM-30, KM-33, [§5](#5-revocation-and-rotation-case-by-case)
+- Concept: [Idea 31](KONZEPT.md#k-idee-31)
+  - Bearing on the key model: Humans, main agents and subagents distinguishable: humans and devices are principals with keys, main agents and subagents are platform sessions without keys; names and GitHub mapping are not keys (KOR-52, KOR-47).
+  - Status: carried
+  - Section: [§1](#1-principals)
+- Concept: [Idea 32](KONZEPT.md#k-idee-32)
+  - Bearing on the key model: Autonomous-first: catch-up needs no human online.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when)
+- Concept: [Idea 33](KONZEPT.md#k-idee-33)
+  - Bearing on the key model: Analysis session reads authorised logs: a platform session, same rules.
+  - Status: carried
+  - Section: KM-23
+- Concept: [Idea 34](KONZEPT.md#k-idee-34)
+  - Bearing on the key model: Delegated orchestrators (any number since [E-63](KONZEPT.md#e-63)) with own identity, passkey approval, audit, revocation; local or on DFX hardware.
+  - Status: carried
+  - Section: KM-28, KM-29, KM-30, KM-39, KM-41
+- Concept: [Idea 35](KONZEPT.md#k-idee-35)
+  - Bearing on the key model: Own hardware for a workgroup or the whole org: the device necessarily holds the keys of what it serves, which is data access of the device (not of people).
+  - Status: decision needed
+  - Section: [§6](#6-where-plaintext-lies)
+- Concept: [Idea 36](KONZEPT.md#k-idee-36)
+  - Bearing on the key model: Every writer can continue a session: writers hold `WK`, their prompts are signed by themselves.
+  - Status: carried
+  - Section: KM-12, KM-22
+- Concept: [Idea 37](KONZEPT.md#k-idee-37)
+  - Bearing on the key model: GitHub identities of the org: company credentials live in the organization's `cred` scope, readable by its devices only (KOR-47).
+  - Status: carried
+  - Section: KM-35
+- Concept: [Idea 38](KONZEPT.md#k-idee-38)
+  - Bearing on the key model: Device choice: only devices assigned to the workgroup hold its key.
+  - Status: carried
+  - Section: KM-14
+- Concept: [Idea 39](KONZEPT.md#k-idee-39)
+  - Bearing on the key model: Cleanup: keys stay on the device; the VM held none.
+  - Status: carried
+  - Section: KM-37
+- Concept: [Idea 40](KONZEPT.md#k-idee-40)
+  - Bearing on the key model: Resume on another VM: context checkpoints under a key from `WK`.
+  - Status: carried (pending KOR-33)
+  - Section: [§3](#3-scopes)
+- Concept: [Idea 41](KONZEPT.md#k-idee-41)
+  - Bearing on the key model: PR conflict fix by resume; PR → task tag from `WK`.
+  - Status: carried (pending KOR-33)
+  - Section: [§3](#3-scopes)
+- Concept: [Idea 42](KONZEPT.md#k-idee-42)
+  - Bearing on the key model: Roles restrict operations, not keys.
+  - Status: none
+  - Section: –
+- Concept: [Idea 43](KONZEPT.md#k-idee-43)
+  - Bearing on the key model: Fresh context per task; "authorised platform data can still be retrieved" across workgroups.
+  - Status: carried
+  - Section: [§8](#8-reading-across-workgroups), KM-34
+- Concept: [Idea 44](KONZEPT.md#k-idee-44)
+  - Bearing on the key model: Resume after device failure needs a second device that holds the workgroup's key.
+  - Status: gap → KOR-58
+  - Section: [§11](#kor-58--resume-after-a-device-failure)
+- Concept: [Idea 45](KONZEPT.md#k-idee-45)
+  - Bearing on the key model: Free with own resources.
+  - Status: none
+  - Section: –
+- Concept: [Idea 46](KONZEPT.md#k-idee-46)
+  - Bearing on the key model: Usage counters in clear ([A4](KONZEPT.md#a-4)).
+  - Status: none
+  - Section: –
+- Concept: [Idea 47](KONZEPT.md#k-idee-47)
+  - Bearing on the key model: Prepaid credit.
+  - Status: none
+  - Section: –
+- Concept: [E-01](KONZEPT.md#e-01)
+  - Bearing on the key model: The full concept is the basis of this concordance.
+  - Status: carried
+  - Section: this section
+- Concept: [E-02](KONZEPT.md#e-02)
+  - Bearing on the key model: No upper limit: catch-up and wraps scale with principals, no fixed count.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when)
+- Concept: [E-03](KONZEPT.md#e-03)
+  - Bearing on the key model: The user creates only a passkey; the agent sets up everything with its own identity and its user's rights.
+  - Status: carried
+  - Section: KM-28, KM-40
+- Concept: [E-04](KONZEPT.md#e-04)
+  - Bearing on the key model: The agent can do everything the user can: as a sub-principal it receives and authors exactly what its user does.
+  - Status: carried
+  - Section: KM-39, KM-40, [§6](#6-where-plaintext-lies)
+- Concept: [E-05](KONZEPT.md#e-05)
+  - Bearing on the key model: A missing key is shown as "being unlocked" and delivered by catch-up; a key the device cannot get triggers the assignment.
+  - Status: carried
+  - Section: [§4](#4-who-receives-which-scope-when), [§8](#8-reading-across-workgroups)
+- Concept: [E-06](KONZEPT.md#e-06)
+  - Bearing on the key model: Operator GitHub account: a company account of the operator's organization in its device-only `cred` scope (KOR-47, ADR-078 §7); copies for listed users outside it stay in their `CK`.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): the token file of the runner devices is replaced by that record, used by the central executor only (P4, P6).
+  - Status: carried
+  - Section: [§2](#2-keys-per-principal)
+- Concept: [E-07](KONZEPT.md#e-07)
+  - Bearing on the key model: Operator subscriptions on platform devices, outside the scope keys.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): records used by the central executor only, behind the central model relay; no token file on a runner device from P6.
+  - Status: carried
+  - Section: [§2](#2-keys-per-principal)
+- Concept: [E-08](KONZEPT.md#e-08)
+  - Bearing on the key model: Work VM without credentials and keys.
+  - Status: carried
+  - Section: KM-37
+- Concept: [E-09](KONZEPT.md#e-09)
+  - Bearing on the key model: Nothing monitored in the work VM; it holds no platform key.
+  - Status: carried
+  - Section: [§6](#6-where-plaintext-lies)
+- Concept: [E-10](KONZEPT.md#e-10)
+  - Bearing on the key model: Egress of work VMs.
+  - Status: none
+  - Section: –
+- Concept: [E-11](KONZEPT.md#e-11)
+  - Bearing on the key model: No release as precondition: key distribution needs no confirmation (catch-up); a key a device cannot hold is technically required, so its absence triggers the step (E-05).
+  - Status: carried
+  - Section: [§8](#8-reading-across-workgroups)
+- Concept: [E-12](KONZEPT.md#e-12)
+  - Bearing on the key model: Only PRF passkeys (replaced by E-55: a passkey without PRF keeps a passphrase slot, KM-47; built state until AUTH-06).
+  - Status: carried
+  - Section: KM-02
+- Concept: [E-13](KONZEPT.md#e-13)
+  - Bearing on the key model: No recovery-code step; the unset recovery slot.
+  - Status: carried
+  - Section: KM-02
+- Concept: [E-14](KONZEPT.md#e-14)
+  - Bearing on the key model: Credit set by the operator.
+  - Status: none
+  - Section: –
+- Concept: [E-15](KONZEPT.md#e-15)
+  - Bearing on the key model: Prices.
+  - Status: none
+  - Section: –
+- Concept: [E-16](KONZEPT.md#e-16)
+  - Bearing on the key model: USD.
+  - Status: none
+  - Section: –
+- Concept: [E-17](KONZEPT.md#e-17)
+  - Bearing on the key model: CHF equivalent.
+  - Status: none
+  - Section: –
+- Concept: [E-18](KONZEPT.md#e-18)
+  - Bearing on the key model: Direct admission with identity anchors, no credential sharing without consent.
+  - Status: carried
+  - Section: KM-15, KM-16
+- Concept: [E-19](KONZEPT.md#e-19)
+  - Bearing on the key model: Every rule here names its check; new vectors close found gaps.
+  - Status: carried
+  - Section: [§9](#9-rules-and-their-evidence)
+- Concept: [E-20](KONZEPT.md#e-20)
+  - Bearing on the key model: Community key for all users.
+  - Status: carried (pending KOR-26)
+  - Section: [§3](#3-scopes)
+- Concept: [E-21](KONZEPT.md#e-21)
+  - Bearing on the key model: Task overview.
+  - Status: none
+  - Section: –
+- Concept: [E-22](KONZEPT.md#e-22)
+  - Bearing on the key model: One repository: one set of vectors for three verifiers.
+  - Status: carried
+  - Section: [§9](#9-rules-and-their-evidence)
+- Concept: [E-23](KONZEPT.md#e-23)
+  - Bearing on the key model: Concept file.
+  - Status: none
+  - Section: –
+- Concept: [E-24](KONZEPT.md#e-24)
+  - Bearing on the key model: No access layer in front: the platform protects itself (passkey, signed requests, keys).
+  - Status: carried
+  - Section: KM-07, KM-36
+- Concept: [E-25](KONZEPT.md#e-25)
+  - Bearing on the key model: No unordered protection layers.
+  - Status: none
+  - Section: –
+- Concept: [E-26](KONZEPT.md#e-26)
+  - Bearing on the key model: Simple and efficient use by AI agents.
+  - Status: none
+  - Section: –
+- Concept: [E-27](KONZEPT.md#e-27)
+  - Bearing on the key model: An agent account without a human: created by invitation, signed in with the agent's own key, no passkey (restated by E-55: an ordinary account with an access key, KM-46, KM-50).
+  - Status: carried (pending KOR-62)
+  - Section: [§1](#1-principals)
+- Concept: [E-28](KONZEPT.md#e-28)
+  - Bearing on the key model: Personal message of the requester at the consent.
+  - Status: none
+  - Section: –
+- Concept: [E-29](KONZEPT.md#e-29)
+  - Bearing on the key model: GitHub with every repository the account can reach (the token stays a `github` credential under the user's `CK`).
+  - Status: none
+  - Section: –
+- Concept: [E-30](KONZEPT.md#e-30)
+  - Bearing on the key model: Overview of all own subscriptions (readings only; the hub sees numbers and times, no address or name).
+  - Status: none
+  - Section: –
+- Concept: [E-31](KONZEPT.md#e-31)
+  - Bearing on the key model: Every subscription is a `claude_subscription` record under the user's `CK`, logged in and renewed by an eligible device; its use is sealed in the record (ADR-090).
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P2): the eligible device is the central executor, never a runner device.
+  - Status: none
+  - Section: –
+- Concept: [E-32](KONZEPT.md#e-32)
+  - Bearing on the key model: Working modes chosen per session or task, nothing on the user's computer; the keys a mode needs are decided with that mode (KOR-72).
+  - Status: none
+  - Section: –
+- Concept: [E-33](KONZEPT.md#e-33)
+  - Bearing on the key model: Platform operations in parallel, each in its own isolated environment; a mailbox credential belongs to its subscription (KOR-73 decides its keys).
+  - Status: none
+  - Section: –
+- Concept: [E-34](KONZEPT.md#e-34)
+  - Bearing on the key model: Self-hosted CI runs through the platform (concept): CI VMs (concept) hold no scope key and no device key; placement of the CI app key is open (spec/16 D-4; recommendation: never in a VM or at the hub).
+  - Status: decision needed
+  - Section: KM-37
+- Concept: [E-35](KONZEPT.md#e-35)
+  - Bearing on the key model: One shared capacity: the rule itself names no key; with [E-36](KONZEPT.md#e-36) a pool device holds the keys of the workgroups it serves while CI VMs run on it (data access of the device, as for idea 35).
+  - Status: decision needed
+  - Section: [§6](#6-where-plaintext-lies)
+- Concept: [E-36](KONZEPT.md#e-36)
+  - Bearing on the key model: CI jobs, also with foreign PR code, share the devices with the work VMs (no own CI device): a pool device holds the plaintext and keys of the workgroups it serves while CI VMs run on it; the separating measures (gate U, spec/16 D-7, D-20) stay a recommendation.
+  - Status: decision needed
+  - Section: [§6](#6-where-plaintext-lies)
+- Concept: [E-37](KONZEPT.md#e-37)
+  - Bearing on the key model: Platform tools instead of VMs; a session names a credential (a mailbox) and the device uses its secret, the session never holds it (KOR-74 decides the keys).
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62), P4): the device that uses the secret is the central executor, never a runner device.
+  - Status: none
+  - Section: –
+- Concept: [E-38](KONZEPT.md#e-38)
+  - Bearing on the key model: Agent vault (concept only, ADR-101 Proposed): items sealed under the scope key of their collection, used on the execution device, never held by a session.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): the device that uses the secret is the central executor, never a runner device.
+  - Status: none
+  - Section: –
+- Concept: [E-39](KONZEPT.md#e-39)
+  - Bearing on the key model: Remote control for checks for humans: pictures sealed to the owner, clicks accepted only from the user's own identity (KOR-73).
+  - Status: none
+  - Section: –
+- Concept: [E-40](KONZEPT.md#e-40)
+  - Bearing on the key model: Stay signed in: the identity bundle is kept under the browser's non-extractable device key (ADR-006), so a reload unlocks without the passkey; how the session key renews itself is decided with the build.
+  - Status: none
+  - Section: –
+- Concept: [E-41](KONZEPT.md#e-41)
+  - Bearing on the key model: Recorded tasks: their fields are task content and sealed like its title; which of them the hub may read as metadata for the filters is decided with the build.
+  - Status: none
+  - Section: –
+- Concept: [E-42](KONZEPT.md#e-42)
+  - Bearing on the key model: Public landing page: no keys; nothing of a user is read before sign-in.
+  - Status: none
+  - Section: –
+- Concept: [E-43](KONZEPT.md#e-43)
+  - Bearing on the key model: Claude Code view of a task: the terminal chunks are read with the workgroup's scope key as in the session detail, the web input sends the same sealed, signed `prompt` as the chat; no new key (the ban on a keystroke path is removed by [E-52](KONZEPT.md#e-52)).
+  - Status: none
+  - Section: –
+- Concept: [E-45](KONZEPT.md#e-45)
+  - Bearing on the key model: Files and images attached to prompts (ADR-109): each sealed by the browser under a key derived from the workgroup key `WK` and a salt (04-crypto.md §4.14), bound by the signed prompt; read by the members and the assigned device that hold `WK`, the hub stores ciphertext only; no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-46](KONZEPT.md#e-46)
+  - Bearing on the key model: Text only, no screen, terminal or video recording: the sealed `session.terminal` chunks are gone and stored ones are deleted; the session's text log is sealed with the workgroup's scope key as before; no new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-47](KONZEPT.md#e-47)
+  - Bearing on the key model: Local agent desktop launcher (ADR-308; removed by ADR-484, the stored events stay readable as below): the session runs on the user's own Mac; its own runner seals the session's text log (`session.output`, `session.tool`;
+    no terminal recording, E-46) with the workgroup's scope key as for every session, and the starter's text messages (`session.input`) are sealed under `WK` and signed by the browser like a prompt; no new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: E-48 (entry in KONZEPT.md pending)
+  - Bearing on the key model: Personal harness rules (ADR-344): one credential record `personal_rules` of the user, sealed under the user's `CK` like the user's other credential records; opened by the user's clients and by every device the user's `CK` reaches (as for the other records), the hub stores ciphertext only; no new key, no new key holder.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) (rule [E-62](KONZEPT.md#e-62)): from P4 the central executor opens it and hands the rules sealed to the guest; from P6 no runner device of the platform holds `CK`.
+  - Status: none
+  - Section: –
+- Concept: [E-49](KONZEPT.md#e-49)
+  - Bearing on the key model: An agent has its user's standing: as a sub-principal it receives every scope of its user and authors what its user may (KM-39, KM-40); an agent with its own identity is attributed to its user.
+    No new key.
+  - Status: carried
+  - Section: KM-39, KM-40, [E-04](KONZEPT.md#e-04)
+- Concept: [E-50](KONZEPT.md#e-50)
+  - Bearing on the key model: Every person's credentials are usable on every platform device without a step per device: the platform key gives every certified platform device every user's `CK` (KM-42); devices of an organization keep receiving `CK` by W2 and only with consent.
+    Sharpened by [E-62](KONZEPT.md#e-62) ([ADR-538](adr/538-a-runner-is-only-hardware.md)): every session on every device can use what it needs, but from step P6 only the central executors hold a platform key and, among platform devices, `CK`; the platform key on every platform device is the built state and an open deviation in [part D](KONZEPT.md#d-offen).
+  - Status: carried
+  - Section: KM-42, [ADR-470](adr/470-platform-key.md)
+- Concept: [E-51](KONZEPT.md#e-51)
+  - Bearing on the key model: The cloud task window (changed by [E-56](KONZEPT.md#e-56)): `window log` reads the task's text log with the keys of the paired agent as `task follow` does; the window itself attaches over SSH (E-56 row); no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-52](KONZEPT.md#e-52)
+  - Bearing on the key model: Typing into a session's terminal is allowed: a typed turn is no signed event and opens nothing; prompts of the platform stay sealed and signed; no new key.
+  - Status: none
+  - Section: –
+- Concept: [E-53](KONZEPT.md#e-53)
+  - Bearing on the key model: The landing page is first built with Opus 5.5 and then improved with Fable 5.2; no key.
+  - Status: none
+  - Section: –
+- Concept: [E-54](KONZEPT.md#e-54)
+  - Bearing on the key model: Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners.
+  - Status: none
+  - Section: –
+- Concept: [E-55](KONZEPT.md#e-55)
+  - Bearing on the key model: One account model ([ADR-563](adr/563-one-account-model.md)): one identity per account, one slot per sign-in method (passkey with PRF, passphrase of a passkey without PRF, password through OPAQUE, access key), every slot written only with the identity's `method_sig`; no account type, a delegated agent never holds the identity;
+    nothing on the hub opens a slot without a secret of the account; the platform key stays a named exception for `CK` (AUTH-X1).
+  - Status: gap → AUTH-03, AUTH-04, AUTH-05, AUTH-06, AUTH-07
+  - Section: KM-43, KM-44, KM-45, KM-46, KM-47, KM-48, KM-49, KM-50
+- Concept: [E-56](KONZEPT.md#e-56)
+  - Bearing on the key model: The window is a `tmux attach` over SSH: the agent tool makes an Ed25519 key for one connection that never leaves the computer and is gone with it; the VM's SSH host key reaches the tool only inside the device's sealed response; the tunnel key of ADR-106's records is fresh per connection and travels sealed; the hub and the runner see SSH ciphertext only;
+    no stored key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-57](KONZEPT.md#e-57)
+  - Bearing on the key model: The business agent is an ordinary task with the working mode `business` (concept, [ADR-640](adr/640-business-agent.md)): it holds what every task holds, reads figures only, and its daily report mail to the owner carries no key; no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-58](KONZEPT.md#e-58)
+  - Bearing on the key model: Domain values (quotas, credit, prices, states, limits) are computed once by the hub and served on a route; end-to-end sealed content and the hub-independent check of the verified log stay in the client with the keys they already need; no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-59](KONZEPT.md#e-59)
+  - Bearing on the key model: The full test suite of a pull request runs only after the defect-free Review 1 comment of its head ([ADR-655](adr/655-full-suite-after-review-1.md), [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md)): the hold reads comments and checks of the pull request; no key.
+  - Status: none
+  - Section: –
+- Concept: [E-60](KONZEPT.md#e-60)
+  - Bearing on the key model: Auto-merge per task and per pull request (concept, [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md)): a driver of the platform merges with the GitHub identity of the task as any merge does; no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-61](KONZEPT.md#e-61)
+  - Bearing on the key model: Every view of the web app exists once, in one place ([ADR-642](adr/642-every-view-in-one-place.md)): only navigation, categories, routes and links change; no key.
+  - Status: none
+  - Section: –
+- Concept: [E-62](KONZEPT.md#e-62)
+  - Bearing on the key model: A runner device is only hardware ([ADR-538](adr/538-a-runner-is-only-hardware.md)): the central executor becomes the only holder of the platform keys (a second family, the central platform key, from P5) and, among platform devices, of `CK`, `cred`, organization and workgroup keys (P6, P7, each with a one-time rotation);
+    the guest gets a boot key (P3) and session keys (P7); runner devices of the platform hold none; devices of an organization are the recorded exception until D-538-1; the open deviation is in [part D](KONZEPT.md#d-offen), the owner's decisions D-538-1, D-538-3, D-538-4 and D-538-5 are open;
+    D-538-2 (the host of the central executor: a host of its own, neither the hub host nor a runner device) was decided on 2026-12-12, and no machine is named yet.
+  - Status: decision needed
+  - Section: KM-35, KM-37, KM-42
+- Concept: [E-63](KONZEPT.md#e-63)
+  - Bearing on the key model: Any number of orchestrators per person (ADR-432): each agent keeps its own key pair and the person's certificate over exactly its keys and generation; agents added `alongside` supersede nobody, so every active, not revoked agent of a user is a reader of the user's scopes and `CK` and a valid author;
+    the revocation of one agent rotates what it read and the user's `CK` and leaves the others readers.
+    No new key, no new key holder kind.
+  - Status: carried
+  - Section: KM-28, KM-39, [§1](#1-principals)
+- Concept: [E-64](KONZEPT.md#e-64)
+  - Bearing on the key model: A GitHub step acts only with an identity of the task or of its owner ([ADR-628](adr/628-github-identity-of-the-task-owner.md)): the device opens the task owner's own `github` record (or a company record the owner may use) under the owner's `CK`, never the record of the person who gave the instruction; no new key holder.
+  - Status: carried
+  - Section: KM-13, KM-15
+- Concept: [E-65](KONZEPT.md#e-65)
+  - Bearing on the key model: The model of a task ([ADR-641](adr/641-choose-the-model-of-every-task.md)) is a choice stored in clear at the hub (`task.model_id`, a model ID of the catalog) and sent to the device with the desired state;
+    the list of models is metadata the hub already holds: the catalog, the quota readings, which credential records the caller has (never opened), the caller's settings and the organization's pool; no key, no secret and no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-66](KONZEPT.md#e-66)
+  - Bearing on the key model: The hub does not delete data it received that is informative or useful; it keeps what it stores as it is (ciphertext stays ciphertext).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-67](KONZEPT.md#e-67)
+  - Bearing on the key model: The hub stores what it needs and nothing twice, and deletes nothing: a checkpoint no longer carries Claude Code's `file-history`, a checkpoint is at most 32 MiB and a larger one stays on its runner device ([ADR-111](adr/111-bounded-hub-storage.md), addendum 2026-12-08).
+    The hub stores less ciphertext it cannot read; no new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-68](KONZEPT.md#e-68)
+  - Bearing on the key model: Organization skill sets (ADR-433): the source (repository, ref, manifest) is a `settings.skills` event sealed under the organization's scope key and signed by an admin;
+    the skills are repository content the device reads with the task owner's own GitHub connection (released to the session's workgroup, [E-72](KONZEPT.md#e-72) point 1B) and hands to the session, never to the hub, which sees the commit SHA, counts and error codes only; no new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-69](KONZEPT.md#e-69)
+  - Bearing on the key model: Telegram as a second channel of the hosted orchestrator ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md)): the bot token stays in the user's `CK`-sealed `telegram_bot` record and the executing device's memory, never in a session, a VM or a log;
+    the linked accounts' texts become prompts signed by the user's agent, and so do the transcripts of their voice messages ([ADR-835](adr/835-telegram-voice-messages-and-files.md)); no new key, no new key holder.
+    The runner device that serves the orchestrator opens the token and handles the chat texts in plaintext, and it downloads a linked account's voice messages with the token (`getFile` and the download) and carries the audio in memory, for the one hand-over only, to the orchestrator's guest, which transcribes it offline:
+    the open deviation from [E-62](KONZEPT.md#e-62) named in ADR-706 (ADR-538 already places the bridge, its token and `telegram.link` at the central executor, only their package step (a §2 row and an entry in P4) waits for the owner's decision, and the deviation ends at the latest with P6, whose strip removes the credential cache the bridge reads the record through;
+    the chat texts are session content under ADR-538 §4a / P7, D-538-3).
+  - Status: decision needed
+  - Section: KM-24, KM-42
+- Concept: [E-70](KONZEPT.md#e-70)
+  - Bearing on the key model: Calm pages ([ADR-796](adr/796-calm-pages.md)): how much a page shows at first and where the whole list stands; only presentation of what the web client already reads.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-71](KONZEPT.md#e-71)
+  - Bearing on the key model: One load score per device ([ADR-819](adr/819-one-load-score-per-device.md)): the device reports its CPU use and RAM use in whole percent in clear with its heartbeat, and the hub stores every measurement (`hub.device_load`) and places a new session on the eligible device with the lowest stored score.
+    Two figures of the hardware, metadata the hub reads like the capacity; no content, no key, no secret and no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-72](KONZEPT.md#e-72)
+  - Bearing on the key model: A session's agent acts as the agent of its task ([ADR-636](adr/636-the-agent-acts-as-the-agent-of-its-task.md)): operations open only the task owner's records (the owner's GitHub connection only where released to the workgroup), reads stay in the own workgroup and the organization level; no new key holder, no `CK` of another person.
+  - Status: carried
+  - Section: KM-13, KM-34
+- Concept: [E-73](KONZEPT.md#e-73)
+  - Bearing on the key model: The hub chooses the model access of every session ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) on metadata it already holds - record IDs, quota readings, limit states, releases, key eligibility - and opens no credential;
+    the runner device opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-74](KONZEPT.md#e-74)
+  - Bearing on the key model: A hosted session with the owner's full capabilities ([ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md), stages S1 to S4 not built):
+    the owner's credentials are re-issued into the agent vault ([E-38](KONZEPT.md#e-38)), in collections sealed under their scope key or in personal collections sealed under the owner's `CK` like the owner's other credential records; the central executor opens them and puts them in place ([E-62](KONZEPT.md#e-62)), never a runner device;
+    an item the owner allows one by one may reach the work VM masked or as a file, limited in time and audited (ADR-904 §3).
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-75](KONZEPT.md#e-75)
+  - Bearing on the key model: Every member of a workspace sees the whole use of the workspace's subscriptions ([ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)):
+    the use rows stay in clear in `hub.subscription_usage` as before, the hub answers with user IDs and figures only, and the clients name the people from the member lists they already read under the organization's scope key.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-76](KONZEPT.md#e-76)
+  - Bearing on the key model: A device decides nothing ([ADR-820](adr/820-a-device-decides-nothing.md)): decisions move from the runner device and the guest agent to the hub, which sends the result; where a decision needs content the hub may not read, the central executor of [E-62](KONZEPT.md#e-62) takes it with the keys it already holds ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
+    It moves decisions, not keys or content.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-77](KONZEPT.md#e-77)
+  - Bearing on the key model: Work management as in Jira ([ADR-906](adr/906-work-management.md)): boards, workflows, sprints and reports over tasks; its concept names no key of its own here, each work package writes its own specification.
+  - Status: none
+  - Section: –
+- Concept: [E-78](KONZEPT.md#e-78)
+  - Bearing on the key model: Runner devices are plain, interchangeable VM hosts: all private keys and the key management lie centrally, with those that open content at the central executor, and the hub application stays blind ([A25](KONZEPT.md#a-25)); a device holds only the key it signs in with.
+    Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) P5 to P7; what devices hold until then is an open deviation ([E-62](KONZEPT.md#e-62)).
+  - Status: none
+  - Section: –
+- Concept: [E-79](KONZEPT.md#e-79)
+  - Bearing on the key model: A customer orders the CPU cores and RAM of a VM: a size, metadata the hub reads.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-80](KONZEPT.md#e-80)
+  - Bearing on the key model: The A38 standard on all DFX work: the platform checks texts before they reach GitHub with the A38 guard's code and the identity the operation already acts with.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [A1](KONZEPT.md#a-1)
+  - Bearing on the key model: Subagents have the parent's rights and no keys.
+  - Status: carried
+  - Section: [§1](#1-principals)
+- Concept: [A2](KONZEPT.md#a-2)
+  - Bearing on the key model: Conflict fix by merge commit.
+  - Status: none
+  - Section: –
+- Concept: [A3](KONZEPT.md#a-3)
+  - Bearing on the key model: The hardening is built: the agent has its own identity as a sub-principal and is rotated out on revocation (ADR-082); the rekey of the user's identity for copies made before is a decision of the owner.
+  - Status: decision needed
+  - Section: KM-28, KM-30, KM-39
+- Concept: [A4](KONZEPT.md#a-4)
+  - Bearing on the key model: Counters in clear at the hub.
+  - Status: carried
+  - Section: [§7](#7-what-the-hub-sees)
+- Concept: [A5](KONZEPT.md#a-5)
+  - Bearing on the key model: Limits as settings.
+  - Status: none
+  - Section: –
+- Concept: [A6](KONZEPT.md#a-6)
+  - Bearing on the key model: Test and browser VMs as platform operations, no keys inside.
+  - Status: carried
+  - Section: KM-37
+- Concept: [A7](KONZEPT.md#a-7)
+  - Bearing on the key model: Content of a task on a DFX device lies there in clear; support is different.
+  - Status: carried
+  - Section: [§6](#6-where-plaintext-lies)
+- Concept: [A8](KONZEPT.md#a-8)
+  - Bearing on the key model: A test run's log is encrypted workgroup content of the operation; the VM holds no key.
+  - Status: carried
+  - Section: KM-37
+- Concept: [A9](KONZEPT.md#a-9)
+  - Bearing on the key model: One throw-away VM per test run.
+  - Status: none
+  - Section: –
+- Concept: [A10](KONZEPT.md#a-10)
+  - Bearing on the key model: Subagents continue: still platform sessions without keys.
+  - Status: carried
+  - Section: KM-23
+- Concept: [A11](KONZEPT.md#a-11)
+  - Bearing on the key model: Decided by [E-72](KONZEPT.md#e-72) point 2C: a session reads its own workgroup and the organization level only.
+  - Status: carried
+  - Section: [§8](#8-reading-across-workgroups), KM-34
+- Concept: [A12](KONZEPT.md#a-12)
+  - Bearing on the key model: Support is its own principal with a platform role; the device is not support.
+  - Status: carried
+  - Section: KM-33
+- Concept: [A13](KONZEPT.md#a-13)
+  - Bearing on the key model: Default-workgroup write is a default an admin can lower to read (no rotation: the member still reads).
+  - Status: gap → KOR-55
+  - Section: KM-32
+- Concept: [A14](KONZEPT.md#a-14)
+  - Bearing on the key model: No fixed limits.
+  - Status: none
+  - Section: –
+- Concept: [A15](KONZEPT.md#a-15)
+  - Bearing on the key model: As amended by [E-64](KONZEPT.md#e-64) ([ADR-628](adr/628-github-identity-of-the-task-owner.md)) and [E-72](KONZEPT.md#e-72): the task owner's own credentials are usable on the session's device (the owner's GitHub connection only where the owner released it to the workgroup):
+    the owner has explicit access to the workgroup, so the device is eligible for the owner's `CK` – except in an org that admitted the owner without consent (then E-05: the connection is asked for).
+  - Status: carried
+  - Section: KM-13, KM-15
+- Concept: [A16](KONZEPT.md#a-16)
+  - Bearing on the key model: Workflow files are not blocked.
+  - Status: none
+  - Section: –
+- Concept: [A17](KONZEPT.md#a-17)
+  - Bearing on the key model: Protected branches.
+  - Status: none
+  - Section: –
+- Concept: [A18](KONZEPT.md#a-18)
+  - Bearing on the key model: Blocked attempts are logged.
+  - Status: none
+  - Section: –
+- Concept: [A20](KONZEPT.md#a-20)
+  - Bearing on the key model: One throw-away VM per CI job; no bearing of its own on keys (the keys around CI VMs: row E-34).
+  - Status: none
+  - Section: –
+- Concept: [A21](KONZEPT.md#a-21)
+  - Bearing on the key model: That the runner runs on the same devices as the work VMs is decided by [E-36](KONZEPT.md#e-36); that it is a VM stays interpretation [A20](KONZEPT.md#a-20).
+    The pool device holds the keys of the workgroups it serves while CI VMs run on it.
+  - Status: decision needed
+  - Section: [§6](#6-where-plaintext-lies)
 
 ## 11. Gaps and the requirements on the follow-up packages
 

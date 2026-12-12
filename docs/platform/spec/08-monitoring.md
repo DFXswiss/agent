@@ -198,71 +198,210 @@ device report stay stale meanwhile and `agent-runner-textfile-stale` fires.
   Cardinality: session series exist only while the session is not `stopped` plus 15 min; at ≤ 56 VMs × a few
   sessions per VM and 15-day retention this stays in the low thousands of series per device.
 
-| Metric | Type | Labels |
-|---|---|---|
-| `agent_runner_textfile_timestamp_seconds` | gauge | – |
-| `agent_runner_device_up` / `agent_runner_device_hub_connected` / `agent_runner_device_sync_fatal` | gauge | – |
-| `agent_runner_device_outbox_backlog` | gauge | – |
-| `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10) | gauge | – |
-| `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready` | gauge | – |
-| `agent_runner_device_capacity_low` | gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less; the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE) | – |
-| `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`) | gauge | `pool` (`agent-runner`, `agent-runner-read`: the read lane), `state` |
-| `agent_runner_store_connection_timeouts_total` (requests that got no store connection in time, `PoolTimeout`; alert `agent-runner-store-pool-timeouts`, HOT-42) | counter | `pool` |
-| `agent_runner_store_connections_retired_total` (store connections closed and replaced on their return because they carried a message above 512 KiB (a statement's parameters, a row): libpq keeps a connection's buffers at its largest message, `agent_runner.store.pool`, 2026-12-04) | counter | `pool` |
-| `agent_runner_hub_requests_in_flight` (hub requests of the daemon in flight) / `agent_runner_hub_connections_max` (the connection bound of the lane's pool) / `agent_runner_hub_failure_streak` (requests of the lane that failed `hub_unreachable` in a row since its last verified answer) / `agent_runner_hub_unreachable_seconds` (seconds since the first of them; 0 after an answer or 2 minutes without a failure, never reset by a rebuild; alert `agent-runner-hub-unreachable`) - the lanes of the hub client, 05-runner.md §2.3, c92f3ca0 | gauge | `lane` (`control`: the requests that steer the device; `bulk`: large bodies and context chunks) |
-| `agent_runner_hub_pool_timeouts_total` (hub requests that got no connection of their lane's pool in time, `PoolTimeout`) / `agent_runner_hub_deadlines_total` (attempts ended by the lane's deadline, cause `DeadlineExceeded`) / `agent_runner_hub_client_rebuilds_total` (pools built anew after the lane failed while a probe on a fresh connection got an answer; log line `runner.alert hub_client_rebuilt`, audit `runner.alert`) | counter | `lane` |
-| `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one) | gauge | `state` / – |
-| `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome: `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809); HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4) | counter | `type`, `endpoint`, `outcome` / `session` |
-| `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4) | gauge | `account` (`account:<GitHub account ID>`), `resource` (`core`, `graphql`, ...) |
-| `agent_runner_github_fallback_reads_total` (reads that asked GitHub again only because a fresh window ran out while the webhooks of the repository's owner were live: the slow fallback polls, ADR-798 addendum 1) / `agent_runner_github_webhook_total` (`events` applied from the hub's feed, `woken_event` and `woken_poll`: waits for checks that read again after an event or after their fallback time) | counter | `endpoint` / `what` |
-| `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour) | counter / gauge | `event` / `reason` / – |
-| `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung), and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count: nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on; hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8) | gauge | `device` |
-| `agent_runner_device_vms_broken` | gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3) | – |
-| `agent_runner_process_threads` (threads of the runner daemon process as the system counts them: `/proc/self/task` on Linux, `proc_pidinfo` on macOS, else the interpreter's threads; a steady daemon holds a few hundred, macOS refuses more than 16 384 per process; `agent_runner.threads`, alert `agent-runner-threads-high`) | gauge | – |
-| `agent_runner_process_memory_bytes` (memory the runner daemon process costs now: its physical footprint on macOS, `ri_phys_footprint` of `proc_pid_rusage`, compressed memory included; its resident size on Linux, `/proc/self/statm`; left out when neither answers; a fresh daemon holds about 400 MiB; `agent_runner.procmem`, alert `agent-runner-memory-high`, restart above 4 GiB through the check of itself) | gauge | – |
-| `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped or a pool entry, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7) | gauge | `state` |
-| `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (stopped work VMs: disk kept, no slot held) | gauge | – |
-| `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only; the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`) | gauge | – |
-| `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs) | gauge | `kind` |
-| `agent_runner_admission_wait_seconds` (the longest wait of a request of the kind in the device's admission, 0 when none waits; Release 44) | gauge | `kind` |
-| `agent_runner_admission_cpu_idle_cores` (idle cores of the admission's last CPU measurement, `top`; it admits by them, not by the load average; Release 44) | gauge | – |
-| `agent_runner_workvm_unresponsive` (running work VMs whose control channel has not answered for 2 minutes - the alarm of HOT-45, 13-work-vm.md §7; alert when above 0; on a device with work VMs) | gauge | – |
-| `agent_runner_workvm_image_outdated` (1 while the `ready` work image does not carry the source tag of the runner's own `images/workvm` sources: the work image must be rebuilt, the root maintenance does it - HOT-60, 13-work-vm.md §4; on a device with work VMs) | gauge | – |
-| `agent_runner_workvm_boundary_ok` (1 while the network boundary of the work VMs holds - the watcher runs with a fresh state and the loaded anchor matches -, 0 otherwise; HOT-57, 13-work-vm.md §6.4; alert `agent-runner-workvm-boundary` when 0; on a device with work VMs) | gauge | – |
-| `agent_runner_workvm_volume_ok` (1 while the volume of the work VM slot homes hangs at its mount point, 0 otherwise; HOT-25, 13-work-vm.md §6; alert `agent-runner-workvm-volume` when 0; on a device with work VMs) | gauge | – |
-| `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total` | counter | – |
-| `agent_runner_device_start_timeouts_total` (session starts that timed out, `agent_start_timeout`: no progress of the agent or too long; the runner sets a main session's start up again on another VM; HOT-42) | counter | – |
-| `agent_runner_device_outbox_rejected_total` (outbox items the hub acknowledged as `rejected`; the log line `runner.sync item_rejected` names kind and code, for a session transition also the hub's and the reported state; HOT-44, `05-runner.md` §2.3) | counter | – |
-| `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `moved` - a full or closed preferred VM left, HOT-48, ADR-075 addendum 10 -, `refused`) | counter | `reason` |
-| `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task; a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10) | counter | `result` |
-| `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor) | counter | – |
-| `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497) | counter | – |
-| `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628) | counter | – |
-| `agent_runner_device_reads_slow_total` (platform calls of sessions - reads, work VM and browser calls, operation requests, relays - taken by the runner or answered more than 30 s after the session made them; log line `runner.alert read_slow`, audit `runner.alert` once per session in 10 min, Grafana rule `agent-runner-reads-slow`; HOT-46) | counter | – |
-| `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned on demand instead of taken from the warm pool), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check; the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7), `agent_runner_workvm_start_failures_total` (work VM starts that failed in Lima or the ready check: new, stopped and pool VMs; HOT-42) | counter | – |
-| `agent_runner_device_loop_stalls_total` (stalls of the runner's event loop above one second, one per `runner.alert loop_stalled` line of the task `loop-watch`; alert `agent-runner-loop-stalls`) | counter | – |
-| `agent_runner_device_task_wipe_failures_total` (failed attempts to wipe a closed task from the device, one per `runner.alert task_wipe_failed` line of the reconcile step `task_wipe`; retried until one succeeds; alert `agent-runner-task-wipe-failed`; ADR-776) | counter | – |
-| `agent_runner_workvm_step_failures_total` (steps of the work VM passes - health, idle, reconcile, ... - that failed unexpectedly, log line `runner.workvm step_failed`; alert `agent-runner-workvm-steps-failing`) | counter | – |
-| `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1; alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled` and `metrics_stuck` (§2), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write) | counter | `reason` |
-| `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform) | gauge | `window` |
-| `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052; the states `exhausted`, `blocked` and `deferred` ended with ADR-818 §10, because the hub keeps the limits of an access). Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b). Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today | gauge | `state` |
-| `agent_runner_operator_subscription_sessions` (sessions bound to a token file) | gauge | `file` (file name without `.token`, chosen by the operator) |
-| `agent_runner_operator_subscription_newest_change_age_seconds` (since the newest change of a token file) | gauge | – |
-| `agent_runner_subscription_unmeasurable_seconds` (since a subscription this device measures could last not be measured; only while it cannot, 05-runner.md section 10.6a; target of ADR-538, rule E-62: measured and reported by the central executor from step P2, not by a runner device of the platform) | gauge | `subscription` (record ID), `cause`, `blocker` (`none` while the platform logs it in itself) |
-| `agent_runner_vm_probe_ok` | gauge | `vm`, `wg` |
-| `agent_runner_vm_state` | gauge (1 for the current state) | `vm`, `wg`, `state` |
-| `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds` | gauge | `vm`, `wg` |
-| `agent_runner_vm_guest_memory_available_bytes`, `agent_runner_vm_guest_memory_total_bytes`, `agent_runner_vm_guest_memory_reserve_bytes`, `agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_alarm` (1 while the VM has an alarm, §1.1) | gauge | `vm`, `kind` (`agent`, `work`) |
-| `agent_runner_vm_guest_disk_free_bytes` (free bytes of the root file system inside a workgroup VM, from its guest), `agent_runner_vm_guest_disk_min_free_bytes` (`VM_DISK_FREE_MIN_MIB`), `agent_runner_vm_disk_low` (1 while the free disk is below it: the VM takes no session; ADR-539) | gauge | `vm`, `wg` |
-| `agent_runner_vm_memory_pressure_percent` (PSI, §1.1) | gauge | `vm`, `kind`, `level` (`some`, `full`), `window` (`10s`, `60s`) |
-| `agent_runner_vm_memory_state` (1 for the current light, §1.1) | gauge | `vm`, `kind`, `state` (`ok`, `tight`, `full`) |
-| `agent_runner_vm_oom_kills_total` (OOM kills inside the VM since its boot) | counter | `vm`, `kind` |
-| `agent_runner_vm_cordoned` (1 while the workgroup VM is closed for new sessions - `agent-runner vm cordon`, or a requested `vm replace` that waits -, else 0; it drains, its sessions stay; ADR-075 addendum 10, `05-runner.md` §3.3) | gauge | `vm`, `wg` |
-| `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total` | counter | `vm`, `wg` |
-| `agent_runner_vm_sessions` | gauge | `vm`, `wg`, `state` |
-| `agent_runner_vm_guest_service_memory_bytes`, `agent_runner_vm_guest_service_threads` (resident memory and threads of `agent-guest-control` and `agent-guest-api` inside the VM, guest `GET /v1/metrics` `services`; HOT-55) | gauge | `vm`, `wg`, `service` (`control`, `api`) |
-| `agent_runner_session_cpu_ratio`, `agent_runner_session_memory_bytes`, `agent_runner_session_memory_limit_bytes`, `agent_runner_session_workspace_bytes`, `agent_runner_session_runtime_seconds` | gauge | `vm`, `session` |
-| `agent_runner_session_io_read_bytes_total` / `_write_bytes_total`, `agent_runner_session_oom_kills_total`, `agent_runner_session_hook_denies_total`, `agent_runner_session_hook_errors_total`, `agent_runner_session_sandbox_denials_total`, `agent_runner_session_egress_denied_total`, `agent_runner_session_model_tokens_total` (`direction`) | counter | `vm`, `session` |
+- Metric: `agent_runner_textfile_timestamp_seconds`
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_device_up` / `agent_runner_device_hub_connected` / `agent_runner_device_sync_fatal`
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_device_outbox_backlog`
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_device_capacity_low`
+  - Type: gauge (1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it - really free or still to be promised, whichever is less; the CPU is no part of it any more, ADR-819 §8; ADR-364; which of them the hub names, CAPACITY-STATE)
+  - Labels: –
+- Metric: `agent_runner_store_connections` (the daemon's store connections: `in_use`, `idle`; HOT-40, 05-runner.md §1.3 `STORE_CONNECTIONS`) / `agent_runner_store_connections_max` / `agent_runner_store_connection_requests_waiting` (requests waiting for a connection; above 0 for long is the bottleneck, `runner doctor` check `store_connections`)
+  - Type: gauge
+  - Labels: `pool` (`agent-runner`, `agent-runner-read`: the read lane), `state`
+- Metric: `agent_runner_store_connection_timeouts_total` (requests that got no store connection in time, `PoolTimeout`; alert `agent-runner-store-pool-timeouts`, HOT-42)
+  - Type: counter
+  - Labels: `pool`
+- Metric: `agent_runner_store_connections_retired_total` (store connections closed and replaced on their return because they carried a message above 512 KiB (a statement's parameters, a row): libpq keeps a connection's buffers at its largest message, `agent_runner.store.pool`, 2026-12-04)
+  - Type: counter
+  - Labels: `pool`
+- Metric: `agent_runner_hub_requests_in_flight` (hub requests of the daemon in flight) / `agent_runner_hub_connections_max` (the connection bound of the lane's pool) / `agent_runner_hub_failure_streak` (requests of the lane that failed `hub_unreachable` in a row since its last verified answer) / `agent_runner_hub_unreachable_seconds` (seconds since the first of them;
+  0 after an answer or 2 minutes without a failure, never reset by a rebuild; alert `agent-runner-hub-unreachable`) - the lanes of the hub client, 05-runner.md §2.3, c92f3ca0
+  - Type: gauge
+  - Labels: `lane` (`control`: the requests that steer the device; `bulk`: large bodies and context chunks)
+- Metric: `agent_runner_hub_pool_timeouts_total` (hub requests that got no connection of their lane's pool in time, `PoolTimeout`) / `agent_runner_hub_deadlines_total` (attempts ended by the lane's deadline, cause `DeadlineExceeded`) / `agent_runner_hub_client_rebuilds_total` (pools built anew after the lane failed while a probe on a fresh connection got an answer;
+  log line `runner.alert hub_client_rebuilt`, audit `runner.alert`)
+  - Type: counter
+  - Labels: `lane`
+- Metric: `agent_runner_device_session_starts` (session starts and resumes `running`, or `waiting` for their turn while a transitional brake holds them - by default none waits; HOT-42, 05-runner.md §6.1) / `agent_runner_device_session_start_wait_seconds_max` (how long the oldest start or resume that still waits has waited, 0 without one)
+  - Type: gauge
+  - Labels: `state` / –
+- Metric: `agent_runner_github_requests_total` (GitHub requests by type of work - the operation type, `keeper`, `outcomes`, `other` -, endpoint - method and path with names, numbers and SHAs replaced - and outcome:
+  `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the keeper's or the watch's round answered from the round's GraphQL query, endpoint `POST /graphql`, no request; ADR-809);
+  HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
+  - Type: counter
+  - Labels: `type`, `endpoint`, `outcome` / `session`
+- Metric: `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4)
+  - Type: gauge
+  - Labels: `account` (`account:<GitHub account ID>`), `resource` (`core`, `graphql`, ...)
+- Metric: `agent_runner_github_fallback_reads_total` (reads that asked GitHub again only because a fresh window ran out while the webhooks of the repository's owner were live: the slow fallback polls, ADR-798 addendum 1) / `agent_runner_github_webhook_total` (`events` applied from the hub's feed, `woken_event` and `woken_poll`:
+  waits for checks that read again after an event or after their fallback time)
+  - Type: counter
+  - Labels: `endpoint` / `what`
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
+  - Type: counter / gauge
+  - Labels: `event` / `reason` / –
+- Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
+  and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
+  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
+  hub textfile, `agent_hub.scheduler.health`, rule E-78 point 6, `03-api.md` §4.6.2 point 8)
+  - Type: gauge
+  - Labels: `device`
+- Metric: `agent_runner_device_vms_broken`
+  - Type: gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3)
+  - Labels: –
+- Metric: `agent_runner_process_threads` (threads of the runner daemon process as the system counts them: `/proc/self/task` on Linux, `proc_pidinfo` on macOS, else the interpreter's threads; a steady daemon holds a few hundred, macOS refuses more than 16 384 per process; `agent_runner.threads`, alert `agent-runner-threads-high`)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_process_memory_bytes` (memory the runner daemon process costs now: its physical footprint on macOS, `ri_phys_footprint` of `proc_pid_rusage`, compressed memory included; its resident size on Linux, `/proc/self/statm`; left out when neither answers; a fresh daemon holds about 400 MiB;
+  `agent_runner.procmem`, alert `agent-runner-memory-high`, restart above 4 GiB through the check of itself)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_workvm_slots` (work VM slots: `held` by a work VM that is not stopped or a pool entry, `free`; only on a device with work VMs; ADR-059 addendum 4, 05-runner.md §3.7)
+  - Type: gauge
+  - Labels: `state`
+- Metric: `agent_runner_workvm_requests_waiting` (requests waiting for a work VM slot) / `agent_runner_workvm_stopped` (stopped work VMs: disk kept, no slot held)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_workvm_memory_free_bytes` (RAM a new work VM may use: above the host's base need - 4 GiB, or `MEMORY_RESERVE_MIB` -, less what workgroup VMs - also those starting - and work VMs hold, each with its host share of 208 MiB (05 §1.3.1); the device admission, 05 §3.8) / `agent_runner_workvm_cpu_load_ratio` (host 1-minute load per core, display only;
+  the admission decides by the idle cores, `agent_runner_admission_cpu_idle_cores` - a work VM waiting in its queue only while another start boots, 05 §3.7, §3.8) / `agent_runner_workvm_disk_used_bytes` (disk of work VMs and their pool, bounded by `WORKVM_DISK_QUOTA_GIB`)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_admission_active` / `agent_runner_admission_waiting` (the device's admission, 05-runner.md §3.8: active instances and waiting requests per kind - `session`, `work`, `ci`; the kind with the fewest active goes first; on a device with work VMs)
+  - Type: gauge
+  - Labels: `kind`
+- Metric: `agent_runner_admission_wait_seconds` (the longest wait of a request of the kind in the device's admission, 0 when none waits; Release 44)
+  - Type: gauge
+  - Labels: `kind`
+- Metric: `agent_runner_admission_cpu_idle_cores` (idle cores of the admission's last CPU measurement, `top`; it admits by them, not by the load average; Release 44)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_workvm_unresponsive` (running work VMs whose control channel has not answered for 2 minutes - the alarm of HOT-45, 13-work-vm.md §7; alert when above 0; on a device with work VMs)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_workvm_image_outdated` (1 while the `ready` work image does not carry the source tag of the runner's own `images/workvm` sources: the work image must be rebuilt, the root maintenance does it - HOT-60, 13-work-vm.md §4; on a device with work VMs)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_workvm_boundary_ok` (1 while the network boundary of the work VMs holds - the watcher runs with a fresh state and the loaded anchor matches -, 0 otherwise; HOT-57, 13-work-vm.md §6.4; alert `agent-runner-workvm-boundary` when 0; on a device with work VMs)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_workvm_volume_ok` (1 while the volume of the work VM slot homes hangs at its mount point, 0 otherwise; HOT-25, 13-work-vm.md §6; alert `agent-runner-workvm-volume` when 0; on a device with work VMs)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_device_verify_failures_total`, `agent_runner_device_metrics_dropped_total`, `agent_runner_vm_start_failures_total`
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_start_timeouts_total` (session starts that timed out, `agent_start_timeout`: no progress of the agent or too long; the runner sets a main session's start up again on another VM; HOT-42)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_outbox_rejected_total` (outbox items the hub acknowledged as `rejected`; the log line `runner.sync item_rejected` names kind and code, for a session transition also the hub's and the reported state; HOT-44, `05-runner.md` §2.3)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `moved` - a full or closed preferred VM left, HOT-48, ADR-075 addendum 10 -, `refused`)
+  - Type: counter
+  - Labels: `reason`
+- Metric: `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task;
+  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10)
+  - Type: counter
+  - Labels: `result`
+- Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_target_moved_idle_total` (turn ends of main sessions with a pull request that named a moved target branch as the reason to wait while GitHub reported no conflict; log line `runner.github moved_target found` or `exhausted` names the session, audit `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session; ADR-497)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_github_identity_foreign_total` (GitHub steps of sessions refused because they chose another person's own GitHub account than the task owner's; log line `runner.alert github_identity_foreign` names the operation, task, session and the source of the choice; Grafana rule `agent-runner-github-identity-foreign`; ADR-628)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_reads_slow_total` (platform calls of sessions - reads, work VM and browser calls, operation requests, relays - taken by the runner or answered more than 30 s after the session made them; log line `runner.alert read_slow`, audit `runner.alert` once per session in 10 min, Grafana rule `agent-runner-reads-slow`; HOT-46)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total` (work VMs started, and of those cloned on demand instead of taken from the warm pool), `agent_runner_workvm_start_queue_seconds_total` / `_clone_seconds_total` / `_boot_seconds_total` / `_ready_seconds_total` (summed seconds of each phase of those starts: capacity queue, clone, boot, ready check;
+  the `rate` of a phase over the `rate` of the starts is its mean; log line `runner.workvm start_phases` per start; `13-work-vm.md` §7), `agent_runner_workvm_start_failures_total` (work VM starts that failed in Lima or the ready check: new, stopped and pool VMs; HOT-42)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_loop_stalls_total` (stalls of the runner's event loop above one second, one per `runner.alert loop_stalled` line of the task `loop-watch`; alert `agent-runner-loop-stalls`)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_task_wipe_failures_total` (failed attempts to wipe a closed task from the device, one per `runner.alert task_wipe_failed` line of the reconcile step `task_wipe`; retried until one succeeds; alert `agent-runner-task-wipe-failed`; ADR-776)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_workvm_step_failures_total` (steps of the work VM passes - health, idle, reconcile, ... - that failed unexpectedly, log line `runner.workvm step_failed`; alert `agent-runner-workvm-steps-failing`)
+  - Type: counter
+  - Labels: –
+- Metric: `agent_runner_device_self_check_failures_total` (probes of the runner's check of itself the system refused: `threads`, `threads_in_system`, `open_files`, `open_files_in_system`, `processes`, and rounds whose process memory was above 4 GiB: `memory`; one minute of refusals of `threads`, `open_files` or `memory` ends the daemon for a restart, 05-runner.md §1.1;
+  alert `agent-runner-self-check-failed`) / `agent_runner_device_self_restarts_total` (those restarts, and the ones the watchdog of the sampling round asked for, reasons `metrics_stalled` and `metrics_stuck` (§2), over every daemon of the device: kept in `runner.sync_state` key `self_restarts`, so the next daemon reports a restart the exhausted one could no longer write)
+  - Type: counter
+  - Labels: `reason`
+- Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
+  - Type: gauge
+  - Labels: `window`
+- Metric: `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052; the states `exhausted`, `blocked` and `deferred` ended with ADR-818 §10, because the hub keeps the limits of an access).
+  Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b).
+  Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today
+  - Type: gauge
+  - Labels: `state`
+- Metric: `agent_runner_operator_subscription_sessions` (sessions bound to a token file)
+  - Type: gauge
+  - Labels: `file` (file name without `.token`, chosen by the operator)
+- Metric: `agent_runner_operator_subscription_newest_change_age_seconds` (since the newest change of a token file)
+  - Type: gauge
+  - Labels: –
+- Metric: `agent_runner_subscription_unmeasurable_seconds` (since a subscription this device measures could last not be measured; only while it cannot, 05-runner.md section 10.6a; target of ADR-538, rule E-62: measured and reported by the central executor from step P2, not by a runner device of the platform)
+  - Type: gauge
+  - Labels: `subscription` (record ID), `cause`, `blocker` (`none` while the platform logs it in itself)
+- Metric: `agent_runner_vm_probe_ok`
+  - Type: gauge
+  - Labels: `vm`, `wg`
+- Metric: `agent_runner_vm_state`
+  - Type: gauge (1 for the current state)
+  - Labels: `vm`, `wg`, `state`
+- Metric: `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds`
+  - Type: gauge
+  - Labels: `vm`, `wg`
+- Metric: `agent_runner_vm_guest_memory_available_bytes`, `agent_runner_vm_guest_memory_total_bytes`, `agent_runner_vm_guest_memory_reserve_bytes`, `agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_alarm` (1 while the VM has an alarm, §1.1)
+  - Type: gauge
+  - Labels: `vm`, `kind` (`agent`, `work`)
+- Metric: `agent_runner_vm_guest_disk_free_bytes` (free bytes of the root file system inside a workgroup VM, from its guest), `agent_runner_vm_guest_disk_min_free_bytes` (`VM_DISK_FREE_MIN_MIB`), `agent_runner_vm_disk_low` (1 while the free disk is below it: the VM takes no session; ADR-539)
+  - Type: gauge
+  - Labels: `vm`, `wg`
+- Metric: `agent_runner_vm_memory_pressure_percent` (PSI, §1.1)
+  - Type: gauge
+  - Labels: `vm`, `kind`, `level` (`some`, `full`), `window` (`10s`, `60s`)
+- Metric: `agent_runner_vm_memory_state` (1 for the current light, §1.1)
+  - Type: gauge
+  - Labels: `vm`, `kind`, `state` (`ok`, `tight`, `full`)
+- Metric: `agent_runner_vm_oom_kills_total` (OOM kills inside the VM since its boot)
+  - Type: counter
+  - Labels: `vm`, `kind`
+- Metric: `agent_runner_vm_cordoned` (1 while the workgroup VM is closed for new sessions - `agent-runner vm cordon`, or a requested `vm replace` that waits -, else 0; it drains, its sessions stay; ADR-075 addendum 10, `05-runner.md` §3.3)
+  - Type: gauge
+  - Labels: `vm`, `wg`
+- Metric: `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total`
+  - Type: counter
+  - Labels: `vm`, `wg`
+- Metric: `agent_runner_vm_sessions`
+  - Type: gauge
+  - Labels: `vm`, `wg`, `state`
+- Metric: `agent_runner_vm_guest_service_memory_bytes`, `agent_runner_vm_guest_service_threads` (resident memory and threads of `agent-guest-control` and `agent-guest-api` inside the VM, guest `GET /v1/metrics` `services`; HOT-55)
+  - Type: gauge
+  - Labels: `vm`, `wg`, `service` (`control`, `api`)
+- Metric: `agent_runner_session_cpu_ratio`, `agent_runner_session_memory_bytes`, `agent_runner_session_memory_limit_bytes`, `agent_runner_session_workspace_bytes`, `agent_runner_session_runtime_seconds`
+  - Type: gauge
+  - Labels: `vm`, `session`
+- Metric: `agent_runner_session_io_read_bytes_total` / `_write_bytes_total`, `agent_runner_session_oom_kills_total`, `agent_runner_session_hook_denies_total`, `agent_runner_session_hook_errors_total`, `agent_runner_session_sandbox_denials_total`, `agent_runner_session_egress_denied_total`, `agent_runner_session_model_tokens_total` (`direction`)
+  - Type: counter
+  - Labels: `vm`, `session`
 
 Device-level host metrics (CPU, RAM, disk, network, boot time) are **not** duplicated: they come from the
 existing node_exporter + `macos-memory-free.sh` series under the same `server` label.

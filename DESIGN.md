@@ -548,14 +548,28 @@ v1 types (mechanism only):
 | `message.read` | — | AI or script | — |
 | `query.request` / `query.result` | — | AI / script | script (hub HTTP) |
 | `subscription.set` | — | AI or script | script |
-| `usage.snapshot` | — | script | — (configured period-usage, key-spend or windows GET of a driver's usage adapter, or rpc read from the driver's own local server, on this device; no TUI knock). A missing or expired login of the usage session is not a scan failure: `agent watch session-usage` prints `usage.snapshot skipped`. A missing or expired windows login, or a missing rpc login, is not a scan failure either: `agent watch window-usage` prints `usage.snapshot skipped <account>: <reason>`. Usage-account failures, including HTTP 429, are reported and never stored as zero values. |
-| `lane.run` | — | script | — (one lane process, including an unavailable output-file read; bounded redacted configured/reported models, token usage when supplied, bounded redacted tool transcript and final text; no argv, environment, config path or credential). Lanes ignore ambient proxy and CA variables; a usage adapter with `proxy_from_environment: false` uses `trust_env=False`. A windows adapter follows its configured `proxy_from_environment` setting. |
 | `error.seen` | `error` | script | — (`NOTIFY` `agent_inbox`; error-fix skill, §21) |
 | `error.skip` | `error` | AI | — |
 | `error.fix` | `error` | AI | script + spine implement (draft pull request) |
 | `supervise.event` | `supervise` | script | — (supervise follow bookkeeping / approve; optional closed-question path in tests; skip rows may carry a truncated pane excerpt; no TUI knock) |
 | `order.event` | `order` | script | — (written by the coordinator at order transitions; persists until acknowledged; `agent order ack` or an answering reply, override, cancel or done sets the acknowledgement; no `NOTIFY`, no TUI knock) |
 | `order.reply` | `order` | script (`agent order reply`, `agent order override`, `agent order cancel`, `agent order done`) | script (consumed by the coordinator tick; a done mark of an order in state `failed` or `cancelled` is consumed by the operation itself when no tick of its worker runs) |
+
+The types whose execution needs more than a table cell:
+
+- Type: `usage.snapshot`
+  - Tag: —
+  - Who writes: script
+  - Who executes: — (configured period-usage, key-spend or windows GET of a driver's usage adapter, or rpc read from the driver's own local server, on this device; no TUI knock).
+    A missing or expired login of the usage session is not a scan failure: `agent watch session-usage` prints `usage.snapshot skipped`.
+    A missing or expired windows login, or a missing rpc login, is not a scan failure either: `agent watch window-usage` prints `usage.snapshot skipped <account>: <reason>`.
+    Usage-account failures, including HTTP 429, are reported and never stored as zero values.
+- Type: `lane.run`
+  - Tag: —
+  - Who writes: script
+  - Who executes: — (one lane process, including an unavailable output-file read; bounded redacted configured/reported models, token usage when supplied, bounded redacted tool transcript and final text; no argv, environment, config path or credential).
+    Lanes ignore ambient proxy and CA variables; a usage adapter with `proxy_from_environment: false` uses `trust_env=False`.
+    A windows adapter follows its configured `proxy_from_environment` setting.
 
 Both order types are script-only like `pr.merged`; `agent activity add` refuses
 them and a model never writes them (§19.10).

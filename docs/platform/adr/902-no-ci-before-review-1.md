@@ -231,19 +231,50 @@ and the pull request through the API, check out no code of it and build or test 
 A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
 A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
 
-| Workflow | Before | Now | Reason |
-| --- | --- | --- | --- |
-| `platform-static.yml` | light; every pull request (no draft or `ci`), push, dispatch | light; dispatch by the gate with `head`, push to develop/staging/main, whose result is the release pull request's (ADR-957) | point 1 |
-| `platform-pr-check.yml` | as `platform-static`, every base | as `platform-static` | point 1; still the required workflow of `.github/pr-guard.json` |
-| `ci-after-review-1.yml` | - | gate on a trusted first-review comment, or by hand | point 2 |
-| `ci-cancel.yml`, `ci-cancel-nothing.yml` | - | one run on every push and close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before) | point 3 |
-| `a38-pr-event.yml` | every pull request event | release pull requests only | point 4 |
-| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or the platform App; successful release head runs (signal, light push of develop/staging) and completed dispatched light runs, never a run of main; schedule; by hand | point 4 |
-| `platform-release-source.yml` | every pull request into staging or main | unchanged | deviation 1 |
-| `auto-release-pr.yaml` | push to develop/staging, by hand | unchanged | no pull request event |
-| `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` | by hand | by hand; a newer commit of the branch cancels them | point 3 |
-| `platform-guest-linux.yml` | `workflow_call` of `platform-runner`, by hand | unchanged | deviation 2 |
-| `agent-core-dev.yaml`, `agent-core-prd.yaml` | push to develop / main | unchanged | deploy, its serialization as it is (no concurrency group); no pull request event |
+- Workflow: `platform-static.yml`
+  - Before: light; every pull request (no draft or `ci`), push, dispatch
+  - Now: light; dispatch by the gate with `head`, push to develop/staging/main, whose result is the release pull request's (ADR-957)
+  - Reason: point 1
+- Workflow: `platform-pr-check.yml`
+  - Before: as `platform-static`, every base
+  - Now: as `platform-static`
+  - Reason: point 1; still the required workflow of `.github/pr-guard.json`
+- Workflow: `ci-after-review-1.yml`
+  - Before: -
+  - Now: gate on a trusted first-review comment, or by hand
+  - Reason: point 2
+- Workflow: `ci-cancel.yml`, `ci-cancel-nothing.yml`
+  - Before: -
+  - Now: one run on every push and close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
+  - Reason: point 3
+- Workflow: `a38-pr-event.yml`
+  - Before: every pull request event
+  - Now: release pull requests only
+  - Reason: point 4
+- Workflow: `a38-guard.yml`
+  - Before: every comment, every signal
+  - Now: A38 review and local-report comments of trusted authors or the platform App; successful release head runs (signal, light push of develop/staging) and completed dispatched light runs, never a run of main; schedule; by hand
+  - Reason: point 4
+- Workflow: `platform-release-source.yml`
+  - Before: every pull request into staging or main
+  - Now: unchanged
+  - Reason: deviation 1
+- Workflow: `auto-release-pr.yaml`
+  - Before: push to develop/staging, by hand
+  - Now: unchanged
+  - Reason: no pull request event
+- Workflow: `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`
+  - Before: by hand
+  - Now: by hand; a newer commit of the branch cancels them
+  - Reason: point 3
+- Workflow: `platform-guest-linux.yml`
+  - Before: `workflow_call` of `platform-runner`, by hand
+  - Now: unchanged
+  - Reason: deviation 2
+- Workflow: `agent-core-dev.yaml`, `agent-core-prd.yaml`
+  - Before: push to develop / main
+  - Now: unchanged
+  - Reason: deploy, its serialization as it is (no concurrency group); no pull request event
 
 **Cancelled runs.**
 A cancelled run starts no guard job: a dispatched light run that a new commit or the close of its pull request cancelled ends `cancelled`, and the guard's `workflow_run` branch requires a conclusion other than `cancelled` (and `skipped`), in its job condition and in its concurrency expression alike, so the new head, which has no Review 1 comment yet, starts nothing.
