@@ -25,6 +25,9 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
+from tests.platform.hub.sessions.test_recovery import placed
+from tests.platform.hub.sessions.test_recovery_restore import entry as recovery_entry
+from tests.platform.hub.sessions.test_recovery_restore import fail_start, placed_attempt, working_task
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 
 OPUS_48 = "claude-opus-4-8"
@@ -450,6 +453,82 @@ def test_the_texts_of_model_outdated_name_both_outcomes() -> None:
     for locale in ("en", "de"):
         catalog = json.loads((root / "web" / "src" / "core" / "i18n" / f"errors.{locale}.json").read_text("utf-8"))
         assert catalog["model_outdated"] == source[locale]
+
+
+def _outdated_scene(desk: Desk) -> tuple[Actor, Actor]:
+    """`current` runs the model, `old` does not and is the idler one: a task without a model starts on `old`."""
+    current, old = desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", old.id)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    return current, old
+
+
+def _entry_of(found: dict[str, Any], session: str) -> dict[str, Any]:
+    return dict(next(item for item in found["sessions"] if item["session_id"] == session))
+
+
+def test_the_successor_of_an_ended_start_of_a_new_task_continues_nothing(world: World, fleet: Fleet) -> None:
+    """The ended start ran no agent: the successor's entry in `GET /v1/device/state` of the device that runs the model
+    names no `resume_from` and no `failovers` entry for it - a new task starts fresh, no emergency restore and no
+    \"the device failed\" note; its session row still says how it continues (`model_outdated`)."""
+    desk = org_desk(world)
+    writer = desk.scene.writer
+    current, old = _outdated_scene(desk)
+    task, session = desk.started()
+    assert desk.session(session)["device_id"] == old.id
+    assert _put(writer, task, OPUS_48).status_code == 200
+    successor, device = _newest_main(desk, task)
+    assert device == current.id
+    found = state(fleet, current)
+    assert "resume_from" not in _entry_of(found, successor)
+    assert [item for item in found["failovers"] if item["session_id"] == successor] == []
+    assert desk.session(successor)["model_outdated"] is True
+
+
+def test_the_successor_of_an_ended_follow_up_resumes_the_session_before_it(world: World, fleet: Fleet) -> None:
+    """A follow-up's start waited on the outdated device when the model was chosen: its successor resumes the task's
+    earlier session that ran (`resume_from`), not the ended start."""
+    desk = org_desk(world)
+    writer = desk.scene.writer
+    current, old = _outdated_scene(desk)
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", device=old)
+    desk.transition(first, "stopped", device=old)
+    desk.hub.clock.advance(1)
+    assert desk.prompt(writer, task).status_code == 200
+    queued, device = _newest_main(desk, task)
+    assert (queued != first, device) == (True, old.id)
+    assert _put(writer, task, OPUS_48).status_code == 200
+    successor, device = _newest_main(desk, task)
+    assert (successor not in (first, queued), device) == (True, current.id)
+    found = state(fleet, current)
+    assert _entry_of(found, successor)["resume_from"] == first
+    assert [item for item in found["failovers"] if item["session_id"] == successor] == []
+
+
+def test_an_ended_start_in_between_keeps_a_failed_checkpoint_left_out(desk: Desk) -> None:
+    """`start_failures.refused`: the start before the ended one failed from the checkpoint; the ended start never got
+    to its restore, so the successor is still not offered the checkpoint (as after a capacity refusal)."""
+    writer = desk.scene.writer
+    task, _first, checkpoint = working_task(desk)
+    one = placed_attempt(desk, task)
+    fail_start(desk, one, restored=checkpoint)
+    two = placed_attempt(desk, task)
+    assert recovery_entry(desk, two)["context_refused"] == {"object_id": checkpoint}
+    on = placed(desk, two)
+    other = desk.scene.other_device if on.id == desk.scene.device.id else desk.scene.device
+    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", on.id)
+    _announce(desk, other)
+    assert _put(writer, task, OPUS_48).status_code == 200
+    assert desk.session(two)["state_reason"] == "model_outdated"
+    successor, device = _newest_main(desk, task)
+    assert device == other.id
+    found = recovery_entry(desk, successor)
+    assert "context" not in found
+    assert found["context_refused"] == {"object_id": checkpoint}
+    assert found["resume_from"] == one
 
 
 def test_the_task_model_of_a_task(desk: Desk) -> None:

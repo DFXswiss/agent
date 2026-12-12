@@ -71,7 +71,7 @@ from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, rows, transitions
-from agent_hub.sessions.derive import FAILED
+from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions.accounts import duplicate_owners
@@ -137,7 +137,7 @@ OUTDATED_STARTS = (
     " ORDER BY s.created_at, s.id FOR UPDATE OF s"
 )
 """The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet."""
-TAKEN_BACK = "model_outdated"
+TAKEN_BACK = MODEL_OUTDATED
 """The end reason of such a session (`contracts/enums/session-failure-reasons.json`), the hub's own: no start failure of
 the device (not in `agent_hub.scheduler.health.START_CAUSES`) and no failure the platform answers with an automatic
 attempt (not in `agent_hub.sessions.recovery.CAUSES`) - its successor follows here at once."""

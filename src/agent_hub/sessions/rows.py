@@ -86,7 +86,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
-from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql
+from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql, model_outdated_sql
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -188,10 +188,7 @@ SESSION_FIELDS = (
     "recovery_not_before",
     "binding",
 )
-MODEL_OUTDATED_SQL = (
-    "EXISTS (SELECT 1 FROM hub.session outdated WHERE outdated.id = hub.session.failover_of"
-    " AND outdated.state = 'failed' AND outdated.state_reason = 'model_outdated')"
-)
+MODEL_OUTDATED_SQL = model_outdated_sql("hub.session.failover_of")
 """SQL of `model_outdated` (module docstring): the session `failover_of` names ended `model_outdated`."""
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"

@@ -71,6 +71,38 @@ def failover_cut_sql(failover_of: str) -> str:
 DEVICE_FAILED = "device_failed"
 """The task's reason while its main session is interrupted, and the end reason of a session the hub moved away from a
 failed device (ADR-087)."""
+CAPACITY_EXHAUSTED = "capacity_exhausted"
+"""The end reason of a session a device refused for lack of capacity (KOR-14)."""
+MODEL_OUTDATED = "model_outdated"
+"""The end reason of a start the hub ended on a device without the task's chosen model (ADR-641 section 2 as amended,
+`agent_hub.models.choice.replace_outdated`)."""
+NO_AGENT_REASONS = (CAPACITY_EXHAUSTED, MODEL_OUTDATED, DEVICE_FAILED)
+"""End reasons of a session that ran no agent when it ended before it ever worked (`ran_no_agent_sql`): refused for
+lack of capacity, ended for the task's model, or moved off a failed device while it still started."""
+
+
+def ran_no_agent_sql(session: str) -> str:
+    """SQL over a `hub.session` row aliased `session`: it ended before it ever worked (`first_working_at` NULL) with a
+    reason of `NO_AGENT_REASONS` - no agent ran in it, so it holds no conversation to resume or continue and no start
+    from a checkpoint. The task's next main session passes over it as its previous one (`resume_from` of
+    `agent_hub.sessions.device_state`, `agent_hub.contexts.start_failures.refused`)."""
+    reasons = ", ".join(f"'{reason}'" for reason in NO_AGENT_REASONS)
+    return (
+        f"({session}.first_working_at IS NULL AND {session}.state IN ('stopped', 'failed')"
+        f" AND COALESCE({session}.state_reason, '') IN ({reasons}))"
+    )
+
+
+def model_outdated_sql(failover_of: str) -> str:
+    """SQL: the session whose `failover_of` column is `failover_of` (qualified) continues a start the hub ended
+    `model_outdated` (ADR-641 section 2 as amended): no device failure and nothing to hand over - the session row says
+    so (`model_outdated`) and the device state lists no failover for it (`agent_hub.failover.device_state`)."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.session outdated WHERE outdated.id = {failover_of}"
+        f" AND outdated.state = 'failed' AND outdated.state_reason = '{MODEL_OUTDATED}')"
+    )
+
+
 TASK_STATES = (SCHEDULING, STARTING, WORKING, IDLE, FAILED, CLOSED)
 
 

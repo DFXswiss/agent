@@ -169,7 +169,10 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
   a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); when nothing is
   carried over (a start without a waiting instruction that a person interrupted) none follows and the task continues
-  with the next prompt; its session row
+  with the next prompt. The ended start ran no agent, so the successor does not continue it: its device state names no
+  `resume_from` for it (the task's earlier ended session, none for a new task) and no `failovers` entry, and no
+  checkpoint is refused because of it (`agent_hub.sessions.derive.ran_no_agent_sql`, also for a session refused for
+  lack of capacity or moved off a failed device before it ever worked); its session row
   names `failover_of` with `model_outdated: true`, so the task page and `task show` say it continues on a device that
   runs the model, not after a device failure. The session ID never goes to a second device. The device may already
   have begun the start it was sent before the hub sees it leave `requested`: that start may still run there briefly
