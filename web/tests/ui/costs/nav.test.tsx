@@ -13,7 +13,13 @@ import { nav } from '../../../src/ui/screens/costs/nav';
 import { routes } from '../../../src/ui/screens/costs/routes';
 import { CONFIG } from '../../core/account/hub';
 
-const PATHS = ['/o/:org/costs', '/o/:org/costs/people', '/o/:org/costs/people/:user', '/o/:org/costs/tasks'];
+const PATHS = [
+  '/o/:org/costs',
+  '/o/:org/costs/people',
+  '/o/:org/costs/people/:user',
+  '/o/:org/costs/tasks',
+  '/o/:org/costs/models',
+];
 
 describe('the routes of the cost monitoring', () => {
   it('are the four pages, each of the feature', () => {

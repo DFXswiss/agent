@@ -8,6 +8,7 @@ import { createI18n } from '../../../src/core/i18n';
 import { createStore } from '../../../src/core/store';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { I18nProvider } from '../../../src/ui/i18n';
+import { CostsModelsScreen } from '../../../src/ui/screens/costs/CostsModelsScreen';
 import { CostsPeopleScreen } from '../../../src/ui/screens/costs/CostsPeopleScreen';
 import { CostsPersonScreen } from '../../../src/ui/screens/costs/CostsPersonScreen';
 import { CostsScreen } from '../../../src/ui/screens/costs/CostsScreen';
@@ -23,6 +24,7 @@ export const PAGES = [
   { path: '/o/:org/costs/people', element: <CostsPeopleScreen /> },
   { path: '/o/:org/costs/people/:user', element: <CostsPersonScreen /> },
   { path: '/o/:org/costs/tasks', element: <CostsTasksScreen /> },
+  { path: '/o/:org/costs/models', element: <CostsModelsScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
   { path: '/subscriptions/usage', element: <p data-testid="usage-page">usage</p> },
 ];

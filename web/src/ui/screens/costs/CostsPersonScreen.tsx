@@ -34,12 +34,12 @@ export function CostsPersonScreen() {
       onLoadMore={read.loadMore}
       intro={
         <>
-          <PeriodBar state={state} bucket={answer?.bucket ?? null} />
+          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
           {answer !== null && (
             <>
               {read.error !== null && <ReadState read={read} asked />}
               <Headline view={answer} />
-              <ByType view={answer} />
+              <ByType view={answer} modelsTo={null} />
               <Course view={answer} />
               <h2 className="font-semibold" data-testid="costs.person.tasks-title">
                 {t('costs.person.tasks')}

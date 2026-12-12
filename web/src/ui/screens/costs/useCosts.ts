@@ -25,6 +25,8 @@ import {
   type CostPeriod,
   type CostQuery,
   costQuery,
+  type PeriodField,
+  refusedField,
   DEFAULT_PERIOD,
   FROM_KEY,
   PERIOD_KEY,
@@ -102,8 +104,24 @@ export interface CostRead<T> {
   readonly answer: T | null;
   /** The code of the failed read of the period, null without one. */
   readonly error: string | null;
+  /** The field of the period the hub refused (`400 request_invalid` with its pointer), null for any other failure. */
+  readonly refused: PeriodField | null;
   readonly reload: () => void;
 }
+
+/** A failed read: its code and the field of the period the hub refused, if it names one. */
+interface Failure {
+  readonly code: string;
+  readonly refused: PeriodField | null;
+}
+
+const failureOf = (failure: unknown): Failure => ({ code: requestErrorCode(failure), refused: refusedField(failure) });
+
+/** The fields of a read for a failure of its request (none: no failure). */
+const failed = (failure: Failure | null): Pick<CostRead<unknown>, 'error' | 'refused'> => ({
+  error: failure?.code ?? null,
+  refused: failure?.refused ?? null,
+});
 
 /** Calls `read` every `REFRESH_MS` while the document is visible; returns the stop. */
 function every(read: () => void): () => void {
@@ -128,7 +146,7 @@ export function useCostOverview(org: string, query: CostQuery | null, scope: Ove
   // the request is the key of everything read for it
   const target = query === null ? null : overviewTarget(org, query, scope);
   const [found, setFound] = useState<Keyed<CostOverview> | null>(null);
-  const [error, setError] = useState<Keyed<string> | null>(null);
+  const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (target === null) return;
@@ -140,7 +158,7 @@ export function useCostOverview(org: string, query: CostQuery | null, scope: Ove
           setFound({ key: target, value });
           setError(null);
         },
-        (failure: unknown) => live && setError({ key: target, value: requestErrorCode(failure) }),
+        (failure: unknown) => live && setError({ key: target, value: failureOf(failure) }),
       );
     read();
     const stop = every(read);
@@ -153,7 +171,7 @@ export function useCostOverview(org: string, query: CostQuery | null, scope: Ove
     setError(null);
     setRound(round + 1);
   };
-  return { answer: ofKey(found, target), error: ofKey(error, target), reload };
+  return { answer: ofKey(found, target), ...failed(ofKey(error, target)), reload };
 }
 
 export interface PersonRead extends CostRead<PersonView> {
@@ -177,7 +195,7 @@ function readFirst(
   target: string,
   live: () => boolean,
   setPages: (pages: Keyed<Pages>) => void,
-  setError: (error: Keyed<string> | null) => void,
+  setError: (error: Keyed<Failure> | null) => void,
 ): void {
   void readPerson(context, target).then(
     (value) => {
@@ -185,7 +203,7 @@ function readFirst(
       setPages({ key: target, value: { first: value, tasks: value.tasks, next: value.next } });
       setError(null);
     },
-    (failure: unknown) => live() && setError({ key: target, value: requestErrorCode(failure) }),
+    (failure: unknown) => live() && setError({ key: target, value: failureOf(failure) }),
   );
 }
 
@@ -196,7 +214,7 @@ export function useCostPerson(org: string, user: string, query: CostQuery | null
   const { app } = useAppEnv();
   const target = query === null ? null : personTarget(org, user, query);
   const [pages, setPages] = useState<Keyed<Pages> | null>(null);
-  const [error, setError] = useState<Keyed<string> | null>(null);
+  const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [round, setRound] = useState(0);
   const current = ofKey(pages, target);
@@ -235,7 +253,7 @@ export function useCostPerson(org: string, user: string, query: CostQuery | null
         setLoadingMore(false);
       },
       (failure: unknown) => {
-        setError({ key, value: requestErrorCode(failure) });
+        setError({ key, value: failureOf(failure) });
         setLoadingMore(false);
       },
     );
@@ -251,7 +269,7 @@ export function useCostPerson(org: string, user: string, query: CostQuery | null
     hasMore: before !== null,
     loadingMore,
     loadMore,
-    error: ofKey(error, target),
+    ...failed(ofKey(error, target)),
     reload,
   };
 }

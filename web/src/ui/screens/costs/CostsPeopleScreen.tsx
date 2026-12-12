@@ -30,7 +30,7 @@ export function CostsPeopleScreen() {
       page={50}
       intro={
         <>
-          <PeriodBar state={state} bucket={answer?.bucket ?? null} />
+          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
           {answer?.peopleTruncated === true && (
             <p className="text-sm text-gray-600" data-testid="costs.people.truncated">
               {t('costs.people.truncated')}

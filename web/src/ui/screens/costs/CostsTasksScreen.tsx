@@ -30,7 +30,7 @@ export function CostsTasksScreen() {
       page={50}
       intro={
         <>
-          <PeriodBar state={state} bucket={answer?.bucket ?? null} />
+          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
           {answer?.tasksTruncated === true && (
             <p className="text-sm text-gray-600" data-testid="costs.tasks.truncated">
               {t('costs.tasks.truncated')}

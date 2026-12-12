@@ -4,10 +4,29 @@
 // viewer's time zone goes to the hub as `tz`. Which span and which buckets that means is the hub's decision: it names
 // the span it summed and its bucket in its answer, and refuses a contradictory or too long one (`400
 // request_invalid`). The client only turns the fields of a chosen span into the header time format.
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+
 export const PERIODS = ['today', '7d', '30d', 'range'] as const;
 export type CostPeriod = (typeof PERIODS)[number];
 export const BUCKETS = ['hour', 'day'] as const;
 export type CostBucket = (typeof BUCKETS)[number];
+
+/** The fields of the period a refusal of the hub can name (`400 request_invalid` with the pointer `/<field>`). */
+export const PERIOD_FIELDS = ['period', 'from', 'to', 'bucket'] as const;
+export type PeriodField = (typeof PERIOD_FIELDS)[number];
+
+/** The field of the period the hub refused (the first pointer of a `request_invalid` that names one), else null. */
+export function refusedField(failure: unknown): PeriodField | null {
+  if (!(failure instanceof HubError) || failure.code !== 'request_invalid' || !isRecord(failure.detail)) return null;
+  const pointers = failure.detail.pointers;
+  if (!Array.isArray(pointers)) return null;
+  for (const pointer of pointers) {
+    const field = typeof pointer === 'string' ? pointer.slice(1) : '';
+    if ((PERIOD_FIELDS as readonly string[]).includes(field)) return field as PeriodField;
+  }
+  return null;
+}
 
 /** The period without a choice in the address (the hub's default). */
 export const DEFAULT_PERIOD: CostPeriod = 'today';

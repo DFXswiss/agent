@@ -41,6 +41,7 @@ VIEWS = (
     "costs.people",
     "costs.person",
     "costs.tasks",
+    "costs.models",
     "audit",
     "settings",
     "platform-invites",

@@ -35,6 +35,7 @@
     "costs.people",
     "costs.person",
     "costs.tasks",
+    "costs.models",
     "audit",
     "settings",
     "platform-invites",
@@ -82,6 +83,7 @@
     "costs.people": ["/o/:org/costs/people"],
     "costs.person": ["/o/:org/costs/people/:user"],
     "costs.tasks": ["/o/:org/costs/tasks"],
+    "costs.models": ["/o/:org/costs/models"],
     "audit": ["/o/:org/audit"],
     "settings": [
       "/settings",

@@ -2648,18 +2648,23 @@ an answer across loads and reloads on every visit, period change and every 60 s 
 shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
 task by its number and, where the caller reads it, its title.
 
-- **Feature switch.** The four routes carry `handle: { feature: 'cost_monitoring' }` (`web/src/core/work/features.ts`,
+- **Feature switch.** The five routes carry `handle: { feature: 'cost_monitoring' }` (`web/src/core/work/features.ts`,
   `COST_ROUTE`); the router leaves them out and the navigation entry "Costs" (below "Monitoring") is hidden while the
   hub has the feature off.
-- **Period.** One row of radio buttons (`role="radiogroup"`, not the `FilterBar` of the lists: the page has no filter,
-  only the period) Today / 7 days / 30 days / Custom (two date-time fields, sent as `from`/`to`), and for spans of up to
-  7 days a second group Hour / Day; the choice is part of the address (`?period=&from=&to=&bucket=`) so a link reopens
-  the same view; the viewer's time zone goes as `tz`. The hub sums the span `[from, to)`, `from` widened down to its
-  hour, and names the span it summed; a refused period (`400 request_invalid` with its pointer) is shown at the field it
-  names. Where the span reaches back before `recorded_since` one quiet line says "Before <time> the course is spread
-  evenly over each session's lifetime"; `recorded_since` and `egress_through` may be null (no line then).
-- **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), from top to
-  bottom:
+- **Period.** The shared range switch of the charts (`web/src/ui/charts/RangeSwitch.tsx`: a radio group, the arrow
+  keys move the choice and the focus, one tab stop; not the `FilterBar` of the lists: the page has no filter, only the
+  period) Today / 7 days / 30 days / Custom (two date-time fields, sent as `from`/`to`), and for spans of up to 7 days a
+  second group Hour / Day; the choice is part of the address (`?period=&from=&to=&bucket=`) so a link reopens the same
+  view; the viewer's time zone goes as `tz`. The hub sums the span `[from, to)`, `from` widened down to its hour, and
+  names the span it summed. A refused period (`400 request_invalid`) is shown where the hub's pointer names it: `/from`
+  and `/to` at that date-time field (marked `aria-invalid`, described by the message), `/bucket` at the Hour / Day
+  group, `/period` at the period switch - then no general failure line; another pointer is a failure like any other.
+  Where the span reaches back before `recorded_since` one quiet line says "Before <time> the course is spread evenly
+  over each session's lifetime"; `recorded_since` and `egress_through` may be null (no line then).
+- **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), compact:
+  the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
+  stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link). From
+  top to bottom: 1, 4 and 5 side by side where there is room, then 2 and 3:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
      `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
@@ -2669,7 +2674,8 @@ task by its number and, where the caller reads it, its title.
      tokens, runtime - each segment the hub's `share`, with amount and percent in a `ResponsiveTable` below (type,
      amount, share, quantity with unit; "without a price" for `unpriced_quantity`). The hub lists only the types with a
      quantity or an amount in the span (`by_type`); a type it leaves out is not shown. Tokens open "By model" in a
-     `Disclosure` (the hub's `models`, the first five rows, then the link to the full list).
+     `Disclosure` (the hub's `models`, the first five rows, then "Show all {n}" to `/o/:org/costs/models`; on the page
+     of one person, itself a full list, every row).
   3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours,
      and below it one of the real costs (tokens, runtime) - the chart conventions of the subscription charts (`Chart`
      with legend, tooltip, data table toggle and sparkline on a phone, `RangeSwitch`-like period above,
@@ -2691,6 +2697,9 @@ task by its number and, where the caller reads it, its title.
   otherwise, without state, title or link); this is the drill-down person -> tasks -> task consumption. A person
   without costs in the span shows the figures at 0.
 - **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
+- **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
+  computed first, the model not known last), each with the computed and the real amount, the hub's share as a
+  `UsageBar` and the tokens; a search by the model's name; the period of the overview kept in the address.
 - **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
   answers `404 not_found` and the page shows "not found" like any unknown address.
 - **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's
@@ -2703,7 +2712,7 @@ task by its number and, where the caller reads it, its title.
   period" and the headline figures at 0.
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
   (100 rows at first, 50 per move, at most 200 rendered). View types of the UI health report: `costs`,
-  `costs.people`, `costs.person`, `costs.tasks`.
+  `costs.people`, `costs.person`, `costs.tasks`, `costs.models`.
 
 ## 10. Build, reproducibility, CSP, SRI, security page
 

@@ -11,7 +11,9 @@ import {
   periodSearch,
   proposedSpan,
   queryParams,
+  refusedField,
 } from '../../../src/core/costs/period';
+import { HubError } from '../../../src/core/net/signedFetch';
 
 describe('the period of the address', () => {
   it('is Today without a choice or with an unknown one, else the chosen period', () => {
@@ -74,6 +76,19 @@ describe('the period of the address', () => {
     expect(
       queryParams({ period: 'range', from: '2026-12-01T00:00:00.000Z', to: null, bucket: null, tz: 'UTC' }).toString(),
     ).toBe('period=range&tz=UTC');
+  });
+
+  it("names the field of the period the hub's refusal points to, and none for any other failure", () => {
+    const refused = (detail: unknown, code = 'request_invalid') => refusedField(new HubError(code, 400, detail));
+    expect(refused({ pointers: ['/to'] })).toBe('to');
+    expect(refused({ pointers: ['/x', 7, '/bucket'] })).toBe('bucket');
+    expect(refused({ pointers: ['/from'] })).toBe('from');
+    expect(refused({ pointers: ['/period'] })).toBe('period');
+    expect(refused({ pointers: ['/tz'] })).toBeNull();
+    expect(refused({ pointers: '/to' })).toBeNull();
+    expect(refused(null)).toBeNull();
+    expect(refused({ pointers: ['/to'] }, 'forbidden')).toBeNull();
+    expect(refusedField(new Error('request_invalid'))).toBeNull();
   });
 
   it('keeps the period of the address on another page, and nothing for the default', () => {

@@ -1,11 +1,12 @@
 // The overview of the cost monitoring (ADR-1010, 06-web.md section 9.3, route `/o/:org/costs`, right org:member), a
 // calm landing page (ADR-796, 06-web.md section 12.3c): the period switch; the two headline figures, real (charged)
-// and computed (equivalent at market prices) side by side and never added; "By cost type" with the hub's shares as
-// bars, by model and the quantities on request; the course per bucket stacked by type; the people with the highest
-// costs and the most expensive tasks, the first `OVERVIEW_ROWS` of the hub's lists each, with "Show all {n}" to their
-// full lists. Every figure is the hub's answer for the period of the address (`useCosts.ts`). The subscription quotas
+// and computed (equivalent at market prices) side by side and never added; the people with the highest costs and the
+// most expensive tasks, the first `OVERVIEW_ROWS` of the hub's lists each, with "Show all {n}" to their full lists;
+// then, closed until asked for (C6), "By cost type" with the hub's shares as bars, by model (the first five, the rest
+// on `/o/:org/costs/models`) and the quantities, and the course per bucket stacked by type. Every figure is the hub's answer for the period of the address (`useCosts.ts`). The subscription quotas
 // are shares of a flat fee, not costs: one quiet link leads to "Who used how much" for them.
 import { Link, useParams } from 'react-router-dom';
+import { Disclosure } from '../../calm/Disclosure';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
 import {
@@ -49,7 +50,7 @@ export function CostsScreen() {
             </Link>
           </p>
         </header>
-        <PeriodBar state={state} bucket={answer?.bucket ?? null} />
+        <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
       </div>
       <ReadState read={read} asked={state.query !== null} />
       {answer !== null && (
@@ -60,10 +61,6 @@ export function CostsScreen() {
             </p>
           )}
           <Headline view={answer} />
-          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-            <ByType view={answer} />
-            <Course view={answer} />
-          </div>
           <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
             <section className="flex min-w-0 flex-col gap-2" data-testid="costs.people">
               <h2 className="font-semibold">{t('costs.people.title')}</h2>
@@ -117,6 +114,13 @@ export function CostsScreen() {
               )}
             </section>
           </div>
+          {/* the details, closed until asked for (C6 of section 12.3c); the address keeps them open for a link */}
+          <Disclosure summary={t('costs.types.title')} urlKey="types" testId="costs.types-detail">
+            <ByType view={answer} modelsTo={`${base}/models${state.search}`} heading={false} />
+          </Disclosure>
+          <Disclosure summary={t('costs.course.title')} urlKey="course" testId="costs.course-detail">
+            <Course view={answer} />
+          </Disclosure>
         </>
       )}
     </main>

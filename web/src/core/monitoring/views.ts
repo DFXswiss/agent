@@ -41,6 +41,7 @@ export const VIEW_PATTERNS = {
   'costs.people': ['/o/:org/costs/people'],
   'costs.person': ['/o/:org/costs/people/:user'],
   'costs.tasks': ['/o/:org/costs/tasks'],
+  'costs.models': ['/o/:org/costs/models'],
   audit: ['/o/:org/audit'],
   settings: [
     '/settings',

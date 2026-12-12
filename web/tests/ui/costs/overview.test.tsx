@@ -36,6 +36,8 @@ vi.mock('../../../src/ui/pulls/hooks', () => ({
 }));
 
 const COSTS = `/o/${ORG}/costs`;
+/** The overview with its two details opened by the address (closed by default, C6). */
+const OPEN = `${COSTS}?types=1&course=1`;
 const text = (id: string) => screen.getByTestId(id).textContent;
 
 afterEach(() => {
@@ -99,8 +101,30 @@ describe('the overview of the costs', () => {
     );
   });
 
+  it('keeps the split by type and the course closed until asked for, and opens each in the address', async () => {
+    const { address } = open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    // the compact overview: figures, people, tasks; the details closed (C6 of 06-web.md section 12.3c)
+    for (const detail of ['costs.types-detail', 'costs.course-detail'])
+      expect(screen.getByTestId(`${detail}.toggle`)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('costs.types')).toBeNull();
+    expect(screen.queryByTestId('costs.course')).toBeNull();
+    expect(screen.queryAllByTestId('monitoring.chart')).toEqual([]);
+    expect(screen.getByTestId('costs.people.list')).toBeVisible();
+    expect(screen.getByTestId('costs.tasks.list')).toBeVisible();
+    expect(screen.getByTestId('costs.types-detail.toggle')).toHaveTextContent('By cost type');
+    fireEvent.click(screen.getByTestId('costs.types-detail.toggle'));
+    expect(screen.getByTestId('costs.types')).toBeVisible();
+    // the disclosure names the section: no second heading inside it
+    expect(within(screen.getByTestId('costs.types')).queryByRole('heading', { level: 2 })).toBeNull();
+    expect(address()).toBe(`${COSTS}?types=1`);
+    fireEvent.click(screen.getByTestId('costs.course-detail.toggle'));
+    expect(screen.getAllByTestId('monitoring.chart')).toHaveLength(2);
+    expect(address()).toBe(OPEN);
+  });
+
   it('splits the costs by type with the hub shares and explains each type', async () => {
-    open(COSTS, () => overview());
+    open(OPEN, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.types')).toBeInTheDocument());
     const computed = within(screen.getByTestId('costs.types.computed')).getAllByTestId('costs.type');
     expect(computed.map((row) => row.dataset.type)).toEqual(['tokens', 'vcpu', 'egress']);
@@ -139,9 +163,11 @@ describe('the overview of the costs', () => {
   });
 
   it('opens the models and the quantities on request, with the quantity without a price', async () => {
-    const { address } = open(COSTS, () => overview());
+    const { address } = open(OPEN, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.models')).toBeInTheDocument());
     expect(screen.queryByTestId('costs.models.table')).toBeNull();
+    // two models: no "Show all"
+    expect(screen.queryByTestId('costs.models.overview.show-all')).toBeNull();
     fireEvent.click(screen.getByTestId('costs.models.toggle'));
     const models = within(screen.getByTestId('costs.models.table')).getAllByTestId('costs.models.table.row');
     expect(models.map((row) => row.textContent)).toEqual([
@@ -151,6 +177,18 @@ describe('the overview of the costs', () => {
     expect(address()).toContain('models=1');
     fireEvent.click(screen.getByTestId('costs.quantities-detail.toggle'));
     expect(screen.getByTestId('costs.type.unpriced')).toHaveTextContent('5.5 GiB without a price');
+    // the kind as a label of its own
+    const labels = within(screen.getByTestId('costs.quantities.table'))
+      .getAllByTestId('costs.quantities.table.cell')
+      .filter((cell) => cell.dataset.column === 'type')
+      .map((cell) => cell.textContent);
+    expect(labels).toEqual([
+      'Tokens (computed)',
+      'vCPU (computed)',
+      'Network egress (computed)',
+      'Tokens (real)',
+      'Runtime (real)',
+    ]);
     expect(
       within(screen.getByTestId('costs.quantities.table')).getAllByTestId('costs.quantities.table.row'),
     ).toHaveLength(5);
@@ -166,19 +204,19 @@ describe('the overview of the costs', () => {
   it('names a unit this client has no word for as the hub names it', async () => {
     const body = overview();
     const row = { type: 'disk', amount_micro_usd: 1, share: 0.1, quantity: 2, unit: 'tib_year', unpriced_quantity: 0 };
-    open(`${COSTS}?quantities=1`, () => ({ ...body, by_type: { ...body.by_type, computed: [row] } }));
+    open(`${COSTS}?types=1&quantities=1`, () => ({ ...body, by_type: { ...body.by_type, computed: [row] } }));
     expect((await screen.findAllByTestId('costs.type.quantity'))[0]).toHaveTextContent('2 tib_year');
   });
 
   it('says when the span has no tokens', async () => {
-    open(COSTS, () => ({ ...overview(), models: [] }));
+    open(OPEN, () => ({ ...overview(), models: [] }));
     await waitFor(() => expect(screen.getByTestId('costs.models')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('costs.models.toggle'));
     expect(screen.getByTestId('costs.models.none')).toHaveTextContent('No tokens in this period.');
   });
 
   it('draws the course of the computed and the real costs per bucket', async () => {
-    open(COSTS, () => overview());
+    open(OPEN, () => overview());
     await waitFor(() => expect(screen.getByTestId('costs.course')).toBeInTheDocument());
     expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
     const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
@@ -209,7 +247,7 @@ describe('the overview of the costs', () => {
   });
 
   it('draws hours when the hub sums hours, and names no rate the span has none of', async () => {
-    open(COSTS, () => ({ ...overview(), bucket: 'hour', rates: {}, egress_through: null }));
+    open(OPEN, () => ({ ...overview(), bucket: 'hour', rates: {}, egress_through: null }));
     await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
     const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
     expect(within(charts[1]!).getByRole('heading')).toHaveTextContent('Real costs per hour');
@@ -414,9 +452,19 @@ describe('the overview of the costs', () => {
   });
 
   it('speaks German', async () => {
-    open(COSTS, () => overview(), 'de');
+    open(`${COSTS}?types=1&quantities=1`, () => overview(), 'de');
     await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
     expect(text('costs.real.label')).toBe('Echte Kosten (belastet)');
     expect(text('costs.computed.label')).toBe('Berechnete Kosten (Gegenwert zu Marktpreisen)');
+    // the kind of a quantity as a label ("berechnet"), the share's sentence inflected ("berechneten")
+    const labels = within(screen.getByTestId('costs.quantities.table'))
+      .getAllByTestId('costs.quantities.table.cell')
+      .filter((cell) => cell.dataset.column === 'type')
+      .map((cell) => cell.textContent);
+    expect(labels[0]).toBe('Tokens (berechnet)');
+    expect(labels.at(-1)).toBe('Laufzeit (echt)');
+    expect(within(screen.getAllByTestId('costs.type')[0]!).getByRole('meter')).toHaveAccessibleName(
+      'Anteil von Tokens an den berechneten Kosten',
+    );
   });
 });

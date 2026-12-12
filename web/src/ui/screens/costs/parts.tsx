@@ -4,7 +4,7 @@
 // and the hub's rates –, the split by cost type with the share of each type as a bar and the split by model, the
 // course per bucket stacked by type, and the names of people and tasks. Every figure, share, count and order is the
 // hub's answer as it is; money is shown in US dollars from the hub's micro-dollars.
-import { type ReactNode, useCallback } from 'react';
+import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../core/billing/billing';
 import {
@@ -15,15 +15,17 @@ import {
   type TaskCosts,
   type TypeRow,
 } from '../../../core/costs/costs';
-import { BUCKETS, type CostPeriod, PERIODS } from '../../../core/costs/period';
+import { BUCKETS, type CostBucket, type CostPeriod, type PeriodField, PERIODS } from '../../../core/costs/period';
 import { formatCompact, formatNumber } from '../../../core/i18n';
-import type { ChartData } from '../../../core/monitoring/series';
+import type { ChartData, Range } from '../../../core/monitoring/series';
 import { personName } from '../../names/names';
 import { Disclosure } from '../../calm/Disclosure';
 import { NameWithId } from '../../calm/NameWithId';
+import { Overview } from '../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { UsageBar } from '../../calm/UsageBar';
 import { Chart } from '../../charts/Chart';
+import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useI18n } from '../../i18n';
 import { useTaskTitle } from '../../pulls/hooks';
 import { Explain } from '../../responsive/Explain';
@@ -36,8 +38,7 @@ import type { CostPeriodState, CostRead } from './useCosts';
 export const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
 export const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
 const QUIET = 'text-sm text-gray-600';
-const CHOICE = 'min-h-11 min-w-11 rounded border px-2 text-sm';
-const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
+const FIELD = 'min-h-11 min-w-0 rounded border bg-white px-2';
 
 /** The address of the overview of `org`. */
 export const costsPath = (org: string): string => `/o/${encodeURIComponent(org)}/costs`;
@@ -60,103 +61,98 @@ export function usePersonName(org: string): (id: string) => string {
   return useCallback((id: string) => personName(t, directory, id), [t, directory]);
 }
 
-/** One radio button of a switch. */
-function Choice(props: {
-  readonly checked: boolean;
-  readonly label: string;
-  readonly onChoose: () => void;
-  readonly testId: string;
-}) {
+const PERIOD_RANGES: readonly Range[] = PERIODS.map((id) => ({ id }));
+const BUCKET_RANGES: readonly Range[] = BUCKETS.map((id) => ({ id }));
+
+/** The hub's refusal of a field of the period, said at that field (`id` names it for `aria-describedby`). */
+function Refusal({ field, id }: { readonly field: PeriodField; readonly id: string }) {
+  const { t } = useI18n();
   return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={props.checked}
-      className={`${CHOICE} ${props.checked ? 'border-blue-700 bg-blue-700 text-white' : 'border-gray-300 bg-white'}`}
-      onClick={props.onChoose}
-      data-testid={props.testId}
-    >
-      {props.label}
-    </button>
+    <p id={id} role="alert" className="text-sm text-red-800" data-testid={`costs.refused.${field}`}>
+      {t(`costs.refused.${field}`)}
+    </p>
   );
 }
 
-/** The period switch: Today, 7 days, 30 days, a chosen span with its two date-time fields, and Hour or Day for the
- *  spans of up to 7 days (the hub refuses an hour bucket for a longer chosen span and says so). `bucket`: the bucket
- *  of the hub's answer, checked while the address names none. */
+/** One date-time field of a chosen span, marked invalid while the hub refused it. */
+function SpanField(props: {
+  readonly field: 'from' | 'to';
+  readonly state: CostPeriodState;
+  readonly refused: PeriodField | null;
+}) {
+  const { t } = useI18n();
+  const { field, state } = props;
+  const id = useId();
+  const refused = props.refused === field;
+  return (
+    <span className="flex min-w-0 flex-col">
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        {t(`costs.${field}`)}
+        <input
+          type="datetime-local"
+          className={`${FIELD} ${refused ? 'border-red-700' : 'border-gray-300'}`}
+          value={state.span[field]}
+          onChange={(event) => state.setSpan({ ...state.span, [field]: event.target.value })}
+          aria-invalid={refused}
+          {...(refused && { 'aria-describedby': id })}
+          data-testid={`costs.${field}`}
+        />
+      </label>
+      {refused && <Refusal field={field} id={id} />}
+    </span>
+  );
+}
+
+/** The period switch (`RangeSwitch`: a radio group, arrow keys, one tab stop): Today, 7 days, 30 days, a chosen span
+ *  with its two date-time fields, and Hour or Day for the spans of up to 7 days. `bucket`: the bucket of the hub's
+ *  answer, checked while the address names none; `refused`: the field the hub's pointer names in its refusal of the
+ *  period (`400 request_invalid`), said at that field. */
 export function PeriodBar({
   state,
   bucket,
+  refused = null,
 }: {
   readonly state: CostPeriodState;
   readonly bucket: 'hour' | 'day' | null;
+  readonly refused?: PeriodField | null;
 }) {
   const { t } = useI18n();
   const shown = state.bucket ?? bucket;
+  const bucketId = useId();
+  const periodId = useId();
   return (
-    <div
-      role="group"
-      aria-label={t('costs.period.label')}
-      className="flex min-w-0 flex-col gap-2"
-      data-testid="costs.period"
-      data-period={state.period}
-    >
+    <div className="flex min-w-0 flex-col gap-2" data-testid="costs.period" data-period={state.period}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <div role="radiogroup" aria-label={t('costs.period.label')} className="flex flex-wrap gap-1">
-          {PERIODS.map((period: CostPeriod) => (
-            <Choice
-              key={period}
-              checked={state.period === period}
-              label={t(`costs.period.${period}`)}
-              onChoose={() => state.setPeriod(period)}
-              testId={`costs.period.${period}`}
-            />
-          ))}
-        </div>
+        <RangeSwitch
+          ranges={PERIOD_RANGES}
+          value={{ id: state.period }}
+          onChange={(id) => state.setPeriod(id as CostPeriod)}
+          testId="costs.period"
+          label={t('costs.period.label')}
+          text={(id) => t(`costs.period.${id}`)}
+        />
         {state.period !== '30d' && (
-          <div
-            role="radiogroup"
-            aria-label={t('costs.bucket.label')}
-            className="flex flex-wrap items-center gap-1"
-            data-testid="costs.bucket"
-          >
+          <span className="flex flex-wrap items-center gap-1" data-testid="costs.bucket">
             <span className={QUIET} aria-hidden="true">
               {t('costs.bucket.label')}
             </span>
-            {BUCKETS.map((item) => (
-              <Choice
-                key={item}
-                checked={shown === item}
-                label={t(`costs.bucket.${item}`)}
-                onChoose={() => state.setBucket(item)}
-                testId={`costs.bucket.${item}`}
-              />
-            ))}
-          </div>
+            <RangeSwitch
+              ranges={BUCKET_RANGES}
+              value={shown === null ? null : { id: shown }}
+              onChange={(id) => state.setBucket(id as CostBucket)}
+              testId="costs.bucket"
+              label={t('costs.bucket.label')}
+              text={(id) => t(`costs.bucket.${id}`)}
+            />
+          </span>
         )}
       </div>
+      {refused === 'period' && <Refusal field="period" id={periodId} />}
+      {refused === 'bucket' && <Refusal field="bucket" id={bucketId} />}
       {state.period === 'range' && (
         <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            {t('costs.from')}
-            <input
-              type="datetime-local"
-              className={FIELD}
-              value={state.span.from}
-              onChange={(event) => state.setSpan({ ...state.span, from: event.target.value })}
-              data-testid="costs.from"
-            />
-          </label>
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            {t('costs.to')}
-            <input
-              type="datetime-local"
-              className={FIELD}
-              value={state.span.to}
-              onChange={(event) => state.setSpan({ ...state.span, to: event.target.value })}
-              data-testid="costs.to"
-            />
-          </label>
+          <SpanField field="from" state={state} refused={refused} />
+          <SpanField field="to" state={state} refused={refused} />
         </div>
       )}
       {state.query === null && (
@@ -169,11 +165,12 @@ export function PeriodBar({
 }
 
 /** While the answer is not there: a failed read with its reason and "Reload", else "Loading"; nothing once it is
- *  read, and nothing while the chosen span is no span (the period switch says that). */
+ *  read, nothing while the chosen span is no span, and nothing for a refusal of a field of the period (the period
+ *  switch says both at their place). */
 export function ReadState({ read, asked }: { readonly read: CostRead<unknown>; readonly asked: boolean }) {
   const { t } = useI18n();
   const reason = useReason();
-  if (!asked) return null;
+  if (!asked || read.refused !== null) return null;
   if (read.error !== null)
     return (
       <p role="alert" className="text-sm text-red-800" data-testid="costs.failed" data-code={read.error}>
@@ -431,7 +428,9 @@ function Quantities({ view }: { readonly view: CostView }) {
     {
       id: 'type',
       header: t('costs.col.type'),
-      cell: ({ row, kind }) => t('costs.type.of-kind', { type: typeName(t, row.type), kind: t(`costs.kind.${kind}`) }),
+      // the kind as a label of its own ("berechnet"), not the inflected word of the share's sentence ("berechneten")
+      cell: ({ row, kind }) =>
+        t('costs.type.of-kind', { type: typeName(t, row.type), kind: t(`costs.kind.label.${kind}`) }),
     },
     { id: 'amount', header: t('costs.col.amount'), align: 'end', cell: ({ row }) => money(row.amountMicroUsd) },
     {
@@ -467,11 +466,14 @@ function Quantities({ view }: { readonly view: CostView }) {
   );
 }
 
-/** The split by model of the token costs: the hub's rows, the first ten. */
-function Models({ view }: { readonly view: CostView }) {
+/** The rows of the models an overview shows; the rest is the full list's (`/o/:org/costs/models`). */
+export const MODELS_SHOWN = 5;
+
+/** The columns of the models: model, computed amount, the hub's share as a bar, real amount, tokens. */
+export function useModelColumns(): Column<ModelRow>[] {
   const { t, locale } = useI18n();
   const money = useMoney();
-  const columns: Column<ModelRow>[] = [
+  return [
     {
       id: 'model',
       header: t('costs.col.model'),
@@ -498,6 +500,17 @@ function Models({ view }: { readonly view: CostView }) {
       cell: (row) => formatCompact(row.tokens, locale),
     },
   ];
+}
+
+/** The key of a model row (the model not known: ''). */
+export const modelKey = (row: ModelRow): string => row.modelId ?? '';
+
+/** The split by model of the token costs: the hub's rows, the first `MODELS_SHOWN`, then "Show all {n}" to the full
+ *  list (`allTo`); without `allTo` (a page that is a full list itself) every row. */
+function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string | null }) {
+  const { t } = useI18n();
+  const columns = useModelColumns();
+  const limit = allTo === null ? view.models.length : MODELS_SHOWN;
   return (
     <Disclosure summary={t('costs.models.title')} urlKey="models" testId="costs.models">
       {view.models.length === 0 ? (
@@ -505,29 +518,47 @@ function Models({ view }: { readonly view: CostView }) {
           {t('costs.models.none')}
         </p>
       ) : (
-        <ResponsiveTable
-          label={t('costs.models.title')}
-          columns={columns}
-          rows={view.models}
-          getKey={(row) => row.modelId ?? ''}
-          testId="costs.models.table"
-        />
+        <Overview
+          total={view.models.length}
+          limit={limit}
+          {...(allTo !== null && { allTo })}
+          testId="costs.models.overview"
+        >
+          <ResponsiveTable
+            label={t('costs.models.title')}
+            columns={columns}
+            rows={view.models}
+            getKey={modelKey}
+            limit={limit}
+            testId="costs.models.table"
+          />
+        </Overview>
       )}
     </Disclosure>
   );
 }
 
-/** "By cost type": the computed and the real split, each with amount, share, quantity; tokens by model on request. */
-export function ByType({ view }: { readonly view: CostView }) {
+/** "By cost type": the computed and the real split, each with amount, share, quantity; tokens by model and the
+ *  quantities on request. `modelsTo`: the full list of the models (null: every model here); `heading`: the section
+ *  names itself (absent where a disclosure names it). */
+export function ByType({
+  view,
+  modelsTo,
+  heading = true,
+}: {
+  readonly view: CostView;
+  readonly modelsTo: string | null;
+  readonly heading?: boolean;
+}) {
   const { t } = useI18n();
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="costs.types">
-      <h2 className="font-semibold">{t('costs.types.title')}</h2>
+    <section className="flex min-w-0 flex-col gap-3" aria-label={t('costs.types.title')} data-testid="costs.types">
+      {heading && <h2 className="font-semibold">{t('costs.types.title')}</h2>}
       <h3 className="text-sm font-medium text-gray-700">{t('costs.types.computed')}</h3>
       <TypeList view={view} rows={view.byType.computed} kind="computed" />
       <h3 className="text-sm font-medium text-gray-700">{t('costs.types.real')}</h3>
       <TypeList view={view} rows={view.byType.real} kind="real" />
-      <Models view={view} />
+      <Models view={view} allTo={modelsTo} />
       <Quantities view={view} />
     </section>
   );
