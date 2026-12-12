@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.outbox.bodies import ITEM_KINDS
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -71,3 +72,18 @@ def test_receipt_constraints(
             " VALUES (%s, 1, %s, %s, %s, %s, %s)",
             (DEVICE, kind, digest, status, error, AT),
         )
+
+
+def test_every_item_kind_of_the_contract_has_a_receipt(migrated_db: HubDatabase) -> None:
+    """`20261212181624_outbox_receipt_relay_key` (ADR-538 section 3a): the receipt check names every outbox item kind,
+    `relay_key` of the central model relay among them."""
+    assert "relay_key" in ITEM_KINDS
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        for seq, kind in enumerate(ITEM_KINDS, start=1):
+            writer.execute(
+                "INSERT INTO hub.outbox_receipt (device_id, origin_seq, item_kind, item_sha256, status, error,"
+                " received_at) VALUES (%s, %s, %s, %s, 'ok', NULL, %s)",
+                (DEVICE, seq, kind, bytes(32), AT),
+            )
+        stored = writer.execute("SELECT item_kind FROM hub.outbox_receipt ORDER BY origin_seq").fetchall()
+    assert [kind for (kind,) in stored] == list(ITEM_KINDS)

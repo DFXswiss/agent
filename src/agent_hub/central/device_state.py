@@ -29,7 +29,9 @@ every active device (`api` 2 since step P2: the function `measurement` and the f
 - `platform_head` - for a central executor: the `seq` of the hub's stored platform-log head (absent while the hub
   stores none). An executor whose verified copy is behind it waits with a hand-over whose sender its copy shows
   decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
-  refuses only at this head (`agent_runner.central.renewals.behind`).
+  refuses only at this head (`agent_runner.central.renewals.behind`);
+- `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
+  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import renewals, store
+from agent_hub.central import relay, renewals, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.platform import log as platform_log
@@ -107,18 +109,23 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     platform = store.is_platform_device(request.connection, request.device_id)
     executor = platform and store.is_executor(request.connection, request.device_id, root)
     head = platform_log.stored_head(request.connection) if executor else None
-    return {
-        "central": {
-            "api": API,
-            "functions": store.functions(request.connection, request.device_id, root),
-            "executor": executor,
-            "certificates": store.valid_certificates(request.connection, root) if platform else [],
-            "operations": _operations(request) if executor else [],
-            "routed": _routed(request) if platform else [],
-            "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
-            **({} if head is None else {"platform_head": head.seq}),
-        }
+    window = request.config.device_online_seconds
+    online = relay.Online(request.now, window)
+    section: dict[str, Any] = {
+        "api": API,
+        "functions": store.functions(
+            request.connection, request.device_id, root, now=request.now, online_seconds=window
+        ),
+        "executor": executor,
+        "certificates": store.valid_certificates(request.connection, root) if platform else [],
+        "operations": _operations(request) if executor else [],
+        "routed": _routed(request) if platform else [],
+        "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
+        **({} if head is None else {"platform_head": head.seq}),
     }
+    if executor and relay.serves(request.connection, request.device_id, root, online):
+        section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
+    return {"central": section}
 
 
 SECTION = Section(fields=("central",), provide=provide)
