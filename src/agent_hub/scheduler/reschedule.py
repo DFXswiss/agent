@@ -78,13 +78,13 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
                 runtime = runtimes[str(task_id)]
                 running = load.with_runtime(connection, owned, runtime)
-                pick, pinned = load.pinned(running, pins[str(task_id)])
+                pick, preferred = load.pinned(running, pins[str(task_id)])
                 # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
                 avoid = health.avoided(connection, session_id)
                 if owned and not running:
                     decision: Decision = load.no_runtime(cast(str, runtime))
                 elif pick:
-                    decision = choose(pick, now=now, pinned=pinned, avoid=avoid)
+                    decision = choose(pick, now=now, preferred=preferred, avoid=avoid)
                 else:
                     decision = load.without_device(connection, wg)
                 if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:

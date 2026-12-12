@@ -39,7 +39,8 @@
     `overflowed_sessions` whatever is offered or refused (`start_failures.overflowed_sessions`), and the runner
     restores none of their checkpoints, cached ones included.
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
-  workgroup on this device; a subagent has none) and `task_closed: true` while its task is closed (the runner deletes
+  workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
+  subagent has none) and `task_closed: true` while its task is closed (the runner deletes
   the task's work VMs at once, ADR-080 section 5, and starts the wipe of the task from the device, ADR-776).
   `orchestrator_kept: true` on the main session of a hosted orchestrator's task (`hosted.keeps_on_suspend`, ADR-320
   section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM.
@@ -64,8 +65,9 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
-- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` and while its mark `release_requested` is open
-  and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` - or, whatever the gate says, for a request of
+  the queue rule of ADR-953 (`agent_hub.capacity.marks.QUEUE_MARK_SQL`) - and while its mark `release_requested` is
+  open and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
   moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
@@ -95,6 +97,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.models import access
 from agent_hub.operations import remote
+from agent_hub.scheduler import load
 from agent_hub.sessions import controls, prompts
 from agent_hub.sessions.derive import STOPPING
 
@@ -168,11 +171,12 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
-    """`release` of each main session the hub asks to release (behind the gate), and the main sessions whose prompts
-    the hub holds back for a move (module docstring; with the gate off only one `stopping` for a move,
-    `marks.held`)."""
+    """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
+    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
+    sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
+    move, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
-    releases = marks.listing(request.connection, ids) if request.config.capacity_move else {}
+    releases = marks.listing(request.connection, ids, gate=request.config.capacity_move)
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]
@@ -204,7 +208,8 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
     if row[18]:
         # a test workgroup (ADR-112): a fresh VM of the task's own, never a chosen one, outside the VM limit
         item["vm_dedicated"] = True
-    elif row[10] is not None:
+    elif row[10] is not None and load.task_pin(request.connection, row[1]) is not None:
+        # only an operator's stored choice counts (rule E-78 point 6, `load.task_pin`)
         item["vm_id_pref"] = row[10]
     if row[13]:
         item["task_closed"] = True

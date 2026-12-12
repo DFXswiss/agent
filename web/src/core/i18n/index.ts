@@ -12,6 +12,7 @@ export { errorMessage, type ErrorCatalog, type ErrorMessage, type ErrorText } fr
 export {
   formatClock,
   formatCompact,
+  formatCompactCount,
   formatEventTime,
   formatMoney,
   formatNumber,

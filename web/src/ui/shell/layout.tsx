@@ -2,8 +2,9 @@
 // header, navigation, the banners (connection, an orchestrator on another computer, session renewal, recovery
 // reminder), the sub-navigation of the current page's category (`CategoryNav`, ADR-642), the screen and the footer.
 // Responsive layout of 06-web.md section 12.1: below `md` a bottom navigation (hidden while the on-screen keyboard is
-// open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a navigation row,
-// from `lg` a left sidebar. Routes that need an unlocked identity send a locked or anonymous browser to
+// open; the page is then padded by the keyboard's height so a composer can stay above it), from `md` a narrow left
+// column with the icon rail, from `lg` the full left sidebar in that column; from `md` the notices and the screen sit
+// in the content column next to it. Routes that need an unlocked identity send a locked or anonymous browser to
 // `/login?next=…`; inside `/o/:org` the org becomes the active one (its live channel runs), outside an org path the
 // landing org does when none is active yet (`AppSession.landingOrg`, KOR-68); the user's own name is
 // written into it once its log is verified if the user has none there yet (ADR-073, `ensureOwnNameOnce`), an admin's
@@ -99,17 +100,17 @@ export function Layout() {
   const docked = unlocked && keyboard === 0;
   return (
     <div
-      className={`grid min-h-screen grid-cols-[4rem_minmax(0,1fr)] grid-rows-[4rem_auto_auto_minmax(0,1fr)] bg-gray-50 sm:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-[4rem_auto_minmax(0,1fr)] ${docked ? 'pb-14 md:pb-0' : ''}`}
+      className={`grid min-h-screen grid-cols-[4rem_minmax(0,1fr)] grid-rows-[4rem_auto_auto_minmax(0,1fr)] bg-gray-50 sm:grid-cols-[10rem_minmax(0,1fr)] md:grid-cols-[4.5rem_minmax(0,1fr)] md:grid-rows-[4rem_auto_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)] ${docked ? 'pb-14 md:pb-0' : ''}`}
       style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}
       data-testid="shell.layout"
       data-keyboard={keyboard}
     >
       <SkipLink />
       <Header />
-      <div className="col-span-2 row-start-3 min-h-0 min-w-0 bg-white lg:col-span-1 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:border-r lg:border-gray-200 lg:[&>nav]:border-r-0">
+      <div className="col-span-2 row-start-3 min-h-0 min-w-0 bg-white md:col-span-1 md:col-start-1 md:row-span-2 md:row-start-2 md:border-r md:border-gray-200 md:[&>nav]:border-r-0">
         <Nav />
       </div>
-      <div className="col-span-2 row-start-4 flex min-h-0 min-w-0 flex-col lg:col-span-1 lg:col-start-2 lg:row-start-3">
+      <div className="col-span-2 row-start-4 flex min-h-0 min-w-0 flex-col md:col-span-1 md:col-start-2 md:row-start-3">
         {unlocked && <ConnectionBanner />}
         {unlocked && <RemoteAgentBanner />}
         <RenewalNotice />

@@ -47,6 +47,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   happened (`wake`): `started` (a session was started for it), `live` (the newest main session lives and takes it),
   `waits` (it waits for the next session; when another writer holds the task row, nothing is kept and the device
   reports the conflict again with its next tick) or `told` (this conflict was told already, nothing kept).
+- **Live** (PR-LIST-OPEN): a report that changes what a reader is shown of a link - its first report, another state,
+  another conflict, or a state the hub no longer called current read again (`_shown_anew`) - sends the frame
+  `pr_watch` `{wg_id, epoch, tag, watch}` after the commit, only to the readers of the link's workgroup, so an open
+  "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
+  only confirms a current state and the report of a closed task's link (it changes no stored state) send nothing.
 - **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
   false` - except a link whose auto-merge outcome is pending (below), which stays assigned until the device reported
   that outcome; its report only decides auto-merge and renews the link's `polled_at` (so it moves to the end of the
@@ -494,10 +499,14 @@ def _one(
     told_key: str | None = None
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
-            "SELECT conflict_key FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch"
+            " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (item.wg_id, item.epoch, item.tag),
         ).fetchone()
         told_key = _watch(connection, item, now)
+        # the live frame of a kept state the report changed (PR-LIST-OPEN); a closed task's stored state stays as it was
+        if _shown_anew(previous, item, now):
+            _frame(connection, effects, scope.org_id, item, now)
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
         _polled(connection, item, now)
     merged: list[str] = []
@@ -524,6 +533,32 @@ def _one(
     for event in events:
         _audit(connection, device, item, scope, event=event, now=now)
     return answer, events, merged
+
+
+FRAME = "pr_watch"
+"""The live frame of a link whose kept state a report changed (module docstring, "Live"; contracts/changes/
+PR-LIST-OPEN.md): `{wg_id, epoch, tag, watch}`, only to the readers of the link's workgroup."""
+
+
+def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
+    """Whether the report changes what a reader is shown of the link (`watch`): a first report, another state, another
+    conflict, or a state the hub no longer called current read again; a `checking` of a stored state changes nothing
+    of it (only the assignment order), and a report that only confirms a current state sends nothing."""
+    if previous is None:
+        return True
+    if item.state == "checking":
+        return False
+    key = item.conflict_key if item.state == "conflict" else None
+    stale = cast(datetime, previous[2]) < now - timedelta(seconds=CURRENT_S)
+    return bool(previous[1] != item.state or previous[0] != key or stale)
+
+
+def _frame(connection: Connection, effects: Effects, org_id: UUID, item: Item, now: datetime) -> None:
+    """The `pr_watch` frame of the link with its `watch` as the list serves it, sent after the commit (`effects`)."""
+    key = (item.epoch, item.tag)
+    shown = watches(connection, UUID(item.wg_id), [key], now=now).get(key)
+    data = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "watch": shown}
+    effects.org_frame(org_id, FRAME, data, wg_id=item.wg_id)
 
 
 def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:

@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
+from agent_platform.deviceretire import retired_devices
 from agent_platform.errors import PlatformError
 from agent_platform.hub import anon_request, lookup_body, segment
 from agent_runner.crypto import agent as agent_crypto
@@ -149,6 +150,8 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
     state = log.state
     names = account.names(org)
     me = state.member(account.user_id)
+    # ADR-1006 C6: a device the hub marks retired is in no list or count, although the log still names it
+    retired = retired_devices(account, org)
     members = [
         {
             "principal_id": p.id,
@@ -160,8 +163,9 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
             "name_given_by": names.sources.get(p.id, {}).get("by"),
         }
         for p in sorted(state.principals.values(), key=lambda p: p.joined_seq)
-        if p.active
+        if p.active and not (p.kind == DEVICE and p.id in retired)
     ]
+    devices = [p.id for p in state.principals.values() if p.kind == DEVICE and p.id not in retired]
     workgroups = [
         {
             "wg_id": wg.id,
@@ -172,9 +176,7 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
             "my_access": state.wg_access(account.user_id, wg.id),
             # read only because the user is an admin of the org (ADR-058), not by an own grant
             "my_access_inherited": state.inherited(account.user_id, wg.id),
-            "devices": sorted(
-                p.id for p in state.principals.values() if p.kind == DEVICE and state.assigned(p.id, wg.id)
-            ),
+            "devices": sorted(device for device in devices if state.assigned(device, wg.id)),
         }
         for wg in sorted(state.workgroups.values(), key=lambda wg: wg.created_seq)
     ]
@@ -199,7 +201,9 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
         "role": None if me is None else me.role,
         "members": members,
         "workgroups": workgroups,
-        "org_devices": sorted(p.id for p in state.principals.values() if state.org_assigned(p.id)),
+        "org_devices": sorted(
+            p.id for p in state.principals.values() if state.org_assigned(p.id) and p.id not in retired
+        ),
         "open_invites": invites,
         **({"invites": invite_states(account, org, state, names)} if me is not None and me.role == "admin" else {}),
     }
@@ -856,13 +860,6 @@ def device_unassign_org(account: Account, org: str, device: str) -> dict[str, An
 # --- placement (ADR-075 section 6) ---
 
 
-def _placement_ids(device: str | None, vm: str | None) -> None:
-    if (device is not None and not is_uuid7(device)) or (
-        vm is not None and (device is None or not VM_ID.fullmatch(vm))
-    ):
-        raise PlatformError("invalid_argument")
-
-
 def _shown_placement(answer: dict[str, Any], name: str = "placement") -> dict[str, Any] | None:
     placement = answer.get(name)
     if placement is not None and not isinstance(placement, dict):
@@ -870,25 +867,20 @@ def _shown_placement(answer: dict[str, Any], name: str = "placement") -> dict[st
     return None if placement is None else {"device_id": placement.get("device_id"), "vm_id": placement.get("vm_id")}
 
 
-def wg_placement(
-    account: Account, wg: str, device: str | None, vm: str | None, auto: bool, *, vm_per_task: bool | None = None
-) -> dict[str, Any]:
-    """The workgroup's default device and VM for new tasks: shown without options, set with `--device [--vm]`,
-    cleared (automatic choice) with `--auto`; `--vm-per-task on|off` marks a test workgroup whose every task runs in a
-    fresh VM of its own (ADR-112) - alone it keeps the default device as it is. Printed with the hub's
-    `effective_placement` (the default as new tasks get it) and `default_stale` (KONZEPT E-58: the hub decides)."""
-    if not is_uuid7(wg) or (auto and device is not None):
+def wg_placement(account: Account, wg: str, auto: bool, *, vm_per_task: bool | None = None) -> dict[str, Any]:
+    """The workgroup's placement: shown without options; `--auto` clears a default device stored before rule E-78
+    (the hub never applies one any more and refuses a new one, `placement_forbidden`); `--vm-per-task on|off` marks a
+    test workgroup whose every task runs in a fresh VM of its own (ADR-112), which clears such a default as well.
+    Printed with the hub's `effective_placement` (always null now) and `default_stale` (KONZEPT E-58: the hub
+    decides)."""
+    if not is_uuid7(wg):
         raise PlatformError("invalid_argument")
-    _placement_ids(device, vm)
     target = f"/v1/workgroups/{segment(wg)}/placement"
     extra = {} if vm_per_task is None else {"vm_per_task": vm_per_task}
-    if device is None and not auto:
+    if not auto and not extra:
         answer = account.call("GET", target)
-        if extra:
-            current = _shown_placement(answer) or {"device_id": None, "vm_id": None}
-            answer = account.call("PUT", target, {**current, **extra})
     else:
-        answer = account.call("PUT", target, {"device_id": device, "vm_id": vm, **extra})
+        answer = account.call("PUT", target, {"device_id": None, "vm_id": None, **extra})
     return {
         "wg_id": wg,
         "placement": _shown_placement(answer),

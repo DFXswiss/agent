@@ -2,8 +2,10 @@
 
 A device has **failed** while it is offline (no `device_presence` row of a connection that has not ended with a fresh
 heartbeat, `agent_hub.stream.presence`) and `device.offline_since` lies
-`AGENT_HUB_DEVICE_FAILOVER_SECONDS` or more back (`agent_hub.stream.presence` sets it). `sweep(context)` runs every
-15 s in every hub process (job `failover.sweep`):
+`AGENT_HUB_DEVICE_FAILOVER_SECONDS` or more back (`agent_hub.stream.presence` sets it). A retired device
+(`retired_at`, ADR-1006, `agent_hub.platform.retire`) has failed at once, whatever its presence and the failover
+seconds say: it never comes back. `sweep(context)` runs every 15 s in every hub process (job `failover.sweep`) and
+once right after a retirement (signal `device.retired`, `agent_hub.scheduler.signals`):
 
 1. **Back in time.** An interrupted live session whose device is online again is no longer interrupted
    (`interruption_ended_at`, audit `session.interruption_ended`; locked `SKIP LOCKED`); its task derives as before.
@@ -20,7 +22,9 @@ heartbeat, `agent_hub.stream.presence`) and `device.offline_since` lies
    - **Closed task, or main session elsewhere:** its sessions there end `stopped` with `device_failed` (no successor;
      the main session may ask for new subagents).
    - **Main session there:** `target` chooses another device; without one nothing more happens (the task waits, the
-     next sweep tries again). With one, `move` ends every live session of the task there `stopped`/`device_failed`,
+     next sweep tries again) - unless the device is retired: then the task's sessions there end as in the point
+     before (`end_all`), the task waits for no device that never returns. With one, `move` ends every live session
+     of the task there `stopped`/`device_failed`,
      ends their operations (`end_operations`) and creates the successor on the chosen device
      (`agent_hub.sessions.failover`).
    - Every device whose sessions ended gets the hint `reconcile` (dropped while it is offline): one that connects right
@@ -70,12 +74,14 @@ RECONCILE_HINT = "reconcile"
 
 @dataclass(frozen=True)
 class Failed:
-    """A failed device: its kind, owning organization (org devices) and since when it is offline."""
+    """A failed device: its kind, owning organization (org devices), since when it is offline (for a retired device
+    that never reported an offline time: its retirement) and whether it is retired (ADR-1006)."""
 
     device_id: str
     kind: str
     owner_org: str | None
     offline_since: datetime
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,12 +102,16 @@ def failed_devices(
     """The failed devices by ID (module docstring); `lock` holds their rows `FOR UPDATE SKIP LOCKED`, so a device
     that is connecting (its connect holds the row) counts as not failed in this transaction."""
     found = connection.execute(
-        "SELECT d.id, d.kind, d.owner_org, d.offline_since FROM hub.device d WHERE d.offline_since <= %s"
+        "SELECT d.id, d.kind, d.owner_org, COALESCE(d.offline_since, d.retired_at), d.retired_at IS NOT NULL"
+        " FROM hub.device d WHERE d.retired_at IS NOT NULL OR (d.offline_since <= %s"
         " AND NOT EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = d.id AND p.disconnected_at IS NULL"
-        " AND p.last_heartbeat_at > %s)" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        " AND p.last_heartbeat_at > %s))" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
         (now - timedelta(seconds=failover_seconds), load.online_after(now, online_seconds)),
     ).fetchall()
-    return {str(row[0]): Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), row[3]) for row in found}
+    return {
+        str(row[0]): Failed(str(row[0]), row[1], None if row[2] is None else str(row[2]), row[3], bool(row[4]))
+        for row in found
+    }
 
 
 def _task(connection: Connection, task_id: UUID) -> TaskRow | None:
@@ -169,6 +179,16 @@ def end(connection: Connection, task: TaskRow, session: Live, now: datetime, eff
     )
 
 
+def end_all(connection: Connection, task: TaskRow, sessions: list[Live], now: datetime, effects: Effects) -> None:
+    """End the sessions without a successor (module docstring, point 2: a closed task, a main session elsewhere, or
+    a retired device without another one): each `stopped`/`device_failed` with its prompts carried over without a new
+    session, then their operations."""
+    for session in sessions:
+        end(connection, task, session, now, effects)
+        prompts.carry_over(connection, task, session.id, now, effects, by_device=False, create=False)
+    end_operations(connection, [session.id for session in sessions], now, effects)
+
+
 def end_operations(connection: Connection, session_ids: list[UUID], now: datetime, effects: Effects) -> int:
     """The operations of the ended sessions (ADR-087 section 4): every one `accepted` or `executing` ends `failed` with
     `device_failed` and frees its dedupe slot (its outcome on the lost device is unknown; a test run is cancelled), and
@@ -231,7 +251,7 @@ def target(
                 found.runtime,
             )
         return None
-    decision = choose(found.candidates, now=now, pinned=found.pinned)
+    decision = choose(found.candidates, now=now, preferred=found.preferred)
     return decision if isinstance(decision, Placement) else None
 
 
@@ -296,16 +316,18 @@ def handle(connection: Connection, task_id: UUID, now: datetime, settings: tuple
     moved = False
     if task.state == "closed" or main is None:
         ended = lost
-        for session in lost:
-            end(connection, task, session, now, effects)
-            prompts.carry_over(connection, task, session.id, now, effects, by_device=False, create=False)
-        end_operations(connection, [session.id for session in lost], now, effects)
+        end_all(connection, task, ended, now, effects)
     else:
-        placement = target(connection, task, failed[str(main.device_id)], now, online)
+        source = failed[str(main.device_id)]
+        placement = target(connection, task, source, now, online)
         if placement is not None:
             ended = [item for item in lost if item.device_id == main.device_id]
             move(connection, task, main, ended, placement=placement, now=now, effects=effects, plan=planned)
             moved = True
+        elif source.retired:
+            # ADR-1006: a retired device never comes back, so the task does not wait for it
+            ended = [item for item in lost if item.device_id == main.device_id]
+            end_all(connection, task, ended, now, effects)
     for device in sorted({str(item.device_id) for item in ended}):
         # a device that connects right after the commit learns at once that these sessions ended
         effects.hint(device, RECONCILE_HINT, {})

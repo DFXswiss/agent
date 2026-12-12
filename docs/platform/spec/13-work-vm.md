@@ -709,7 +709,9 @@ machine-id at first boot (cloud-init new instance-id).
   `workvm.request` or `browser.open` ends `failed` with `device_short`, an implicit start is cancelled; 05-runner.md
   §6.7), another turn runs to its end and the task moves right after it -, a new subagent starts there and a test run
   runs there (§12.2a). The move ends the task's work VMs on the old device, running and stopped ones (`session_ended`);
-  the next session requests new ones.
+  the next session requests new ones. Without that gate one case moves as well (ADR-953 decision 4): a start that
+  has waited 600 s, before the runner's time-out of 900 s, moves its task to a device with room, at most once in 30
+  minutes; without room anywhere it keeps waiting and the task's audit row `task.queue_wait` says why.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped. An idle VM (no
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
   (`workvm.state` `stopped`, reason `idle`; the chat line "Arbeits-VM angehalten, ungenutzt – startet bei Bedarf
@@ -825,7 +827,9 @@ machine-id at first boot (cloud-init new instance-id).
   `failed` when it left the queue without a VM; `workvm_id=none` before a VM was known) and writes the audit row
   `runner.alert` `{alert: "workvm_start_wait", value: <seconds>}` with target the work VM; `agent-runner doctor` fails
   `workvm_queue` while a request has waited longer than 60 s (its mirror row goes once it got its slot: the clone and
-  boot that follow are no wait). Both are the release's operational check (runbooks/work-vms.md §4).
+  boot that follow are no wait); with `stuck` it reports `granted_s`, the time since the queue last granted a request
+  its VM, and the runner release's preflight - not the device - lets a queue that granted within 900 s pass as normal
+  load (ADR-953 decision 2). Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (too few cores really idle, 05 §3.8; before Release 44 the 1-minute load over
   the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool

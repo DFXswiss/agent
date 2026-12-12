@@ -31,13 +31,15 @@ FILE: dict[str, Any] = {
     "schema": "features/v1",
     "features": {
         "work_management": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "device_retirement": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "multi_agent": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
-ON = frozenset({"work_management", "multi_agent"})
+ON = frozenset({"work_management", "device_retirement", "multi_agent"})
 """The features on in `dev` and for a hub outside the three environments."""
-PUBLISHED_ON = {"work_management": True, "multi_agent": True}
-PUBLISHED_OFF = {"work_management": False, "multi_agent": False}
+DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
+PUBLISHED_ON = {"work_management": True, "device_retirement": True, "multi_agent": True}
+PUBLISHED_OFF = {"work_management": False, "device_retirement": False, "multi_agent": False}
 
 
 def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) -> dict[str, Any]:
@@ -60,9 +62,13 @@ def test_the_versioned_file_switches_work_management_on_in_dev_and_locally_only(
     """The decision of ADR-906 section 11: DEV on, STG off, production off; a hub outside the three is on."""
     found = features.load()
     assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
-    environments = {"dev": True, "stg": False, "prd": False, "local": True}
-    assert found.switches == {"work_management": environments, "multi_agent": environments}
-    assert {name: found.of(name).enabled(features.WORK_MANAGEMENT) for name in features.ENVIRONMENTS} == environments
+    assert found.switches == {
+        "work_management": DEV_AND_LOCAL,
+        "device_retirement": DEV_AND_LOCAL,
+        "multi_agent": DEV_AND_LOCAL,
+    }
+    for feature in (features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.MULTI_AGENT):
+        assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == DEV_AND_LOCAL
 
 
 def test_the_versioned_file_switches_multi_agent_on_in_dev_and_locally_only() -> None:
@@ -77,6 +83,15 @@ def test_the_versioned_file_switches_multi_agent_on_in_dev_and_locally_only() ->
     assert features.MULTI_AGENT in features.FEATURES
 
 
+def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_only() -> None:
+    """ADR-1006 C1: the retirement of a device is on in DEV and for a local hub, off in STG and production; it names
+    no sealed event kind."""
+    assert features.DEVICE_RETIREMENT == "device_retirement"
+    assert features.FEATURES == ("work_management", "device_retirement", "multi_agent")
+    assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
+    assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+
+
 def test_switches_of_an_environment() -> None:
     found = features.parse(FILE)
     on, off = found.of("dev"), found.of("prd")
@@ -86,6 +101,8 @@ def test_switches_of_an_environment() -> None:
     assert off.published() == PUBLISHED_OFF
     assert not on.enabled("unknown")
     assert features.OFF.published() == PUBLISHED_OFF
+    one = features.parse(changed(("features", "device_retirement", "environments", "dev"), False)).of("dev")
+    assert one.published() == {"work_management": True, "device_retirement": False, "multi_agent": True}
     with pytest.raises(FeaturesInvalid, match="'qa' is no environment"):
         found.of("qa")
 
@@ -98,7 +115,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("schema",), drop=True), "features file misses keys: schema"),
         (changed(("schema",), "features/v2"), "schema must be features/v1"),
         (changed(("features",), []), "features must be an object"),
-        (changed(("features",), {}), "features misses keys: multi_agent, work_management"),
+        (changed(("features",), {}), "features misses keys: device_retirement, multi_agent, work_management"),
+        (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "multi_agent"), drop=True), "features misses keys: multi_agent"),
         (changed(("features", "other"), {}), "features has unknown keys: other"),
         (changed(("features", "work_management"), True), "features.work_management must be an object"),
@@ -145,6 +163,7 @@ def test_load_reads_the_file_and_refuses_what_it_cannot_read(tmp_path: Path) -> 
     assert features.load(path).of("prd").enabled("work_management")
     assert features.switches("https://agent.example.org", path) == Switches("prd", frozenset({"work_management"}))
     assert not features.load(path).of("prd").enabled("multi_agent")
+    assert features.switches("https://dev-agent.example.org", path) == Switches("dev", ON)
     assert features.switches("https://stg-agent.example.org", path) == Switches("stg")
 
 
@@ -176,7 +195,9 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     # the file is the switch: another file, another answer for the same host
     path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
-    assert load_config(hub_environ(), features_path=path).features == Switches("local", frozenset({"multi_agent"}))
+    assert load_config(hub_environ(), features_path=path).features == Switches(
+        "local", frozenset({"device_retirement", "multi_agent"})
+    )
 
 
 def test_a_feature_file_out_of_form_stops_the_start(tmp_path: Path) -> None:

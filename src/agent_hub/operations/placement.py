@@ -8,10 +8,10 @@ global audit lock (`agent_hub.operations.register`), so two registrations never 
   alone, and always stays with its parent; so does a child of a task that holds a dedicated Mac (ADR-325: the Mac is
   in the stock of the parent's device and steered by its runner; the same condition as the release decision of
   ADR-631 section 5 uses);
-- otherwise the candidates are the scheduler's for the task (`agent_hub.scheduler.load.inputs` with the task's pin and
-  its owner) that are eligible as the scheduler judges them (`agent_hub.capacity.room.eligible`: online, with the keys
-  of the workgroup's scope and the owner's credential key, paid, with a fresh load score and a free place), in
-  scheduler order (the lowest load score first);
+- otherwise the candidates are the scheduler's for the task (`agent_hub.scheduler.load.inputs` with its owner; a
+  device chosen for the task by hand binds no child to it, rule E-78 point 6) that are eligible as the scheduler
+  judges them (`agent_hub.capacity.room.eligible`: online, with the keys of the workgroup's scope and the owner's
+  credential key, paid, with a fresh load score and a free place), in scheduler order (the lowest load score first);
 - the parent's device is kept while it is a candidate that has **room** for the child - which says that it is not
   **short** either: a short device's capacity warning is on (`agent_hub.capacity.room.is_short`), and a device whose
   warning is on has no room;
@@ -88,15 +88,7 @@ def device_for(connection: Connection, task: TaskRow, parent_device: UUID, now: 
     if _bound(connection, task):
         return parent_device
     # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
-    found = load.inputs(
-        connection,
-        task.wg_id,
-        now,
-        online_seconds,
-        pin=load.task_pin(connection, task.id),
-        owner=task.owner_id,
-        task=task.id,
-    )
+    found = load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id)
     ordered = [item for item, _fit in capacity_room.eligible(found.candidates, now)]
     own = str(parent_device)
     for item in ordered:

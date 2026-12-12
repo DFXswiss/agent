@@ -30,8 +30,9 @@ creation to its close, or to now while it is open). After a lost answer (`hub_un
 the task exists; the
 tool does not resend on its own.
 
-ADR-075: `task create --device [--vm]` sends the chosen device and VM (`placement`; without one the workgroup's
-default or the automatic choice applies), and the task is created even when no device has room (it waits
+ADR-075: `task create --device [--vm]` sends the chosen device and VM (`placement`; only a platform operator may name
+one, rule E-78, and it is a preference the hub leaves when the device cannot take the task; without one the automatic
+choice applies), and the task is created even when no device has room (it waits
 `scheduling` with a reason). Without a choice, an admin's task in a workgroup without an assigned device first
 assigns the first certified platform candidate (`ensure_device`, rule E-05, ADR-079; `assigned_device` in the answer),
 as the web client does. `task show` prints the device and VM of the main session and, while the task waits, its
@@ -94,6 +95,7 @@ from urllib.parse import urlencode
 from agent_platform import attachments, customfields, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
+from agent_platform.deviceretire import retired_devices
 from agent_platform.diagnose import WAITING, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
@@ -194,8 +196,8 @@ def _seal(
 
 
 AUTOMATIC = "automatic"
-"""`placement` of `POST /v1/tasks` for `task create --auto`: the platform chooses, the workgroup default does not apply
-(the composer's "Automatic", ADR-075 addendum E-58)."""
+"""`placement` of `POST /v1/tasks` for `task create --auto`: the platform chooses (the same as no choice since a
+workgroup has no default device, rule E-78; ADR-075 addendum E-58)."""
 
 
 def _placement(device: str | None, vm: str | None, auto: bool = False) -> dict[str, str] | str | None:
@@ -211,9 +213,13 @@ def _placement(device: str | None, vm: str | None, auto: bool = False) -> dict[s
 def ensure_device(account: Account, org: str, wg: str) -> str | None:
     """Rule E-05 (ADR-079 section 4): an admin's task in a workgroup without an assigned device first assigns the first
     certified platform candidate, as the web client does before sending (`ensureDevice`); the device, or None when one
-    is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked)."""
+    is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked).
+    A device the hub marks retired (ADR-1006) counts as none: it never takes a session again."""
     state = account.org_log(org).state
-    if any(state.assigned(principal, wg) for principal in state.principals) or not state.is_admin(account.user_id):
+    if not state.is_admin(account.user_id):
+        return None
+    assigned = {principal for principal in state.principals if state.assigned(principal, wg)}
+    if assigned and assigned - retired_devices(account, org):
         return None
     try:
         return str(device_assign(account, wg)["device_id"])
@@ -248,8 +254,9 @@ def task_create(
     with the chosen GitHub
     identity, working modes and model, if any - `model_id` None: the person's default, ADR-641; the answer names it;
     without a device choice an admin's workgroup without a device gets one first,
-    `ensure_device`). `auto` names "automatic" instead of a device: the platform chooses and the workgroup default
-    does not apply (only without a device: the command line refuses both together). `title` replaces the title derived
+    `ensure_device`). A device is a platform operator's preference (rule E-78; anyone else gets
+    `placement_forbidden`). `auto` names "automatic" instead of a device: the platform chooses (only without a device:
+    the command line refuses both together). `title` replaces the title derived
     from the prompt and `analysis` makes it an analysis task
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
@@ -734,10 +741,10 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     }
 
 
-def titles(account: Account, org: str, wg: str) -> dict[str, str]:
-    """The verified titles of the workgroup's tasks (the newest `task.meta` of each task wins; one reader with the
-    main agents' names, `agentnames.read_names`)."""
-    return read_names(account, org, wg).titles
+def titles(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, str]:
+    """The verified titles of the workgroup's tasks, of `task` alone when given (the newest `task.meta` of each task
+    wins; one reader with the main agents' names, `agentnames.read_names`)."""
+    return read_names(account, org, wg, task).titles
 
 
 def _rows(account: Account, wg: str, query: dict[str, Any], extra: str = "") -> tuple[list[Any], Any]:

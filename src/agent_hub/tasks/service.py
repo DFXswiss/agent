@@ -7,15 +7,15 @@ otherwise). One transaction (03-api.md section 4.6.1 step 3): the events through
 decision (device and `estimate_ms` and the task `starting`, or the task stays `scheduling` with a waiting reason of
 03-api.md section 4.6.2), the audit row `task.create`. The task is always created (ADR-075 section 7): a workgroup
 without any active assigned device waits with `no_device` or `platform_access_required`. An optional `placement`
-(else the workgroup default; `"automatic"`: none, the scheduler chooses) is checked and stored with the task
-(`agent_hub.placement.service`: `403 placement_forbidden`, `409 placement_invalid`). The main session is triggered by
-the creating user (`triggered_by`, ADR-083 section 2). Creating a task notifies nobody: the creator sees the waiting
-reason with the task (a workgroup without devices may receive many tasks at once); `prompt.waiting_for_device` is only
-sent for follow-ups and when a device goes offline.
+(only from a platform operator, a preference, rule E-78; `"automatic"` and none: the scheduler chooses) is checked
+and stored with the task (`agent_hub.placement.service`: `403 placement_forbidden`, `409 placement_invalid`). The
+main session is triggered by the creating user (`triggered_by`, ADR-083 section 2). Creating a task notifies nobody:
+the creator sees the waiting reason with the task (a workgroup without devices may receive many tasks at once);
+`prompt.waiting_for_device` is only sent for follow-ups and when a device goes offline.
 After the commit: the event announcement, the hint `session.start`, the `task`/`session` frames and `task.state`.
 Idempotency over `task_id`: the same request again (same workgroup, owner, GitHub identity, byte-identical events and,
-when the request names one, the same stored `placement` - none for `"automatic"`; without one the stored workgroup
-default is not compared)
+when the request names one, the same stored `placement` - none for `"automatic"`; without one the stored choice
+is not compared)
 answers the current state of the task with `replayed: true`; anything else under a known `task_id` is
 `409 id_conflict`. An optional `github_identity` (ADR-078 section 3) must be usable by the caller for a task of the
 workgroup - an own record, or a company record of the workgroup's organization enabled for the workgroup and never in a
@@ -360,7 +360,7 @@ def _placed(
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107). A pinned program that not every runner runs places only on a device that announces its runtime
     (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
-    pin = placement.for_new_task(connection, wg_id, requested)
+    pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
     runtime = None if combination is None else combination.runtime_feature
@@ -536,12 +536,12 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
-        placement.store_for_new_task(connection, task_id, pin)
         if pinned is not None:
             pinning.store(connection, task_id, pinned, now)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
+        placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
         _choose_modes(
             context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects

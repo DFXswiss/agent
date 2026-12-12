@@ -5,7 +5,7 @@
 // (`GET .../pr-links?task=`, again when `pr_links` or `pr_open` changes - a new, removed or ended link) - never the
 // links of the whole workgroup. The states are
 // read lazily – only for the entries on the screen (the window of a group), batched into one device request, and never
-// for a link the hub knows as merged or closed. At most `LINE_MAX` links are named (ADR-086 section 1), the rest of the
+// for a link the hub knows as merged or closed; the state the platform keeps (`watch`) shows meanwhile (PR-LIST-OPEN). At most `LINE_MAX` links are named (ADR-086 section 1), the rest of the
 // hub's number are counted with a link to the task's "Pull requests" tab (the windowed list of all of them).
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -44,10 +44,10 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const { pull, wg, taskId: task } = link;
-  const { display } = usePull({ org, wg, task }, pull, endedOf(link));
+  const { display } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const state = stateOf(display);
-  const conflict = display.kind === 'found' ? display.conflict : null;
+  const conflict = display.kind === 'found' || display.kind === 'kept' ? display.conflict : null;
   const fix = async () => {
     setStatus({ kind: 'sending' });
     try {

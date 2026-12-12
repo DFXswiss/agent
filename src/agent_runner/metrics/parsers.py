@@ -8,7 +8,7 @@ those of macOS 27 on the runner device (fixtures under `tests/platform/runner/me
 |---|---|---|
 | `sysctl -n hw.memsize hw.ncpu kern.boottime` | `parse_sysctl` | memory bytes, CPU count, boot time (epoch seconds) |
 | `top -l 2 -n 0 -s 1` | `parse_top_idle` | idle percent of the last sample (the first one is since boot) |
-| `vm_stat` | `parse_vm_stat` | used bytes: active + wired + occupied by the compressor |
+| `vm_stat` | `parse_vm_stat` | used bytes: anonymous - purgeable + wired + occupied by the compressor |
 | `df -k <dir>` | `parse_df` | used and total bytes of the volume |
 | `netstat -ib` | `parse_netstat` | received/transmitted bytes of the active interfaces |
 | `lsof -F pn <file>...` | `parse_lsof` | the processes holding each file |
@@ -22,6 +22,15 @@ the process really holds, compressed and swapped pages included, shared and recl
 size of `ps` counts the guest memory a VZ process has mapped and touched once, which macOS does not take back, so it
 can be twice the footprint (measured: RSS 15.3 GiB, footprint 8.2 GiB for a VM of 8 GiB). `top` prints the value with
 a unit (`B`, `K`, `M`, `G`, `T`, powers of 1024) and, between two samples, a trend sign (`+`, `-`), which is ignored.
+
+`vm_stat` (ADR-953): the memory the host really uses is what macOS itself counts as used - Activity Monitor's "Memory
+Used": app memory (`Anonymous pages` less `Pages purgeable`) + wired + occupied by the compressor. The file cache
+(`File-backed pages`, active or inactive), free, speculative and purgeable pages are given back by the OS when a VM
+needs them; `memory_pressure`'s "free percentage" counts them as free as well. Until ADR-953 the reading was
+`Pages active` + wired + compressor: it counted the active file cache as used and missed inactive app memory (on a
+32 GiB platform device a work VM start waited 30 minutes at 8.3 GiB free by that reading while `memory_pressure`
+reported 70 % free; the gap of about 10 GiB is inferred to be the active file cache). A `vm_stat` without
+`Anonymous pages` keeps that former reading.
 
 `netstat -ib` counts only link-level rows (`<Link#n>`) of interfaces that are up (no `*` suffix), not loopback and
 not tunnels (`utun`, `gif`, `stf`): tunnel traffic is counted again on the interface that carries it.
@@ -149,7 +158,11 @@ def parse_vm_stat(text: str) -> int:
         if match is not None:
             pages[match.group(1)] = int(match.group(2))
     try:
-        used = pages["Pages active"] + pages["Pages wired down"] + pages["Pages occupied by compressor"]
+        held = pages["Pages wired down"] + pages["Pages occupied by compressor"]
+        if "Anonymous pages" in pages:  # the app memory of Activity Monitor: anonymous less purgeable (ADR-953)
+            used = held + max(pages["Anonymous pages"] - pages.get("Pages purgeable", 0), 0)
+        else:  # a `vm_stat` without the line (before macOS 10.9): the former reading
+            used = held + pages["Pages active"]
     except KeyError:
         raise ProbeError("vm_stat") from None
     return used * int(size.group(1))

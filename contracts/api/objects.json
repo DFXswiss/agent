@@ -426,7 +426,7 @@
             "assign",
             "automatic"
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the step a person may take while the task waits for a place to run (state scheduling): assign a device (no_device), or let the platform choose (automatic: the chosen device is full or offline, or failed while the task is pinned to it); absent for every other task and from an older hub"
+          "description": "contracts/changes/ATTENTION-STATE.md: the step a person may take while the task waits for a place to run (state scheduling): assign a device (no_device), or let the platform choose (automatic: given only for a task that still waits with placement_full or placement_offline - no longer given since rule E-78, kept for tasks stored with them - and never for device_failed); absent for every other task and from an older hub"
         },
         "attention": {
           "anyOf": [
@@ -2284,7 +2284,8 @@
         "support.people",
         "subscription.attention",
         "task.reply",
-        "skills.failed"
+        "skills.failed",
+        "monitor.alert"
       ]
     },
     "notification_ref": {
@@ -2326,6 +2327,11 @@
           "type": "string",
           "pattern": "^(joined|left):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "support.people (ADR-096): joined:<user> or left:<user>"
+        },
+        {
+          "type": "string",
+          "pattern": "^(degraded|stale|wake_cap|cost_cap|recovered)$",
+          "description": "monitor.alert (ADR-940 section 7): the event of the monitor of task_id"
         },
         {
           "type": "null"
@@ -2658,6 +2664,26 @@
           "required": [
             "setting",
             "error"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "monitor.alert (ADR-940 section 7): the event of the monitor of the task",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "degraded",
+                "stale",
+                "wake_cap",
+                "cost_cap",
+                "recovered"
+              ]
+            }
+          },
+          "required": [
+            "event"
           ],
           "additionalProperties": false
         },
@@ -3835,7 +3861,7 @@
       "additionalProperties": false
     },
     "effective_placement": {
-      "description": "the workgroup default as new tasks get it (ADR-075 section 6, KONZEPT E-58: the hub's rule alone, clients show it): null (automatic) when there is none or its device is no longer a candidate of the workgroup, the device alone when its VM is no longer a live VM of the workgroup there, else the stored default",
+      "description": "always null since rule E-78: a workgroup has no default device, and one stored before is never applied (ADR-075 section 6 as changed, KONZEPT E-58: the hub's rule alone, clients show it)",
       "anyOf": [
         {
           "$ref": "#/$defs/placement"
@@ -3847,7 +3873,7 @@
     },
     "default_stale": {
       "type": "boolean",
-      "description": "the stored default no longer holds as stored (effective_placement differs from placement)"
+      "description": "a default device stored before rule E-78 exists and is not applied (effective_placement differs from placement)"
     },
     "vm_load": {
       "type": "object",

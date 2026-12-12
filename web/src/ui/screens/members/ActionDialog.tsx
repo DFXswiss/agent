@@ -1,7 +1,8 @@
 // The confirmation dialog of every membership change (06-web.md sections 7.1-7.3): an explanation, optional inputs,
 // then the change with one line "Saving …" while it runs (plus "Attempt 2 of 3" after `seq_conflict`; key handling
 // stays out of sight, ADR-058 section 4), and its error code with "Try again" if it is refused. Exported for the
-// device screen (WEB-07: unassign and unpair).
+// device screen (WEB-07: unassign and unpair) and the retirement of a device on the platform overview (ADR-1006, with
+// sentences of its own for its refusals, `errorText`).
 import { type ReactNode, useState } from 'react';
 import { actionErrorCode, BATCH_ATTEMPTS, type SubmitProgress } from '../../../core/org/batch';
 import { useI18n } from '../../i18n';
@@ -50,10 +51,14 @@ export interface ActionDialogProps {
   readonly run: (progress: (step: SubmitProgress) => void) => Promise<unknown>;
   readonly onDone: () => void;
   readonly onClose: () => void;
+  /** What a refusal says when the caller has sentences of its own (a code outside the error catalog, e.g. a reason of
+   *  `detail`); default: the title of the error catalog. */
+  readonly errorText?: (code: string) => ReactNode;
 }
 
 export function ActionDialog(props: ActionDialogProps) {
   const { title, testId, confirmLabel, danger = false, ready = true, children, run, onDone, onClose } = props;
+  const { errorText } = props;
   const { t, error } = useI18n();
   const [view, setView] = useState<ProgressView | null>(null);
   const [code, setCode] = useState<string | null>(null);
@@ -74,10 +79,20 @@ export function ActionDialog(props: ActionDialogProps) {
     <Dialog title={title} testId={testId} busy={busy} onClose={onClose}>
       {children}
       {busy && <Progress view={view} testId={testId} />}
-      {code !== null && (
+      {code !== null && errorText === undefined && (
         <p role="alert" className="text-red-800" data-testid={`${testId}.error`} data-code={code}>
           {error(code).title}
         </p>
+      )}
+      {code !== null && errorText !== undefined && (
+        <div
+          role="alert"
+          className="flex min-w-0 flex-wrap items-center gap-x-3 text-red-800"
+          data-testid={`${testId}.error`}
+          data-code={code}
+        >
+          {errorText(code)}
+        </div>
       )}
       <div className="flex flex-wrap gap-3">
         <button

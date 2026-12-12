@@ -504,6 +504,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["since"],
     },
+    "device.retire": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["platform", "org"]}],
+            "state_before": [{"type": "string", "enum": ["pending_certification", "active", "decertified"]}],
+            "vms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "requests": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "dfx_keys": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+        },
+        "required": ["kind", "state_before", "vms", "requests", "dfx_keys"],
+    },
     "device_request.answered": {
         "properties": {
             "kind": [
@@ -788,6 +798,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "no_permission",
                         "too_large",
                         "failed",
+                        "hub_error",
                     ],
                 }
             ],
@@ -1056,6 +1067,65 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["provider", "model"],
     },
+    "monitor.delivered": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["wake_id"],
+    },
+    "monitor.run": {
+        "properties": {
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["ok", "error", "timeout"]}],
+            "error_code": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "hits": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "operations": [{"type": "integer", "minimum": 0, "maximum": 10000}],
+        },
+        "required": ["run_id", "outcome", "error_code", "hits", "operations"],
+    },
+    "monitor.state": {
+        "properties": {
+            "state": [{"type": "string", "enum": ["running", "degraded", "stale", "paused"]}],
+            "reason": [
+                {"type": "string", "enum": ["person", "wake_cap", "cost_cap", "error", "timeout"]},
+                {"type": "null"},
+            ],
+            "from_state": [{"type": "string", "enum": ["running", "degraded", "stale", "paused"]}],
+            "from_reason": [
+                {"type": "string", "enum": ["person", "wake_cap", "cost_cap", "error", "timeout"]},
+                {"type": "null"},
+            ],
+        },
+        "required": ["state", "reason", "from_state", "from_reason"],
+    },
+    "monitor.update": {
+        "properties": {
+            "interval_s": [{"type": "integer", "minimum": 60, "maximum": 86400}],
+            "wakes_per_hour": [{"type": "integer", "minimum": 1, "maximum": 60}],
+            "daily_cost_cap_micro_usd": [{"type": "integer", "minimum": 0, "maximum": 1000000000000}],
+            "paused": [{"type": "boolean"}],
+        },
+        "required": [],
+    },
+    "monitor.wake": {
+        "properties": {
+            "wake_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "run_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "kind": [{"type": "string", "enum": ["hits", "degraded"]}],
+            "new": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "changed": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "cleared": [{"type": "integer", "minimum": 0, "maximum": 50}],
+        },
+        "required": ["wake_id", "run_id", "kind", "new", "changed", "cleared"],
+    },
     "notification.push_subscribe": {
         "properties": {
             "service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}],
@@ -1118,6 +1188,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1182,6 +1253,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1246,6 +1318,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1310,6 +1383,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1374,6 +1448,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1438,6 +1513,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1502,6 +1578,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1566,6 +1643,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -1630,6 +1708,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_needs",
                         "device_short",
                         "host_offline",
+                        "label_forbidden",
                     ],
                 },
                 {"type": "null"},
@@ -2064,6 +2143,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.monitoring.job": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
+    "read.monitors": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
     "read.operation": {"properties": {}, "required": []},
     "read.org.attention": {"properties": {}, "required": []},
@@ -2321,6 +2401,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
+    "read.task.monitor": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
     "read.task.queue": {"properties": {}, "required": []},
     "read.user.identity": {"properties": {}, "required": []},
@@ -3046,6 +3127,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
         },
         "required": ["device_id", "vm_id"],
+    },
+    "task.queue_wait": {
+        "properties": {
+            "device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "waited_s": [{"type": "integer", "minimum": 0}],
+            "outcome": [{"type": "string", "enum": ["moving", "no_room", "moved_lately", "held"]}],
+            "need_mib": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "to_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["device", "waited_s", "outcome", "need_mib", "to_device"],
     },
     "task.unlink": {
         "properties": {
