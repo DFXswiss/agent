@@ -166,6 +166,7 @@ class Line:
     kind: str  # prose, heading, code, html, table, blank, front-matter, link-definition, break
     start: int  # index of the content in `text` (behind block quote and list markers)
     paragraph: int = -1  # the paragraph a prose line belongs to
+    lazy: bool = False  # a lazy continuation line: a prose line that does not continue every container of its paragraph
 
 
 @dataclass
@@ -229,9 +230,9 @@ class _Scanner:
             self._line(line)
         return self.lines
 
-    def _add(self, kind: str, start: int, paragraph: int = -1) -> None:
+    def _add(self, kind: str, start: int, paragraph: int = -1, lazy: bool = False) -> None:
         number = len(self.lines)
-        self.lines.append(Line(number + 1, self.raw[number], kind, start, paragraph))
+        self.lines.append(Line(number + 1, self.raw[number], kind, start, paragraph, lazy))
 
     def _line(self, line: str) -> None:
         matched, pos = self._continued(line)
@@ -239,7 +240,7 @@ class _Scanner:
         if self._leaf_goes_on(matched == len(self.stack), pos, rest):
             return
         if self.leaf == "paragraph" and matched < len(self.stack) and not block_start(rest):
-            self._add("prose", pos + len(rest) - len(rest.lstrip()), self.paragraph)  # a lazy continuation line
+            self._add("prose", pos + len(rest) - len(rest.lstrip()), self.paragraph, lazy=True)
             return
         if matched < len(self.stack):
             del self.stack[matched:]

@@ -252,6 +252,7 @@ def test_scan_starts_and_paragraphs() -> None:
     assert [(line.start, line.paragraph) for line in lines] == [(4, 0), (4, 0), (0, -1), (0, 1)]
     # a lazy continuation line belongs to the paragraph of the block quote it continues
     assert [line.paragraph for line in TOOL.scan("> a\nlazy\n> b\n")] == [0, 0, 0]
+    assert [line.lazy for line in TOOL.scan("> a\nlazy\n> b\n- c\nd\n  e\n")] == [False, True, False] * 2
 
 
 @pytest.mark.parametrize(

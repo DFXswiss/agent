@@ -63,6 +63,26 @@ def test_sentences(text: str, expected: str) -> None:
     assert reflowed(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # a lazy continuation line takes the prefix of its paragraph, also behind a break in the same line
+        ("- One.\nTwo. Three.\n", "- One.\n  Two.\n  Three.\n"),
+        ("1. a\n2. b\nlazy\n", "1. a\n2. b\n   lazy\n"),
+        ("> - a\n> b\nc\n", "> - a\n>   b\n>   c\n"),
+        ("> a\nb\n", "> a\n> b\n"),
+        # not where it would become a setext underline or a table's delimiter row
+        ("- a\n===\n", "- a\n===\n"),
+        ("- a | b\n--|--\n", "- a | b\n--|--\n"),
+        # a line that continues every container keeps its indentation
+        ("- a\n    b\n", "- a\n    b\n"),
+    ],
+)
+def test_a_lazy_line_gets_the_prefix_of_its_paragraph(text: str, expected: str) -> None:
+    assert reflowed(text) == expected
+    assert all(not line.lazy or not TOOL.may_indent(line.text[line.start :]) for line in CHECK.scan(expected))
+
+
 def test_a_long_sentence_breaks_at_the_best_clause() -> None:
     part = "word " * 60  # 300 characters
     text = f"{part}a, {part}b; {part}end.\n"

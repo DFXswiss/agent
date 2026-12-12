@@ -4,7 +4,7 @@
     python3 scripts/reflow_markdown.py --verify REV FILE ...    compare the files with their text at REV
     python3 scripts/reflow_markdown.py --resolve FILE ...       during a merge: merge the files sentence by sentence
 
-Reflow (`reflow`) changes the line breaks only, never the text:
+Reflow (`reflow`) changes the line breaks and the prefix of lazy continuation lines only, never the text:
 
 1. A table that breaks `table-prose` or `line-length` of `scripts/check_markdown.py` and is no data table becomes a
    list, one entry per row: `<header>: <cell>` of the first column, and every other non-empty cell as a nested entry
@@ -17,6 +17,10 @@ Reflow (`reflow`) changes the line breaks only, never the text:
    a space inside a code span (whose line breaks render as spaces); never inside a link destination or an HTML tag,
    never behind a backslash and never where the next line would start a block of its own (a hyphen between spaces
    would start a list item).
+4. A lazy continuation line (a line of a paragraph in a list item or block quote without that container's indentation
+   or markers) gets the prefix of its paragraph's continuation lines, unless it would then become a setext underline
+   or a table's delimiter row (`may_indent`); it renders the same, and a later reflow of an older version of the file
+   then gives the same lines as the converted file.
 
 Headings, code, HTML blocks, front matter and link reference definitions stay as they are.
 
@@ -196,19 +200,29 @@ def split_points(
     return points
 
 
+def may_indent(content: str) -> bool:
+    """A lazy continuation line with `content` may take the prefix of its paragraph: it would not become a setext
+    underline or the delimiter row of a table."""
+    return not (check.SETEXT_RE.match(content) or check.DELIMITER_ROW_RE.match(content))
+
+
 def reflow(text: str, path: str = "") -> str:
     """`text` (of the file `path`) in the layout of ADR-1040: tables of prose as lists, one sentence per line, no prose
-    line too long."""
+    line too long, and every lazy continuation line with the prefix of its paragraph (`may_indent`)."""
     text = tables_as_lists(text, path)
     lines = check.scan(text)
     masks = dict(check.prose_lines(lines))
     codes = dict(check.prose_lines(lines, check.code_spans))
+    firsts: dict[int, str] = {}  # paragraph -> the prefix of a continuation line of its first line
     out: list[str] = []
     for line in lines:
         if line.kind != "prose":
             out.append(line.text)
             continue
         prefix, content = line.text[: line.start], line.text[line.start :]
+        first = firsts.setdefault(line.paragraph, continuation(prefix))
+        if line.lazy and may_indent(content):
+            prefix = first
         follow = continuation(prefix)
         room = check.LINE_BOUND - len(follow)
         start, current = 0, prefix
