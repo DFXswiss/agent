@@ -63,7 +63,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.get_checks": ({"repo", "ref"}, {"wait_seconds"}),
     "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence"}),
     "security.report": ({"repo", "ref", "tool", "passed", "findings"}, {"run_id"}),
-    "github.merge": ({"repo", "number", "head_sha"}, set()),
+    "github.merge": ({"repo", "number", "head_sha"}, {"method"}),
     "mail.find": (
         {"mailbox"},
         {"from", "subject", "since", "until", "folder", "limit", "body", "id", "wait_seconds"},

@@ -217,6 +217,24 @@ ISSUE_SORTS = frozenset({"created", "updated", "comments"})
 PULL_SORTS = frozenset({"created", "updated", "popularity", "long-running"})
 REVIEW_EVENTS = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}
 MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
+RULE_REFUSED = "Repository rule violations found\n\nMerge method {method} is not allowed by the rules of this branch.\n"
+"""The `405` of a merge whose method a rule of the base branch does not allow (`Repo.branch_rules`)."""
+SETTING_REFUSED = "Merge method {method} is not allowed on this repository"
+"""The `405` of a merge whose method the repository's settings switch off (`Repo.merge_settings`)."""
+SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
+
+
+def merge_methods_of(rules: list[dict[str, Any]]) -> frozenset[str]:
+    """The merge methods the rules of a branch leave: each rule of type `pull_request` with `allowed_merge_methods`
+    narrows them, as GitHub enforces every active ruleset."""
+    allowed = MERGE_METHODS
+    for rule in rules:
+        methods = rule.get("parameters", {}).get("allowed_merge_methods")
+        if rule.get("type") == "pull_request" and isinstance(methods, list):
+            allowed = allowed & frozenset(methods)
+    return allowed
+
+
 CHECK_STATUSES = frozenset({"queued", "in_progress", "completed"})
 CHECK_CONCLUSIONS = frozenset({"success", "failure", "neutral", "cancelled", "skipped", "timed_out", "action_required"})
 STATUS_STATES = frozenset({"error", "failure", "pending", "success"})
@@ -282,6 +300,7 @@ ROUTES = (
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
     Route("GET", "/repos/{owner}/{repo}/collaborators/{login}/permission", "api", "collaborator_permission"),
+    Route("GET", "/repos/{owner}/{repo}/rules/branches/{ref}", "api", "branch_rules"),
     Route("GET", "/repos/{owner}/{repo}/forks", "api", "list_forks"),
     Route("POST", "/repos/{owner}/{repo}/forks", "api", "create_fork"),
     Route("POST", "/repos/{owner}/{repo}/merge-upstream", "api", "merge_upstream"),
@@ -365,6 +384,7 @@ INSTALLATION_WRITES = {**WRITE_PERMISSIONS, "merge_pull": "contents"}
 READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "repository": ("metadata",),
     "list_forks": ("metadata",),
+    "branch_rules": ("metadata",),
     "commit": ("contents",),
     "tarball": ("contents",),
     "contents": ("contents",),
@@ -2082,11 +2102,20 @@ class _Handler(DoubleHandler):
         repo.reviews.append(created)
         return 200, render.review(self.double.urls, world, repo, created), []
 
+    def _r_branch_rules(self, call: Call) -> Result:
+        found = call.the_repo.branch_rules.get(call.params["ref"], [])
+        page, headers = self._paginate(call, found)
+        return 200, page, headers
+
     def _r_merge_pull(self, call: Call) -> Result:
         body, repo, pull = call.json_body(), call.the_repo, self._pull(call)
         method = body.get("merge_method", "merge")
         if method not in MERGE_METHODS:
             raise invalid("PullRequest", "merge_method")
+        if not repo.merge_settings.get(SETTING_OF[method], True):
+            raise Reply(405, render.error_body(405, SETTING_REFUSED.format(method=method)))
+        if method not in merge_methods_of(repo.branch_rules.get(pull.base, [])):
+            raise Reply(405, render.error_body(405, RULE_REFUSED.format(method=method)))
         head, base = repo.head_of(pull), repo.branch(pull.base)
         if pull.state != "open" or pull.draft or head is None or base is None or not repo.merges_cleanly(base, head):
             raise Reply(405, render.error_body(405, "Pull Request is not mergeable"))

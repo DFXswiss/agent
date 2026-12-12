@@ -16,7 +16,8 @@ plaintext of confidential content to the hub.
 2. **Rights in the UI mirror the hub.** Controls that the user's verified rights do not allow are not rendered
    (not just disabled); the hub enforces again (`03-api.md` §3).
 3. **Push is a hint, pull is the truth.** Every live frame can be lost; the client repairs gaps by pulling with its
-   cursors (`03-api.md` §5).
+   cursors (`03-api.md` §5). The tabs of one browser profile share one live stream per user and query (§12.5): only
+   its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
 4. **Mobile first.** Every screen works on a 360 × 640 CSS-pixel viewport (§12).
 5. **No spinner for VM/session start.** A countdown with real status is shown instead (§4).
 
@@ -3149,9 +3150,37 @@ the protocols (`04-crypto.md` §1) are unchanged.
 
 ### 12.5 Connectivity
 
-Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Offline** (`navigator.onLine`
-false). Writes are not queued offline: send buttons show "Offline" and retries re-use the same IDs (idempotent,
-`03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Too many open windows or
+devices – the live connection waits for a free place (n s left)** (the hub refused the stream request itself with
+`429 rate_limited`: the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects
+again by itself; a `429` of a pull, the session key's request limit, is an ordinary "Reconnecting" that waits its
+`Retry-After`, else the backoff), **Offline** (`navigator.onLine` false). Writes are not queued offline: send buttons show "Offline" and retries re-use
+the same IDs (idempotent, `03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+
+One live stream per browser profile (`core/net/shared.ts`): the tabs of a browser profile share one `GET /v1/stream`
+per user and query (the query without `cursors`: org, watched browsers with their bandwidth, monitoring). The leader
+is the tab that holds the query's Web Lock (`navigator.locks`); it reads the stream and relays every frame and
+heartbeat over a BroadcastChannel of the same name. The other tabs wait in the lock's queue and read the relayed
+frames. Like a stream of the hub, a relayed stream begins with `hello`: a tab that joins reads no frame before its
+`hello` (frames relayed meanwhile are pulled or reloaded on it; heartbeats and the leader's wait reach it), and gets
+a replay of the leader's newest `hello`: its heads raised by every `event` frame relayed
+since, its `hub_time` moved forward by the time since the leader got it (the joining tab's hub clock offset is the
+leader's). In every tab, a `hello` head below a cursor moves the cursor back only when the hub's own head, read with
+a pull from that cursor, is below it too (a restored hub): a relayed or replayed `hello` can be older than a cursor
+that came from a pull to the hub head (seqs never sent as frames, frames dropped before a `resync`, or another tab's
+pull - the tabs of a profile share the stored cursors). Every tab keeps its own cursors, repairs its own gaps and
+loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
+reconnect with its time and its kind: a refused stream request, or any other failure), so all tabs show the same
+banner. A channel that stops for good (an expired or revoked session key, a forbidden or unknown org) gives the
+stream up instead of passing its error on: a leader releases the lock, a follower leaves its queue, and the next tab
+streams with its own session key - tabs can hold different keys - and meets its own refusal and renewal prompt if its
+key is no better. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or
+is frozen, the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
+wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over, and
+it passes that wait on: every tab, also one that joins meanwhile, shows "Too many open windows or devices" with the
+remaining time and connects when it is over. A frozen tab asks
+for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
+next one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 
 ### 12.6 Error pages
 

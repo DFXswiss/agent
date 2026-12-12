@@ -194,7 +194,10 @@ describe('boot', () => {
     const store = createStore();
     const container = document.createElement('div');
     window.history.replaceState(null, '', '/login');
-    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store });
+    // with the page's sharing of the live stream (it starts with the sign-in, not before)
+    const share = { locks: { request: vi.fn() }, channel: vi.fn(), lifecycle: null };
+    await boot({ ...base, container, indexedDB: new IDBFactory(), missing: async () => [], store, share });
+    expect(share.locks.request).not.toHaveBeenCalled();
     expect(store.getState().session.phase).toBe('anonymous');
     expect(store.getState().config.config).toEqual(CONFIG);
     await waitFor(() => expect(container.textContent).toContain('Sign in with passkey'));
@@ -298,6 +301,24 @@ describe('layout', () => {
     expect(screen.getByTestId('shell.connection.reconnecting')).toHaveTextContent('(3 s)');
     act(() => vi.advanceTimersByTime(1000));
     expect(screen.getByTestId('shell.connection.reconnecting')).toHaveTextContent('(2 s)');
+    // the hub refused the stream: the banner says why and counts down to the next attempt
+    act(() =>
+      setLiveState(store, {
+        status: 'reconnecting',
+        retryAt: Date.now() + 15_000,
+        attempt: 1,
+        error: 'stream_limited',
+      }),
+    );
+    expect(screen.queryByTestId('shell.connection.reconnecting')).toBeNull();
+    expect(screen.getByTestId('shell.connection.limited')).toHaveTextContent(
+      'Too many open windows or devices – the live connection waits for a free place (15 s left)',
+    );
+    expect(screen.getByTestId('shell.connection.announce')).toHaveTextContent(
+      'Too many open windows or devices, the live connection waits for a free place',
+    );
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('shell.connection.limited')).toHaveTextContent('(14 s left)');
     vi.useRealTimers();
     act(() => setLiveState(store, { status: 'idle', retryAt: null, attempt: 0, error: null }));
     expect(screen.queryByTestId('shell.connection.connecting')).toBeNull();
