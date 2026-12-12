@@ -13,7 +13,7 @@ Only new code reads it: the hub routes credential work only to devices named in 
 the central platform key is wrapped only for them. Who is valid is decided by the verifiers (`agent_hub.central.store`
 against the hub's verified platform log), not here.
 
-**A pending renewal handed over** (ADR-538 section 6, step P2; 04-crypto.md section 4.15b). A runner device hands a
+**A pending renewal handed over** (ADR-538 section 6, step P2; 04-crypto.md section 4.15c). A runner device hands a
 renewal of a further subscription the hub has not confirmed (`runner.subscription_renewal`, ADR-092 section 2) to a
 central executor "sealed to the central executor" (ADR-538 section 1: before step P5 the device key of every certified
 central executor, one item each):

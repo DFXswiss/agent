@@ -52,7 +52,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/central.py",
-      "sha256": "ca5750a3321d1b7972600a7df0d0d243de32bdfae5251355eda2d603ea924ba8",
+      "sha256": "1b5737446737e92f2cff4217de61a7d347e31ae92fd16a8481ae9d9b2eb6dda9",
       "source": "src/agent_hub/crypto/central.py"
     },
     {
@@ -397,8 +397,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_central.py",
-      "copy_sha256": "fcd1654da52dcf1c2d75f6d7ce25476e09b488e0edb572ca0fdcfa803afd08a4",
-      "sha256": "e33bdd0b7ec33235a81bc78131e4eca3c9c751a1d5a136636d88b056a9f8ac3f",
+      "copy_sha256": "00fe9291ddc966ce243b382ed79785351d943fb3b2e7ebb5837dfc5231d93df4",
+      "sha256": "b1774d857e1fd779c0a8f7d46be19b08b18f3a3df6494d522e61dd227e60547f",
       "source": "tests/platform/hub/crypto/test_central.py"
     },
     {

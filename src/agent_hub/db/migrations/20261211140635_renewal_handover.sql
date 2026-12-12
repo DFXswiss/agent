@@ -2,7 +2,7 @@
 -- requires: 20261210111730_central_executor
 --
 -- Rule E-62, ADR-538 section 6 (step P2 of section 7); 02-data-model.md section 2.7, 03-api.md section 4.16a,
--- 04-crypto.md section 4.15b. A renewal of a further subscription holds the provider's new refresh token until the hub
+-- 04-crypto.md section 4.15c. A renewal of a further subscription holds the provider's new refresh token until the hub
 -- confirmed the record's next version (ADR-092 section 2). Once the measurement of the owner is central, only the
 -- measuring central executor may write it, so the runner device that holds such a row hands it over: one row here per
 -- sender (`device_id`), record, replaced version, central executor and its certification (`executor_seq`, the

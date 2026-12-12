@@ -801,6 +801,7 @@ covers that.
 | `src/agent_guest/apisock.py` | none - local socket transport |
 | `src/agent_guest/attach.py` | none - ssh/tmux mechanics |
 | `src/agent_guest/authguard.py` | GU-08 |
+| `src/agent_guest/bootkey.py` | none - draws the guest's boot key and opens items sealed to it (crypto, ADR-538 section 3) |
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
@@ -1106,6 +1107,8 @@ covers that.
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
+| `src/agent_runner/github/label_ci.py` | none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing |
+| `src/agent_runner/github/label_names.py` | none - tells whether a label list or a request names the label `ci` (facts for the hub) |
 | `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44 |
 | `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45 |
 | `src/agent_runner/github/listing.py` | GA-46 |
@@ -1429,6 +1432,7 @@ covers that.
 | `src/agent_runner/session_api/journal.py` | AS-03 |
 | `src/agent_runner/sessions/__init__.py` | none - empty |
 | `src/agent_runner/sessions/agent_name.py` | none - formatting rule only |
+| `src/agent_runner/sessions/bootkey.py` | none - reads the public boot key of a session start answer (format, ADR-538 section 3) |
 | `src/agent_runner/sessions/clip.py` | SE-22 |
 | `src/agent_runner/sessions/consume.py` | SE-24 |
 | `src/agent_runner/sessions/consumers.py` | none - verified event storage |

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-handovers-post.request.json",
   "title": "POST /v1/device/renewal-handovers request",
-  "description": "A platform device hands a pending renewal of a further subscription to the central executors (03-api.md section 4.16a, ADR-538 section 6, step P2): the record, its owner, the record version the renewal replaces and one item per central executor - the two sealed records of the renewal sealed to that executor's device key and signed by the sending device (04-crypto.md section 4.15b).",
+  "description": "A platform device hands a pending renewal of a further subscription to the central executors (03-api.md section 4.16a, ADR-538 section 6, step P2): the record, its owner, the record version the renewal replaces and one item per central executor - the two sealed records of the renewal sealed to that executor's device key and signed by the sending device (04-crypto.md section 4.15c).",
   "type": "object",
   "properties": {
     "subscription_id": {
@@ -33,7 +33,7 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "minLength": 64,
             "maxLength": 262144,
-            "description": "HPKE to the central executor's device key (04-crypto.md section 4.15b)"
+            "description": "HPKE to the central executor's device key (04-crypto.md section 4.15c)"
           },
           "sig": {
             "$ref": "../common.json#/$defs/b64u_64"

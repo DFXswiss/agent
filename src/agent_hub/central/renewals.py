@@ -1,5 +1,5 @@
 """Pending renewals a runner device hands to the central executor (rule E-62, ADR-538 section 6, step P2; 03-api.md
-section 4.16a, 04-crypto.md section 4.15b).
+section 4.16a, 04-crypto.md section 4.15c).
 
 A renewal of a further subscription holds the provider's new refresh token until the hub confirmed the record's next
 version (ADR-092 section 2); the device that asked the provider keeps it in `runner.subscription_renewal` until then.

@@ -62,7 +62,7 @@ class RootRequest(Closed):
 
 
 class HandoverItem(Closed):
-    """One central executor's copy of a handed-over renewal (04-crypto.md section 4.15b)."""
+    """One central executor's copy of a handed-over renewal (04-crypto.md section 4.15c)."""
 
     device: Id
     seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]

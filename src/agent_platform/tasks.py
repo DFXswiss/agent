@@ -728,10 +728,10 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     }
 
 
-def titles(account: Account, org: str, wg: str) -> dict[str, str]:
-    """The verified titles of the workgroup's tasks (the newest `task.meta` of each task wins; one reader with the
-    main agents' names, `agentnames.read_names`)."""
-    return read_names(account, org, wg).titles
+def titles(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, str]:
+    """The verified titles of the workgroup's tasks, of `task` alone when given (the newest `task.meta` of each task
+    wins; one reader with the main agents' names, `agentnames.read_names`)."""
+    return read_names(account, org, wg, task).titles
 
 
 def _rows(account: Account, wg: str, query: dict[str, Any], extra: str = "") -> tuple[list[Any], Any]:

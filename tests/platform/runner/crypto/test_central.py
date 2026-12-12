@@ -54,7 +54,7 @@ def renewal_fields(**changes: object) -> dict[str, object]:
 
 
 def test_a_handed_over_renewal_opens_only_for_its_recipient_and_fields() -> None:
-    """ADR-538 section 6, step P2 (04-crypto.md section 4.15b): sealed to one central executor, signed by the handing
+    """ADR-538 section 6, step P2 (04-crypto.md section 4.15c): sealed to one central executor, signed by the handing
     device, bound to the sender, the recipient, the record, its owner and the replaced version."""
     sender, kem = ed25519_private(bytes(range(1, 33))), x25519_private(bytes(range(2, 34)))
     fields = renewal_fields()
