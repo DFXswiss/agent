@@ -453,7 +453,35 @@ on the device with room, or a new VM is possible; (6) **not refused since its la
 *strained* device (`Capacity.strain`: `queue` - VMs wait in its queue, `vms_queued` above 0 or the warning's reason
 `queued`; `slots` - no free VM slot after its pending sessions' new VMs and no ready pool VM, or an older runner's
 reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that passed points (1)-(6)
-is not strained; when every such device is strained, all stay eligible. The targets of ADR-631 (a move, a child, a
+is not strained; when every such device is strained, all stay eligible; (8) **its starts do not keep failing while
+another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a device with at least three start
+failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
+`agent_start_failed`, `guest_unreachable`, `vm_set_aside`, `delivery_failed` (the runner reports it only while the
+session is in its start chain) or `stalled` (the hub's watchdog ended a start that hung on
+the online device, §4.6.5) before they ever worked, and sessions with a
+`workvm.request` operation on the device that failed `upstream_error` (the runner's answer when the clone, boot or
+resume of the work VM failed, and its operation pipeline's answer to everything else that went wrong unexpectedly in
+the request: an executor exception that is no `OperationFailed` (for example `workvm_gone` when the scope's VM was
+found starting or being deleted) and an `OperationFailed` code outside the closed list of
+`contracts/enums/operation-error-codes.json`, which the pipeline replaces by `upstream_error` (for example
+`unavailable` when the declaration of a `command` could not be read from the session's workspace) - all count: the
+device did not give the session its work VM; `workvm_unavailable` does not count - the answer when it started nothing because work
+VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
+away or its instance could not be confirmed gone, which keeps the VM stopped with its disk; the runner's own alert
+`agent-runner-vm-start-failed` fires on that one); each session counts once, so a session that asks
+again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
+than three; when every such device has that many, all stay eligible. Nothing is stored for it:
+the count of the candidates is read from the session and operation rows (partial indexes, migration
+`20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
+the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
+`08-monitoring.md`). **The platform's next attempt after a failed start goes to another device**: the attempt of
+ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
+avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
+another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
+none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`). A work VM whose start failed is
+requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
+that already worked and whose resume failed is neither avoided nor counted, and the attempt of a task an operator placed on a device stays on that device (the scheduler narrows its candidates to the
+chosen device before it avoids one; KONZEPT part D, row E-78). The targets of ADR-631 (a move, a child, a
 handed run) are judged without point (7): their own room test decides. The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
@@ -463,7 +491,7 @@ candidates=<device>:<score>,… not_eligible=<device>:<reason>,…` (INFO on the
 hub's log configuration writes to stderr): `candidates` names every eligible device with the score the decision used,
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
 with the first point it failed on - `offline`, `keys`, `unpaid`, `none` (it never reported a score),
-`stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)` - or `-`.
+`stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start failures>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
