@@ -77,10 +77,10 @@
             "$ref": "#/$defs/count"
           },
           "reset": {
-            "$ref": "#/$defs/seconds"
+            "$ref": "#/$defs/timestamp"
           },
           "seen": {
-            "$ref": "#/$defs/seconds"
+            "$ref": "#/$defs/timestamp"
           },
           "counted": {
             "$ref": "#/$defs/lanes"
@@ -125,10 +125,10 @@
       "minimum": 0,
       "maximum": 1000000000
     },
-    "seconds": {
+    "timestamp": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 1099511627776
+      "maximum": 4102444800
     },
     "lanes": {
       "type": "object",

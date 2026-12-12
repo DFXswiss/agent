@@ -126,6 +126,9 @@
     "agent_runner.ci.area": {
       "IMAGE_COPY_TIMEOUT": "transport"
     },
+    "agent_runner.ci.budgets": {
+      "REPORT_TIMEOUT_S": "transport"
+    },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound"
     },

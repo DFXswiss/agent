@@ -14,7 +14,7 @@ from typing import Any
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CommitStatus
-from agent_hub.github_budgets import store, view
+from agent_hub.github_budgets import routes, store, view
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
 from agent_hub.webhooks.deliveries import EVENTS
@@ -93,6 +93,34 @@ def test_the_executors_report_and_get_one_view_of_each_budget(watch: Watch) -> N
     assert sorted(rows) == [(0, 0, 4990), (60, 120, 3500)]
 
 
+def word(watch: Watch) -> list[Any]:
+    return watch.desk.rows(
+        "SELECT remaining, extract(epoch FROM reset_at)::bigint, extract(epoch FROM seen_at)::bigint"
+        " FROM hub.github_budget_word"
+    )
+
+
+def test_an_older_higher_word_of_the_same_device_never_replaces_a_newer_lower_one(watch: Watch) -> None:
+    """Review 2: the CI controller and its runner's daemon report the same App installation under one device. The
+    controller's newer, lower word (900) stays when the daemon's older, higher one (1 200, seen a minute before)
+    arrives after it in the same window; a word of the next window replaces it, one of an earlier window does not."""
+    device, now = watch.shared, int(watch.now().timestamp())
+    reset = now + 1800
+    assert report(watch, device, {**item(watch, 900), "reset": reset, "seen": now}).status_code == 200
+    older = report(watch, device, {**item(watch, 1200), "reset": reset, "seen": now - 60})
+    assert older.status_code == 200, older.text
+    assert word(watch) == [(900, reset, now)]
+    assert older.json()["budgets"][0]["remaining"] == 900
+    lower = report(watch, device, {**item(watch, 700), "reset": reset, "seen": now - 30})
+    assert lower.json()["budgets"][0]["remaining"] == 700  # a lower word of the window always counts
+    assert word(watch) == [(700, reset, now)]
+    following = reset + 3600
+    report(watch, device, {**item(watch, 6000), "reset": following, "seen": now})
+    assert word(watch) == [(6000, following, now)]  # the next window: GitHub's new word
+    report(watch, device, {**item(watch, 100), "reset": reset, "seen": now})
+    assert word(watch) == [(6000, following, now)]  # a word of the window before changes nothing
+
+
 def test_an_organization_s_device_is_refused_and_a_report_is_checked(watch: Watch) -> None:
     org_device = watch.own
     watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, org_device.id)
@@ -106,6 +134,21 @@ def test_an_organization_s_device_is_refused_and_a_report_is_checked(watch: Watc
     assert upper.status_code == 400
     many = [{"slug": f"app-{n}", "events": []} for n in range(21)]
     assert client.post(PATH, json={"budgets": [], "apps": many}, extensions=NO_CONTRACT).status_code == 400
+
+
+def test_a_reset_or_seen_beyond_the_plausible_dates_is_refused_as_a_bad_request(watch: Watch) -> None:
+    """Review 2: a `reset` of 2**40 passed the model and failed the store (`503`). `reset` and `seen` end at
+    `routes.TIMESTAMP_MAX` (2100-01-01), in the model and the contract: a later one is refused like any request outside
+    the contract, and the store never sees it."""
+    client = watch.fleet.client(watch.shared)
+    for field_name in ("reset", "seen"):
+        for value in (routes.TIMESTAMP_MAX + 1, 2**40):
+            bad = {**item(watch, 10), field_name: value}
+            refused = client.post(PATH, json={"budgets": [bad]}, extensions=NO_CONTRACT)
+            assert refused.status_code == 400, (field_name, value, refused.text)
+    assert watch.desk.rows("SELECT count(*) FROM hub.github_budget_word") == [(0,)]
+    edge = {**item(watch, 10), "reset": routes.TIMESTAMP_MAX}
+    assert client.post(PATH, json={"budgets": [edge]}).status_code == 200  # the bound itself is a date the store holds
 
 
 def test_a_word_of_an_ended_window_or_a_silent_executor_gives_no_view(watch: Watch) -> None:

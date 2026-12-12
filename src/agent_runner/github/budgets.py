@@ -17,7 +17,8 @@ them.
 the floors of its lanes - kept on the budget (`quota.Shared`) for `valid_for` seconds. The scheduler goes by it
 (`quota.Budget.current`, `quota.Budget.floors`). A hub that does not answer, refuses (`403`: an organization's own
 device; the view is the platform's) or answers something else changes nothing: once the last view has run out the
-daemon goes by GitHub's word to it alone, and no request ever waits for the hub.
+daemon goes by GitHub's word to it alone, and no request ever waits for the hub. After a `403` the hub is not asked
+again for `events.REFUSED_S` (`Reporter.refused_until`, the back-off of the event feed's `403`).
 
 **The CI controller** (`agent_runner.ci`): a fourth consumer of the same App installation, with rate gates of its
 own. It collects its budgets the same way (`collect`) and hands its report over the local socket to the CI area of
@@ -91,6 +92,8 @@ class Reporter:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     events: dict[str, list[str]] = field(default_factory=dict)
     apps_read: float = float("-inf")
+    refused_until: float = float("-inf")
+    """Until when the hub is not asked after it refused the device (`403`, `events.REFUSED_S`)."""
 
 
 @dataclass(frozen=True)
@@ -345,9 +348,15 @@ async def exchange(context: Any, body: Mapping[str, Any]) -> Mapping[str, Any] |
     sync = runtime(context)
     if sync is None:
         return None
+    reporter = reporter_for(context)
+    now = github_client.settings_for(context).wall()
+    if now < reporter.refused_until:  # a hub that refused the device (`403`) is not asked again for a while
+        return None
     try:
         answer = await sync.client.request("POST", TARGET, dict(body))
     except HubRefusal as refused:
+        if refused.status == 403:  # an organization's own device: the view is the platform's (as `events.pull`)
+            reporter.refused_until = now + events.REFUSED_S
         _line(context, f"runner.github_budgets report_refused status={refused.status}")
         return None
     except HubTransportError:

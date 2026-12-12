@@ -768,9 +768,12 @@ class GitHubClient:
                 if key is not None and (fixed or etag):
                     self.cache.put(key, entry)
                 return GitHubResponse(status, data, answer_headers), entry
-            # once more after the gate's wait (`_gate_wait`, which a query with a REST fallback does not wait)
+            # once more after the gate's wait (`_gate_wait`, which a query with a REST fallback does not wait); a write
+            # passes the gate unheld, so it waits for GitHub's reset here: GitHub refused it, no repeat comes before
             if status in (403, 429) and exhausted is not None and exhausted <= RATE_WAIT_MAX_S and not waited:
                 waited = True
+                if lane == "write" and exhausted > 0:
+                    await self.sleep(exhausted)
                 continue
             try:
                 data = _parse(raw)

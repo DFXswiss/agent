@@ -1895,7 +1895,7 @@
    "MAX_EVENTS": "answer",
    "MAX_OWNERS": "answer",
    "MAX_SESSIONS": "answer",
-   "SECONDS_MAX": "integer",
+   "TIMESTAMP_MAX": "integer",
    "limit": "external"
   },
   "src/agent_hub/github_budgets/store.py": {
@@ -3541,7 +3541,7 @@
   },
   "contracts/api/device-github-budgets.request.json": {
    "/$defs/count/maximum": "integer",
-   "/$defs/seconds/maximum": "integer",
+   "/$defs/timestamp/maximum": "integer",
    "/properties/apps/items/properties/events/maxItems": "answer",
    "/properties/apps/maxItems": "answer",
    "/properties/budgets/items/properties/limit/maximum": "integer",

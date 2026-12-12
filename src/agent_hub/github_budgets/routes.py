@@ -47,7 +47,10 @@ router = HubRouter()
 MAX_BUDGETS = 64
 MAX_SESSIONS = 200
 COUNT_MAX = 1_000_000_000
-SECONDS_MAX = 2**40
+TIMESTAMP_MAX = 4_102_444_800
+"""The latest `reset` and `seen` a report may name: 2100-01-01T00:00:00Z. GitHub's reset is at most an hour ahead; a
+later time is no word of GitHub, and one beyond the dates Python and the database hold (year 9999) would fail the
+store instead of the request."""
 MAX_APPS = 20
 MAX_EVENTS = 100
 MAX_OWNERS = 100
@@ -57,7 +60,7 @@ Session = Annotated[
     str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 ]
 Count = Annotated[int, Field(ge=0, le=COUNT_MAX)]
-Seconds = Annotated[int, Field(ge=0, le=SECONDS_MAX)]
+Timestamp = Annotated[int, Field(ge=0, le=TIMESTAMP_MAX)]
 
 
 class Lanes(BaseModel):
@@ -77,8 +80,8 @@ class BudgetItem(BaseModel):
     resource: Resource
     limit: Annotated[int, Field(ge=1, le=COUNT_MAX)]
     remaining: Count
-    reset: Seconds
-    seen: Seconds
+    reset: Timestamp
+    seen: Timestamp
     counted: Lanes
     held: Lanes
     longest: Lanes

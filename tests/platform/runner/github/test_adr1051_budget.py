@@ -416,6 +416,46 @@ def test_github_s_own_zero_holds_the_lane_that_met_it(github: GitHub) -> None:
     run(body)
 
 
+def test_a_write_github_refused_within_a_minute_of_its_reset_is_sent_again_only_after_the_reset(github: GitHub) -> None:
+    """Review 2: GitHub refuses a write with its 0 and a reset 30 s away. The gate does not hold the write lane
+    (`_gate_wait`), so the client itself waits for the reset before its one repeat: the write is sent once before the
+    reset, never twice at once."""
+    github.faults(
+        {
+            "route": "POST /repos/{owner}/{repo}/issues/{number}/comments",
+            "kind": "primary_rate_limit",
+            "reset_in": 30,
+            "times": 1,
+        }
+    )
+    sent: list[float] = []
+
+    async def body() -> None:
+        client, sleeps = make(github, gate=RateGate())
+        original = client._send
+
+        async def send(request: Any, limit: int) -> Any:
+            sent.append(github.clock())
+            return await original(request, limit)
+
+        client._send = send  # type: ignore[method-assign]
+        start = github.clock()
+        token = quota.CALLER.set(("github.comment", "s"))
+        try:
+            async with client:
+                answer = await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={"body": "Fine."})
+        finally:
+            quota.CALLER.reset(token)
+        assert answer.status == 201
+        assert sleeps.calls == [pytest.approx(30, abs=1)]
+        assert len(sent) == 2
+        assert sent[0] == start
+        assert sent[1] >= start + 29  # the repeat waited for the reset
+        assert client.gate.budget("core").held == {}  # it went through: nobody was held
+
+    run(body)
+
+
 def test_github_s_word_names_the_time_it_was_seen(github: GitHub) -> None:
     async def body() -> None:
         gate = RateGate()

@@ -106,6 +106,20 @@ def test_without_the_app_id_in_its_configuration_the_controller_learns_it_from_g
     assert set(app.gates) == {quota.app_gate(APP_ID), quota.installation_gate(11)}
 
 
+def test_an_app_id_that_is_no_number_is_not_learnt_and_one_without_a_pending_gate_moves_nothing() -> None:
+    """`_learn_app_id`: an ID that is no positive integer leaves the JWT's gate pending; a valid ID learnt before any
+    JWT request (no `APP_PENDING` gate yet) is kept and creates no gate - the next JWT request counts on `app:<ID>`."""
+    app = _app(_github())
+    pending = app.gates.setdefault(APP_PENDING, RateGate())
+    for value in (None, "4242", True, 0, -1):
+        app._learn_app_id(value)
+    assert (app.app_id, app.gates) == (None, {APP_PENDING: pending})
+    fresh = _app(_github())
+    fresh._learn_app_id(APP_ID)
+    assert (fresh.app_id, fresh.gates) == (APP_ID, {})
+    assert fresh._app_gate() == quota.app_gate(APP_ID)
+
+
 def test_the_owners_add_up_their_repositories() -> None:
     app = _app(_github())
     app.open_by_repo.update({"dfxswiss/agent": 3, "dfxswiss/api": 2, "other/x": 0})

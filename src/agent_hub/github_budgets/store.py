@@ -1,9 +1,9 @@
 """The reported GitHub budgets in the hub database (ADR-1051 section 2; migration `20261212160512_github_budgets`).
 
 - `record`: one report of a device - its newest word on each budget (`hub.github_budget_word`, the device's row
-  replaced), the counts, holds and longest holds of each lane added to the minute of the receipt together with the
-  lowest remaining of the minute (`hub.github_budget_count`, an update only adds), and its sessions added to the
-  window's (`hub.github_budget_window`, an update only adds).
+  replaced as GitHub's word moves, `WORD_UPSERT`), the counts, holds and longest holds of each lane added to the
+  minute of the receipt together with the lowest remaining of the minute (`hub.github_budget_count`, an update only
+  adds), and its sessions added to the window's (`hub.github_budget_window`, an update only adds).
 - `record_apps`, `record_owners`, `apps`, `owners`: the webhook alarms (`view` module docstring) - each executor's
   newest word on its Apps' events and on the open pull requests of the owners with an active hook, and what is missing
   or silent.
@@ -40,6 +40,27 @@ class Item:
     sessions: tuple[str, ...] = ()
 
 
+WORD_UPSERT = (
+    "INSERT INTO hub.github_budget_word AS w"
+    " (device_id, identity, resource, rate_limit, remaining, reset_at, seen_at, received_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (identity, resource, device_id) DO UPDATE SET"
+    " rate_limit = CASE WHEN EXCLUDED.reset_at >= w.reset_at THEN EXCLUDED.rate_limit ELSE w.rate_limit END,"
+    " remaining = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.remaining"
+    " WHEN EXCLUDED.reset_at = w.reset_at THEN LEAST(w.remaining, EXCLUDED.remaining) ELSE w.remaining END,"
+    " seen_at = CASE WHEN EXCLUDED.reset_at > w.reset_at THEN EXCLUDED.seen_at"
+    " WHEN EXCLUDED.reset_at = w.reset_at THEN GREATEST(w.seen_at, EXCLUDED.seen_at) ELSE w.seen_at END,"
+    " reset_at = GREATEST(w.reset_at, EXCLUDED.reset_at),"
+    " received_at = EXCLUDED.received_at"
+)
+"""A device's word on a budget (`hub.github_budget_word`). One device can carry two reporters of the same budget - the
+CI controller and its runner's daemon both report the App installation under the runner's device - so a word replaces
+the row only as GitHub's own word moves: a word of a later window (a later `reset`) replaces it, within the same window
+the lower remaining stays (GitHub's remaining only falls in a window; an older, higher word of the other reporter never
+replaces a newer, lower one), and a word of an earlier window changes no figure. `received_at` always moves: the
+device is alive."""
+
+
 def _time(seconds: float) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
@@ -49,15 +70,8 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
     minute = now.replace(second=0, microsecond=0)
     for item in items:
         reset, seen = _time(item.reset), _time(min(item.seen, now.timestamp()))
-        connection.execute(
-            "INSERT INTO hub.github_budget_word"
-            " (device_id, identity, resource, rate_limit, remaining, reset_at, seen_at, received_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
-            " ON CONFLICT (identity, resource, device_id) DO UPDATE SET rate_limit = EXCLUDED.rate_limit,"
-            " remaining = EXCLUDED.remaining, reset_at = EXCLUDED.reset_at, seen_at = EXCLUDED.seen_at,"
-            " received_at = EXCLUDED.received_at",
-            (device, item.identity, item.resource, item.limit, item.remaining, reset, seen, now),
-        )
+        word = (device, item.identity, item.resource, item.limit, item.remaining, reset, seen, now)
+        connection.execute(WORD_UPSERT, word)
         connection.execute(
             "INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min,"
             " counted_write, counted_read, counted_background, held_write, held_read, held_background,"

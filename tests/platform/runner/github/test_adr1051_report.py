@@ -240,6 +240,34 @@ def test_a_hub_out_of_reach_or_refusing_loses_no_count_and_blocks_nothing(failur
     assert budget.hold("read", SESSION, NOW) is None  # the daemon's own word: 4 000 of 6 750
 
 
+def test_a_hub_that_refuses_the_device_is_not_asked_again_for_the_event_feed_s_back_off() -> None:
+    """Review 2: a `403` (an organization's own device) stops the reports for `events.REFUSED_S`, as the event feed's
+    `403` does; the counts wait in the budget meanwhile. Any other refusal is asked again at the next period."""
+    clock = [NOW]
+    hub = Hub()
+    hub.answer = HubRefusal(403, "forbidden")
+    ctx = context(hub)
+    ctx.github_settings.wall = lambda: clock[0]
+    budget = seen(gate(ctx).budget("core"))
+    budget.spend("github.comment", SESSION, "write")
+    assert asyncio.run(budgets.report(ctx)) == budgets.PERIOD_S
+    hub.answer = answer()
+    clock[0] += events.REFUSED_S - 1
+    assert asyncio.run(budgets.exchange(ctx, {"budgets": [], "apps": [], "owners": []})) is None
+    assert asyncio.run(budgets.report(ctx)) == budgets.PERIOD_S
+    assert len(hub.reports) == 1  # not asked again within the back-off
+    assert budget.counted == {"write": 1}  # carried by the next report
+    clock[0] += 1
+    assert asyncio.run(budgets.report(ctx)) == 5
+    assert len(hub.reports) == 2
+    assert hub.reports[1]["budgets"][0]["counted"]["write"] == 1
+    hub.answer = HubRefusal(503, "unavailable")
+    asyncio.run(budgets.report(ctx))
+    hub.answer = answer()
+    asyncio.run(budgets.report(ctx))
+    assert len(hub.reports) == 4  # a refusal other than 403 is asked again at once
+
+
 def test_a_hold_shorter_than_a_second_is_given_back_as_it_was() -> None:
     hub = Hub()
     hub.answer = HubTransportError("hub_unreachable")
