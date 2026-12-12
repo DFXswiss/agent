@@ -26,6 +26,10 @@
 // (HOT-05, KOR-35).
 // The `monitoring=1` flag (`metrics` frames, only while a monitoring screen is open) changes with `setMonitoring` the
 // same way: a running connection is reopened.
+// A refused stream (`429 rate_limited`: the user holds the most open streams the hub allows, 03-api.md section 5) waits
+// the hub's `Retry-After` (`RATE_LIMIT_WAIT_S` when it is missing) instead of the backoff, and the state keeps the code,
+// so the banner says why (06-web.md section 12.5). A `Handover` (the tab of the browser profile's shared stream changed,
+// `core/net/shared.ts`) reconnects at once, without counting a failed attempt.
 import { HubError, type SignedClient } from './signedFetch';
 import { Cursors } from './cursors';
 
@@ -169,6 +173,32 @@ export const SYSTEM_TIMERS: Timers = {
   setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
 };
+
+/** The wait after `429 rate_limited` when the hub's `Retry-After` is missing or invalid (03-api.md section 5). */
+export const RATE_LIMIT_WAIT_S = 15;
+/** The longest `Retry-After` the channel honours (a larger value waits this long and asks again). */
+export const RATE_LIMIT_MAX_S = 300;
+
+/** The live stream moved to this tab or away from it (`core/net/shared.ts`): reconnect at once. */
+export class Handover extends Error {
+  constructor() {
+    super('handover');
+    this.name = 'Handover';
+  }
+}
+
+/**
+ * Delay before reconnect attempt `attempt` after `error`: the seconds the error names – the hub's `Retry-After` of a
+ * `429 rate_limited` (default `RATE_LIMIT_WAIT_S`), or the leader's next attempt relayed to a follower tab
+ * (`core/net/shared.ts`) – within 1 s … `RATE_LIMIT_MAX_S`, else the backoff.
+ */
+export function retryDelay(error: unknown, attempt: number, random: number): number {
+  if (!(error instanceof HubError) || (error.code !== 'rate_limited' && error.retryAfter === null)) {
+    return backoff(attempt, random);
+  }
+  const seconds = error.retryAfter ?? RATE_LIMIT_WAIT_S;
+  return Math.min(RATE_LIMIT_MAX_S, Math.max(1, seconds)) * 1000;
+}
 
 /** Delay before reconnect attempt `attempt` (1-based): doubling from 1 s, ±20 % jitter, within 1 s … 30 s. */
 export function backoff(attempt: number, random: number): number {
@@ -364,6 +394,10 @@ export class LiveChannel {
 
   #failed(generation: number, error: unknown): void {
     if (generation !== this.#generation) return;
+    if (error instanceof Handover) {
+      this.#open();
+      return;
+    }
     const code = error instanceof HubError ? error.code : 'unavailable';
     const list = this.#browsers;
     if (code === 'not_found' && list.length > 0 && this.#state.status === 'connecting') {
@@ -381,7 +415,7 @@ export class LiveChannel {
     }
     this.#close();
     const attempt = this.#state.attempt + 1;
-    const delay = backoff(attempt, this.#random());
+    const delay = retryDelay(error, attempt, this.#random());
     this.#retry = this.#timers.setTimeout(() => {
       this.#retry = null;
       this.#open();

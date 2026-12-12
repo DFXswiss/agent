@@ -303,4 +303,16 @@ describe('stream requests', () => {
     });
     expect((await failure(() => other.stream('/v1/stream', new AbortController().signal))).code).toBe('unavailable');
   });
+
+  it('carries the Retry-After of a refused stream (the bound of open streams, 03-api.md section 5)', async () => {
+    const answers: Answer[] = [
+      { status: 429, body: { error: 'rate_limited' }, sign: (headers) => headers.set('retry-after', '15') },
+      { status: 429, body: { error: 'rate_limited' }, sign: false },
+    ];
+    let index = 0;
+    const { client } = await setup(() => answers[index++]!);
+    const open = () => failure(() => client.stream('/v1/stream?org=o', new AbortController().signal));
+    expect(await open()).toMatchObject({ code: 'rate_limited', status: 429, retryAfter: 15 });
+    expect(await open()).toMatchObject({ code: 'rate_limited', status: 429, retryAfter: null });
+  });
 });

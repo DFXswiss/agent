@@ -6,11 +6,15 @@ import { Cursors } from '../../../src/core/net/cursors';
 import {
   BACKOFF_MAX_MS,
   backoff,
+  Handover,
   HEARTBEAT_TIMEOUT_MS,
   LiveChannel,
   type LiveState,
   MAX_BACKFILL,
+  RATE_LIMIT_MAX_S,
+  RATE_LIMIT_WAIT_S,
   REPAIR_DELAY_MS,
+  retryDelay,
   SseParser,
   type SseItem,
   type StoredEvent,
@@ -58,6 +62,20 @@ describe('SSE parser', () => {
     const parser = new SseParser();
     expect(parser.push('event: a\ndata: 1\n')).toEqual([]);
     expect(parser.push('\n')).toEqual([{ kind: 'frame', event: 'a', data: '1' }]);
+  });
+});
+
+describe('retry delay', () => {
+  it('waits the seconds a refusal names (15 s without, within 1 s … 300 s), else the backoff', () => {
+    const limited = (seconds: number | null) => new HubError('rate_limited', 429, null, seconds);
+    expect(retryDelay(limited(null), 1, 0.5)).toBe(RATE_LIMIT_WAIT_S * 1000);
+    expect(retryDelay(limited(7), 1, 0.5)).toBe(7000);
+    expect(retryDelay(limited(0), 1, 0.5)).toBe(1000);
+    expect(retryDelay(limited(999_999), 1, 0.5)).toBe(RATE_LIMIT_MAX_S * 1000);
+    // a follower tab waits as long as its leader (the seconds relayed with another code)
+    expect(retryDelay(new HubError('unavailable', 0, null, 4), 3, 0.5)).toBe(4000);
+    expect(retryDelay(new HubError('unavailable', 503), 3, 0.5)).toBe(backoff(3, 0.5));
+    expect(retryDelay(new Error('boom'), 2, 0.5)).toBe(backoff(2, 0.5));
   });
 });
 
@@ -480,9 +498,13 @@ describe('live channel', () => {
     t.client.refuse = new HubError('rate_limited', 429);
     t.channel.start();
     await settle();
-    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
+    // without `Retry-After` the refused stream waits 15 s, not the backoff
+    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: 'rate_limited', retryAt: 15_000 });
     t.client.refuse = new HubError('session_expired', 401);
-    t.timers.advance(1000);
+    t.timers.advance(14_999);
+    await settle();
+    expect(t.client.connections).toHaveLength(0);
+    t.timers.advance(1);
     await settle();
     expect(t.channel.state).toMatchObject({ status: 'stopped', error: 'session_expired' });
     expect(t.timers.pending).toEqual([]);
@@ -494,6 +516,44 @@ describe('live channel', () => {
     other.channel.start();
     await settle();
     expect(other.channel.state).toMatchObject({ status: 'reconnecting', error: 'unavailable' });
+  });
+
+  it('honours the Retry-After of a refused stream and connects again by itself once a place is free', async () => {
+    const t = setup();
+    t.client.refuse = new HubError('rate_limited', 429, null, 3);
+    t.channel.start();
+    await settle();
+    expect(t.channel.state).toEqual({ status: 'reconnecting', retryAt: 3000, attempt: 1, error: 'rate_limited' });
+    expect(t.timers.pending).toEqual([3000]);
+    t.timers.advance(2999);
+    await settle();
+    expect(t.client.connections).toHaveLength(0);
+    t.timers.advance(1);
+    await settle();
+    expect(t.client.connections).toHaveLength(1);
+    t.client.last.frame('hello', hello({}));
+    await settle();
+    expect(t.channel.state).toEqual({ status: 'live', retryAt: null, attempt: 0, error: null });
+  });
+
+  it('reconnects at once after a hand-over, without counting an attempt', async () => {
+    const t = setup();
+    let calls = 0;
+    const stream = t.client.stream;
+    t.client.stream = async (target, signal) => {
+      calls += 1;
+      if (calls === 1) throw new Handover();
+      return stream(target, signal);
+    };
+    t.channel.start();
+    await settle();
+    expect(t.client.connections).toHaveLength(1);
+    expect(t.timers.pending).toEqual([HEARTBEAT_TIMEOUT_MS]);
+    expect(t.states.map((s) => [s.status, s.attempt])).toEqual([
+      ['connecting', 0],
+      ['connecting', 0],
+    ]);
+    expect(new Handover()).toMatchObject({ name: 'Handover', message: 'handover' });
   });
 
   it('treats a response without a body as an ended stream', async () => {

@@ -1,7 +1,8 @@
 // Wiring of the live channel for one org: cursors restored from and saved to IndexedDB (at most every
 // `SAVE_INTERVAL_MS`), events into the reader, the channel state into the `connection` slice, `log` frames to the log
 // job (only if the announced head differs from the verified one), `wraps` frames to the wrap job, every other frame to
-// `onFrame` (slices of later packages: tasks, sessions, notifications, …).
+// `onFrame` (slices of later packages: tasks, sessions, notifications, …). The stream is the browser profile's shared
+// one (`share`, `core/net/shared.ts`: one stream per user and query for all tabs), or the tab's own without `share`.
 import type { JobRunner } from '../jobs';
 import type { Persist } from '../persist';
 import { OTHER_KINDS } from '../store/focus';
@@ -11,6 +12,7 @@ import { orgEntry } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { servedKinds } from '../work/kinds';
 import { type CursorMap, Cursors } from './cursors';
+import { type LiveShare, SharedStream } from './shared';
 import { LiveChannel, type LiveOptions, SYSTEM_TIMERS, type Timers } from './sse';
 
 export const SAVE_INTERVAL_MS = 2000;
@@ -26,6 +28,10 @@ export interface LiveWiring {
   readonly browserKbps?: number;
   readonly monitoring?: boolean;
   readonly onFrame?: (type: string, data: unknown) => void;
+  /** The browser profile's sharing of the stream (null or absent: this tab streams on its own). */
+  readonly share?: LiveShare | null;
+  /** The signed-in user (the shared stream's key). */
+  readonly user?: string;
   readonly timers?: Timers;
   readonly random?: () => number;
   readonly now?: () => number;
@@ -64,8 +70,14 @@ export async function connectLive(wiring: LiveWiring): Promise<LiveConnection> {
       void persist.saveCursors(org, latest).catch(() => undefined);
     }, SAVE_INTERVAL_MS);
   });
-  const options: LiveOptions = {
+  const shared = new SharedStream({
     client: wiring.client,
+    share: wiring.share ?? null,
+    user: wiring.user ?? '',
+    ...(wiring.now !== undefined && { now: wiring.now }),
+  });
+  const options: LiveOptions = {
+    client: { request: wiring.client.request.bind(wiring.client), stream: shared.stream.bind(shared) },
     org,
     cursors,
     timers,
@@ -74,7 +86,10 @@ export async function connectLive(wiring: LiveWiring): Promise<LiveConnection> {
     resyncKinds: () => servedKinds(store.getState().config.config, OTHER_KINDS),
     handlers: {
       events: (scope, items) => wiring.reader.ingest(org, scope, items, { defer: true, skipUnshown: true }),
-      state: (state) => setLiveState(store, state),
+      state: (state) => {
+        shared.report(state);
+        setLiveState(store, state);
+      },
       frame: (type, data) => {
         if (type === 'log') {
           const changed = announcesChange(store, data);
@@ -97,6 +112,8 @@ export async function connectLive(wiring: LiveWiring): Promise<LiveConnection> {
   return {
     channel,
     stop: () => {
+      // first give the shared stream up (its lock goes to the next tab), then stop: the stop is no failure to relay
+      shared.close();
       channel.stop();
       unsubscribe();
       if (timer !== null) timers.clearTimeout(timer);

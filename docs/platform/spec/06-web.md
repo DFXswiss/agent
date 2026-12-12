@@ -16,7 +16,8 @@ plaintext of confidential content to the hub.
 2. **Rights in the UI mirror the hub.** Controls that the user's verified rights do not allow are not rendered
    (not just disabled); the hub enforces again (`03-api.md` §3).
 3. **Push is a hint, pull is the truth.** Every live frame can be lost; the client repairs gaps by pulling with its
-   cursors (`03-api.md` §5).
+   cursors (`03-api.md` §5). The tabs of one browser profile share one live stream per user and query (§12.5): only
+   its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
 4. **Mobile first.** Every screen works on a 360 × 640 CSS-pixel viewport (§12).
 5. **No spinner for VM/session start.** A countdown with real status is shown instead (§4).
 
@@ -3069,9 +3070,22 @@ the protocols (`04-crypto.md` §1) are unchanged.
 
 ### 12.5 Connectivity
 
-Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Offline** (`navigator.onLine`
-false). Writes are not queued offline: send buttons show "Offline" and retries re-use the same IDs (idempotent,
-`03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Too many open windows or
+devices – the live connection waits for a free place (n s left)** (the hub refused the stream with `429 rate_limited`:
+the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects again by itself),
+**Offline** (`navigator.onLine` false). Writes are not queued offline: send buttons show "Offline" and retries re-use
+the same IDs (idempotent, `03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+
+One live stream per browser profile (`core/net/shared.ts`): the tabs of a browser profile share one `GET /v1/stream`
+per user and query (the query without `cursors`: org, watched browsers with their bandwidth, monitoring). The leader
+is the tab that holds the query's Web Lock (`navigator.locks`); it reads the stream and relays every frame and
+heartbeat over a BroadcastChannel of the same name. The other tabs wait in the lock's queue and read the relayed
+frames; a tab that joins gets the leader's newest `hello`. Every tab keeps its own cursors, repairs its own gaps and
+loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
+reconnect with its time, the refusal `rate_limited` included), so all tabs show the same banner. When the leader's
+channel stops (sign-out, org switch, another query), its page unloads, crashes or is frozen, the lock goes to the next
+tab, which reconnects at once as the leader. A tab that switches the org stops its stream before it opens the next
+one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 
 ### 12.6 Error pages
 

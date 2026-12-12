@@ -12,6 +12,8 @@ import older from '../../../../contracts/fixtures/api/config.response/valid/basi
 import off from '../../../../contracts/fixtures/api/config.response/valid/features-off.json';
 import on from '../../../../contracts/fixtures/api/config.response/valid/features-on.json';
 import kinds from '../../../../contracts/vectors/features/kinds.json';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { FakeBus, FakeLocks } from './share';
 import { FakeLiveClient, ManualTimers, settle, stored } from './stream';
 
 const ORG = '01930000-0000-7000-8000-0000000000aa';
@@ -162,6 +164,61 @@ describe('live wiring', () => {
     await settle();
     expect(t.triggers).toEqual([`log ${ORG}`, `log ${ORG}`, 'log o2']);
     expect(announcesChange(t.store, { org_id: 7, head: {} })).toBeNull();
+  });
+
+  it('shares one stream among the tabs of a browser profile: frames, state and the hand-over', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const b = setup({ [SCOPE]: 1 });
+    const leader = await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    const follower = await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    expect([a.client.connections.length, b.client.connections.length]).toEqual([1, 0]);
+    const c = a.client.last;
+    c.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    c.frame('event', { scope_id: SCOPE, ...stored(2) });
+    c.frame('notification', { id: 'n' });
+    await settle();
+    // every tab ingests the event and is live; each pulls its own data (here: nothing to pull)
+    for (const tab of [a, b]) {
+      expect(tab.store.getState().connection.status).toBe('live');
+      expect(tab.ingested.map(([scope, items]) => [scope, items.map((i) => i.scope_seq)])).toEqual([[SCOPE, [2]]]);
+      expect(tab.frames.map(([type]) => type)).toEqual(['hello', 'notification']);
+    }
+    // the stream ends: both tabs wait for the leader's next attempt
+    c.end();
+    await settle();
+    expect(a.store.getState().connection).toMatchObject({
+      status: 'reconnecting',
+      error: 'unavailable',
+      retryAt: 1000,
+    });
+    expect(b.store.getState().connection).toMatchObject({
+      status: 'reconnecting',
+      error: 'unavailable',
+      retryAt: 1000,
+    });
+    // the hub refuses the leader's next stream: the follower that joins then says so too and waits the hub's time
+    a.client.refuse = new HubError('rate_limited', 429, null, 15);
+    a.timers.advance(1000);
+    await settle();
+    expect(a.store.getState().connection).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
+    b.timers.advance(1000);
+    await settle();
+    expect(b.store.getState().connection).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
+    expect(b.store.getState().connection.retryAt).toBe(16_000);
+    expect(b.client.connections).toHaveLength(0);
+    // the leader's tab closes: the other tab leads with a stream of its own once its wait is over
+    leader.stop();
+    await settle();
+    b.timers.advance(15_000);
+    await settle();
+    expect(b.client.connections).toHaveLength(1);
+    expect(b.client.last.target).toBe(`/v1/stream?org=${ORG}&cursors=${encodeURIComponent(`${SCOPE}:2`)}&account=1`);
+    follower.stop();
   });
 
   it('works with the defaults (system timers, no frame listener)', async () => {

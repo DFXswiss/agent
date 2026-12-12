@@ -57,16 +57,21 @@ export function sessionRenewed(store: Store): void {
 export type Banner =
   | { readonly kind: 'live' }
   | { readonly kind: 'reconnecting'; readonly seconds: number }
+  | { readonly kind: 'limited'; readonly seconds: number }
   | { readonly kind: 'offline' }
   | { readonly kind: 'connecting' }
   | { readonly kind: 'none' };
 
-/** The banner of section 12.5 at time `now` (offline wins; "live" only after the cursors were pulled). */
+/**
+ * The banner of section 12.5 at time `now` (offline wins; "live" only after the cursors were pulled). A wait after
+ * `429 rate_limited` is `limited`: the user holds the most open streams the hub allows (03-api.md section 5).
+ */
 export function banner(connection: ConnectionState, now: number): Banner {
   if (!connection.online || connection.status === 'offline') return { kind: 'offline' };
   if (connection.status === 'live') return { kind: 'live' };
   if (connection.status === 'reconnecting') {
-    return { kind: 'reconnecting', seconds: Math.max(0, Math.ceil(((connection.retryAt ?? now) - now) / 1000)) };
+    const seconds = Math.max(0, Math.ceil(((connection.retryAt ?? now) - now) / 1000));
+    return { kind: connection.error === 'rate_limited' ? 'limited' : 'reconnecting', seconds };
   }
   if (connection.status === 'connecting' || connection.status === 'syncing') return { kind: 'connecting' };
   return { kind: 'none' };

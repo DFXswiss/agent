@@ -1286,10 +1286,16 @@ GitHub tells the hub when something changes; the central executors read what cha
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`). Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames). Response frames
-`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s. A user holds at most 8 open streams in one hub
+`event: <type>\ndata: <json>\n\n`; heartbeat comment every 15 s. A user holds at most 32 open streams in one hub
 process (over all their keys); a further one is refused with `429 rate_limited` and `Retry-After: 15` (a stream whose
 client closed its connection ends by its next heartbeat; one whose connection was lost without a close keeps its place
-until the transport gives the connection up, and the client's backoff covers that time).
+until the transport gives the connection up, and the client's backoff covers that time). The bound protects the hub
+from a runaway client and is no quota of tabs: the tabs of one browser profile share one stream per query
+(`06-web.md` §12.5), so a person's clients - about 8 (two browser profiles, a second browser, phone, tablet, native
+app, command line, a local orchestrator), each with up to 3 queries at once (the org view, watched browsers,
+monitoring) - stay below it with room for the overlap of a hand-over (the bound was 8 until 2026-12-12: one person with
+several windows and a second browser reached it, and the next tab was refused). A refused client waits the
+`Retry-After` (15 s when it is missing or invalid) and says why (`06-web.md` §12.5).
 
 | Frame | Data |
 |---|---|

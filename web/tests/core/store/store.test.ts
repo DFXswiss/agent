@@ -164,6 +164,13 @@ describe('base slices', () => {
     expect(banner({ ...c, status: 'reconnecting', retryAt: 4500 }, 1000)).toEqual({ kind: 'reconnecting', seconds: 4 });
     expect(banner({ ...c, status: 'reconnecting', retryAt: 500 }, 1000)).toEqual({ kind: 'reconnecting', seconds: 0 });
     expect(banner({ ...c, status: 'reconnecting', retryAt: null }, 1000)).toEqual({ kind: 'reconnecting', seconds: 0 });
+    // refused for the bound of open streams (03-api.md section 5): the banner says why, with the hub's wait
+    const limited = { ...c, status: 'reconnecting' as const, error: 'rate_limited' };
+    expect(banner({ ...limited, retryAt: 16_000 }, 1000)).toEqual({ kind: 'limited', seconds: 15 });
+    expect(banner({ ...c, status: 'reconnecting', retryAt: 3000, error: 'unavailable' }, 1000)).toEqual({
+      kind: 'reconnecting',
+      seconds: 2,
+    });
   });
 
   it('orgs: logs, blocks (first one stays), keys, wraps, platform', () => {
