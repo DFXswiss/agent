@@ -523,8 +523,8 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
-#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   four with an optional duration, startOfDay(-1d) - and after IN the lists linkedTasks(#12[, relates|blocks|
+#   duplicates]) and watchedBy(<person>|currentUser()), the tasks a person watches; tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.

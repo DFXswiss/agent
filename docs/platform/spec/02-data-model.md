@@ -155,7 +155,9 @@ the hub part of a query is a filter, an order and a grouping that a request carr
 read three tables and no other: the columns of `task` (every field but two), the attention record of the task in
 `task_attention` (the fields `overview` and `situation`) and the links of a task in `task_link` (the list function
 `linkedTasks`, which reads `task` once more for the task it names); a saved filter is a sealed event
-(`filter.profile`, `04-crypto.md` §4.3), removed from the lists by a mark in a newer version of it.
+(`filter.profile`, `04-crypto.md` §4.3), removed from the lists by a mark in a newer version of it. The list function
+`watchedBy` of WM-16a (ADR-906 §9) reads, beside those, the open rows of `task_watcher` with their task and the
+person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no table, column or index either.
 
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened

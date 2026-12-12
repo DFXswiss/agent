@@ -1068,10 +1068,22 @@ routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §
   with a fixed list and runs after this one must name these eight kinds in its list. The web client's sentence of each kind and the
   preferences page are WM-17's and the web package's of the data (the package list, section 4); until then a client
   shows these kinds as it shows any kind it does not know.
-- **Not built here, with the owner named by the package list:** the query field of the watcher (the row "WM-16a /
-  WM-10" of its section 3) needs the query core of WM-10, which was not on `develop` when this package was built; it
-  is registered with WM-10's mechanism once that is merged. The action of a rule that adds a watcher is WM-14's, which
-  calls `agent_hub.watchers.store.add` with the source `rule`.
+- **The watchers in the query language** (section 6; the row "WM-16a / WM-10" of the package list's section 3):
+  the list function `watchedBy(user)`, registered through WM-10's extension points without a change to the query
+  core - `agent_hub/watchers/query_fields.py:FUNCTIONS`, its row in `contracts/query/fields.json` and in
+  `FUNCTIONS` of `agent_platform.queryplan`. Its argument is a person: a user ID, or `currentUser()` for the reader.
+  It answers the tasks of the person's open watches, a task only while the person reads its workgroup - the rule of
+  the watcher list -, and stands after `IN` and `NOT IN` of `task`; the rows carry no watches, so a client part that
+  holds it is `not_evaluable`. *Whose watching may be asked:* anybody's, because the clause only ever selects among
+  the tasks of the request, which the caller reads, and over those it tells no more than the watcher list of each
+  of them (invariant 2): an unknown user, a user of another organization and a member without watches select the
+  same nothing. Unlike `linkedTasks`, whose argument names a task, it asks for no list of the workgroups the caller
+  reads, so a support person gets what the watcher lists of the released tasks tell that person. Its sub-select
+  names no task of the row and is run once per request. No field of the reader's own watching is registered:
+  `task IN watchedBy(currentUser())` asks the same, a field of it would need a boolean kind the query core does not
+  have, and the per-reader object carries `watching` for every task of an answer.
+- **Not built here, with the owner named by the package list:** the action of a rule that adds a watcher is WM-14's,
+  which calls `agent_hub.watchers.store.add` with the source `rule`.
 
 ### 10. Navigation and visual design
 

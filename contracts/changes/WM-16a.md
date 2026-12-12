@@ -53,6 +53,21 @@ Producer: the hub; consumers: the web client (work package WM-17) and the agent 
 - `common.json`: new `watch_source` (`manual`, `creator`, `assignee`, `mention`, `rule`); the description of the
   `quota` detail of `quota_exceeded` names the open watchers of a task beside the links of a task (scope `task`).
 
+## Query language
+
+Producer: the hub (`agent_hub/watchers/query_fields.py`); consumers: the agent tool (`agent_platform.queryplan`) and
+the web parser of WM-11. The query parameter `query` exists only while the feature is on (`contracts/changes/WM-10.md`).
+
+- `query/fields.json`: `hub.functions` gains `watchedBy` - a list (`list: true`) of tasks (`result: task`) with one
+  argument of the kind `user` (a user ID, or `{fn: "currentUser"}`), no codes, `reader: false`. It stands after
+  `in` and `not_in` of `task` in the tree `query_tree` of `api/objects.json`, whose schema takes every registered
+  function by its form and is not changed.
+- `vectors/query/split.json`: six `cases` (a resolved and split query with `currentUser()`, a name and an ID, in a
+  hub part beside a client part, the refusal `not_evaluable` of a client part that holds it, and `function_args`
+  for a name that is nobody) and nine `values` (after `IN` in the place `task` and in the place `user`, and its
+  argument as a person function, a word, an ID, a handle, a function of a time, a list function and a person
+  function with an argument). No row of `evaluate.json`: no client evaluates it.
+
 The refusals are existing codes: `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader
 without `task:write` on the two write routes and for a caller of `PUT` / `DELETE …/watch` who reads the task without
 being a member of its workgroup (a support person), `400 request_invalid` with the pointer (`/user_id`: no member who

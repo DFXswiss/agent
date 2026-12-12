@@ -349,13 +349,18 @@ or a text such as `2026-02-31T00:00:00.000Z`, is refused at the value's pointer)
 moves now first; an end is the first instant after the day or week. The list function `linkedTasks(task[, kind])`
 (`kind` `relates`, `blocks` or `duplicates`) stands after `in` and `not_in` of `task` and answers the tasks linked to
 the named one in either direction; a task the caller cannot read is answered like one that does not exist (an empty
-list). An argument of a function is a duration, a task, a code of the function's list or a person: a user ID, or
+list). The list function `watchedBy(user)` (work package WM-16a; ADR-906 §9) stands there too and answers the tasks
+of the person's open watches, a task only while the person reads its workgroup - what the watcher list of each task
+answers (§4.6); `task in watchedBy(currentUser())` is the caller's own watching. It selects only among the tasks of
+the request, which the caller reads, so an unknown user, a user of another organization and a member without
+watches all select nothing. An argument of a function is a duration, a task, a code of the function's list or a person: a user ID, or
 a function that answers a person and is given no arguments (`currentUser`), written like every function of a
 tree - `{fn, args: []}`, `args` may be left out when empty - and resolved for the reader; nothing nests deeper. The
 sub-select of a list function names no task of the row and is run once per request; `overview` and `situation` are
 read from the attention record of a task (`hub.task_attention`) once, whatever the number of clauses; every other
-field is a column of `hub.task`, and `linkedTasks` reads `hub.task_link` and `hub.task` - no field or function reads
-another table. A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
+field is a column of `hub.task`, `linkedTasks` reads `hub.task_link` and `hub.task`, and `watchedBy` reads
+`hub.task_watcher`, `hub.task` and the person's access (`hub.wg_access`, `hub.wg`, `hub.org_member`) - no field or
+function reads another table. A clause over a field without a value is false, also `!=` and `not_in`; `not` is the plain negation; `empty`
 asks for the missing value. A time compared with a calendar day is compared with that day of the reader: `=` on it,
 `<` before its first instant, `<=` up to its last, `>` after its last, `>=` from its first.
 `tz` names the reader's time zone - `UTC`, or the name of a zone of a region of the zone database
