@@ -1,36 +1,35 @@
 // The overview "Who used how much", the page `/subscriptions/usage` of the category "AI subscriptions" (ADR-103,
 // `core/subscriptions/usage.ts`, `SubscriptionUsageScreen`; its heading `UsageHeader` is the page's own), as a calm
-// page (ADR-796): the period switch (the running 5-hour window, the running week or a chosen span), then the figures
-// that answer the page's question – how many subscriptions the hub lists, how many of them are in use and unused
-// (rule E-58: numbers of the hub's rows, no level of the page's own) –, then the ten fullest subscriptions that were used, one row each (`UsageRow`: name, used share, time to
-// the reset, the people who used most of it). "Show all {n}" leads to the full list (`/subscriptions/usage/all`), the
-// unused subscriptions are one line that leads to that list filtered by them, and a row leads to the page of its
-// subscription, where its people, their tokens (input, output, cache read, cache write, total) and their sessions
-// are. The owner sees every person on their subscriptions, a member of a workspace every person of the member's
-// organizations on the workspace's (ADR-896); another person's subscription outside the workspace the user used is a
-// row with the user's own use only, marked as such. The explanations (the share of the quota is an estimate, what the total
-// adds up, why a subscription has no reading, the command of the agent tool) are closed until asked for. Below, what
-// the usage through DFX access is, with the link to the page "Credit and usage" of the organization, where it is
-// shown per person (ADR-083, ADR-642). Numbers only, no content.
+// page (ADR-796). The owner's decision of 2026-12-11: the page answers which person consumed how much of the quota; from
+// which subscription is a detail. So: the period switch (the running 5-hour window, the running week or a chosen span),
+// then the figures of the people (rule E-58: the hub's numbers) – how many people used something, how much they consumed
+// together in percent of one subscription's quota (the tokens for a chosen span, which measures no quota) and who
+// consumed most –, the one sentence that explains the unit, then the ten people who consumed most, one row each
+// (`PersonOverallRow`: name, share of everybody's consumption as a bar, the consumption, tokens and sessions; the
+// subscriptions the person used closed until asked for). "Show all {n}" leads to the full list of the people
+// (`/subscriptions/usage/people`); the view per subscription stays one secondary link ("By subscription",
+// `/subscriptions/usage/all`), and so do the unused subscriptions (that list filtered by them). The explanations are
+// closed until asked for. Below, what the usage through DFX access is, with the link to the page "Credit and usage" of
+// the organization, where it is shown per person (ADR-083, ADR-642). Numbers only, no content.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
+import { formatPercent } from '../../core/monitoring/units';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
-import { byFullest, isUsed, usageCounts } from '../../core/subscriptions/usage-view';
+import { formatTokens } from '../../core/subscriptions/usage';
+import { usageCounts } from '../../core/subscriptions/usage-view';
 import { type Figure, Overview, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { useTexts } from './texts';
+import { PeriodSwitch, UsageExplain, UsageStatus } from './UsageParts';
 import {
-  PeriodSwitch,
-  UsageExplain,
-  type UsageItem,
-  usageItems,
-  usageKey,
-  usageOverviewAttributes,
-  UsageRow,
-  UsageStatus,
-} from './UsageParts';
+  personItems,
+  personOverallAttributes,
+  type PersonOverallItem,
+  personOverallKey,
+  PersonOverallRow,
+} from './UsagePersons';
 import { useUsage, useUsageNames, useUsagePeriod } from './useUsage';
 import '../../core/i18n/lazy/subusage';
 
@@ -73,75 +72,96 @@ export function UsageHeader() {
   );
 }
 
-const NO_ITEMS: readonly UsageItem[] = [];
+/** The one sentence that explains the unit of the people's consumption (for a chosen span: that it is tokens). */
+export function UnitNote({ range }: { readonly range: boolean }) {
+  const { t } = useTexts();
+  return (
+    <p className="text-sm text-gray-700" data-testid="subusage.unit">
+      {range ? t('subusage.unit.range') : t('subusage.unit')}
+    </p>
+  );
+}
 
-export function UsageOverview({ rows, now }: { readonly rows: readonly SubscriptionRow[]; readonly now: number }) {
+const NO_ITEMS: readonly PersonOverallItem[] = [];
+const SECONDARY = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
+
+export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const { app } = useAppEnv();
   const { t, locale } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range);
   const names = useUsageNames(rows);
-  const list = usage.invalid ? null : (usage.answer?.subscriptions ?? null);
-  // the subscriptions somebody used, the fullest first; the unused ones are one line below
+  const answer = usage.invalid ? null : usage.answer;
+  const range = state.period === 'range';
   const items = useMemo(
-    () => (list === null ? NO_ITEMS : usageItems(list.filter(isUsed).sort(byFullest), names, state.query, now)),
-    [list, names, state.query, now],
+    () => (answer === null ? NO_ITEMS : personItems(answer.people, answer.subscriptions, names, state.query, range)),
+    [answer, names, state.query, range],
   );
-  const counts = usageCounts(list ?? []);
+  const counts = usageCounts(answer?.subscriptions ?? []);
+  const total = answer?.peopleTotal ?? null;
   const count = (value: number) => formatNumber(value, locale);
-  const measured = state.period !== 'range';
-  const all = `/subscriptions/usage/all${state.query}`;
-  const figures: Figure[] = [
-    { id: 'all', label: t('subusage.figure.all'), value: count(counts.all) },
-    // rule E-58: the hub delivers no state "full" or "nearly full", so the page counts none; the bars of the rows and
-    // their order (the fullest first, by the hub's measured share) carry it
-    { id: 'used', label: t('subusage.figure.used'), value: count(counts.used) },
-    { id: 'unused', label: t('subusage.figure.unused'), value: count(counts.unused) },
-    // the period is no figure: the switch directly above says it
-  ];
+  const top = items[0];
+  const figures: Figure[] =
+    total === null
+      ? []
+      : [
+          { id: 'people', label: t('subusage.figure.people'), value: count(total.people) },
+          {
+            id: 'consumed',
+            label: range ? t('subusage.figure.tokens') : t('subusage.figure.consumed'),
+            value: range
+              ? formatTokens(total.tokens, locale)
+              : total.quotaPercent === null
+                ? '–'
+                : formatPercent(total.quotaPercent / 100, locale),
+          },
+          // the first person of the hub's order is who consumed most
+          { id: 'top', label: t('subusage.figure.top'), value: top === undefined ? '–' : top.name },
+        ];
+  const people = `/subscriptions/usage/people${state.query}`;
+  const bySubscription = `/subscriptions/usage/all${state.query}`;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="subusage.section" aria-labelledby={USAGE_TITLE_ID}>
       <PeriodSwitch state={state} invalid={usage.invalid} />
       <UsageStatus usage={usage} />
-      {list !== null && list.length === 0 && (
+      {answer !== null && items.length === 0 && (
         <p className="text-gray-700" data-testid="subusage.empty">
           {t('subusage.empty')}
         </p>
       )}
-      {list !== null && list.length > 0 && (
-        <Overview
-          figures={figures}
-          total={list.length}
-          allTo={all}
-          testId="subusage.overview"
-          {...(counts.unused > 0 && {
-            remainder: {
-              label:
-                counts.unused === 1
-                  ? t('subusage.unused.one')
-                  : t('subusage.unused.many', { count: count(counts.unused) }),
-              to: `/subscriptions/usage/all${state.query === '' ? '?' : `${state.query}&`}use=unused`,
-            },
-          })}
-        >
-          {items.length === 0 ? (
-            <p className="text-sm text-gray-700" data-testid="subusage.none">
-              {t('subusage.none')}
-            </p>
-          ) : (
-            <OverviewList
-              items={items}
-              getKey={usageKey}
-              Row={UsageRow}
-              label={t('subusage.list')}
-              rowAttributes={usageOverviewAttributes}
-              testId="subusage.list"
-            />
-          )}
+      {answer !== null && items.length > 0 && (
+        <Overview figures={figures} total={items.length} allTo={people} testId="subusage.overview">
+          <UnitNote range={range} />
+          <OverviewList
+            items={items}
+            getKey={personOverallKey}
+            Row={PersonOverallRow}
+            label={t('subusage.people.list')}
+            rowAttributes={personOverallAttributes}
+            testId="subusage.list"
+          />
         </Overview>
       )}
-      <UsageExplain range={!measured} />
+      {answer !== null && answer.subscriptions.length > 0 && (
+        <div className="flex min-w-0 flex-wrap gap-x-6" data-testid="subusage.secondary">
+          <Link className={SECONDARY} to={bySubscription} data-testid="subusage.by-subscription">
+            {t('subusage.by-subscription')}
+          </Link>
+          {counts.unused > 0 && (
+            <Link
+              className={SECONDARY}
+              to={`/subscriptions/usage/all${state.query === '' ? '?' : `${state.query}&`}use=unused`}
+              data-testid="subusage.overview.remainder"
+            >
+              {counts.unused === 1
+                ? t('subusage.unused.one')
+                : t('subusage.unused.many', { count: count(counts.unused) })}
+            </Link>
+          )}
+        </div>
+      )}
+      <UsageExplain range={range} />
       <DfxAccess org={org} />
     </section>
   );

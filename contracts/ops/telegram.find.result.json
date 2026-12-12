@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/telegram.find.result.json",
+  "title": "operation telegram.find result",
+  "description": "Result of the operation type telegram.find (03-api.md section 9, ADR-904 stage S2b).",
+  "$ref": "objects.json#/$defs/result_telegram_find"
+}

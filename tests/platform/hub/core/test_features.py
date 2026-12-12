@@ -18,9 +18,10 @@ from starlette.websockets import WebSocketDisconnect
 
 from agent_hub import features
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.errors import HubError
 from agent_hub.features import FeaturesInvalid, Switches
-from agent_hub.http.pipeline import POLICY_VIOLATION
-from agent_hub.http.routing import HubRouter, make_spec, served_routes
+from agent_hub.http.pipeline import POLICY_VIOLATION, check_query
+from agent_hub.http.routing import HubRouter, make_spec, off_parameters, served_routes
 from tests.platform.contracts.harness import CONTRACTS, load_json
 from tests.platform.hub.conftest import SWITCHED_OFF, FixedClock, HubHarness, hub_environ, start_hub
 from tests.platform.hub.conftest import switched_off as hub_switched_off
@@ -352,6 +353,60 @@ def test_a_declaration_names_a_known_feature() -> None:
         )
     with pytest.raises(ValueError, match="feature must name a feature"):
         HubRouter().hub_websocket("/v1/y", auth="anon", right="anon", feature="x")
+
+
+def test_a_route_declares_the_query_parameters_of_a_feature() -> None:
+    """`query_features` of a declaration: parameter name -> feature. While the feature is off the name is none of
+    the route's (`off_parameters`), and `check_query` refuses it like any name the route does not have - by default
+    for every feature (fail closed)."""
+
+    def spec(found: Any) -> Any:
+        return make_spec(
+            "GET",
+            "/v1/x",
+            auth="anon",
+            right="anon",
+            read_resource=None,
+            max_body=0,
+            streaming=False,
+            query_features=found,
+        )
+
+    assert dict(spec(None).query_features) == {}
+    assert dict(spec({"q": "work_management"}).query_features) == {"q": "work_management"}
+    for bad in ({"q": "x"}, {"": "work_management"}, {7: "work_management"}):
+        with pytest.raises(ValueError, match="query_features must map parameter names to features"):
+            spec(bad)
+    gated = HubRouter()
+
+    async def none() -> dict[str, Any]:
+        return {}
+
+    async def some(q: str | None = None, limit: str | None = None) -> dict[str, Any]:
+        return {"q": q, "limit": limit}
+
+    declared = {"q": features.WORK_MANAGEMENT}
+    with pytest.raises(ValueError, match="query_features names a parameter the route does not have"):
+        gated.get("/v1/test/none", auth="anon", right="anon", query_features=declared)(none)
+    gated.get("/v1/test/some", auth="anon", right="anon", query_features=declared)(some)
+    route = gated.routes[-1]
+    on, off = Switches("dev", frozenset({"work_management"})), Switches("prd")
+    assert (off_parameters(route, on), off_parameters(route, off)) == (frozenset(), frozenset({"q"}))
+    undeclared = APIRouter()
+    undeclared.add_api_route("/v1/test/undeclared", some)
+    assert off_parameters(undeclared.routes[-1], off) == frozenset()
+
+    def scope(query: bytes) -> dict[str, Any]:
+        return {"type": "http", "path": "/v1/test/some", "query_string": query}
+
+    check_query(route, scope(b"q=1&limit=2"), on)
+    check_query(route, scope(b"limit=2"), off)
+    check_query(route, scope(b"limit=2"))
+    for switches in ((off,), ()):
+        for query in (b"q=1", b"limit=2&q=", b"nope=1"):
+            with pytest.raises(HubError) as refused:
+                check_query(route, scope(query), *switches)
+            assert (refused.value.code, refused.value.detail) == ("request_invalid", None)
 
 
 def test_served_routes_leaves_out_the_routes_of_a_feature_that_is_off() -> None:

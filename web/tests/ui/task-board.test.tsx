@@ -185,8 +185,9 @@ describe('task board presentation', () => {
     expect(screen.getByTestId('mark')).toHaveAttribute('data-situation', 'closed');
     expect(screen.getByTestId('mark')).toHaveAttribute('data-state', 'working');
     expect(screen.getByTestId('mark')).toHaveTextContent('Closed');
-    expect(screen.getByTestId('mark').innerHTML).toContain('#0b1426');
-    expect(screen.getByTestId('mark').querySelector('circle')).toHaveAttribute('fill', '#0b1426');
+    // the disc and its check are tokens of the theme (`theme/tokens.ts`): dark on light, light on dark
+    expect(screen.getByTestId('mark').querySelector('circle')).toHaveClass('fill-theme-mark-closed');
+    expect(screen.getByTestId('mark').querySelector('path')).toHaveClass('stroke-theme-mark-closed-check');
   });
 
   it.each(['stuck', 'result'] as const)('renders the %s situation with a decorative SVG mark', (situation) => {

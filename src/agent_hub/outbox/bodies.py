@@ -96,6 +96,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "vault.web_request",
     "session.context_fact",
     "vault.ssh",
+    "vault.telegram",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -988,7 +989,7 @@ class MailRead(Strict):
     count: Annotated[int, Field(ge=0, le=20)]
     waited_seconds: Annotated[int, Field(ge=0, le=330)]
     timed_out: bool
-    result: Literal["ok", "not_found", "upstream_error", "timeout"]
+    result: Literal["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"]
 
 
 class DfxRead(Strict):
@@ -1048,6 +1049,18 @@ class VaultSsh(Strict):
     signatures: Count
     refused: Count
     result: Literal["ended", "stopped", "not_started", "refused", "broken"]
+
+
+class VaultTelegram(Strict):
+    """`vault.telegram` (ADR-904 stage S2b): a session read or sent with the owner's Telegram account - the item's
+    scope, find or send, the number of chats or messages answered or sent and the outcome; never a chat, a name, a
+    username, a phone number or a text."""
+
+    operation_id: Uuid7
+    scope: Literal["cred", "wg", "org"]
+    action: Literal["find", "send"]
+    count: Annotated[int, Field(ge=0, le=50)]
+    result: Literal["ok", "params_invalid", "rights_denied", "not_found", "limit_exceeded", "upstream_error", "timeout"]
 
 
 class Continued(Strict):
@@ -1154,6 +1167,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "cloudflare.pages": CloudflarePages,
     "vault.web_request": VaultWebRequest,
     "vault.ssh": VaultSsh,
+    "vault.telegram": VaultTelegram,
     "session.continued": Continued,
     "ci.job": CiJob,
     "session.pr_missing": PrMissing,
@@ -1211,6 +1225,7 @@ class AuditBody(Strict):
         "vault.web_request",
         "session.context_fact",
         "vault.ssh",
+        "vault.telegram",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

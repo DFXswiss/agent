@@ -22,11 +22,104 @@
       },
       "minItems": 0,
       "maxItems": 6200
-    }
+    },
+    "people": {
+      "type": "array",
+      "description": "every person listed in any entry of `subscriptions` once, the most consumed first (`quota_percent` descending, null last), then the most tokens, then the user ID (the owner's decision of 2026-12-11: the use per person, the subscription is a detail)",
+      "items": { "$ref": "#/$defs/person_overall" },
+      "minItems": 0,
+      "maxItems": 10000
+    },
+    "people_total": { "$ref": "#/$defs/people_total" }
   },
-  "required": ["period", "subscriptions"],
+  "required": ["period", "subscriptions", "people", "people_total"],
   "additionalProperties": false,
   "$defs": {
+    "quota_percent": {
+      "description": "consumption in percent of one subscription's quota: the sum of the person's `estimated_percent` over the subscriptions with a measured window (100 = one full window of one subscription); null without a measured window (always for `range`)",
+      "oneOf": [{ "type": "number", "minimum": 0, "maximum": 6200000 }, { "type": "null" }]
+    },
+    "person_subscription": {
+      "type": "object",
+      "description": "one subscription a person used, with that person's figures of its entry",
+      "properties": {
+        "subscription_id": { "$ref": "../common.json#/$defs/uuid" },
+        "tokens": { "$ref": "#/$defs/count" },
+        "token_share": { "type": "number", "minimum": 0, "maximum": 1 },
+        "estimated_percent": {
+          "oneOf": [{ "$ref": "#/$defs/percent" }, { "type": "null" }]
+        }
+      },
+      "required": ["subscription_id", "tokens", "token_share", "estimated_percent"],
+      "additionalProperties": false
+    },
+    "person_overall": {
+      "type": "object",
+      "description": "one person across every subscription of the answer: the sums of the entries' counts, the distinct sessions, the consumption in percent of one subscription's quota, its share of everybody's consumption, the share of everybody's tokens and the subscriptions used (the largest estimated share first)",
+      "properties": {
+        "user_id": { "$ref": "../common.json#/$defs/uuid" },
+        "requests": { "$ref": "#/$defs/count" },
+        "input_tokens": { "$ref": "#/$defs/count" },
+        "output_tokens": { "$ref": "#/$defs/count" },
+        "cache_read_tokens": { "$ref": "#/$defs/count" },
+        "cache_write_tokens": { "$ref": "#/$defs/count" },
+        "tokens": { "$ref": "#/$defs/count" },
+        "sessions": { "$ref": "#/$defs/count" },
+        "quota_percent": { "$ref": "#/$defs/quota_percent" },
+        "quota_share": {
+          "oneOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }]
+        },
+        "token_share": { "type": "number", "minimum": 0, "maximum": 1 },
+        "subscriptions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/person_subscription" },
+          "minItems": 1,
+          "maxItems": 6200
+        }
+      },
+      "required": [
+        "user_id",
+        "requests",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "tokens",
+        "sessions",
+        "quota_percent",
+        "quota_share",
+        "token_share",
+        "subscriptions"
+      ],
+      "additionalProperties": false
+    },
+    "people_total": {
+      "type": "object",
+      "description": "the figures of `people` together: how many people, the sums of the counts, the distinct sessions of everybody and the sum of `quota_percent` (null when nobody has one)",
+      "properties": {
+        "people": { "$ref": "#/$defs/count" },
+        "requests": { "$ref": "#/$defs/count" },
+        "input_tokens": { "$ref": "#/$defs/count" },
+        "output_tokens": { "$ref": "#/$defs/count" },
+        "cache_read_tokens": { "$ref": "#/$defs/count" },
+        "cache_write_tokens": { "$ref": "#/$defs/count" },
+        "tokens": { "$ref": "#/$defs/count" },
+        "sessions": { "$ref": "#/$defs/count" },
+        "quota_percent": { "$ref": "#/$defs/quota_percent" }
+      },
+      "required": [
+        "people",
+        "requests",
+        "input_tokens",
+        "output_tokens",
+        "cache_read_tokens",
+        "cache_write_tokens",
+        "tokens",
+        "sessions",
+        "quota_percent"
+      ],
+      "additionalProperties": false
+    },
     "count": {
       "type": "integer",
       "minimum": 0,

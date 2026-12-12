@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-item-send-put.request.json",
+  "title": "PUT /v1/vault/items/{id}/send request",
+  "description": "A writer of an item of kind telegram_account switches the confirmation per message of telegram.send on (confirm true: every send with the item waits for the caller's confirmation) or off (ADR-904 stage S2b, decision 8); a repeat changes nothing; an item of another kind is 409 conflict (reason kind), a revoked one 409 conflict (revoked). Audited as vault.send.",
+  "type": "object",
+  "properties": {
+    "confirm": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "confirm"
+  ],
+  "additionalProperties": false
+}

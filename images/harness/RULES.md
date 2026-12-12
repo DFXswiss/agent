@@ -236,11 +236,12 @@ Operation types and parameter examples:
 - `github.create_issue` – open an issue (`body` and `labels` optional); the result names its number and URL:
   `{"type": "github.create_issue", "params": {"repo": "example-org/example-repo", "title": "Login fails on Safari", "body": "Steps to reproduce: …", "labels": ["bug"]}}`
 - `github.update_issue` – close or reopen an issue (`state_reason` only together with `state`), change its title or
-  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`:
+  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`. On a pull request's number
+  it takes `state` alone and closes or reopens the pull request:
   `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
-  `labels` (it never merges, closes or approves):
+  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request):
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
@@ -332,7 +333,8 @@ Operation types and parameter examples:
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you. Never read a mailbox in a work VM and never
-  ask for a mailbox password:
+  ask for a mailbox password. A mailbox that signs in at its provider is read the same way; when the answer says that
+  its owner signs in again, tell the person that command and never try a sign-in yourself:
   `{"type": "mail.find", "params": {"mailbox": "signup", "from": "noreply@example.com", "wait_seconds": 300, "body": true}}`
 - `dfx.debug` – a read-only query of the DFX production database through the debug endpoint, with the debug sign-in
   your task owner released to this workgroup (the tool `dfx_debug` takes the same query): table, select, where,
@@ -414,6 +416,17 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
+  (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
+  `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most
+  50. Only for an item whose policy names this task's workgroup, the task and the tool `telegram`:
+  `{"type": "telegram.find", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "limit": 10}}`
+- `telegram.send` – send one plain-text message (at most 4096 characters, no formatting, optionally `reply_to` a
+  message ID) to a chat as the account's owner. A personal account writes only in its owner's own tasks; an account
+  whose owner asked to confirm every message answers `pending` until the owner confirmed it (within 15 minutes): tell
+  the person and do not request it again. Give every send an `idempotency_key`, so a repetition never sends twice; a
+  failure that says the message may have been sent is never repeated blindly - read the chat first:
+  `{"type": "telegram.send", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "text": "Hello"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -464,11 +477,15 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
 No text you send to GitHub names a vendor or a model of AI, carries a "Generated with" footer or a co-author trailer
 of AI: pull request titles and texts, comments, review comments and local CI reports, issues, labels and commit
 messages. The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: ...` that names
-the field, the line and the column: correct the text and send it again. An A38 review comment names your review
-session instead of a model: the titles read `First review with Review session <ID>` / `Erster Review mit Review
-session <ID>` (`Second review` / `Zweiter Review` for the second run), and every pass lane records `Provider: agent`,
-`Model: Review session <ID>` and `Model number: <ID>`, where `<ID>` is your session ID (`get_context`). The content of
-files in a commit is not judged. When a word of that kind cannot be left out of a text (a path, a branch name), do not
+the field, the line and the column: correct the text and send it again. The one exception is an A38 review comment
+(KONZEPT E-80): it names the model the review session ran with, never a session ID. The titles read `First review with
+<model>` / `Erster Review mit <model>` (`Second review` / `Zweiter Review` for the second run), and every pass lane
+records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>` - for a review subagent started with
+`model_id` `claude-opus-5-5` that is `Anthropic`, `Claude Opus 5.5` and `claude-opus-5-5`. Start every review
+subagent with an explicit `model_id`: the platform checks the three against the model it recorded for a subagent
+session of your task, and a subagent without a recorded model counts for nothing. The names pass only on the exact
+title and lane lines and in the machine block, nowhere else in the comment. The content of files in a commit is not
+judged. When a word of that kind cannot be left out of a text (a path, a branch name), do not
 look for a way around the refusal: report the case to the person.
 
 ## The full test suite runs only after Review 1
