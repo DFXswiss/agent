@@ -297,7 +297,8 @@ describe('a new task', () => {
       topicId: null,
     });
     expect(none.body).not.toHaveProperty('assignee_id');
-    expect(none.body).not.toHaveProperty('topic_id');  });
+    expect(none.body).not.toHaveProperty('topic_id');
+  });
 
   it('refuses a task the user may not write and fields that do not fit', async () => {
     const t = await taskWorld();
