@@ -13,6 +13,8 @@ export const LIST_IDS = [
   'audit',
   'tasks.list',
   'tasks.overview',
+  // the full list of one situation of the start page and of the task overview (ADR-796 C4), paged by the hub
+  'attention.list',
   'members',
   'members.invites',
   'devices',

@@ -394,8 +394,12 @@ export function TaskEntry({
   openId,
   summary,
   detail,
+  as: Tag = 'li',
   children,
 }: {
+  /** The entry's element: an item of the caller's list (the default), or the content of a row the shared windowed
+   *  list renders (`div`). */
+  readonly as?: 'li' | 'div';
   readonly org: string;
   readonly row: TaskRow;
   readonly directory: Directory;
@@ -430,7 +434,7 @@ export function TaskEntry({
     attention,
   };
   return (
-    <li className="min-w-0 border-b border-gray-100 px-2 py-1" data-testid={testId} data-task={row.task_id}>
+    <Tag className="min-w-0 border-b border-gray-100 px-2 py-1" data-testid={testId} data-task={row.task_id}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <Link
           className="inline-flex min-h-11 min-w-0 items-center text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
@@ -449,6 +453,6 @@ export function TaskEntry({
           </div>
         </Disclosure>
       </div>
-    </li>
+    </Tag>
   );
 }

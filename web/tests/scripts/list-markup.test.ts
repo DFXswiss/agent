@@ -416,7 +416,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/home/AttentionGroup.tsx': {
     count: 1,
-    reason: 'a group of the situation view renders its own window of at most WINDOW entries, paged by the hub (HOT-05)',
+    reason:
+      'the first ten entries of a situation on a landing page (ADR-796 C3, never more than OVERVIEW_LIMIT); the full ' +
+      'list of the sub-page is the shared WindowedList',
   },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 2,
@@ -439,11 +441,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'native <option>s of the dashboard filters: the organizations of the user, the readable workgroups and the ' +
-      'orders (closed list) – the situations and "My tasks" are choices of the calm filter bar, the labels a Picker ' +
-      '(LabelFilter), the three modes of the view switch a ToggleGroup',
+      'native <option>s of the dashboard filters: the organizations of the user and the readable workgroups – the ' +
+      'situations, "My tasks" and the orders are choices of the sub-page shell (the calm filter bar and its order), ' +
+      'the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup',
   },
   'src/ui/screens/tasks/FilterChips.tsx': {
     count: 1,

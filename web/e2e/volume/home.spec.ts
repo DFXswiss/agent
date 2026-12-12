@@ -3,7 +3,7 @@
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = ['route:/o/:org', 'route:/o/:org/situation'];
+export const COVERS = ['route:/o/:org', 'route:/o/:org/situation', 'list:attention.list'];
 
 test('route:/o/:org', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -24,5 +24,7 @@ test('route:/o/:org/situation', async ({ volume }, info) => {
     path: orgPath(volume.data, '/situation?show=todo'),
     ready: (page) => page.getByTestId('attention.item').first(),
     primary: (page) => page.getByTestId('calm.filter.search'),
+    // the entries of the situation are the shared windowed list
+    also: ['list:attention.list'],
   });
 });

@@ -155,7 +155,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build', 'Rest after the work']);
   // two entries: nothing more to show, so no link to the sub-page of the situation
   await expect(page.getByTestId('attention.overview.show-all')).toHaveCount(0);
-  await expect(page.getByTestId('attention.more')).toHaveCount(0);
+  await expect(page.getByTestId('attention.list.load-more')).toHaveCount(0);
 
   // the sub-page of a situation (`/o/:org/situation?show=…`): the same tasks with a search over their titles and the
   // order by title, and the way back to the start page with the situation shown

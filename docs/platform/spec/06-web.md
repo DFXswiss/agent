@@ -412,7 +412,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   the link "Show all {n}" with the hub's number of this organization to the sub-page
   `/o/:org/situation?show=<tile>`: every task of the tile in the sub-page shell (`FullListPage`) with the way back, a
   search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or
-  by title, `?sort=title`) and the windowed list that loads the hub's next page on request. An entry is one line: the
+  by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page on
+  request ("Load more"). An entry is one line: the
   title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never
   milliseconds, C7). Its detail, closed until it is asked for (its control reads "Next step" when the entry has one,
   else "Details"): the other columns of a task row (the agent's handle – its name only when a person gave it one, the
@@ -724,8 +725,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
     the locale.
   - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
-- **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
-  paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
+- **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. The start page shows its
+  first ten entries; the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
+  the hub (50 per page, "Load more" on request; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
   split (`tileSplit`, the shown organization's count and the hub's `total` of `GET /v1/me/attention/summary`: "55
@@ -992,8 +994,9 @@ filter set (`?status=`, `?urgency=`, the full list's own parameters of these fil
 (`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
 its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
 in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
-the link reads "Show all" only while the hub has not delivered it. An address of the landing page that names a saved view or the grouping by responsible person (`?view=`,
-`?group=person`) opens the full list, so older links keep working.
+the link reads "Show all" only while the hub has not delivered it. An address of the landing page that names a saved
+view or the grouping by responsible person (`?view=`, `?group=person`) opens the full list, so older links keep
+working.
 
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
 rest of this section describes. Its head has the introduction and "Capture task" (the form is collapsed until it is
@@ -1191,9 +1194,10 @@ offers "Responsible person" (`tasks.group.by` value `person`), and "More filters
 (`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
 figures take it alike). The start page links "Open tasks by responsible person" (`home.dashboard.people`,
 `/o/:org/tasks/all?group=person`), which opens the full list grouped so with only the open tasks - one click; "Only
-open tasks" stays set there until it is switched off (`open=0`). The responsible person of a task is its person when it has one, else the person who
-opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log - the
-rule of the filter "My tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
+open tasks" stays set there until it is switched off (`open=0`). The responsible person of a task is its person when
+it has one, else the person who opened it: the signed author of its first `task.meta`, an agent read as its user
+through the verified org log - the rule of the filter "My tasks"; a captured task nobody started has its opener too.
+There is no group "without a person": a
 row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
 known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
 no device is no user or agent of the verified log, or only devices wrote them (a task a person request captured) and

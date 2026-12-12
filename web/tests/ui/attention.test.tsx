@@ -962,7 +962,7 @@ describe('agent tree', () => {
 });
 
 describe('window', () => {
-  it('keeps at most 50 entries in the DOM, pages from the hub and moves by 25', async () => {
+  it('shows the full list in the shared windowed list: 50 entries, moved by 25, the next page on request', async () => {
     const t = await taskWorld();
     const all = Array.from({ length: 120 }, (_, index) =>
       item(t, `t${String(index).padStart(3, '0')}`, { since: at(0) }),
@@ -975,17 +975,6 @@ describe('window', () => {
       return { items: all.slice(start, end), next_before: end < all.length ? String(end) : null };
     });
     serve(t, () => SUMMARY);
-    let observed: IntersectionObserverCallback | null = null;
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          observed = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
     // the window is the sub-page's (ADR-796 C4): the start page shows the first ten entries only
     mount(t, `/o/${t.org}/situation`);
     const group = () => screen.getByTestId('attention.group.situation:answer');
@@ -993,55 +982,61 @@ describe('window', () => {
       within(group())
         .getAllByTestId('attention.item')
         .map((node) => node.dataset.task);
+    const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
+    const requests = () => t.client.of(`GET /v1/orgs/${t.org}/attention`).length;
     await waitFor(() => expect(shown()).toHaveLength(50));
-    expect(within(group()).getByTestId('attention.list')).not.toHaveAttribute('data-calm-list');
+    // the one building block of every list: the entries are the rows of `attention.list`
+    const list = () => within(group()).getByTestId('attention.list');
+    expect(list().parentElement).toHaveAttribute('data-list', 'attention.list');
+    expect(list()).not.toHaveAttribute('data-calm-list');
+    expect(list()).toHaveAttribute('data-total', '50');
+    expect(list()).toHaveAttribute('data-shown', '50');
+    const first = within(group()).getAllByTestId('attention.item')[0]!;
+    expect(first.tagName).toBe('DIV');
+    expect(first.parentElement!.tagName).toBe('LI');
+    expect(first.parentElement).toHaveAttribute('data-key', 't000');
+    expect(first.parentElement).toHaveAttribute('aria-posinset', '1');
     expect(within(group()).queryByTestId('attention.overview')).toBeNull();
     expect(group()).toHaveAttribute('data-total', '50');
-    expect(within(group()).queryByTestId('attention.earlier')).toBeNull();
-    expect(within(group()).getByTestId('attention.more')).toHaveTextContent('Load more');
-    // the end of the list becomes visible: the next page loads and the window moves by 25
-    await act(async () =>
-      observed!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver),
-    );
-    await waitFor(() => expect(group()).toHaveAttribute('data-from', '25'));
-    expect(group()).toHaveAttribute('data-total', '100');
+    expect(control('older')).toBeNull();
+    expect(control('newer')).toBeNull();
+    expect(control('load-more')).toHaveTextContent('Load more');
+    // "Load more" reads the next page of the hub on request – never by itself –, and the window moves by 25
+    fireEvent.click(control('load-more')!);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '100'));
+    await waitFor(() => expect(shown()[0]).toBe('t025'));
     expect(shown()).toHaveLength(50);
-    expect(shown()[0]).toBe('t025');
-    expect(within(group()).getByTestId('attention.more')).toHaveTextContent('Show later entries');
-    await act(async () =>
-      observed!([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver),
-    );
-    fireEvent.click(within(group()).getByTestId('attention.more'));
+    expect(control('older')).toHaveTextContent('25 more entries – show');
+    expect(control('newer')).toHaveTextContent('25 newer entries – show');
+    expect(control('load-more')).toBeNull();
     // enough entries loaded: the window moves without a request
-    await waitFor(() => expect(group()).toHaveAttribute('data-from', '50'));
-    expect(group()).toHaveAttribute('data-total', '100');
-    fireEvent.click(within(group()).getByTestId('attention.more'));
+    const before = requests();
+    fireEvent.click(control('older')!);
+    expect(shown()[0]).toBe('t050');
+    expect(shown()).toHaveLength(50);
+    expect(requests()).toBe(before);
+    // the loaded end again: the last page of the hub, then nothing more to load
+    fireEvent.click(control('load-more')!);
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '120'));
-    await waitFor(() => expect(group()).toHaveAttribute('data-from', '70'));
-    expect(within(group()).queryByTestId('attention.more')).toBeNull();
-    fireEvent.click(within(group()).getByTestId('attention.earlier'));
-    expect(group()).toHaveAttribute('data-from', '45');
-    fireEvent.click(within(group()).getByTestId('attention.earlier'));
-    fireEvent.click(within(group()).getByTestId('attention.earlier'));
-    expect(group()).toHaveAttribute('data-from', '0');
-    expect(within(group()).queryByTestId('attention.earlier')).toBeNull();
-    // the first entry of a moved window leaves the group: the window stays near its place
-    fireEvent.click(within(group()).getByTestId('attention.more'));
-    await waitFor(() => expect(group()).toHaveAttribute('data-from', '25'));
-    act(() => {
-      queueAttention(t.store, record('t025', { category: 'done', reason: 'closed', updated_at: at(9) }));
-      flushAttention(t.store);
-    });
-    expect(group()).toHaveAttribute('data-total', '119');
-    expect(group()).toHaveAttribute('data-from', '25');
-    expect(shown()[0]).toBe('t026');
-    // an entry above the window leaves: the window keeps its first entry
+    await waitFor(() => expect(shown()[0]).toBe('t070'));
+    expect(shown().at(-1)).toBe('t119');
+    expect(control('load-more')).toBeNull();
+    expect(control('older')).toBeNull();
+    fireEvent.click(control('newer')!);
+    expect(shown()[0]).toBe('t045');
+    // "Jump to the newest" returns to the first entries (jsdom has no `scrollIntoView`)
+    Element.prototype.scrollIntoView = vi.fn();
+    fireEvent.click(control('newest')!);
+    expect(shown()[0]).toBe('t000');
+    expect(control('newer')).toBeNull();
+    // an entry that leaves the situation leaves the list
     act(() => {
       queueAttention(t.store, record('t001', { category: 'done', reason: 'closed', updated_at: at(9) }));
       flushAttention(t.store);
     });
-    expect(group()).toHaveAttribute('data-from', '24');
-    expect(shown()[0]).toBe('t026');
+    expect(group()).toHaveAttribute('data-total', '119');
+    expect(shown().slice(0, 2)).toEqual(['t000', 't002']);
+    expect(shown()).toHaveLength(50);
   });
 });
 
@@ -1341,29 +1336,18 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     paged(t, ids(12), 50);
     // the hub counts twelve tasks of this organization in the tile
     serve(t, () => ({ ...SUMMARY, open_answer: 12 }));
-    const observers = vi.fn();
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        constructor() {
-          observers();
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
     const router = mount(t);
     await waitFor(() => expect(shown()).toEqual(ids(10)));
     expect(group()).toHaveAttribute('data-total', '12');
-    expect(group()).toHaveAttribute('data-from', '0');
     const overview = within(group()).getByTestId('attention.overview');
     const list = within(overview).getByTestId('attention.list');
     expect(list).toHaveAttribute('data-calm-list');
     expect(within(list).getAllByTestId('attention.item')).toHaveLength(10);
-    // no window on a landing page: no buttons, no end marker and nothing that watches the end of the list
-    for (const control of ['attention.earlier', 'attention.more', 'attention.end'])
-      expect(screen.queryByTestId(control)).toBeNull();
-    expect(observers).not.toHaveBeenCalled();
+    // no window on a landing page: its entries are the items of a plain list, without a control of a windowed list
+    expect(list.parentElement).not.toHaveAttribute('data-list');
+    expect(within(list).getAllByTestId('attention.item')[0]!.tagName).toBe('LI');
+    for (const control of ['older', 'newer', 'newest', 'load-more'])
+      expect(screen.queryByTestId(`attention.list.${control}`)).toBeNull();
     const all = await within(overview).findByTestId('attention.overview.show-all');
     expect(all).toHaveTextContent(/^Show all 12$/);
     expect(all).toHaveAttribute('data-total', '12');
@@ -1399,7 +1383,7 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(remainder).toHaveTextContent(/^Show all$/);
     expect(remainder).toHaveAttribute('href', `/o/${more.org}/situation?show=answer`);
     expect(screen.queryByTestId('attention.overview.show-all')).toBeNull();
-    expect(screen.queryByTestId('attention.more')).toBeNull();
+    expect(screen.queryByTestId('attention.list.load-more')).toBeNull();
     // the hub delivered every entry: their number is the list's
     cleanupAll();
     const whole = await taskWorld();
@@ -1477,18 +1461,18 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     mount(t, `/o/${t.org}/situation?sort=title`);
     await waitFor(() => expect(shown()).toEqual(ids(50)));
     expect(group()).toHaveAttribute('data-total', '50');
-    expect(within(group()).getByTestId('attention.more')).toHaveTextContent('Load more');
+    const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
+    expect(control('load-more')).toHaveTextContent('Load more');
     // the loaded entries run out: the next page of the hub joins the list, and the window moves with this first click
-    fireEvent.click(within(group()).getByTestId('attention.more'));
+    fireEvent.click(control('load-more')!);
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
     expect(t.client.of(`GET /v1/orgs/${t.org}/attention`).map((call) => call.target)).toContainEqual(
       expect.stringContaining('before=50'),
     );
-    await waitFor(() => expect(group()).toHaveAttribute('data-from', '10'));
-    expect(shown()).toEqual(ids(60).slice(10));
-    expect(within(group()).queryByTestId('attention.more')).toBeNull();
-    fireEvent.click(within(group()).getByTestId('attention.earlier'));
-    expect(group()).toHaveAttribute('data-from', '0');
+    await waitFor(() => expect(shown()).toEqual(ids(60).slice(10)));
+    expect(control('load-more')).toBeNull();
+    fireEvent.click(control('newer')!);
+    expect(shown()).toEqual(ids(50));
   });
 
   it('moves the searched window with the first click, also past an entry whose task row is not known yet', async () => {
@@ -1516,13 +1500,16 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     const even = ids(60).filter((_, index) => index % 2 === 0);
     const odd = ids(60).filter((_, index) => index % 2 === 1);
     await waitFor(() => expect(shown()).toEqual([...even.slice(0, 25), ...odd.slice(0, 25), 'zz'].slice(0, 50)));
-    fireEvent.click(within(group()).getByTestId('attention.more'));
+    // the window at the loaded end offers the next page of the hub
+    const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
+    expect(control('load-more')).toBeNull();
+    fireEvent.click(control('older')!);
+    fireEvent.click(control('load-more')!);
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '61'));
     // one click: the page is loaded and the window stands at its end, arranged with the entries just loaded
-    await waitFor(() => expect(group()).toHaveAttribute('data-from', '11'));
-    expect(shown()).toEqual([...even, ...odd, 'zz'].slice(11));
+    await waitFor(() => expect(shown()).toEqual([...even, ...odd, 'zz'].slice(11)));
     expect(entry('zz')).toHaveAttribute('data-loading', 'true');
-    expect(within(group()).queryByTestId('attention.more')).toBeNull();
+    expect(control('load-more')).toBeNull();
   });
 
   it('arranges the loaded entries: the search, the order of the hub or by title with unreadable titles last', () => {

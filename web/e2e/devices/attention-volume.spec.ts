@@ -1,7 +1,7 @@
 // KOR-39 (ADR-076 section 4, E-19): the situation view stays small and usable with thousands of entries in one group,
 // live (the hub's `attention` frames arrive while the page is open, applied in batches) and as history (the page opened
-// anew pages the group from the hub, 50 entries at a time, while scrolling). Each group keeps at most 50 entries in the
-// DOM (the window of the chat lists, HOT-05). The windowed list is the sub-page of a situation
+// anew pages the group from the hub, 50 entries at a time, on request). Each group keeps at most 50 entries in the
+// DOM (the shared windowed list, HOT-05). The windowed list is the sub-page of a situation
 // (`/o/:org/situation?show=…`; calm pages, ADR-796); the start page shows its first ten entries and "Show all {n}".
 // The tasks wait for a computer that is offline: the hub derives
 // "Stuck / The computer is not reachable" for every one of them. Every measurement is printed (`KOR-39 …`).
@@ -166,8 +166,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   await expect(page).toHaveURL(/\?show=stuck$/);
   await expect(page.getByTestId('overview.count.stuck')).toHaveAttribute('data-count', /^\d{4,}$/);
   await expect(group(page).getByTestId('attention.item')).toHaveCount(LANDING, { timeout: 60_000 });
-  await expect(group(page).getByTestId('attention.end')).toHaveCount(0);
-  await expect(group(page).getByTestId('attention.more')).toHaveCount(0);
+  await expect(group(page).locator('[data-testid^="attention.list."]')).toHaveCount(0);
   const all = page.getByTestId('attention.overview.show-all');
   expect(Number(await all.getAttribute('data-total'))).toBeGreaterThanOrEqual(TASKS);
   await quiet(page, `${label} landing`, 'composer');
@@ -182,24 +181,27 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   await expect(group(page).getByTestId('attention.item')).toHaveCount(WINDOW, { timeout: 60_000 });
   console.log(`KOR-39 ${label} history: first page after ${Date.now() - loaded} ms`);
   expect(await total(page)).toBe(WINDOW);
-  // the end of the list comes into view: the next page loads and the window moves on
-  await group(page).getByTestId('attention.end').scrollIntoViewIfNeeded();
+  // the shared windowed list: the next page of the hub loads on request ("Load more"), never by itself
+  await group(page).getByTestId('attention.list.load-more').click();
   await expect.poll(() => total(page), { timeout: 30_000 }).toBeGreaterThanOrEqual(2 * WINDOW);
-  // further on with "Show later entries" / "Load more": the DOM keeps one window
+  // further on with "… more entries – show" / "Load more": the DOM keeps one window
+  const further = group(page).locator(
+    '[data-testid="attention.list.older"], [data-testid="attention.list.load-more"]:not([disabled])',
+  );
   for (let clicks = 0; clicks < 20 && (await total(page)) < 5 * WINDOW; clicks += 1) {
-    await group(page).getByTestId('attention.more').click();
+    await further.first().click();
     await page.waitForTimeout(300);
     expect(await rendered(page)).toBeLessThanOrEqual(WINDOW);
   }
   expect(await total(page)).toBeGreaterThanOrEqual(5 * WINDOW);
-  await expect(group(page).getByTestId('attention.earlier')).toBeVisible();
+  await expect(group(page).getByTestId('attention.list.newer')).toBeVisible();
   // the window moved: its first entry is no longer the newest one
-  const from = await group(page).evaluate((node) => Number((node as HTMLElement).dataset.from));
-  expect(from).toBeGreaterThan(0);
-  await group(page).getByTestId('attention.earlier').click();
-  await expect
-    .poll(() => group(page).evaluate((node) => Number((node as HTMLElement).dataset.from)))
-    .toBeLessThan(from);
+  const position = async () =>
+    Number(await group(page).getByTestId('attention.list').locator('> li').first().getAttribute('aria-posinset'));
+  const from = await position();
+  expect(from).toBeGreaterThan(1);
+  await group(page).getByTestId('attention.list.newer').click();
+  await expect.poll(position).toBeLessThan(from);
   await page.evaluate(() => window.scrollTo(0, 0));
   await quiet(page, `${label} history`, 'search');
 }

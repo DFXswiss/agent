@@ -1,33 +1,39 @@
 // One list of attention records (06-web.md sections 4.0 and 5.1a: the list of a tile of the start page's overview, the
-// situation filter of the task overview): a windowed list paged by the hub. The group loads its first
-// page when shown and again after a reconnect (KOR-11); at most `WINDOW` entries are in the DOM (HOT-05): "Show later
-// entries" (also when the end of the list becomes visible) moves the window by `STEP`, loading the hub's next page when
-// the loaded entries run out, and "Show earlier entries" moves it back. An empty group shows one short line. The titles
-// of the shown entries are pulled once the window rests for `TITLES_MS` (during a live burst the streamed `task.meta`
-// events bring them; a pull per new entry would cost a request each). Entries that are no task come first (`lead`:
-// the subscriptions that need their owner in the list of the tile "Needs a decision").
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+// situation filter of the task overview), paged by the hub. The group loads its first page when shown and again after
+// a reconnect (KOR-11). On a landing page it shows its first entries and the way to the full list (ADR-796 C3); the
+// full list on its sub-page is the shared windowed list (`WindowedList`, list `attention.list`: at most `WINDOW`
+// entries in the DOM, HOT-05, moved by `STEP`), whose "Load more" reads the hub's next page on request. An empty
+// group shows one short line. The titles of the entries are pulled once the list rests for `TITLES_MS` (during a live
+// burst the streamed `task.meta` events bring them; a pull per new entry would cost a request each). Entries that are
+// no task come first (`lead`: the subscriptions that need their owner in the list of the tile "Needs a decision").
+import { type ReactNode, useEffect, useMemo } from 'react';
 import { loadGroup, loadGroupMore } from '../../../core/attention/load';
-import { earlierFrom, groupWindow, laterFrom, selectTaskRows, STEP, windowAt } from '../../../core/attention/view';
-import type { OrgState } from '../../../core/log/state';
+import { selectTaskRows, STEP, WINDOW } from '../../../core/attention/view';
+import { type OrgState, WG } from '../../../core/log/state';
 import { attentionGroup, type GroupFilter, type ListKind } from '../../../core/store/slices/attention';
 import { searchMatches } from '../../../core/calm/query';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Locale } from '../../../core/i18n/locale';
-import { type Directory, selectTitle, type Title } from '../../../core/tasks/directory';
+import type { Directory, Title } from '../../../core/tasks/directory';
 import { titles } from '../../../core/tasks/list';
 import { Overview as CalmOverview } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useRowInfo, useTitles } from '../tasks/hooks';
-import { AttentionItem } from './AttentionItem';
+import { AttentionItem, type AttentionItemProps } from './AttentionItem';
 
-const LINK = 'min-h-11 self-start py-2 text-sm text-blue-800 underline';
-
-/** The shown entries' titles are pulled after the window rested this long. */
+/** The entries' titles are pulled after the list rested this long. */
 export const TITLES_MS = 500;
+
+/** One entry of the full list as the shared windowed list renders it: the list gives the row, the entry its content. */
+function EntryRow({ item }: RowProps<AttentionItemProps>) {
+  return <AttentionItem {...item} as="div" />;
+}
+
+const entryKey = (entry: AttentionItemProps): string => entry.id;
 
 export interface AttentionGroupProps {
   readonly org: string;
@@ -115,28 +121,21 @@ export function AttentionGroup({
   const { owner, after } = given;
   const filter = useMemo(() => ({ owner, after }), [owner, after]);
   const group = useStore((store) => attentionGroup(store.attention, org, category, filter), app.store);
+  // the full list, unless the caller names the first entries of a landing page and the sub-page of the others
+  const full = limit === undefined || allTo === undefined;
+  // the task rows the list works on: the first entries of a landing page, every loaded entry of the full list
+  const wantedKey = (full ? group.ids : group.ids.slice(0, limit)).join(' ');
+  const select = useMemo(() => selectTaskRows(wantedKey === '' ? [] : wantedKey.split(' ')), [wantedKey]);
+  const rows = useStore(select, app.store);
   // a search or the order by title works on the titles of every loaded entry (sealed: the hub cannot search them)
   const arranging = query.trim() !== '' || byTitle;
-  const loadedKey = arranging ? group.ids.join(' ') : '';
-  const selectLoaded = useMemo(() => selectTaskRows(loadedKey === '' ? [] : loadedKey.split(' ')), [loadedKey]);
-  const loadedRows = useStore(selectLoaded, app.store);
-  const known = arranging ? loadedRows : NO_ROWS;
+  const known = arranging ? rows : NO_ROWS;
   useTitles(known);
   const info = useRowInfo(known);
   const ids = useMemo(
     () => (arranging ? arrange(group.ids, (id) => titleText(info.get(id)?.title), query, byTitle, locale) : group.ids),
     [arranging, group.ids, info, query, locale, byTitle],
   );
-  const [view, setView] = useState<{ start: string | null; from: number }>({ start: null, from: 0 });
-  const windowed = groupWindow(ids, view.start, view.from);
-  const span = limit === undefined ? windowed : { from: 0, to: Math.min(limit, ids.length) };
-  // the window follows its first entry and keeps its place when that entry leaves (state derived during render)
-  const want = windowAt(ids, span.from);
-  if (limit === undefined && (want.start !== view.start || want.from !== view.from)) setView(want);
-  const end = useRef<HTMLLIElement>(null);
-  const shownKey = ids.slice(span.from, span.to).join(' ');
-  const select = useMemo(() => selectTaskRows(shownKey === '' ? [] : shownKey.split(' ')), [shownKey]);
-  const rows = useStore(select, app.store);
   useEffect(() => {
     if (rows.length === 0) return;
     const timer = setTimeout(() => void titles(app.tasks, rows), TITLES_MS);
@@ -146,48 +145,28 @@ export function AttentionGroup({
     void loadGroup(app.tasks, org, category, false, false, filter);
   }, [app, org, category, filter]);
   useLiveReload(app.store, () => void loadGroup(app.tasks, org, category, false, true, filter));
-  const more = async () => {
-    const loaded = () => attentionGroup(app.store.getState().attention, org, category, filter);
-    if (ids.length - span.to < STEP) await loadGroupMore(app.tasks, org, category, filter);
-    // searched or ordered by title, the list is arranged again from the store as it is now, so the entries of a page
-    // just loaded are part of it and the window moves with the first click
-    const state = app.store.getState();
-    const title = (id: string) => {
-      const row = state.tasks.tasks[id];
-      return row === undefined ? '' : titleText(selectTitle(row.wg_id, row.task_id, row.title_event_id)(state));
-    };
-    const next = arranging ? arrange(loaded().ids, title, query, byTitle, locale) : loaded().ids;
-    setView(windowAt(next, laterFrom(next, span.from)));
-  };
-  const latest = useRef(more);
-  useEffect(() => {
-    latest.current = more;
-  });
-  // a landing page shows its first entries only: the later ones are the sub-page's
-  const later = limit === undefined && (span.to < ids.length || group.nextBefore !== null);
-  useEffect(() => {
-    const target = end.current;
-    if (!later || target === null || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void latest.current();
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [later]);
-  const earlier = () => setView(windowAt(ids, earlierFrom(span.from)));
+  // the rows of the full list (the shared windowed list renders the same objects again without rendering a row): an
+  // entry of a workgroup the verified log does not let the user read is never a row (the hub does not send one; this
+  // is the second check, as in `AttentionItem`)
+  const entries = useMemo((): readonly AttentionItemProps[] => {
+    const unreadable = new Set(
+      rows.filter((row) => !state.canRead(userId, WG, row.wg_id)).map((row): string => row.task_id),
+    );
+    return ids.filter((id) => !unreadable.has(id)).map((id) => ({ org, id, state, userId, directory, now }));
+  }, [ids, rows, org, state, userId, directory, now]);
 
   const headingId = `attention-group-${category}`;
-  const list = ids.length > 0 && (
+  // a landing page shows its first entries only: the later ones are the sub-page's
+  const first = !full && ids.length > 0 && (
     <ul
       className="flex min-w-0 flex-col"
       data-testid="attention.list"
       aria-busy={group.status === 'loading'}
-      {...(limit !== undefined && { 'data-calm-list': '' })}
+      data-calm-list=""
     >
-      {ids.slice(span.from, span.to).map((id) => (
+      {ids.slice(0, limit).map((id) => (
         <AttentionItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
       ))}
-      {later && <li ref={end} aria-hidden="true" data-testid="attention.end" />}
     </ul>
   );
   // the number the link "Show all {n}" names: the hub's, or the number of entries once the hub delivered them all
@@ -198,7 +177,6 @@ export function AttentionGroup({
       aria-labelledby={headingId}
       data-testid={`attention.group.${category}`}
       data-total={group.ids.length}
-      data-from={span.from}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={headingId} className="font-semibold">
@@ -240,13 +218,25 @@ export function AttentionGroup({
           {t('attention.search.none')}
         </p>
       )}
-      {span.from > 0 && (
-        <button type="button" className={LINK} onClick={earlier} data-testid="attention.earlier">
-          {t('attention.earlier')}
-        </button>
-      )}
       {limit === undefined || allTo === undefined ? (
-        list
+        // the full list: the shared windowed list, newest first as the hub orders it; "Load more" reads the hub's
+        // next page on request
+        <WindowedList<AttentionItemProps>
+          listId="attention.list"
+          items={entries}
+          getKey={entryKey}
+          Row={EntryRow}
+          newest="start"
+          size={WINDOW}
+          page={STEP}
+          maxRows={WINDOW}
+          testId="attention.list"
+          className="flex min-w-0 flex-col"
+          rowClassName="min-w-0"
+          hasMore={group.nextBefore !== null}
+          loading={group.status === 'loading'}
+          onLoadMore={() => void loadGroupMore(app.tasks, org, category, filter)}
+        />
       ) : (
         <CalmOverview
           testId="attention.overview"
@@ -257,13 +247,8 @@ export function AttentionGroup({
             : // the hub has more entries than it delivered and names no number: the way on without one
               { remainder: { label: t('attention.show-all'), to: allTo } })}
         >
-          {list}
+          {first}
         </CalmOverview>
-      )}
-      {later && (
-        <button type="button" className={LINK} onClick={() => void more()} data-testid="attention.more">
-          {span.to < group.ids.length ? t('attention.later') : t('attention.more')}
-        </button>
       )}
     </section>
   );

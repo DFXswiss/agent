@@ -36,9 +36,12 @@ export interface AttentionItemProps {
   readonly userId: string;
   readonly directory: Directory;
   readonly now: number;
+  /** The entry's element: an item of a list of its own (the default), or the content of a row the shared windowed
+   *  list renders (`div`). */
+  readonly as?: 'li' | 'div';
 }
 
-function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
+function Item({ org, id, state, userId, directory, now, as: Tag = 'li' }: AttentionItemProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const row = useStore((store) => store.attention.rows[id]!, app.store);
@@ -52,14 +55,14 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
   }, [app, id, task]);
   if (task === undefined)
     return (
-      <li
+      <Tag
         className="border-b border-gray-100 px-2 py-3 text-sm text-gray-600"
         data-testid="attention.item"
         data-task={id}
         data-loading="true"
       >
         {t('attention.task.loading')}
-      </li>
+      </Tag>
     );
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const since = parseTime(row.since);
@@ -70,6 +73,7 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
   const next = writer && action !== null;
   return (
     <TaskEntry
+      as={Tag}
       org={org}
       row={task}
       directory={directory}
