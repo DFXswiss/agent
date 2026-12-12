@@ -263,6 +263,10 @@ def test_a_gate_open_since_now_leaves_the_floors_and_an_even_part_spent_exactly_
     assert even.hold("read", "a", now) is None
     even.spent["a"] = 426
     assert even.hold("read", "a", now) is not None
+    crowded = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)
+    crowded.shared = quota.Shared(1000, 300, 3600.0, 1000, {"read": 150, "background": 400}, False, 500.0)
+    assert crowded.fair(now) < 1  # a thousand sessions: less than a request each
+    assert crowded.hold("read", "new", now) is None  # a session that spent nothing is never over its part
 
 
 def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
