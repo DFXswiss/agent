@@ -37,6 +37,7 @@ import {
   COMBINATION_UNAVAILABLE,
   type FailureDetail,
   familyModels,
+  FIRST_FAMILY,
   multiAgentOn,
   offered,
   otherProgram,
@@ -123,9 +124,11 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const agentDefault = agentSetup.status === 'ready' ? agentSetup.setup.default : null;
   const defaultModel: string | null = sameTriple(agent, agentDefault) ? agentDefault!.model_id : null;
   const wanted: string = model ?? defaultModel ?? DEFAULT_MODEL;
-  // with an agent chosen, only the models of its provider family are offered (as the hub names the family)
+  // with an agent chosen, only the models of its provider family are offered (as the hub names the family); without one
+  // (the migrated default, the creator's current access, or an agent setup not read yet) the task runs the first
+  // program, so only the models of its families - never one of a relayed family, which the hub refuses
   const modelList =
-    models.status !== 'ready' ? null : agent === null ? models.list : familyModels(models.list, agent.provider_family);
+    models.status !== 'ready' ? null : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =

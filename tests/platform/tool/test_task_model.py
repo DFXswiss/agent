@@ -339,6 +339,54 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
     assert tool.run("models", "--org", team)[1]["org_id"] == team
 
 
+def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1027: a hub with `multi_agent` on names the provider family of every model and lists the relayed families'
+    models (`org-models.response.json`); the tool shows each model's family, null where the hub names none or a
+    malformed one."""
+    org = private_org(hub, account)
+    relayed = {
+        **MODEL,
+        "provider_family": "openai",
+        "model_id": "gpt-5.2-codex",
+        "label": "gpt-5.2-codex",
+        "context_window": 400000,
+        "max_output": None,
+        "price_per_mtok": None,
+        "available": False,
+        "state": "no_access",
+        "selectable": False,
+        "access": [
+            {"kind": kind, "available": False, "reason": reason, "until": None}
+            for kind, reason in (
+                ("subscription", "not_offered"),
+                ("operator", "not_offered"),
+                ("api_key", "no_access"),
+                ("platform", "not_offered"),
+            )
+        ],
+    }
+    model_access(hub).models[org] = {
+        **ANSWER,
+        "models": [
+            {**MODEL, "provider_family": "claude"},
+            relayed,
+            {**MODEL, "model_id": "claude-x-1", "provider_family": "Not a family!"},
+            {**MODEL, "model_id": "claude-x-2"},
+        ],
+    }
+    code, shown = tool.run("models", "--org", org)
+    assert code == 0, shown
+    assert [(row["model_id"], row["provider_family"]) for row in shown["models"]] == [
+        (OPUS, "claude"),
+        ("gpt-5.2-codex", "openai"),
+        ("claude-x-1", None),
+        ("claude-x-2", None),
+    ]
+    codex = shown["models"][1]
+    assert (codex["context_window"], codex["max_output"], codex["price_per_mtok"]) == (400000, None, None)
+    assert (codex["state"], codex["selectable"]) == ("no_access", False)
+
+
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     broken_answers: list[dict[str, Any]] = [

@@ -195,6 +195,10 @@ export function otherProgram(row: TaskRow): boolean {
 /** The provider families of the model list of a hub that names no family per model (before ADR-1027). */
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];
 
+/** A family of the first program: the models a task without a known family may take (`familyModels` of it offers
+ *  the catalog's models, never those of a relayed family, which the hub refuses for such a task). */
+export const FIRST_FAMILY = 'claude';
+
 /**
  * The models of `list` that belong to `family`, as the hub names them (`provider_family` of each model, sent while the
  * feature `multi_agent` is on). The two families of the first program share the hub's catalog - a model the hub names

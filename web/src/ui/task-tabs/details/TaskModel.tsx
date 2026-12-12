@@ -9,11 +9,12 @@
 // chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies to the
 // task's next session (a session keeps its model, ADR-791). A list that cannot be read is said with "Reload"; a refused change in the words of the error
 // catalog. While the hub has `multi_agent` on, the picker offers only the models of the task's pinned provider family
-// (ADR-1027: the model changes only inside the family; the hub refuses anything else).
+// (ADR-1027: the model changes only inside the family; the hub refuses anything else), and for a task without a pinned
+// combination - it runs the first program - only the models of the first program's families.
 import { useId, useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
-import { familyModels, multiAgentOn, taskCombination } from '../../../core/tasks/combination';
+import { FIRST_FAMILY, familyModels, multiAgentOn, taskCombination } from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
 import { DEFAULT_MODEL, ModelChoice, useModelText, useOrgModels } from '../../composer/ModelChoice';
@@ -35,7 +36,8 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   // with `multi_agent` on, the model changes only inside the task's pinned provider family (ADR-1027 section 4)
   const multiAgent = useStore(multiAgentOn, app.store);
   const pinned = multiAgent ? taskCombination(row) : null;
-  const offered = list === null || pinned === null ? list : familyModels(list, pinned.provider_family);
+  // a task without a pinned combination runs the first program: never a model of a relayed family (the hub refuses it)
+  const offered = list === null ? null : familyModels(list, pinned === null ? FIRST_FAMILY : pinned.provider_family);
   const text = useModelText();
   const chosen = typeof row.model_id === 'string' ? row.model_id : null;
   // the list describes the caller's own accesses and the task runs on its owner's: only the owner changes the model

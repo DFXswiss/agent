@@ -180,9 +180,9 @@ describe('the field "Agent" of a new task', () => {
     await screen.findByTestId('composer.model');
     expect(screen.queryByTestId('composer.agent')).toBeNull();
     expect(screen.queryByTestId('composer.agent.loading')).toBeNull();
-    // the model list stays the whole list, as before
+    // the model list stays the whole list of the first program, as before - a relayed family's model is never offered
     expect(options(screen.getByTestId('composer.model'))).toHaveLength(
-      1 + FAMILY_MODELS.models.length + MODELS.withheld.length,
+      1 + MODELS.models.length + MODELS.withheld.length,
     );
     const body = await send(t);
     for (const field of ['agent_program', 'provider_family', 'access_kind', 'model_id'])
@@ -287,6 +287,11 @@ describe('the field "Agent" of a new task', () => {
     expect(await screen.findByTestId('composer.agent.load-failed')).toHaveTextContent(
       `The agents of this workgroup could not be read: ${EN.error('unavailable').title}. The task takes the workgroup default.`,
     );
+    // without the agent setup the task runs the first program: no model of a relayed family is offered
+    const unread = texts(screen.getByTestId('composer.model'));
+    expect(unread).toContain('Opus 5.5');
+    expect(unread).not.toContain('gpt-5.2-codex');
+    expect(unread).not.toContain('gemini-4-neon-medium');
     expect(await send(failing.t)).not.toHaveProperty('agent_program');
   });
 
@@ -370,9 +375,12 @@ describe('the field "Agent" of a new task', () => {
     const select = await screen.findByTestId('composer.agent');
     expect(select).toHaveValue('');
     expect(texts(select)[0]).toBe('Claude Code – your current access (workgroup default)');
-    // the whole model list of today, the person's default model
+    // the whole model list of today, the person's default model - never a model of a relayed family (the hub refuses it
+    // for a task that runs the first program)
     expect(screen.getByTestId('composer.model')).toHaveValue('');
     expect(texts(screen.getByTestId('composer.model'))).toContain('Opus 5.5');
+    expect(texts(screen.getByTestId('composer.model'))).not.toContain('gpt-5.2-codex');
+    expect(texts(screen.getByTestId('composer.model'))).not.toContain('gemini-4-neon-medium');
     const first = await send(t);
     for (const field of ['agent_program', 'provider_family', 'access_kind', 'model_id'])
       expect(first).not.toHaveProperty(field);
@@ -850,10 +858,19 @@ describe('the model change of a task inside its pinned family', () => {
     ]);
   });
 
-  it('offers the whole list while the switch is off or the task names no combination', async () => {
-    const all = 1 + FAMILY_MODELS.models.length + MODELS.withheld.length;
-    expect(options(await details(false, { ...CODEX, model_id: null }))).toHaveLength(all);
-    cleanup();
-    expect(options(await details(true, undefined))).toHaveLength(all);
+  it("offers the first program's whole list, never a relayed family's model, to a task without a known family", async () => {
+    // switch off (the pin is not read) or a task without a pinned combination: it runs the first program
+    const first = 1 + MODELS.models.length + MODELS.withheld.length;
+    for (const [on, combination] of [
+      [false, { ...CODEX, model_id: null }],
+      [true, undefined],
+    ] as const) {
+      const select = await details(on, combination);
+      expect(options(select)).toHaveLength(first);
+      expect(texts(select)).toContain('Opus 5.5');
+      expect(texts(select)).not.toContain('gpt-5.2-codex');
+      expect(texts(select)).not.toContain('gemini-4-neon-medium');
+      cleanup();
+    }
   });
 });

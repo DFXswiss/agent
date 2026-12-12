@@ -30,8 +30,10 @@ The task's model (ADR-641; twin of the web's model picker):
   settings bar that DFX access),
   the hub's result for a picker (`state`, `until`, `selectable`, KONZEPT E-58: the tool computes none of it, as the web
   client), and the models the provider does not offer at all with their reason (`withheld`). The hub's list is the one
-  source: the tool holds no list of models. Rows that do not have the contract's form are left out; an answer without
-  the default or the two lists is `response_invalid`.
+  source: the tool holds no list of models. Each model shows its provider family (`provider_family`, ADR-1027: named
+  by a hub with the feature `multi_agent` on, which then also lists the models of the relayed families `openai` and
+  `google` - only a task pinned to such a family takes one; null from a hub that names none). Rows that do not have the
+  contract's form are left out; an answer without the default or the two lists is `response_invalid`.
 - `task model --task --model <model_id|default>`: `PUT /v1/tasks/{task}/model`, by the task's owner only (the task
   runs on its owner's accesses; the hub's `403 forbidden` for everyone else, also every other writer of its workgroup,
   is shown with the reason `task_owner_only`); `default` clears it (null: the person's default). The task's next main
@@ -225,6 +227,8 @@ MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 DEFAULT = "default"
 """`task model --model default`: back to the person's default (`settings.model_id`)."""
 RETIRES = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+FAMILY = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+"""The form of a provider family (`provider_family`, ADR-1027); which families exist only the hub says."""
 ACCESS_TEXT = {
     "subscription": "your own Claude subscription",
     "operator": "the organization's DFX subscriptions",
@@ -327,9 +331,10 @@ def _model(value: object) -> dict[str, Any] | None:
         return None
     listed = row.get("access")
     access = [found for found in (_access(item) for item in (listed if isinstance(listed, list) else [])) if found]
-    prices = row.get("price_per_mtok")
+    prices, family = row.get("price_per_mtok"), row.get("provider_family")
     return {
         "model_id": row["model_id"],
+        "provider_family": family if isinstance(family, str) and FAMILY.fullmatch(family) else None,
         "label": label,
         "retires": retires,
         "available": available,
