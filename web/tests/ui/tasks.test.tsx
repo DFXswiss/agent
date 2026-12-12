@@ -905,13 +905,9 @@ describe('task page', () => {
       state: 'scheduling',
       state_reason: 'device_failed',
       placement,
-      waiting_action: 'automatic',
     }) as TaskRow;
     putTasks(t.store, [row]);
     const put = `PUT /v1/tasks/${row.task_id}/placement`;
-    // the hub's answer: the task chooses automatically, so it offers no step any more
-    const { waiting_action: _step, ...released } = row;
-    t.client.on(put, () => ({ task: { ...released, placement: null } }));
     // an older hub sends neither field: nothing is shown
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`);
@@ -923,10 +919,9 @@ describe('task page', () => {
     expect(notice).toHaveAttribute('role', 'status');
     expect(notice).toHaveTextContent('Interrupted – the device has been unreachable since');
     expect(notice).toHaveTextContent('continues once the device is back or another suitable device');
-    // pinned to the failed device: the way out is the automatic choice (ADR-087 section 3, E-05)
-    fireEvent.click(within(notice).getByTestId('countdown.choose-automatic'));
-    await waitFor(() => expect(screen.queryByTestId('countdown.choose-automatic')).toBeNull());
-    expect(t.client.of(put)[0]!.body).toEqual({ device_id: null, vm_id: null });
+    // no task is tied to a chosen device (rule E-78): the box offers no action and nothing is sent
+    expect(within(notice).queryByTestId('countdown.choose-automatic')).toBeNull();
+    expect(t.client.of(put)).toHaveLength(0);
     // the hub moved the task: the successor continues the lost session
     act(() =>
       putSession(
