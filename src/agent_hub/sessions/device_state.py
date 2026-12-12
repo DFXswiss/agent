@@ -120,7 +120,8 @@ BINDING_OF = (
 )
 """The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
 session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent for which
-neither its task nor its request chose a model (`ps`) - its parent's own, else that of the session its parent
+neither its request named a model nor a person chose the task's (a role model blocks nothing, ADR-1012 section 4;
+`ps`) - its parent's own, else that of the session its parent
 continues (`pf`); NULL while none is bound."""
 BINDING_MODEL_OF = (
     "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"
@@ -257,7 +258,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"
         " LEFT JOIN hub.session f ON f.id = s.failover_of"
         " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
-        " AND t.model_id IS NULL AND s.requested_model IS NULL"
+        " AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL"
         " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
         " WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
         " ORDER BY s.created_at, s.id",

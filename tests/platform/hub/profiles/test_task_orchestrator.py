@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.models import access
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles import store
 from agent_hub.profiles.model import BUILTIN, COORDINATION_WRITES, TASK_ORCHESTRATOR
@@ -58,6 +59,7 @@ COORDINATION = (
 )
 """Coordination an orchestrator session keeps (ADR-1012 section 2)."""
 EXECUTOR = "claude-opus-5-5"
+ORCHESTRATOR_MODEL, HAIKU = "claude-fable-5-2", "claude-haiku-4-5"
 
 
 def _orchestrating(ops: Ops) -> tuple[str, str]:
@@ -198,7 +200,9 @@ def test_the_executor_model_is_the_default_of_every_subagent_at_any_depth(ops: O
     """ADR-1012 section 4: a subagent of an executing subagent - depth 2 and below - that names no model prefers the
     executor model too (never the orchestrator model of the main session), registered through `subagent.request`; a
     child of a subagent whose request named its own model inherits that model's binding as before."""
-    _task, session = _orchestrating(ops)
+    task, session = _orchestrating(ops)
+    # as a task handled by `orchestrator` is created: the organization's role model, a preference
+    ops.desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", ORCHESTRATOR_MODEL, task)
     child = _child(ops, session)["child_session_id"]
     grandchild = _child(ops, child)["child_session_id"]  # depth 2
     assert ops.desk.rows("SELECT depth FROM hub.session WHERE id = %s", grandchild) == [(2,)]
@@ -206,16 +210,28 @@ def test_the_executor_model_is_the_default_of_every_subagent_at_any_depth(ops: O
     great = _child(ops, grandchild)["child_session_id"]  # depth 3
     assert _by_role(ops, great) == (EXECUTOR, True)
     # a grandchild that names its model: required, its own
-    named = _child(ops, child, model="claude-haiku-4-5")["child_session_id"]
-    assert _by_role(ops, named) == ("claude-haiku-4-5", False)
-    # below a subagent whose request named its model: nothing named, the binding of that model as before
+    named = _child(ops, child, model=HAIKU)["child_session_id"]
+    assert _by_role(ops, named) == (HAIKU, False)
+    ops.desk.execute(
+        "UPDATE hub.session SET bound_family = 'claude', bound_model_id = %s WHERE id = %s", HAIKU, named
+    )  # its runner carried out an order on that model
+    # below a subagent whose request named its model: nothing named, the binding of that model as before - the task's
+    # role model does not stand in for it (ADR-791 section 2, `access.CHOSEN_MODEL`)
     below = _child(ops, named)["child_session_id"]
     assert _by_role(ops, below) == (None, False)
+    with ops.hub.pool.connection() as connection:
+        assert access.model_of(connection, below) == {"model_id": HAIKU, "required": True}
     entries = {
         item["session_id"]: item for item in ops.fleet.client(ops.device).get("/v1/device/state").json()["sessions"]
     }
     assert entries[grandchild]["model_id_pref"] == EXECUTOR
     assert "model_required" not in entries[grandchild]
+    # placed on another device than its parent: the device state names the parent's binding for it
+    other = ops.scene.other_device
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", other.id, below)
+    listed = {item["session_id"]: item for item in ops.fleet.client(other).get("/v1/device/state").json()["sessions"]}
+    assert listed[below]["binding"] == {"family": "claude", "model_id": HAIKU}
+    assert listed[below]["binding"]["model_id"] != ORCHESTRATOR_MODEL
 
 
 def test_the_device_state_names_the_computed_profile_of_the_main_session_only(ops: Ops) -> None:

@@ -771,10 +771,12 @@ LOGS_READ = (
 """SQL over a session `s`: its task has read production logs - a log query of the task answered or has not finished
 (the rule of `logs_read` in the device state, `agent_hub.sessions.device_state.LOGS_READ_OUTCOME`, and of a refused
 claim, `agent_hub.loki.claims.READ`); the record is never deleted, so the mark outlives the task's close."""
-CHOSEN_MODEL = "s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
+CHOSEN_MODEL = "s.requested_model IS NOT NULL OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"
 """The session's model is named for it: its `subagent.request` asked for one or the hub chose the executor model of
-an orchestrator session's child, or the task has one (a person's or a role model); such a session takes no binding
-of its parent's."""
+an orchestrator task's subagent (`requested_model`), or a person chose the task's model; such a session takes no
+binding of its parent's. A role model on the task (`model_by_role`, ADR-1012 section 4) is a preference and blocks
+nothing: a child nobody named a model for takes its parent's binding (ADR-791 section 2), so a task never mixes
+provider families without a model someone chose."""
 REQUIRED_MODEL = (
     "CASE WHEN s.requested_model IS NOT NULL THEN NOT s.requested_by_role"
     " ELSE t.model_id IS NOT NULL AND NOT t.model_by_role END"
