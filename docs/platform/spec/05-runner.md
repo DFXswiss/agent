@@ -1238,7 +1238,10 @@ use it up to 100 %.
   as below). While the newest ready golden reaches the minimum, no session starts or resumes on a VM below it
   (`vm.guest_unsupported`; preferences included): the session gets a running VM with room, a stopped or a new VM of a
   supported guest (§3.3, the room check of HOT-32 applies to them as to every VM). A device whose golden is still below
-  the minimum is unchanged.
+  the minimum is unchanged. ADR-538 §4 raises the minimum to the guest of step P3 (the guest change
+  `ADR-538-P3-boot-key`), so that VMs without a boot key are replaced as they become idle; that raise comes with the
+  central model relay, the first user of the boot key, and is not built yet: until then a guest without a boot key
+  stays supported and keeps the former path.
 - **Clean-up** of unused goldens: §3.1.
 - **Figures**: `status` and `doctor` (§1.2) read the store and the Lima home only (allocated blocks of the instance
   directories); no `limactl` call.
@@ -1418,8 +1421,25 @@ Failure ⇒ guest health `state:"broken"`, VM never assigned.
 
 | Service | User | Listens | Duties |
 |---|---|---|---|
-| `agent-guest-control` | root | `/run/agent-guest/control.sock` (root:`agent-ctl`, 0660) and `/run/agent-guest/api.sock` (root:`platform`, 0660) | control protocol `03-api.md` §7; session users, directories, units; tmux server on `/run/agent-guest/tmux.sock` (root 0600); recorder; transcript reader; file import/export; context export, staging and restore (ADR-072, `contexts.py`); workspace scanner; journal owner (SQLite); pending MCP calls; pings; metrics (cgroup files) |
+| `agent-guest-control` | root | `/run/agent-guest/control.sock` (root:`agent-ctl`, 0660) and `/run/agent-guest/api.sock` (root:`platform`, 0660) | control protocol `03-api.md` §7; session users, directories, units; tmux server on `/run/agent-guest/tmux.sock` (root 0600); recorder; transcript reader; file import/export; context export, staging and restore (ADR-072, `contexts.py`); workspace scanner; journal owner (SQLite); pending MCP calls; pings; metrics (cgroup files); the boot key (below) |
 | `agent-guest-api` | `platform` (system user, no login) | `127.0.0.1:7700` | `/mcp`, `/hooks/<Event>`, `/model/…`; forwards journal records and pending calls to control over `api.sock` (JSON lines request/response); the API process may journal only `session.hook`, `usage`, `ping.delivered`, `guest.error` and `platform.refused`, every other kind is written by control (KOR-07) |
+
+**Boot key** ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3, step P3; `04-crypto.md` §4.15b). The control
+process draws an X25519 key pair at each of its starts (`agent_guest.bootkey`) and keeps the private key in its
+memory only; it names the public key in every answer of `POST /v1/sessions` (`boot_key`, `03-api.md` §7.1) and opens
+items sealed to it. This is the one exception to "stdlib only" ([key model](../key-model.md) KM-37): the module
+`bootkey.py` imports pyca `cryptography` inside its functions, and only the control process imports that module. The
+golden unpacks the wheels the agent tool already pins in `images/versions.json` (`cryptography`, `cffi`, `pycparser`)
+once more into `/opt/agent-guest/crypto` (`AGENT_GUEST_CRYPTO_LIB`), owned by root with no access for group or others:
+the guest agent has no system account besides root (its control process) and `platform` (its API process), and of
+the two only root needs the library, so neither `platform` nor `agent-orch` nor a session account can import it from
+there or read it; the build fails when the key cannot be made with exactly that copy or when one of these accounts
+reaches the directory (`images/provision/install.sh`). A control process that cannot load the library from exactly
+that directory does not start (`agent-guest-control: bootkey_unavailable <path>`) - also when the interpreter finds
+another copy elsewhere, for example a system package: the loaded library must be the file at
+`<path>/cryptography/__init__.py`. A restart of the control process draws a new key: the public key
+a running session's start reported is then stale until the session's next start or resume names the new one. Nothing
+is sealed to the boot key yet; the central model relay (ADR-538 §3) is its first user.
 
 Group `agent-ctl` contains the Lima default user (so Lima's socket forwarder can connect) and nobody else.
 Both services: `Restart=always`, `NoNewPrivileges=yes`, `OOMScoreAdjust=-900` (when the whole VM runs out of memory
@@ -1616,6 +1636,19 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
 
 Warm-pool path total target ≤ 3 s; clone path ≤ 8.5 s; both under the 10 s requirement (`03-api.md` §4.6.1).
 Each transition carries the device timestamp; the hub stores its receive time.
+
+**Boot key of the guest** ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4, step P3). The answer of step 4
+names the guest's public boot key (`boot_key`, §5.1), and the runner keeps it with the session
+(`runner.session.boot_key`, `sessions.bootkey`): at a start, at a start set up again on another VM and at a resume
+(§6.3), each time replacing what the former start reported - a start set up again and a resume drop the former key
+before their request goes out, so the row never names the key of another guest, and a resume whose answer was lost
+(`id_conflict`) knows none. A guest of a golden before the guest change
+`ADR-538-P3-boot-key` names no key: the column stays NULL and the session takes the former path, which is how the
+runner tells the two apart - from the answer and from nothing else. A `boot_key` that is no X25519 public key (32
+bytes as b64u) is not the documented answer: the start fails `sandbox_failed` with the details `step`
+`create_session`, `guest_error` `guest_protocol`, as for every answer of that kind; the runner never treats it as
+"no key". The runner holds only the public key and opens nothing
+with it; nothing reads the column yet (the central model relay of ADR-538 §3 will).
 
 ### 6.2 Prompt delivery (follow-up)
 

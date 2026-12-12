@@ -42,6 +42,43 @@ build by hand on a platform device makes that device's record wrong: remove the 
    host of the legacy path without it (its login browser exists: `claude=installed_<V>`); only a stripped host stays
    without (`claude=absent`).
 
+## The first golden with a boot key (ADR-538 step P3, part 1)
+
+The release that brings the guest change `ADR-538-P3-boot-key` changes `src/agent_guest/` and `images/provision/`,
+so it builds a new golden on every platform device by itself; no step by hand is needed, and no secret, key or
+certificate is involved - the boot key is drawn inside each VM and never leaves it. What the operator checks once per
+device after that release (all read-only):
+
+1. The build proved the library: its log holds the step `agent-golden: guest cryptography` and no
+   `the guest agent cannot make its boot key` or `can reach /opt/agent-guest/crypto` (either one fails the build and
+   the previous golden stays `ready`). The wheels are the `tool_wheel_cryptography_*`, `tool_wheel_cffi_*` and
+   `tool_wheel_pycparser_*` pins of `images/versions.json`; moving one of them to a new version follows
+   `images/README.md` and rebuilds the golden.
+2. `agent-runner image list` names the new golden with a guest version at or above the one of that release, and
+   `agent-runner status` (`runner.status.golden`) shows the VMs moving to it as their sessions rest (below, "Rollout
+   to running workgroups").
+3. In a VM of the new golden the library is root's alone and the control process runs with a key:
+
+   ```sh
+   limactl shell <vm> sudo stat -c '%U:%G %a' /opt/agent-guest/crypto          # root:root 700
+   limactl shell <vm> sudo -u platform test -r /opt/agent-guest/crypto; echo $?  # 1
+   limactl shell <vm> systemctl is-active agent-guest-control                  # active
+   ```
+
+   A control process that cannot load the library from that directory does not start and logs `agent-guest-control: bootkey_unavailable
+   /opt/agent-guest/crypto` (`journalctl -u agent-guest-control`); the VM then answers no health check, so no session
+   starts on it, and the remedy is a rebuilt golden (the build's own check of step 1 keeps such a golden from
+   becoming `ready`).
+4. A session started on the new golden has a key and one on an older golden has none - on the device, in the runner's
+   store: `SELECT id, vm_id, boot_key IS NOT NULL AS has_boot_key FROM runner.session WHERE state NOT IN
+   ('stopped','failed')`. Both kinds of session run as before: nothing uses the key for model access yet.
+
+A VM of an older golden keeps working without a boot key and keeps the former path (ADR-538 §4). The runner's minimum
+guest stand is **not** raised by this release, so no VM is replaced for lacking a boot key; that raise, the central
+model relay and the steps of an operator for them (a central executor, its certificate, the operator's secrets as
+records) belong to the next part of P3 and to P2, and are described with those releases. The way back is the previous
+release: its runner ignores `boot_key` in the answer, and the column `runner.session.boot_key` stays unused.
+
 ## Operational test
 
 The release's operational test runs as a task of the test account in a **test workgroup** (ADR-112): every task there
