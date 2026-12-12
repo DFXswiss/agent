@@ -35,7 +35,14 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, load_identity, record_json
+from agent_hub.credentials.records import (
+    IDENTITY_COLUMNS,
+    SUBSCRIPTION,
+    Identity,
+    identity_key,
+    identity_of,
+    record_json,
+)
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -45,6 +52,17 @@ from agent_hub.orgs.logs import member_orgs, verified_log
 
 Connection = psycopg.Connection[Any]
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
+
+
+def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Identity]:
+    """The stored subscription records among `records`, by ID (`load_identity` of each, in one read)."""
+    if not records:
+        return {}
+    rows = connection.execute(
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = %s",
+        (records, SUBSCRIPTION),
+    ).fetchall()
+    return {identity.id: identity for identity in map(identity_of, rows)}
 
 
 def _epochs(connection: Connection, owner: UUID) -> set[int]:
@@ -160,10 +178,12 @@ def of_records(
     plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
     as the owner's subscription is `unverifiable`."""
     owners: dict[UUID, list[Identity]] = {}
-    asked: list[UUID] = []
-    for record, owner in records:
-        asked.append(record)
-        identity = load_identity(connection, record, SUBSCRIPTION)
+    pairs = list(records)
+    asked = [record for record, _owner in pairs]
+    # every record in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+    stored = _identities(connection, asked)
+    for record, owner in pairs:
+        identity = stored.get(record)
         if identity is not None and identity.owner.id == owner:
             owners.setdefault(owner, []).append(identity)
     found: dict[UUID, str] = {}
