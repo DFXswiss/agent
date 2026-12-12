@@ -437,6 +437,7 @@ bearing on keys).
 | [E-77](KONZEPT.md#e-77) | Work management as in Jira ([ADR-906](adr/906-work-management.md)): boards, workflows, sprints and reports over tasks; its concept names no key of its own here, each work package writes its own specification. | none | – |
 | [E-78](KONZEPT.md#e-78) | Runner devices are plain, interchangeable VM hosts: all private keys and the key management lie centrally, with those that open content at the central executor, and the hub application stays blind ([A25](KONZEPT.md#a-25)); a device holds only the key it signs in with. Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) P5 to P7; what devices hold until then is an open deviation ([E-62](KONZEPT.md#e-62)). | none | – |
 | [E-79](KONZEPT.md#e-79) | A customer orders the CPU cores and RAM of a VM: a size, metadata the hub reads. No new key, no new key holder. | none | – |
+| [E-80](KONZEPT.md#e-80) | The A38 standard on all DFX work: the platform checks texts before they reach GitHub with the A38 guard's code and the identity the operation already acts with. No new key, no new key holder. | none | – |
 | [A1](KONZEPT.md#a-1) | Subagents have the parent's rights and no keys. | carried | [§1](#1-principals) |
 | [A2](KONZEPT.md#a-2) | Conflict fix by merge commit. | none | – |
 | [A3](KONZEPT.md#a-3) | The hardening is built: the agent has its own identity as a sub-principal and is rotated out on revocation (ADR-082); the rekey of the user's identity for copies made before is a decision of the owner. | decision needed | KM-28, KM-30, KM-39 |

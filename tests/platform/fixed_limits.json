@@ -1914,6 +1914,14 @@
    "str(reason)[:300]": "size",
    "str(error)[:200]": "size"
   },
+  "src/agent_runner/github/a38_report.py": {
+   "str(error)[:200]": "size"
+  },
+  "src/agent_runner/github/a38_models.py": {
+   "text[:1024]": "size",
+   "number[:80]": "size",
+   "str(number)[:80]": "size"
+  },
   "src/agent_guest/journalseal.py": {
    "key[:32]": "size"
   },
