@@ -119,7 +119,7 @@ def _create_and_list(real: RealHub, scene: Scene) -> None:
     assert title not in str(_rows(real, "SELECT * FROM hub.event WHERE ref = %s", milestone))
     listed = run_ok(ada.tool, "milestone", "list", "--org", org)
     assert (listed["counts"], listed["complete"], listed["state"]) == (
-        {"open": 1, "at_risk": 0, "overdue": 0},
+        {"open": 1, "at_risk": 0, "overdue": 0, "live": 1, "ended": 0, "all": 1},
         True,
         "open",
     )

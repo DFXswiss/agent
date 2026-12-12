@@ -43,7 +43,10 @@
   "counts": {
     "open": 0,
     "at_risk": 1,
-    "overdue": 0
+    "overdue": 0,
+    "live": 1,
+    "ended": 1,
+    "all": 2
   },
   "next_cursor": null,
   "profiles": {

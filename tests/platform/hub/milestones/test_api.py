@@ -174,13 +174,13 @@ def test_the_list_orders_filters_counts_and_pages(board: Board) -> None:
     wg_one = board.created(scene.writer, wg=board.wg, day="2026-12-15")
     first = board.listed(scene.admin, limit="2").json()
     assert [item["id"] for item in first["items"]] == [soon, early]
-    assert first["counts"] == {"open": 3, "at_risk": 1, "overdue": 0}
+    assert first["counts"] == {"open": 3, "at_risk": 1, "overdue": 0, "live": 4, "ended": 0, "all": 4}
     second = board.listed(scene.admin, limit="2", cursor=first["next_cursor"]).json()
     assert [item["id"] for item in second["items"]] == [wg_one, late]
     assert second["next_cursor"] is None
     only_wg = board.listed(scene.admin, wg=board.wg).json()
     assert [item["id"] for item in only_wg["items"]] == [wg_one]
-    assert only_wg["counts"] == {"open": 1, "at_risk": 0, "overdue": 0}
+    assert only_wg["counts"] == {"open": 1, "at_risk": 0, "overdue": 0, "live": 1, "ended": 0, "all": 1}
     # ended milestones: by their last change, newest first
     assert board.cancel(scene.admin, early).status_code == 200
     board.hub.clock.advance(1)
@@ -189,7 +189,11 @@ def test_the_list_orders_filters_counts_and_pages(board: Board) -> None:
     assert [item["id"] for item in ended["items"]] == [late]
     rest = board.listed(scene.admin, state="ended", cursor=ended["next_cursor"]).json()
     assert [item["id"] for item in rest["items"]] == [early]
-    assert board.listed(scene.admin).json()["counts"] == {"open": 1, "at_risk": 1, "overdue": 0}
+    # the counts do not depend on state, limit or cursor: the same for both lists
+    counts = {"open": 1, "at_risk": 1, "overdue": 0, "live": 2, "ended": 2, "all": 4}
+    assert board.listed(scene.admin).json()["counts"] == counts
+    assert ended["counts"] == counts
+    assert board.listed(scene.admin, wg=board.wg, state="ended").json()["counts"]["all"] == 1
     # a filter the caller cannot read, and malformed parameters
     assert _error(board.listed(scene.writer, wg=board.second_wg())) == (404, "not_found")
     for query, pointer in (
@@ -215,6 +219,11 @@ def test_the_list_by_task(board: Board) -> None:
     assert board.add_pr(scene.writer, by_link, link).status_code == 200
     found = board.listed(scene.writer, task=task).json()
     assert {item["id"] for item in found["items"]} == {by_task, by_link}
+    assert found["counts"] == {"open": 2, "at_risk": 0, "overdue": 0, "live": 2, "ended": 0, "all": 2}
+    # the task tab's "Show all {n}": every milestone of the task, open and ended, counted by the hub
+    assert board.cancel(scene.admin, by_link).status_code == 200
+    counted = board.listed(scene.writer, task=task, limit="1").json()["counts"]
+    assert (counted["live"], counted["ended"], counted["all"]) == (1, 1, 2)
     assert board.listed(scene.writer, task=other_task).json()["items"] == []
     assert _error(board.listed(scene.writer, task=new_id())) == (404, "not_found")
     hidden_task = board.task(board.second_wg())
