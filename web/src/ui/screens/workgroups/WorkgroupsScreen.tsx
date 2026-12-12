@@ -517,9 +517,10 @@ interface WorkgroupEntry {
   readonly org: string;
   readonly row: WorkgroupRow;
   readonly admin: boolean;
-  /** `wg:write`: the user sets the workgroup's default device. */
+  /** `wg:write`: the user marks the workgroup a test workgroup and clears a default device stored before rule E-78
+   * (`PUT /v1/workgroups/{wg}/placement` with no device). */
   readonly writer: boolean;
-  /** Changes after a saved default (the row reads it again). */
+  /** Changes after the placement dialog saved (the row reads it again). */
   readonly version: number;
   /** When a switch of a VM was requested here (VM ID -> time). */
   readonly requested: Readonly<Record<string, string>>;
@@ -601,9 +602,10 @@ export function WorkgroupList(props: {
   readonly org: string;
   readonly rows: readonly WorkgroupRow[];
   readonly admin: boolean;
-  /** `wg:write` of the user (sets a workgroup's default device). */
+  /** `wg:write` of the user (marks a workgroup a test workgroup and clears a default device stored before rule E-78,
+   * `PUT /v1/workgroups/{wg}/placement` with no device). */
   readonly writable: (wg: string) => boolean;
-  /** Changes after a saved default (the rows read it again). */
+  /** Changes after the placement dialog saved (the rows read it again). */
   readonly version: number;
   readonly requested?: Readonly<Record<string, string>>;
   readonly onOpen: (open: Open) => void;
