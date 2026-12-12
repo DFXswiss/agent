@@ -167,6 +167,29 @@ class Costs:
             session,
         )
 
+    def charge_tokens(
+        self, session: str, amount: int, model: str | None = None, *, at: datetime | None = None, version: int = 1
+    ) -> None:
+        """A token charge of the session's task for `model` on the price list `version`, booked at `at` (default: one
+        millisecond ago)."""
+        quantity: dict[str, Any] = {"input_tokens": 1}
+        if model is not None:
+            quantity["model"] = model
+        seq = int(self.rows("SELECT coalesce(max(origin_seq), 0) + 1000 FROM hub.charge")[0][0])
+        self.execute(
+            "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+            " amount_micro_usd, price_version, quantity) SELECT %s, org_id, wg_id, task_id, id, %s, %s, 'tokens', %s,"
+            " %s, %s, %s FROM hub.session WHERE id = %s",
+            new_id(),
+            self.scene.device.id,
+            seq,
+            at or self.now() - timedelta(milliseconds=1),
+            amount,
+            version,
+            json.dumps(quantity),
+            session,
+        )
+
     def charge_without_task(
         self, amount: int, tokens: int, model: str | None = None, at: datetime | None = None
     ) -> None:
