@@ -1678,6 +1678,23 @@ describe('the dashboard of ADR-455', () => {
     expect(linked.state.historyAction).toBe('REPLACE');
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('keys');
+    cleanup();
+    // an address that names the view and a column filter without a value (`f.<column>=`): the write removes that key,
+    // and the adoption ends with it – a filter changed afterwards stands in the address and stays there
+    const empty = mount(t, `?view=${URGENT}&f.number=`);
+    await waitFor(() => expect(query(empty)).toEqual({ view: URGENT, kept: '1', filters: '1', ...filters }));
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('urgent');
+    fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'high' } });
+    expect(query(empty)).toEqual({ view: URGENT, kept: '1', filters: '1', ...filters, urgency: 'high' });
+    // also once every effect of the change ran: nothing writes the view's value back
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(query(empty)).toEqual({ view: URGENT, kept: '1', filters: '1', ...filters, urgency: 'high' });
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('high');
+    fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: '' } });
+    expect(query(empty)).toEqual({ view: URGENT, kept: '1', filters: '1', ...filters, urgency: undefined });
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
   });
 
   it('names a choice filter by the number chosen and a yes/no filter by its answer', async () => {

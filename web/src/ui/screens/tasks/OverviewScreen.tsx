@@ -242,7 +242,10 @@ export function OverviewScreen() {
   // the filters of a view the address named without keeping the state itself (`KEPT`: a link, a bookmark): they apply
   // at once and are written to the address after the render, until the address holds them
   const [adopting, setAdopting] = useState<Readonly<Record<string, string>> | null>(null);
-  if (adopting !== null && Object.keys(adopting).every((key) => stored[key] === adopting[key])) setAdopting(null);
+  // (a key the write removes is absent from the address afterwards – a column filter the address named without a value,
+  // `f.<column>=` – which is the empty value the adoption asked for)
+  if (adopting !== null && Object.keys(adopting).every((key) => (stored[key] ?? '') === adopting[key]))
+    setAdopting(null);
   useEffect(() => {
     if (adopting !== null) write(adopting, 'effect');
   }, [adopting, write]);
