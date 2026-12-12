@@ -586,10 +586,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'and the cells of its columns (a closed list of its caller) and the rows',
   },
   'src/ui/calm/FilterBar.tsx': {
-    count: 3,
+    count: 4,
     reason:
       'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
-      'the sheet "More filters", the chips of the active ones, and the native <option>s of one filter',
+      'the sheet "More filters", the chips of the active ones (the same four lists as before: the chips are one ' +
+      'component per chip now, which the scan counts), and the native <option>s of one filter',
   },
   'src/ui/calm/FullListPage.tsx': {
     count: 1,
