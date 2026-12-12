@@ -158,6 +158,10 @@
       "properties": {
         "work_management": {
           "type": "boolean"
+        },
+        "task_handling": {
+          "type": "boolean",
+          "description": "ADR-1012 section 6: the choice of a task's handling and the organization's role models; absent from a hub before it (off)"
         }
       },
       "required": [

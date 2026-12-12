@@ -1214,11 +1214,23 @@
       "group": "task"
     },
     {
+      "action": "org.task_handling",
+      "group": "org"
+    },
+    {
+      "action": "task.handling",
+      "group": "task"
+    },
+    {
       "action": "read.org.quotas",
       "group": "read"
     },
     {
       "action": "read.org.models",
+      "group": "read"
+    },
+    {
+      "action": "read.org.task_handling",
       "group": "read"
     },
     {

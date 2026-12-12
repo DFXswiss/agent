@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-task-handling.response.json",
+  "title": "GET /v1/orgs/{org}/task-handling response",
+  "description": "The organization's role models and preselected handling (ADR-1012 section 4; org:member; feature task_handling).",
+  "type": "object",
+  "properties": {
+    "settings": {
+      "$ref": "../common.json#/$defs/task_handling_settings",
+      "description": "the setting in effect: the organization's row, else the defaults"
+    },
+    "defaults": {
+      "$ref": "../common.json#/$defs/task_handling_settings",
+      "description": "DFX's defaults, the values without a row (ADR-1012 section 4)"
+    },
+    "stored": {
+      "type": "boolean",
+      "description": "the organization has a row of its own"
+    },
+    "set_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "when the row was set, null without one"
+    }
+  },
+  "required": [
+    "settings",
+    "defaults",
+    "stored",
+    "set_at"
+  ],
+  "additionalProperties": false
+}

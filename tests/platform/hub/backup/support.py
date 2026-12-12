@@ -400,6 +400,13 @@ class Estate:
                 (wg, org, company, writer.id, now),
             ),
             (
+                # the organization's role models and preselected handling (ADR-1012 section 4)
+                "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+                " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+                " 'claude-opus-5-5', 'orchestrator', %s, %s)",
+                (org, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
                 " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
                 " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"

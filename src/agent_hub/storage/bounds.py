@@ -202,6 +202,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
+        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),

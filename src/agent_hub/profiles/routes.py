@@ -22,7 +22,9 @@ its snapshot is assigned, anything else is `403 forbidden` with detail `{"reason
 keeps the name `analysis` (its types and reach are the chosen profile's), so the marker of the analysis holds. The
 built-in profile `orchestrator` comes only with the creation of a hosted orchestrator (ADR-320 section 3): no task
 gets it by a change and a task with it never changes it, `403 forbidden` with detail `{"reason": "orchestrator"}`,
-also for the user's agent (`hosted.locked`).
+also for the user's agent (`hosted.locked`). The built-in `task_orchestrator` comes only with a task's handling
+`orchestrator`, computed for its main session (ADR-1012 section 2): no task gets it by a change, `403 forbidden` with
+detail `{"reason": "task_orchestrator"}`.
 """
 
 from __future__ import annotations
@@ -262,6 +264,9 @@ def set_task_profile(
     """`PUT /v1/tasks/{task}/agent-profile` in the caller's transaction (module docstring); effects and snapshot."""
     task = task_for_write(connection, user, task_id)
     hosted.locked(connection, task.id, name)
+    if name == model.TASK_ORCHESTRATOR:
+        # only a task's handling gives it, computed for its main session (ADR-1012 section 2)
+        raise HubError("forbidden", detail={"reason": model.TASK_ORCHESTRATOR})
     effects = Effects()
     profile = None
     if name is not None:

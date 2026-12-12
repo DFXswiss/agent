@@ -4,8 +4,10 @@
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
-  owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the task's model when one is chosen
-  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), then also `model_required: true` (the session runs
+  owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the model a child's
+  `subagent.request` asked for - or the hub chose for it, the executor model of an orchestrator session's child
+  (`session.requested_model`, ADR-818 section 5, ADR-1012 section 4) -, else the task's model when one is chosen
+  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), both with `model_required: true` (the session runs
   only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
   parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
   the owner's default model. `binding` `{family, model_id}` once the session is bound (ADR-791:
@@ -195,7 +197,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...]) -> dict[str, Any]:
         "model_consent": row[16],
     }
     if row[19]:
-        item["model_required"] = True  # the task's model (ADR-641 section 2)
+        item["model_required"] = True  # the requested or the task's model (ADR-641 section 2, ADR-818 section 5)
     if row[20] is not None:
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
     if row[18]:
@@ -231,11 +233,12 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     """The five fields for the device of `request` (module docstring)."""
     rows = request.connection.execute(
         "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
-        f" COALESCE(u.model_access, 'auto'), COALESCE(t.model_id, {PARENT_MODEL}, u.model_id),"
+        f" COALESCE(u.model_access, 'auto'), COALESCE(s.requested_model, t.model_id, {PARENT_MODEL}, u.model_id),"
         " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
         " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
         " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
-        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false), t.model_id IS NOT NULL,"
+        " t.model_consent, s.restore_object, COALESCE(p.vm_per_task, false),"
+        " s.requested_model IS NOT NULL OR t.model_id IS NOT NULL,"
         f" CASE {BINDING_OF} END, CASE {BINDING_MODEL_OF} END,"
         " EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome IS NULL OR q.outcome = %s))"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"

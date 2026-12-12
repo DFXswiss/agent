@@ -41,7 +41,7 @@ def test_the_right_browser_input_goes_with_the_class_run() -> None:
     """Every built-in role that opens the browser may act in it, as before ADR-912; the orchestrator, the analysis and
     the roles without `run` may not; a definition with the right but without `browser.open` is invalid."""
     for name, role in BUILTIN.items():
-        if name == model.ORCHESTRATOR:
+        if name in (model.ORCHESTRATOR, model.TASK_ORCHESTRATOR):
             assert "browser.input" not in role.operations
             continue
         assert (
@@ -133,7 +133,16 @@ def test_a_web_request_with_a_vault_item_is_a_write() -> None:
 
 
 def test_roles_are_derived_from_the_classes() -> None:
-    assert set(BUILTIN) == {"read_only", "development", "security", "review", "merge", "analysis", "orchestrator"}
+    assert set(BUILTIN) == {
+        "read_only",
+        "development",
+        "security",
+        "review",
+        "merge",
+        "analysis",
+        "orchestrator",
+        "task_orchestrator",
+    }
     read_only = BUILTIN["read_only"].operations
     assert "github.get_pull_request" in read_only
     assert "subagent.request" in read_only

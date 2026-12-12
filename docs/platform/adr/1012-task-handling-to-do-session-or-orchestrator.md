@@ -50,7 +50,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   `todo`. The hosted orchestrator's task (`orchestrator: true`) and an analysis (ADR-097) are `session` and accept no
   other value. A value that does not fit is `400 request_invalid` at `/handling`; a repetition must name the same value
   (`409 id_conflict`, a repetition without the field matches the stored value). The audit `task.create` names it
-  (`handling`).
+  (`handling`) when the request named it.
 - **Changing it**: `PUT /v1/tasks/{task}/handling {handling}` (`task:write`) while the task has no main session that
   has not ended (`409 conflict`, `detail.reason: "running"` otherwise): a running session never changes its rights or
   tools under its feet, and the next main session takes the new handling. `todo` → `session`/`orchestrator` chooses
@@ -58,8 +58,9 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   session. The hosted orchestrator's task and an analysis keep `session` (`403 forbidden`, `detail.reason`
   `orchestrator` / `analysis`). Audit `task.handling {handling}` (none for an unchanged value), the `task` frame.
 - **The first agent of a to-do**: the first prompt of a `todo` task (or `start_agent`) starts it as `session` - the
-  person chooses `orchestrator` with the change above before, in the web on the task page and in the tool with
-  `task handling`. The change is part of the start's transaction and audited as `task.handling`.
+  person chooses `orchestrator` (or `session` with its role model, section 4) with the change above before, in the
+  web on the task page and in the tool with `task handling`. The change is part of the start's transaction and
+  audited as `task.handling`.
 - **Migration**: every task that never had a session becomes `todo` (they are captured tasks, ADR-107), every other
   `session`. The previous hub ignores the column and writes the default.
 
@@ -131,9 +132,11 @@ orchestrator session delegates to a subagent.
   (`400 request_invalid`); an unchanged value writes nothing; audit `org.task_handling` with the changed values. The
   old row is kept in `hub.row_history` (E-66).
 - **Where each value applies** (the settings page says it next to each field):
-  - `session_model`: the task's model (ADR-641 §1) of a task handled by `session` that is created with its prompt or
-    started without a model the person chose - stored on the task as if chosen, so the task page shows it and the
-    person changes it as before.
+  - `session_model`: the task's model (ADR-641 §1) of a task whose handling a person chose as `session` - named in
+    `POST /v1/tasks` with its prompt or `start`, or set with `PUT /v1/tasks/{task}/handling` before its first agent
+    starts - when the person chose no model: stored on the task as if chosen, so the task page shows it and the person
+    changes it as before. A task created without naming its handling (an older client) and a to-do that becomes
+    `session` by its first prompt keep today's rule: the owner's default.
   - `orchestrator_model`: the same for a task handled by `orchestrator`.
   - `executor_model`: the model of a subagent that an orchestrator session requests without a `model_id`: the hub
     stores it as the child's requested model (`session.requested_model`, ADR-818 §5), so the child runs on it as a
