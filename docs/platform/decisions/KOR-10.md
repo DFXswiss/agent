@@ -121,7 +121,9 @@ read limits and GitHub edges.
    as `octo-org/HELLO`. LVT-01's failed commit came from writing below a path in another spelling, which NB-03 now
    answers with `no_changes` instead of `upstream_error`. 05-runner.md section 12 is to say "in lower case" (KOR-12).
 7. **Reads are limited per session (NB-07).** Every read is journaled and becomes an event and an audit row at the hub
-   (03-api.md section 8), so a session reading in a loop grew both without bound. The guest's MCP server keeps a token
+   (03-api.md section 8), so a session reading in a loop grew both without bound (update, ADR-063 §3 addendum,
+   2026-12-12: identical reads within 300 s are counted in one `audit.repeat` row instead of a row each). The guest's
+   MCP server keeps a token
    bucket per session for the read tools (every tool but `request_operation`, which the operation budget limits):
    burst 120, then 2 per second (`mcp.ReadLimiter`; chosen generously - no measured read rate of working agents
    exists yet, PFM may tune it; the long waits of `get_operation`/`get_subagent_result` count once per call). A read over the limit is the tool error
