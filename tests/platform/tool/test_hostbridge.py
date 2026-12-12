@@ -25,7 +25,10 @@ import pytest
 from agent_platform import eventio, hostbridge, hostgate
 from agent_platform.errors import PlatformError
 from agent_platform.hostbridge import Refusal
+from agent_platform.hub import AgentClient
 from agent_platform.state import Home
+from agent_runner.crypto import agent as agent_crypto
+from agent_runner.sync.http import HubRefusal
 
 Json = dict[str, Any]
 OP = "0193002d-0000-7000-8000-0000000000d1"
@@ -1303,6 +1306,61 @@ def test_a_hub_that_reports_off_shortly_before_the_start_starts_nothing(home: Ho
     time.sleep(0.5)
     assert not (user_home / "ran").exists()
     assert hostgate.is_off(home)
+
+
+def test_the_client_and_its_twin_never_handle_a_revocation_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 pass 3 of #998 at 97f2787: the account's client (the answer, the poll) and the off watch's twin learn
+    of a revoked key at the same moment in two threads; `on_revoked` (deleting the state and keys and journaling it,
+    `Home.revoked_state`) runs under the lock the two share - one after the other, never at once. Each refusal runs it
+    (twice here; the real `revoked_state` then finds the agent gone the second time and does nothing). Fails when the
+    twin gets a lock of its own or the lock is not taken."""
+    guard = threading.Lock()
+    running = [0]
+    most = [0]
+    runs: list[int] = []
+
+    def on_revoked() -> None:
+        with guard:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(0.2)
+        with guard:
+            running[0] -= 1
+            runs.append(threading.get_ident())
+
+    client = AgentClient(
+        "http://127.0.0.1:9", str(uuid.uuid4()), agent_crypto.new_agent(), bytes(32), on_revoked=on_revoked
+    )
+    twin = client.twin()
+
+    async def revoked(method: str, path: str, body: object) -> Json:
+        raise HubRefusal(401, "key_revoked")
+
+    for each in (client, twin):
+        monkeypatch.setattr(each._client, "request", revoked)
+    start = threading.Barrier(2)
+    errors: list[str] = []
+
+    def ask(each: AgentClient) -> None:
+        start.wait(5)
+        try:
+            each.call("GET", "/v1/me/host")
+        except PlatformError as error:
+            errors.append(error.code)
+
+    threads = [threading.Thread(target=ask, args=(each,)) for each in (client, twin)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+    finally:
+        client.close()
+        twin.close()
+    assert errors == ["agent_revoked", "agent_revoked"]
+    assert len(runs) == 2  # each refusal ran it ...
+    assert len(set(runs)) == 2  # ... once in each thread
+    assert most[0] == 1  # ... and never two at once
 
 
 def test_a_link_to_a_file_inside_a_store_is_refused(user_home: Path, home: Home) -> None:
