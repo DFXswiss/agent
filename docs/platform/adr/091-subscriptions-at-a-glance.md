@@ -349,9 +349,10 @@ subscriptions of the operator, records measured by the central executor, and end
      shrinks as above. The milestones below the chart keep the next 7 days (the hub's `preview`), whatever the range.
      Switching the preview off gives the past the whole width again, "now" at the right end, as before. No second
      scale.
-   - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
-     milestones over the next 7 days (the milestones of the page), as the hub gives them (§3e); `subscriptions summary`
-     names the milestones of each category. A written exception (`docs/platform/agent-parity.md`): the tool does not
+   - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points, its
+     milestones over the next 7 days (the milestones of the page) and `held`, the subscriptions that do not recover
+     without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
+     each category and, as `not_recovering` and at the end of its line, those subscriptions per reason. A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
 3e. **The hub computes every figure; the page and the agent tool show the same** (2026-12-04, after an agent asked
@@ -367,7 +368,8 @@ subscriptions of the operator, records measured by the central executor, and end
      their ID, in "DFX Workspace"), the token files only for the holder of the role `operator`) gives per subscription its one figure (§3), its factors and the windows that
      are no factor, per category and per category and provider the totals – the number of
      subscriptions, "usable now: x of y", "net x% free" with every subscription's part, the next release –, the preview
-     of §3d with the times of 50, 75 and 100 %, and with a span the course of §3c; each with the switch "Fable" off
+     of §3d with the times of 50, 75 and 100 % (and, since 2026-12-12, per line `held`: the subscriptions that do not
+     recover without an action), and with a span the course of §3c; each with the switch "Fable" off
      and on. The page renders it and computes nothing (the client computation is removed); the tool prints
      it: `agent-platform subscriptions summary [--fable] [--sort]` with every figure and one line per category as the
      page shows it, `subscriptions list` the same lines, `subscriptions history` the hub's course and preview. The

@@ -13,7 +13,9 @@ tool's.
 - `subscriptions summary [--fable] [--sort name|least-free|usable-again]`: per category of the page ("DFX Workspace":
   what sessions may use, "View only": measure only) its line as the page shows it (`lines`: the number of
   subscriptions, "usable now: x of y", "net x% free", the next release, when it is 50, 75 and 100 % free again without
-  further use) and its figures (`categories`), with every subscription: its net free figure, usable or not and when
+  further use, and the subscriptions that do not recover without an action per reason - "not recovering without an
+  action (left out of the preview): ...") and its figures (`categories`, with `free_again` and `not_recovering`), with
+  every subscription: its net free figure, usable or not and when
   (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
   switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
   `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
@@ -384,7 +386,8 @@ def register(tree: Tree) -> None:
         "summary",
         _summary,
         'how much is left of the subscriptions, exactly as the page "My subscriptions" shows it: per category'
-        ' "usable now: x of y", "net x% free", the next release, when it is free again, and every subscription',
+        ' "usable now: x of y", "net x% free", the next release, when it is free again, the subscriptions that do not'
+        " recover without an action, and every subscription",
         example="agent-platform subscriptions summary",
         words=(
             "restguthaben rest übrig wie viel frei netto nutzbar abos cloud-abos kontingent zusammenfassung sortiert"
@@ -411,5 +414,6 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--preview",
         action="store_true",
-        help="also the next 7 days without further use: the steps of each line and when it is 50, 75 and 100 %% free",
+        help="also the next 7 days without further use: the steps of each line, when it is 50, 75 and 100 %% free and"
+        " which subscriptions do not recover without an action (held)",
     )

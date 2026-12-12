@@ -12,7 +12,8 @@
 // - the answer gives the figures twice, with the switch "Fable" off (`general`) and on (`fable`): per subscription its
 //   one figure, its counted windows (`factors`) and the ones that are no factor; the totals per category (`sections`)
 //   and provider, the orders of "Sort by" that follow a figure (`orders`), the preview of the next 7 days with its
-//   milestones and the course of the range (`history`);
+//   milestones and per line the subscriptions that do not recover without an action (`held`), and the course of the
+//   range (`history`);
 // - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
 //   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
 //   reading in the summary.

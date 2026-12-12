@@ -283,8 +283,10 @@ agent-platform subscriptions summary            # add --fable for what is left f
 ```
 
 and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
-hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, and
-every subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
+hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, the
+subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
+3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
+subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
 
@@ -1306,7 +1308,7 @@ agent-platform subscriptions summary --fable --sort least-free   # only Fable; s
 agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
-agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days
+agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
