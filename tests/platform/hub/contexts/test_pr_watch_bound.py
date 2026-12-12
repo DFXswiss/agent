@@ -21,14 +21,17 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.attention import store as attention_store
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.stream import publish
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
+from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_watch import (
     KEY,
@@ -47,6 +50,7 @@ from tests.platform.hub.contexts.test_pr_watch import (
 from tests.platform.hub.tasks.support import audit_rows
 
 NEWEST = "E" * 42 + "w"
+LATER = "F" * 42 + "A"
 
 
 def online(checkpoints: Checkpoints, *, connected: bool = True) -> None:
@@ -95,17 +99,23 @@ def test_an_untold_conflict_is_ordered_told_by_the_watch(checkpoints: Checkpoint
     assert tell(checkpoints) is False
     hub.clock.advance(1)
     assert tell(checkpoints) is True
-    # a newer key starts its own time (`conflict_at`), while `conflict_since` spans both
+    # a newer key of a conflict nobody was told of (the base moved) keeps its time (review 2, defect 1), and
+    # `conflict_since` spans both
     since = links(checkpoints)[0]["watch"]["conflict_since"]
     assert report(checkpoints, item(key=NEWER))[0] == 200
-    assert tell(checkpoints) is False
-    assert links(checkpoints)[0]["watch"]["conflict_since"] == since
-    hub.clock.advance(hub_watch.TELL_AFTER_S)
     assert tell(checkpoints) is True
+    assert links(checkpoints)[0]["watch"]["conflict_since"] == since
     # told: never ordered again for this key
     assert report(checkpoints, item(key=NEWER, told_session_id=session)) == (200, {"items": [answer("told")]})
     assert tell(checkpoints) is False
     hub.clock.advance(hub_watch.TELL_AFTER_S)
+    assert tell(checkpoints) is False
+    # the first key after a told one starts the time anew
+    assert report(checkpoints, item(key=LATER))[0] == 200
+    assert tell(checkpoints) is False
+    hub.clock.advance(hub_watch.TELL_AFTER_S)
+    assert tell(checkpoints) is True
+    assert report(checkpoints, item(key=LATER, told_session_id=session)) == (200, {"items": [answer("told")]})
     assert tell(checkpoints) is False
     # a notice waits for the link (the session ended, the hub started the next one, which is idle now): ordered at once
     desk = checkpoints.outbox.desk
@@ -118,6 +128,37 @@ def test_an_untold_conflict_is_ordered_told_by_the_watch(checkpoints: Checkpoint
     assert tell(checkpoints) is True
     assert report(checkpoints, item("clean"))[0] == 200
     assert tell(checkpoints) is False
+
+
+def test_a_moving_base_does_not_defer_tell_or_untold(checkpoints: Checkpoints) -> None:
+    """Review 2, defect 1: the conflict key binds the base tip, so every commit to `develop` gave the conflict a new
+    key, and each new key restarted `conflict_at`, from which `tell` and `untold` count: a conflict nobody was ever
+    told of was never ordered told, never `untold` and never audited. A newer key of a conflict nobody was told of
+    keeps the time now, so with a new key every four minutes the conflict is ordered told after `TELL_AFTER_S` and is
+    `untold` after `BOUND_S`, counted from its first report."""
+    hub = checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    online(checkpoints)
+    scene(checkpoints)
+    keys = [letter * 42 + "A" for letter in "GHIJKLMN"]
+    assert report(checkpoints, item(key=keys[0], reason="keeper"))[0] == 200
+    first = format_time(hub.clock())
+    told = untold_at = None
+    for step, key in enumerate(keys[1:], start=1):
+        later(checkpoints, 240)  # `develop` moved: a new key
+        assert report(checkpoints, item(key=key, reason="keeper"))[0] == 200
+        online(checkpoints)
+        elapsed = step * 241
+        if told is None and tell(checkpoints):
+            told = elapsed
+        if untold_at is None and untold(checkpoints) is not None:
+            untold_at = elapsed
+    assert told is not None  # ordered told once 300 s had passed, not later than the next key
+    assert hub_watch.TELL_AFTER_S <= told < hub_watch.TELL_AFTER_S + 241
+    assert untold_at is not None
+    assert hub_watch.BOUND_S <= untold_at < hub_watch.BOUND_S + 241
+    assert untold(checkpoints) == {"since": first, "basis": "conflict", "reason": "keeper"}
+    assert jobs.pr_watch_untold(context) == 1
 
 
 def test_the_device_says_why_it_did_not_read_or_tell(checkpoints: Checkpoints) -> None:
@@ -207,13 +248,21 @@ def test_a_link_past_the_bound_shows_why_it_is_untold(checkpoints: Checkpoints) 
     assert untold(checkpoints) is None
 
 
-def test_the_hub_reasons_without_any_session_or_body() -> None:
-    """The reasons of `_reason` the scene cannot reach through a route: a link without a sealed body (an older runner
-    registered it: no device can open it) and a watching task without a main session."""
-    base = (None, None, None, "conflict", None, None, None, False, None, True, "s", "working", "d", True)
-    assert hub_watch._reason((*base[:9], False, *base[10:])) == "unsealed"
-    assert hub_watch._reason((*base[:10], None, *base[11:])) == "no_session"
-    assert hub_watch._reason(base) == "untold"
+def test_the_hub_reasons_without_any_session_or_body(checkpoints: Checkpoints) -> None:
+    """Review 2, defect 6: the hub's reasons `unsealed` and `no_session`, reached through the routes and read from
+    the link list: a device link an older runner registered without a sealed body (no device can open it), and a
+    person's link on a task that has no main session (a captured task nobody started)."""
+    writer = checkpoints.scene.writer
+    online(checkpoints)
+    _task, session = scene(checkpoints)
+    assert device_link(checkpoints, session, tag=OTHER)[0] == 200  # an older runner: no sealed body
+    bare = checkpoints.scene.new_task()  # as the tasks area stores a captured task: no session
+    person = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 99)
+    body = sealed(bare, f"user:{writer.id}", tag=person)
+    assert person_link(checkpoints, bare, tag=person, sealed=body)[0] == 201
+    later(checkpoints, hub_watch.BOUND_S)
+    reasons = {row["tag"]: (row["untold"] or {}).get("reason") for row in links(checkpoints)}
+    assert reasons == {TAG: "unreported", OTHER: "unsealed", person: "no_session"}
     assert hub_watch.untold(None, UUID(int=0), [], now=None, online_seconds=60) == {}  # type: ignore[arg-type]
     assert set(hub_watch.DEVICE_REASONS).isdisjoint(hub_watch.HUB_REASONS)
 
@@ -249,9 +298,14 @@ def test_the_job_audits_each_untold_link_once_per_reason(
     assert desk.rows(
         "SELECT DISTINCT task_id::text FROM hub.audit WHERE action = 'pr.conflict' AND detail ->> 'event' = 'untold'"
     ) == [(task,)]
-    # a newer conflict counts anew: the same reason is audited again for it
+    # a newer key of the conflict nobody was told of is the same untold time: its reason is not audited again
     state(checkpoints, session, "working")
     assert report(checkpoints, item(key=NEWER, reason="waiting"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    assert jobs.pr_watch_untold(context) == 0
+    # once told, a newer conflict counts anew: the same reason is audited again for it
+    assert report(checkpoints, item(key=NEWER, told_session_id=session))[0] == 200
+    assert report(checkpoints, item(key=NEWEST, reason="waiting"))[0] == 200
     later(checkpoints, hub_watch.BOUND_S)
     assert jobs.pr_watch_untold(context) == 1
 
@@ -378,6 +432,51 @@ def test_a_conflict_at_the_previous_hub_code_left_behind_counts_no_more(checkpoi
     assert tell(checkpoints) is True
     later(checkpoints, hub_watch.BOUND_S)
     assert untold(checkpoints) == {"since": format_time(began), "basis": "conflict", "reason": "keeper"}
+
+
+def test_a_failed_refresh_is_made_up_by_the_next_pass(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2, defect 2: the job refreshed only the tasks it audited in this pass or whose record was already
+    `blocked/conflict_untold`, so one failed refresh (an exception, a restart) was never redone - the task never
+    became `blocked/conflict_untold` and its owner was never told. Now the pass names the tasks from the stored state
+    in every pass, and the failure of one task's refresh neither stops the others nor stays: the next pass makes it
+    up."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    online(checkpoints)
+    first, first_session = scene(checkpoints)
+    second, second_session = checkpoints.outbox.session()
+    body = sealed(second, f"device:{second_session}", tag=OTHER)
+    assert device_link(checkpoints, second_session, tag=OTHER, sealed=body)[0] == 200
+    for task, session in ((first, first_session), (second, second_session)):
+        desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+        state(checkpoints, session, "idle")
+    assert report(checkpoints, item(reason="keeper"), item(tag=OTHER, reason="keeper"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+
+    def record(task: str) -> tuple[Any, ...]:
+        [found] = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+        return tuple(found)
+
+    refresh = attention_store.refresh
+
+    def failing(connection: Any, task_id: Any, now: Any, effects: Any) -> Any:
+        if str(task_id) == first:
+            raise RuntimeError("the refresh failed")
+        return refresh(connection, task_id, now, effects)
+
+    caplog.set_level("ERROR", logger="agent_hub.contexts")
+    monkeypatch.setattr(attention_store, "refresh", failing)
+    assert jobs.pr_watch_untold(context) == 2  # both audited; the first task's refresh fails
+    assert record(first) != ("blocked", "conflict_untold")
+    assert record(second) == ("blocked", "conflict_untold")  # the other task is refreshed all the same
+    assert [message for message in caplog.messages if "failed" in message] == [
+        f"contexts.pr_watch_untold task {first} failed"
+    ]
+    monkeypatch.setattr(attention_store, "refresh", refresh)
+    assert jobs.pr_watch_untold(context) == 0  # nothing new to audit
+    assert record(first) == ("blocked", "conflict_untold")  # made up from the stored state
 
 
 def involve(checkpoints: Checkpoints, task: str, session: str, role: str) -> str:

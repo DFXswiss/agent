@@ -4,8 +4,9 @@
 -- ADR-608, amendment of 2026-12-12 (02-data-model.md section 2.4, 03-api.md section 6.1 `GET`/`POST
 -- /v1/device/pr-watch`, `agent_hub.contexts.watch`). Two columns of `hub.pr_link_watch`:
 --
--- `conflict_at`: the hub's time of the first report of the current conflict key (a newer key starts it anew, whereas
--- `conflict_since` spans keys). The hub orders the device to tell a conflict that no session of the task was told of
+-- `conflict_at`: the hub's time the conflict became untold - its first report, or the first report of a newer key once
+-- a session of the watching task was told of the key it replaces; a newer key of a conflict nobody was told of keeps
+-- it, as the key binds the base tip (`watch._watch`). `conflict_since` spans every key. The hub orders the device to tell a conflict that no session of the task was told of
 -- for `watch.TELL_AFTER_S` itself (`tell` of the assignment), and calls such a conflict untold after `watch.BOUND_S`.
 -- A row already in a conflict takes `conflict_since`, the earliest time its key can have been reported first. The
 -- previous hub code writes rows during the deployment without the column, so it leaves `conflict_at` as it was: the

@@ -1042,7 +1042,8 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
     patched = (("assignment", assignment), ("local_links", local_links), ("own_forks", own_forks), ("_one", one))
     for name, value in (*patched, ("report", report)):
         monkeypatch.setattr(watch, name, value)
-    deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(), log=lambda _l: None))
+    # a device not enrolled (`identity` None): the round's step 8 (`settled`) asks no hub
+    deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(identity=None), log=lambda _l: None))
     assert asyncio.run(watch.run_once(deliverer)) == count - 1
     assert peak[0] == watch.PARALLEL
     assert [item["number"] for item in reported] == list(range(2, count + 1))

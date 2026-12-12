@@ -14,6 +14,8 @@ of a link a device's `github.merge_base` made from the watch's kept state, which
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 from agent_hub.attention import store as attention
@@ -38,23 +40,38 @@ def expire(context: Any) -> int:
     return removed
 
 
+def _refresh(context: Any, task_id: Any, now: Any) -> None:
+    """Derive the task's attention record again in its own transaction and send its frames after the commit."""
+    effects = Effects()
+    with transaction(context.pool) as connection:
+        attention.refresh(connection, task_id, now, effects)
+    effects.flush()
+
+
+def _isolated(what: str, step: Callable[[], None]) -> None:
+    """Run one step of `pr_watch_untold`; a failure is logged and ends only this step (the next pass makes it up)."""
+    try:
+        step()
+    except Exception:
+        LOG.exception("contexts.pr_watch_untold %s failed", what)
+
+
 def pr_watch_untold(context: Any) -> int:
     """One pass of `watch.untold_pass`; the number of links audited (logged when there were some). Then the attention
     record of every task it names is derived again, each in its own transaction (`attention.store.refresh` takes the
     audit lock): an idle task with a link past the bound becomes `blocked/conflict_untold`, whose signal
     `task.attention` notifies its owner (`agent_hub.notifications.rules.attention_rule`), and a record whose link was
-    told or settled meanwhile leaves it."""
+    told or settled meanwhile leaves it. The pass names these tasks from the stored state (`watch._refresh_tasks`), so
+    a refresh that fails is made up by the next pass; a failure of the frames or of one task's refresh is logged and
+    the other tasks are refreshed all the same."""
     now = context.clock()
     frames = Effects()
     with transaction(context.pool) as connection:
         online = context.config.device_online_seconds
         audited, tasks = watch.untold_pass(connection, now=now, online_seconds=online, effects=frames)
-    frames.flush()  # the `pr_watch` frames of the links audited, so an open page shows the reason (ADR-608)
+    _isolated("frames", frames.flush)  # the `pr_watch` frames of the links audited (ADR-608)
     for task_id in tasks:
-        effects = Effects()
-        with transaction(context.pool) as connection:
-            attention.refresh(connection, task_id, now, effects)
-        effects.flush()
+        _isolated(f"task {task_id}", partial(_refresh, context, task_id, now))
     if audited:
         LOG.info("contexts.pr_watch_untold audited=%d", audited)
     return audited

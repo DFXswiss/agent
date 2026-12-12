@@ -107,8 +107,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   the watching task's (`_TOLD`).
 - **Bound** (ADR-608, amendment of 2026-12-12): every item carries `tell`, the hub's order to tell the conflict by the
   watch itself in every live state of the session - an idle or suspended one too, which the device otherwise leaves to
-  the branch keeper's round, whose failures the hub never sees - once the current conflict key is untold for
-  `TELL_AFTER_S` or while a notice waits for it (`_tell`). A report says why it did not read the link or did not tell
+  the branch keeper's round, whose failures the hub never sees - once the current conflict key is untold and the
+  conflict has been untold for `TELL_AFTER_S` (`conflict_at`: a newer key of a conflict nobody was told of keeps the
+  time, `_watch`), or while a notice waits for it (`_tell`). A report says why it did not read the link or did not tell
   its conflict (`Item.reason`, kept as `pr_link_watch.reason`). A link of an open task whose current conflict no session
   of the watching task was told of, or that no report read, for `BOUND_S`, is `untold` `{since, basis, reason}`
   (`untold`, shown with the link; `basis` says what `since` is) with the hub's own reason first - no sealed body, no
@@ -162,7 +163,8 @@ NEWEST_MAIN = (
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
 )
 TELL_AFTER_S = 300
-"""A conflict of an open task whose current key no session of the task was told of for this long (two ticks of the
+"""A conflict of an open task whose current key no session of the task was told of, untold for this long since
+`conflict_at` (`_watch`: newer keys of a conflict nobody was told of do not restart it) (two ticks of the
 device, `keeper.TICK_S`, and a margin), or for which a notice waits (`hub.pr_link_notice`), is ordered told: its
 assignment item carries `tell` true, and the device tells the session itself in every live state instead of leaving
 an idle or suspended one to the branch keeper's round (module docstring, "Bound")."""
@@ -232,10 +234,11 @@ _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
 whose link an open task adopted) is none."""
 _CONFLICT_AT = "GREATEST(w.conflict_at, w.conflict_since)"
-"""The time the current conflict key of `hub.pr_link_watch w` counts from: `conflict_at`, the first report of the key
-(`_watch`). A row the previous hub code writes during the deployment keeps `conflict_at` as it was (that code does not
-know the column): a conflict it starts after a settled state has a newer `conflict_since` than the `conflict_at` left
-from an earlier conflict, so the later of both counts (PostgreSQL's `GREATEST` skips a null, so a row without
+"""The time the current conflict of `hub.pr_link_watch w` counts from as untold: `conflict_at`, the first report of
+the conflict, or of the first key after one a session of the watching task was told of (`_watch`). A row the previous
+hub code writes during the deployment keeps `conflict_at` as it was (that code does not know the column): a conflict
+it starts after a settled state has a newer `conflict_since` than the `conflict_at` left from an earlier conflict, so
+the later of both counts (PostgreSQL's `GREATEST` skips a null, so a row without
 `conflict_at` counts from `conflict_since`). A newer key that code reports within a running conflict keeps
 `conflict_since` and counts from the earlier key's `conflict_at`: told and bounded sooner, never later (migration
 `20261212151132_pr_watch_bound`)."""
@@ -369,9 +372,11 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
     `polled_at` (the assignment order) and the device's `reason` of a stored state and changes nothing else - a kept
     conflict, its start, its notice and the time it was read (`checked_at`) stay. A first report of a link creates its
     row, also a `checking` one (state `checking`, both times that report's: the link enters the assignment order; `pr
-    list` reads a kept `checking` fresh). `conflict_at` is the time the current conflict key was first reported (a new
-    key starts it anew; `conflict_since` spans keys; a kept one is read as `_CONFLICT_AT`). Only a state that settles
-    it (`clean`, `merged`, `closed`) drops the waiting notice."""
+    list` reads a kept `checking` fresh). `conflict_at` is the time the conflict became untold: its first report, or
+    the first report of a newer key once a session of the watching task was told of the key it replaces; a newer key of
+    a conflict nobody was told of keeps it (the key binds the base tip, which `develop` moves within minutes, so a reset
+    per key would defer `tell` and `untold` without end). `conflict_since` spans every key; a kept `conflict_at` is read
+    as `_CONFLICT_AT`. Only a state that settles it (`clean`, `merged`, `closed`) drops the waiting notice."""
     previous = connection.execute(
         "SELECT w.state, w.conflict_key, w.conflict_since, CASE WHEN s.task_id = %s THEN w.told_key END,"
         f" {_CONFLICT_AT} FROM hub.pr_link_watch w"
@@ -387,7 +392,10 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
     if conflict:
         kept = previous if previous is not None and previous[0] == "conflict" else None
         since = now if kept is None else kept[2]
-        at = kept[4] if kept is not None and kept[1] == item.conflict_key else now
+        # the time a conflict nobody was told of counts from: a newer key (the base moved) keeps it, unless a session
+        # of the watching task was told of the key it replaces (`kept[3]`, `_TOLD`); else `develop` resets it forever
+        carried = kept is not None and (kept[1] == item.conflict_key or kept[3] != kept[1])
+        at = cast(tuple[Any, ...], kept)[4] if carried else now
     connection.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
         " conflict_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag)"
@@ -918,8 +926,9 @@ def _reason(row: tuple[Any, ...]) -> str:
 
 def _untold(row: tuple[Any, ...], now: datetime) -> dict[str, Any] | None:
     """`{since, basis, reason}` of an `_UNTOLD` row past the bound (`BOUND_S`), None within it: a conflict whose current
-    key no session of the watching task was told of since that key was first reported (`conflict_at`), or a link no
-    report read since `checked_at` (a link without any report: since it was linked); `basis` names which of these
+    key no session of the watching task was told of, untold since `conflict_at` (its first report, or the first key
+    after a told one: newer keys of a conflict nobody was told of keep the time, `_watch`), or a link no report read
+    since `checked_at` (a link without any report: since it was linked); `basis` names which of these
     `since` is (`_basis`), so a client shows it and decides nothing (E-58)."""
     if row[3] == "conflict" and row[7]:
         return None
@@ -930,8 +939,8 @@ def _untold(row: tuple[Any, ...], now: datetime) -> dict[str, Any] | None:
 
 
 UNTOLD_BASES = ("conflict", "read", "linked")
-"""What `since` of `untold` is: the first report of the current conflict key, the last report that read the link, or
-the link's creation (no report at all)."""
+"""What `since` of `untold` is: the time the conflict became untold (`conflict_at`: its first report, or the first key
+after one a session was told of), the last report that read the link, or the link's creation (no report at all)."""
 
 
 def _basis(row: tuple[Any, ...]) -> str:
@@ -996,6 +1005,22 @@ _AUDITED = (
 their reason since the time they count from: one query for the whole pass, under the audit lock."""
 
 
+def _refresh_tasks(connection: Connection, conflicted: set[UUID]) -> list[UUID]:
+    """The tasks whose attention record `untold_pass` derives again, from the stored state alone (review 2): those whose
+    record is `blocked/conflict_untold` (it may have ended), and the idle tasks among `conflicted` - the watching tasks
+    of a link in a stored conflict past the bound - whose record is not (yet) that. A refresh that failed in one pass
+    (an exception, a restart) is so made up by the next; a task whose record stays another one by a rule before rule 6
+    is derived again in every pass, which changes nothing."""
+    found = connection.execute(
+        "SELECT a.task_id FROM hub.task_attention a WHERE a.category = 'blocked' AND a.reason = 'conflict_untold'"
+        " UNION SELECT t.id FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
+        " WHERE t.id = ANY(%s) AND t.state = 'idle'"
+        " AND (a.task_id IS NULL OR a.category <> 'blocked' OR a.reason <> 'conflict_untold') ORDER BY 1",
+        (sorted(conflicted, key=str),),
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in found]
+
+
 def _lock_audit(connection: Connection) -> None:
     """The audit lock of `untold_pass`, taken after its scan (a seam the tests use to commit a report in between)."""
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
@@ -1053,12 +1078,12 @@ def untold_pass(
     connection: Connection, *, now: datetime, online_seconds: int, effects: Effects
 ) -> tuple[int, list[UUID]]:
     """One pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an open task: the
-    number audited and the tasks whose attention record to derive again - those audited now and those whose record is
-    `blocked/conflict_untold` (it may have ended). A link past the bound is audited `pr.conflict {epoch, event: untold,
-    reason}` on its watching task (actor the hub, target the link) once per reason since the time it counts from
-    (`_since`), so its task and owner see why no session was told, and since when; each link audited gets its
-    `pr_watch` frame (`link_frame`, `effects`), so an open page shows the reason as the bound passes. The hub tells no
-    session itself: it cannot read the notice.
+    number audited and the tasks whose attention record to derive again, chosen from the stored state in every pass
+    (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up. A link past the bound is audited
+    `pr.conflict {epoch, event: untold, reason}` on its watching task (actor the hub, target the link) once per reason
+    since the time it counts from (`_since`), so its task and owner see why no session was told, and since when; each
+    link audited gets its `pr_watch` frame (`link_frame`, `effects`), so an open page shows the reason as the bound
+    passes. The hub tells no session itself: it cannot read the notice.
 
     The scan over every link runs before the audit lock and only names the links past the bound. Under the lock, their
     `hub.pr_link` rows are held `FOR UPDATE SKIP LOCKED` and the links the pass holds are read again (`_reread`:
@@ -1070,14 +1095,9 @@ def untold_pass(
     The pass never waits for a row (`_reread`). One query (`_AUDITED`) then finds the links audited already; the check
     stays exact because the lock is held from that query to the commit, so a concurrent pass sees these audits."""
     online = load.online_after(now, online_seconds)
-    rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online})
-    tasks = [
-        cast(UUID, row[0])
-        for row in connection.execute(
-            "SELECT task_id FROM hub.task_attention WHERE category = 'blocked' AND reason = 'conflict_untold'"
-        ).fetchall()
-    ]
-    scanned = sorted({(row[0], row[1], row[2]) for row in rows.fetchall() if _untold(row, now) is not None})
+    past = [row for row in connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online}) if _untold(row, now)]
+    tasks = _refresh_tasks(connection, {cast(UUID, row[14]) for row in past if row[3] == "conflict"})
+    scanned = sorted({(row[0], row[1], row[2]) for row in past})
     if not scanned:
         return 0, tasks
     _lock_audit(connection)

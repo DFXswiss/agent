@@ -310,8 +310,10 @@ The decision is now:
    task's (`task_id`, the sealed body bound to it).
 2. **The hub orders the telling (b, c).** Every assignment item carries `tell`. It is true for a conflict of an open
    task whose current key no session of the watching task was told of, when a notice waits for the link or the key is
-   untold for 300 seconds (`TELL_AFTER_S`, two device ticks and a margin, since `conflict_at`, the first report of the
-   key). With `tell`, the device tells the session itself in every live state: an idle or suspended one too (resumed),
+   untold for 300 seconds (`TELL_AFTER_S`, two device ticks and a margin, since `conflict_at`: the first report of the
+   conflict, or of the first key after one a session of the watching task was told of). The key binds the base tip,
+   which `develop` moves within minutes: a newer key of a conflict nobody was told of keeps `conflict_at`, so a
+   moving base never defers `tell` or the bound. With `tell`, the device tells the session itself in every live state: an idle or suspended one too (resumed),
    with the same prompt ID and text as the keeper's notice, so a conflict is still told once. A session in a turn that
    took the same files on the same head stays `in_turn` until its turn ends, as in §2.
 3. **The device says why (a).** A report of `checking` or of an untold `conflict` carries `reason`. A link not read
@@ -319,7 +321,8 @@ The decision is now:
    `github` or `failed`. A conflict not told carries `handed`, `waiting`, `in_turn` or `keeper`. The hub keeps it with
    the state (`pr_link_watch.reason`).
 4. **The bound, visible.** A link of an open task whose current conflict no session of the watching task was told of,
-   or that no report read, for 15 minutes (`BOUND_S`) is `untold` `{since, basis, reason}`. It is shown in `GET
+   or that no report read, for 15 minutes (`BOUND_S`) is `untold` `{since, basis, reason}`; a conflict counts from
+   `conflict_at` (point 2), also across newer keys of a conflict nobody was told of. It is shown in `GET
    /v1/workgroups/{wg}/pr-links`, in the single link read and in `pr list` and `pr show`. The hub's own reasons come
    first: `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` (the notice waits: a person's stop, a
    failure a person must change, HOT-51 gave up, or the restart for a notice was used). Then comes the device's reason,
@@ -342,7 +345,10 @@ The decision is now:
    is left to the next pass. One query then finds the links audited already, and the lock stays until the
    commit, so a concurrent pass still audits each reason once.
 5. **The task and its owner see it.** After its audits, the job derives the attention record of each task it names
-   again (ADR-076). An idle task with a link in a stored `conflict` past the bound is `blocked/conflict_untold` (ref:
+   again (ADR-076), each in its own transaction, and the failure of one does not stop the others. It names them from
+   the stored state in every pass - every idle task with a link in a stored conflict past the bound whose record is not
+   `blocked/conflict_untold`, and every task whose record is - so a refresh that failed is made up by the next pass.
+   An idle task with a link in a stored `conflict` past the bound is `blocked/conflict_untold` (ref:
    its main session), before `needs_decision/merge`. That record names a merge conflict, so a link no report read past
    the bound (never reported, `checking`, an old `clean` read) does not make it: such a link shows `untold` with its
    reason (`unreported`, `unread`, a device's reason) on the pull-request line, is audited like any, and leaves the
