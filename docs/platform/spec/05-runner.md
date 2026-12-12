@@ -4353,10 +4353,11 @@ its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pa
 > is empty before the strip. The text below describes the state built today.
 
 The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
-a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
+a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
 `suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
 the agent with the second MCP server between turns. A suspend whose VM keeps running (a billing, model or golden pause:
-only the agent's unit stops) keeps the claim and the tool's server; the resume starts the agent anew, and every launch
+only the agent's unit stops) keeps the claim and the tool's server; the resume on the same VM (a golden pause only when
+the session is woken before the switch moves it, which otherwise takes it to the new guest, below) starts the agent anew, and every launch
 of the claimed orchestrator's session carries `/opt/agent-guest/mcp-orchestrator.json`
 (`agent_guest.orchestrator.launch_configs`), which `/mcp-orchestrator` answers from `agent_starting` on (§17.5).
 

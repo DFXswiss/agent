@@ -279,14 +279,15 @@ is asked, one question at a time with a recommendation.
 orchestrator's reads of all the user's organizations to every reader of that workgroup. It stays: the orchestrator
 session still writes no context checkpoint. Instead:
 
-- **Pause** (idle suspend, a device restart, a release of the runner, a billing pause): the session's VM is stopped and
+- **Pause** (idle suspend, a device restart, a release of the runner): the session's VM is stopped and
   kept, so the orchestrator's keys stay where they were – on the VM's disk on the executing device, never anywhere
   else. The hub **does not revoke the hosted orchestrator when its session is suspended** (`hosted.keeps_on_suspend`;
   stopped and failed still revoke, as does every other session orchestrator at a suspend). The guest keeps a claimed
   orchestrator whose session is paused when its control process starts again and serves the agent tool's MCP server
   once the session runs; the session's agent is then reloaded with the second MCP server between turns. No new
-  approval. A pause whose VM keeps running (a billing, model or golden pause suspends only the agent's unit, and the
-  runner resumes it on the same VM) keeps the claim and the tool's server as well; every launch of the claimed
+  approval. A pause whose VM keeps running (a billing, model or golden pause suspends only the agent's unit; the runner
+  resumes it on the same VM - a golden pause only when the session is woken before the switch moves it, which
+  otherwise takes it to the new guest, below) keeps the claim and the tool's server as well; every launch of the claimed
   orchestrator's session carries the second MCP server (`agent_guest.orchestrator.launch_configs`), which the guest
   serves while the session starts, so the resumed agent has its tools from its first turn (before 2026-12-12 it ran
   without them until the session was stopped).
