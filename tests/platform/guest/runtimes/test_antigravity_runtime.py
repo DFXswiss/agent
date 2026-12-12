@@ -17,6 +17,8 @@ import pytest
 
 from agent_guest import antigravity_runtime as rt
 from agent_guest.codex_stdio import FailureCode
+from agent_guest.policy import Policy
+from agent_guest.transcript import MAX_TEXT
 
 FAKE = Path(__file__).with_name("fake_agy.py")
 TOKEN = "c2Vzc2lvbi10b2tlbi1mb3ItdGVzdHMtb25seS01Njc4"
@@ -64,7 +66,12 @@ def fake() -> Iterator[Any]:
         found.close()
 
 
+def inside(kind: str, path: str) -> bool:
+    return path.startswith("/srv/sessions/s/work/")
+
+
 def runtime(transport: Any, *, model: str | None = "gemini-4-neon-high", **options: Any) -> rt.AcpRuntime:
+    options.setdefault("paths", inside)
     return rt.AcpRuntime(transport=transport, workspace="/srv/sessions/s/work", token=TOKEN, model_id=model, **options)
 
 
@@ -88,6 +95,13 @@ def test_a_session_starts_runs_a_turn_and_answers_the_programs_requests_by_the_p
     }
     new = notes[1]["session/new"]
     assert new["cwd"] == "/srv/sessions/s/work"
+    assert new["_meta"] == {"agy": {"disabledTools": list(rt.DISABLED_TOOLS)}}
+    assert {"run_command", "search_web", "read_url_content", "invoke_subagent"} <= set(rt.DISABLED_TOOLS)
+    # the platform's MCP server exactly as Claude Code gets it (images/mcp.json), with the run's token as bearer
+    mcp = json.loads((Path(__file__).parents[4] / "images" / "mcp.json").read_text(encoding="utf-8"))
+    claude = mcp["mcpServers"]["platform"]
+    assert (claude["type"], claude["url"]) == ("http", rt.MCP_URL)
+    assert claude["headers"] == {"Authorization": "Bearer ${PLATFORM_SESSION_TOKEN}"}
     assert new["mcpServers"] == [
         {
             "type": "http",
@@ -129,7 +143,10 @@ def test_a_conversation_is_loaded_when_the_program_offers_it(fake: Any) -> None:
     assert "session/load" in agy.notes()[1]
 
 
-@pytest.mark.parametrize(("scenario", "code"), [("old", "agent_start_failed"), ("nomodel", "model_not_allowed")])
+@pytest.mark.parametrize(
+    ("scenario", "code"),
+    [("old", "agent_start_failed"), ("nomcp", "agent_start_failed"), ("nomodel", "model_not_allowed")],
+)
 def test_a_program_that_cannot_run_the_combination_fails_without_fallback(fake: Any, scenario: str, code: str) -> None:
     session = runtime(fake(scenario).transport)
     with pytest.raises(rt.RuntimeFailure) as error:
@@ -155,7 +172,7 @@ def test_only_the_neon_models_with_a_known_effort_are_accepted(model: str) -> No
 
 
 def test_command_line_environment_and_settings_carry_no_login_and_only_the_gateway() -> None:
-    assert rt.argv() == ["/opt/agy/agy", "acp", "--disable-telemetry"]
+    assert rt.argv() == ["/opt/agy/agy", "acp", "--process-per-session", "--disable-telemetry"]
     assert "--login" not in rt.argv()
     assert rt.environment(TOKEN) == {
         "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:7700/model/google",
@@ -167,7 +184,8 @@ def test_command_line_environment_and_settings_carry_no_login_and_only_the_gatew
 def test_the_capability_is_only_the_exact_attested_one(tmp_path: Path) -> None:
     build = tmp_path / "build.json"
     assert rt.load_capability(str(build)) is None
-    for value in ({}, [], {"antigravity_cli": {"capability": rt.CAPABILITY, "sha256": "0" * 64}}):
+    values: tuple[object, ...] = ({}, [], {"antigravity_cli": {"capability": rt.CAPABILITY, "sha256": "0" * 64}})
+    for value in values:
         build.write_text(json.dumps(value), encoding="utf-8")
         assert rt.load_capability(str(build)) is None
     build.write_text("{", encoding="utf-8")
@@ -198,8 +216,9 @@ class Scripted:
         return self.answers.pop(0) if self.answers else None
 
 
+HTTP = {"mcpCapabilities": {"http": True}}
 START = (
-    {"id": 1, "result": {"protocolVersion": 1, "agentCapabilities": "x"}},
+    {"id": 1, "result": {"protocolVersion": 1, "agentCapabilities": HTTP}},
     {"id": 2, "result": {"sessionId": "s1", "models": {"availableModels": [{"modelId": "gemini-4-neon-high"}, "j"]}}},
     {"id": 3, "result": {}},
 )
@@ -240,10 +259,10 @@ def test_wire_edge_cases_are_handled_closed() -> None:
 
 
 def test_assistant_text_is_bounded() -> None:
-    session, _ = started(chunk("a" * rt.MAX_TEXT), chunk("b"), {"id": 4, "result": {"stopReason": "end_turn"}})
+    session, _ = started(chunk("a" * MAX_TEXT), chunk("b"), {"id": 4, "result": {"stopReason": "end_turn"}})
     outcome = session.prompt("hi")
     assert outcome.truncated is True
-    assert len(outcome.text) == rt.MAX_TEXT
+    assert len(outcome.text) == MAX_TEXT
 
 
 @pytest.mark.parametrize(
@@ -258,7 +277,9 @@ def test_a_turn_that_ends_wrongly_is_agent_exited(answer: dict[str, Any] | None)
 
 
 def test_start_fails_without_a_session_id_and_prompt_or_interrupt_need_a_started_session() -> None:
-    transport = Scripted({"id": 1, "result": {"protocolVersion": 1}}, {"id": 2, "result": {"sessionId": ""}})
+    transport = Scripted(
+        {"id": 1, "result": {"protocolVersion": 1, "agentCapabilities": HTTP}}, {"id": 2, "result": {"sessionId": ""}}
+    )
     with pytest.raises(rt.RuntimeFailure) as error:
         runtime(transport).start()
     assert error.value.code == "agent_start_failed"
@@ -372,7 +393,7 @@ def test_the_worker_session_records_each_turn_once_and_replays_a_repeated_prompt
 
 
 def test_the_worker_session_marks_truncated_output() -> None:
-    session, _, _ = acp(*START, chunk("a" * (rt.MAX_TEXT + 1)), {"id": 4, "result": {"stopReason": "end_turn"}})
+    session, _, _ = acp(*START, chunk("a" * (MAX_TEXT + 1)), {"id": 4, "result": {"stopReason": "end_turn"}})
     session.start()
     result = session.turn("p1", "x")
     assert result.truncated is True
@@ -428,10 +449,140 @@ def test_a_failing_close_is_teardown_failed_and_the_replay_is_bounded() -> None:
     assert "p0" not in many._prompts
 
 
+@pytest.mark.parametrize(
+    "capabilities", ["x", {}, {"mcpCapabilities": "x"}, {"mcpCapabilities": {}}, {"mcpCapabilities": {"http": 1}}]
+)
+def test_a_program_without_http_mcp_servers_never_gets_a_session(capabilities: object) -> None:
+    transport = Scripted({"id": 1, "result": {"protocolVersion": 1, "agentCapabilities": capabilities}})
+    with pytest.raises(rt.RuntimeFailure) as error:
+        runtime(transport).start()
+    assert error.value.code == "agent_start_failed"
+    assert [message["method"] for message in transport.sent] == ["initialize"]
+
+
+def test_a_loaded_conversation_gets_the_same_servers_and_tool_filter() -> None:
+    transport = Scripted(
+        {"id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {**HTTP, "loadSession": True}}},
+        {"id": 2, "result": {"models": {"availableModels": [{"modelId": "gemini-4-neon-high"}]}}},
+        {"id": 3, "result": {}},
+    )
+    assert runtime(transport, conversation="old").start() == "old"
+    load = transport.sent[1]
+    assert load["method"] == "session/load"
+    assert load["params"]["sessionId"] == "old"
+    assert load["params"]["_meta"] == {"agy": {"disabledTools": list(rt.DISABLED_TOOLS)}}
+    assert load["params"]["mcpServers"][0]["headers"] == [{"name": "Authorization", "value": f"Bearer {TOKEN}"}]
+
+
+def permission(call: object, *options: dict[str, Any]) -> dict[str, Any]:
+    offered = options or (
+        {"optionId": "yes", "kind": "allow_once"},
+        {"optionId": "no", "kind": "reject_once"},
+    )
+    return {"id": 50, "method": "session/request_permission", "params": {"toolCall": call, "options": list(offered)}}
+
+
+def answer_to(call: object, *options: dict[str, Any], paths: Any = inside) -> dict[str, Any]:
+    session, transport = started(permission(call, *options), {"id": 4, "result": {"stopReason": "end_turn"}})
+    session.paths = paths
+    session.prompt("x")
+    found = next(message for message in transport.sent if message.get("id") == 50)
+    outcome: dict[str, Any] = found["result"]["outcome"]
+    return outcome
+
+
+YES = {"outcome": "selected", "optionId": "yes"}
+NO = {"outcome": "selected", "optionId": "no"}
+WORK = "/srv/sessions/s/work/a.txt"
+
+
+@pytest.mark.parametrize(
+    ("call", "outcome"),
+    [
+        ({"kind": "edit", "locations": [{"path": WORK}]}, YES),
+        ({"kind": "edit", "locations": [{"path": WORK}, {"path": "/etc/passwd"}]}, NO),
+        ({"kind": "edit", "locations": []}, NO),  # an edit names what it changes
+        ({"kind": "edit"}, NO),
+        ({"kind": "edit", "locations": "x"}, NO),
+        ({"kind": "edit", "locations": ["x"]}, NO),
+        ({"kind": "edit", "locations": [{"path": 5}]}, NO),
+        ({"kind": "read"}, YES),
+        ({"kind": "read", "locations": [{"path": WORK}]}, YES),
+        ({"kind": "read", "locations": [{"path": "/etc/shadow"}]}, NO),
+        ({"kind": "search", "locations": [{"path": "/srv/sessions/other/work"}]}, NO),
+        ({"kind": "think"}, YES),
+        ({"kind": "execute", "locations": [{"path": WORK}]}, NO),
+        ({"kind": "fetch"}, NO),
+        ({"kind": "delete", "locations": [{"path": WORK}]}, NO),
+        ({"kind": "move", "locations": [{"path": WORK}]}, NO),
+        ({"kind": "other"}, NO),
+        ({}, NO),
+        ("x", NO),
+    ],
+)
+def test_a_permission_is_granted_only_for_a_permitted_kind_and_locations_the_guest_allows(
+    call: object, outcome: dict[str, Any]
+) -> None:
+    assert answer_to(call) == outcome
+
+
+def test_the_location_check_gets_the_kind_and_the_default_check_allows_nothing() -> None:
+    asked: list[tuple[str, str]] = []
+
+    def record(kind: str, path: str) -> bool:
+        asked.append((kind, path))
+        return True
+
+    assert answer_to({"kind": "search", "locations": [{"path": "/w/a"}, {"path": "/w/b"}]}, paths=record) == YES
+    assert asked == [("search", "/w/a"), ("search", "/w/b")]
+    default = rt.AcpRuntime(transport=Scripted(), workspace="/w", token=TOKEN, model_id=None)
+    assert default.paths("read", "/w/a") is False
+    no_reject = ({"optionId": "yes", "kind": "allow_once"},)
+    assert answer_to({"kind": "execute"}, *no_reject) == {"outcome": "cancelled"}
+    always = ({"optionId": "y", "kind": "allow_always"}, {"optionId": "n", "kind": "reject_always"})
+    assert answer_to({"kind": "think"}, *always) == {"outcome": "cancelled"}  # never "always"
+    assert answer_to({"kind": "fetch"}, *always) == {"outcome": "selected", "optionId": "n"}
+    assert answer_to({"kind": "think"}, {"optionId": 5, "kind": "allow_once"}) == {"outcome": "cancelled"}
+
+
+def test_path_check_decides_with_the_guest_policy_and_the_program_names(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / "docs").mkdir(parents=True)
+    (work / "a.txt").write_text("a")
+    (work / "link").symlink_to("/etc")
+    (work / ".agents").mkdir()
+    (work / "cfg").symlink_to(work / ".agents")
+    harness = tmp_path / "harness.md"
+    allowed = rt.path_check(Policy(str(work), str(harness)))
+    assert allowed("edit", f"{work}/cfg/mcp_config.json") is False  # the name as resolved
+    assert allowed("edit", f"{work}/.agents/../a.txt") is False  # the name as asked
+    assert allowed("edit", f"{work}/a.txt") is True
+    assert allowed("edit", f"{work}/docs/new.md") is True
+    assert allowed("edit", "docs/relative.md") is True
+    for name in (".agents/mcp_config.json", ".gemini/settings.json", ".codex/config.toml", "GEMINI.md", "x/.Agents/y"):
+        assert allowed("edit", f"{work}/{name}") is False, name
+    for name in ("AGENTS.md", ".claude/settings.json", ".git/config", ".mcp.json", "CLAUDE.md"):
+        assert allowed("edit", f"{work}/{name}") is False, name  # the policy's own names
+    assert allowed("edit", str(work)) is False  # strictly inside
+    assert allowed("edit", f"{work}/link/passwd") is False
+    assert allowed("edit", f"{work}/../escape.txt") is False
+    assert allowed("edit", "/etc/passwd") is False
+    assert allowed("read", f"{work}/a.txt") is True
+    assert allowed("read", f"{work}/GEMINI.md") is True  # only an edit is refused for the program's names
+    assert allowed("search", str(work)) is True
+    assert allowed("read", str(harness)) is True
+    assert allowed("read", "/etc/shadow") is False
+    assert allowed("read", f"{work}/link/shadow") is False
+    no_writes = rt.path_check(Policy(str(work), str(harness), writes=False))
+    assert no_writes("edit", f"{work}/a.txt") is False
+    assert no_writes("read", f"{work}/a.txt") is True
+
+
 def test_session_builds_the_worker_session_over_the_unit_pipe() -> None:
     pipe = Pipe()
-    built = rt.session(pipe, "/w", TOKEN, model_id=None, access="api_key", instructions="R")
+    built = rt.session(pipe, "/w", TOKEN, model_id=None, access="api_key", paths=inside, instructions="R")
     assert built.instructions == "R"
     assert built.runtime.model_id is None
+    assert built.runtime.paths is inside
     built.teardown()
     assert pipe.closed is True

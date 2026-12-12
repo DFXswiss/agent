@@ -33,6 +33,10 @@ An explicit Codex selection is accepted only when the root-owned build manifest 
 uses the same transient systemd/Landlock unit in pipe mode, a fixed root-owned provider configuration and only the
 peer-bound session token. Its worker serializes registered prompts into one app-server thread and journals protocol
 records directly; it does not use tmux delivery, Claude hooks/transcripts, resume state or provider credentials.
+The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
+prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
+tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests are decided by
+the session's policy (``antigravity_runtime.path_check``).
 
 ``restart`` (HOT-09) starts the agent of a session that is still ``agent_starting`` again: the run is stopped like
 ``stop`` does (unit, tmux session), the session gets a new token (so the tools mark of the old run no longer counts,
@@ -156,7 +160,8 @@ from agent_guest.clock import iso_ms
 from agent_guest.codex_stdio import CodexStdioSession, FailureCode, ThreadConfig
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
-from agent_guest.journal import canonical
+from agent_guest.journal import JournalError, canonical
+from agent_guest.policy import Policy
 from agent_guest.prompts import PromptRegistry, normalise
 from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
@@ -182,6 +187,10 @@ disk: saved ended sessions leave already after `PRESSURE_SETTLE_SECONDS`, oldest
 CLEANUP_INTERVAL_SECONDS = 60.0
 START_WINDOW_SECONDS = 10.0
 WATCH_INTERVAL_SECONDS = 0.25
+PIPED_TOOLS_SECONDS = 25.0
+"""The time a piped program has to list the platform tools; ``manager`` takes the guest's ``tools_seconds``
+(``AGENT_GUEST_TOOLS_SECONDS``, default 25, the same bound as Claude Code's in ``delivery``)."""
+TOOLS_UNAVAILABLE = "tools_unavailable"
 TMUX_CHECK_SECONDS = 2.0
 STOP_TIMEOUT = "10s"
 SANDBOX_EXIT = 126
@@ -501,6 +510,8 @@ class SessionManager:
     agy_capability: antigravity_runtime.Capability | None = None
     monotonic: Callable[[], float] = time.monotonic
     watch_interval: float = WATCH_INTERVAL_SECONDS
+    tools_seconds: float = PIPED_TOOLS_SECONDS
+    """How long a piped program may take to list the platform tools after its start (``_piped_tools``)."""
     tmux_check: float = TMUX_CHECK_SECONDS
     disk: Callable[[str], tuple[int, int]] = field(default=disk_space)
     """Free and total bytes of the file system holding a path (``disk_space``; tests replace it)."""
@@ -1041,12 +1052,15 @@ class SessionManager:
         instructions = Path(self.paths.harness_file(session_id)).read_text(encoding="utf-8")
         protocol: PipedSession
         if running.start.agent == "agy":
+            writes = profiles.writes_files(self.profile(session_id))
+            rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             protocol = antigravity_runtime.session(
                 process.transport,
                 session.workspace,
                 running.env["PLATFORM_SESSION_TOKEN"],
                 model_id=model_id,
                 access=running.start.access,
+                paths=antigravity_runtime.path_check(rules),
                 instructions=instructions,
             )
         else:
@@ -1060,6 +1074,8 @@ class SessionManager:
         running.protocol = protocol
         if protocol.start().failure is not None:
             return True
+        if not self._piped_tools(session_id, running):
+            return not running.stop.is_set()
         initial = self.deferred_prompt(session_id)
         if initial is None:
             self._codex_ready(session_id)
@@ -1113,6 +1129,21 @@ class SessionManager:
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
         if ended:
             self._emit("agent_ended", session_id)
+
+    def _piped_tools(self, session_id: str, running: _CodexRunning) -> bool:
+        """Wait until the program listed the platform tools of the guest's MCP server with its run's token
+        (``toolsready.ready``, HOT-09: as for Claude Code, a prompt is never delivered to an agent without the tools);
+        ``False`` when the run was stopped meanwhile or ``tools_seconds`` passed - then ``guest.error
+        tools_unavailable`` is journaled and the start fails ``agent_start_failed``."""
+        deadline = self.monotonic() + self.tools_seconds
+        while not toolsready.ready(self.context, session_id):
+            if self.monotonic() >= deadline:
+                with contextlib.suppress(JournalError):
+                    self.context.journal.append("guest.error", {"code": TOOLS_UNAVAILABLE}, session_id)
+                return False
+            if running.stop.wait(self.watch_interval):
+                return False
+        return True
 
     def _codex_ready(self, session_id: str) -> None:
         """Initialization without an initial prompt leaves the app-server idle."""
@@ -2154,6 +2185,7 @@ def manager(context: ControlContext) -> SessionManager:
             driver=ClaudeCodeDriver(context.info.claude_version),
             codex_capability=codex_runtime.load_capability(context.config.build_file),
             agy_capability=antigravity_runtime.load_capability(context.config.build_file),
+            tools_seconds=float(context.config.tools_seconds),
         )
         created._cleanup = threading.Thread(target=created.cleanup_loop, name="agent-guest-cleanup", daemon=True)
         created._cleanup.start()

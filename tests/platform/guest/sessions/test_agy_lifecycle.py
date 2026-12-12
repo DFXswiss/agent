@@ -11,17 +11,17 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_guest import antigravity_runtime, relay, sessions
+from agent_guest import antigravity_runtime, relay, sessions, toolsready
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
-from agent_guest.sandbox import unit
+from agent_guest.sandbox import settings, unit
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RULES, SESSION, request
 
@@ -63,8 +63,12 @@ def state_of(context: ControlContext) -> str | None:
 class FakeAcp:
     """A minimal ``agy acp`` over the unit's byte transport; every prompt gets one text chunk."""
 
-    def __init__(self, models: tuple[str, ...] = ("gemini-4-neon-high",)) -> None:
+    def __init__(
+        self, models: tuple[str, ...] = ("gemini-4-neon-high",), listed: Callable[[], None] | None = None
+    ) -> None:
         self.models = models
+        self.listed = listed
+        """The program's ``tools/list`` on the guest's MCP server while its ACP session opens (None: never)."""
         self.messages: list[bytes] = []
         self.requests: list[dict[str, Any]] = []
         self.closed = False
@@ -80,8 +84,11 @@ class FakeAcp:
         method, request_id = message.get("method"), message.get("id")
         answers: list[dict[str, Any]] = []
         if method == "initialize":
-            answers.append({"id": request_id, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+            capabilities = {"mcpCapabilities": {"http": True}}
+            answers.append({"id": request_id, "result": {"protocolVersion": 1, "agentCapabilities": capabilities}})
         elif method == "session/new":
+            if self.listed is not None:
+                self.listed()
             available = [{"modelId": name} for name in self.models]
             answers.append(
                 {"id": request_id, "result": {"sessionId": "acp-1", "models": {"availableModels": available}}}
@@ -132,16 +139,30 @@ class FakeLauncher:
     models: tuple[str, ...] = ("gemini-4-neon-high",)
     calls: list[tuple[list[str], dict[str, str]]] = field(default_factory=list)
     process: FakeUnitProcess | None = None
+    listed: Callable[[], None] | None = None
+    lists: bool = True
 
     def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> FakeUnitProcess:
         self.calls.append((list(argv), dict(env)))
-        self.process = FakeUnitProcess(FakeAcp(self.models))
+        self.process = FakeUnitProcess(FakeAcp(self.models, self.listed if self.lists else None))
         return self.process
+
+
+def list_tools(manager: sessions.SessionManager) -> Callable[[], None]:
+    """The program lists the platform tools with its run's token (what the guest's MCP server reports, HOT-09)."""
+
+    def listed() -> None:
+        session = manager.context.state.session(SESSION)
+        assert session is not None
+        toolsready.mark(manager.context, SESSION, len(settings.MCP_TOOLS), session.token_sha256)
+
+    return listed
 
 
 def enable(manager: sessions.SessionManager, launcher: FakeLauncher) -> None:
     manager.agy_capability = antigravity_runtime.Capability()
     manager.codex_launcher = launcher
+    launcher.listed = list_tools(manager)
 
 
 def test_the_program_runs_in_the_session_sandbox_with_the_gateway_as_its_only_model_access(
@@ -182,7 +203,8 @@ def test_the_program_runs_in_the_session_sandbox_with_the_gateway_as_its_only_mo
 
     argv, env = launcher.calls[0]
     assert argv[:3] == ["systemd-run", "--pipe", "--wait"]
-    assert argv[-3:] == [antigravity_runtime.BINARY, "acp", "--disable-telemetry"]
+    assert argv[-4:] == [antigravity_runtime.BINARY, "acp", "--process-per-session", "--disable-telemetry"]
+    assert any(record.get("tools") == len(settings.MCP_TOOLS) for record in records(context, "session.tools_ready"))
     assert env.keys() == {"PLATFORM_SESSION_TOKEN", "GEMINI_API_KEY"}
     assert env["GEMINI_API_KEY"] == env["PLATFORM_SESSION_TOKEN"]
     assert not any(env["GEMINI_API_KEY"] in value for value in argv)
@@ -203,6 +225,64 @@ def test_the_program_runs_in_the_session_sandbox_with_the_gateway_as_its_only_mo
     assert launcher_argv[launcher_argv.index("--exec") + 1] == antigravity_runtime.BINARY
     manager.stop(SESSION)
     assert state_of(context) == "stopped"
+
+
+def sent_methods(launcher: FakeLauncher) -> list[str]:
+    assert launcher.process is not None
+    return [str(message.get("method")) for message in launcher.process.transport.requests]
+
+
+def test_a_program_that_never_lists_the_platform_tools_gets_no_prompt_and_fails_the_start(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = FakeLauncher(lists=False)
+    enable(manager, launcher)
+    manager.tools_seconds = 0.2
+    manager.create(agy_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "failed")
+    assert records(context, "session.state")[-1]["reason"] == "agent_start_failed"
+    assert {"code": "tools_unavailable"} in records(context, "guest.error")
+    assert "session/prompt" not in sent_methods(launcher)
+    assert not records(context, "session.output")
+
+
+def test_a_stop_while_the_program_connects_its_tools_is_no_failure(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: Any
+) -> None:
+    launcher = FakeLauncher(lists=False)
+    enable(manager, launcher)
+    manager.tools_seconds = 60.0
+    manager.create(agy_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: launcher.process is not None and "session/set_model" in sent_methods(launcher))
+    manager.stop(SESSION)
+    assert state_of(context) == "stopped"
+    assert not records(context, "guest.error")
+    assert "session/prompt" not in sent_methods(launcher)
+    wait_for(lambda: SESSION not in manager._codex)
+    # only the stop's own two calls: the worker did not also end the unit as a failed start
+    assert fake_system.stopped.count(unit.UNIT_PREFIX + SESSION) == 2
+
+
+def test_the_programs_permission_requests_are_decided_by_the_sessions_policy(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = FakeLauncher()
+    enable(manager, launcher)
+    manager.create(agy_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "idle" and len(records(context, "session.output")) == 1)
+    protocol = manager._codex[SESSION].protocol
+    assert isinstance(protocol, antigravity_runtime.AcpSession)
+    work = context.state.session(SESSION).workspace  # type: ignore[union-attr]
+    allowed = protocol.runtime.paths
+    assert allowed("edit", f"{work}/notes.md") is True
+    assert allowed("edit", f"{work}/.agents/mcp_config.json") is False
+    assert allowed("edit", f"{work}/AGENTS.md") is False
+    assert allowed("edit", "/etc/passwd") is False
+    assert allowed("read", f"{unit.session_dir(SESSION)}/home/.gemini/settings.json") is False
+    manager.stop(SESSION)
 
 
 def test_a_model_the_program_does_not_list_fails_the_start_without_fallback(

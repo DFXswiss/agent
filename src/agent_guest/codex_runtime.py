@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from agent_guest.sandbox import settings
+
 CAPABILITY = "codex-app-server-0.166.0"
 BINARY = "/opt/codex/codex"
 SHA256 = "94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9"
@@ -52,11 +54,50 @@ def load_capability(build_file: str) -> Capability | None:
     return Capability()
 
 
-def config_text() -> str:
-    """Fixed app-server configuration; contains no credential or request input."""
+DISABLED_FEATURES: tuple[str, ...] = (
+    "shell_tool",
+    "multi_agent",
+    "apps",
+    "plugins",
+    "memories",
+    "request_permissions_tool",
+)
+"""``[features]`` switched off (developers.openai.com/codex/config-reference): the program's command execution tools,
+its subagents, apps, plugins, memories and its own permission requests - layer 1 of ADR-008 as ADR-021 requires it
+(the program restricted to the platform's tools and its file edits in the workspace)."""
+MCP_SERVER = settings.MCP_SERVER
+MCP_URL = "http://127.0.0.1:7700/mcp"
+MCP_STARTUP_SECONDS = 30
 
+
+def _toml_list(values: tuple[str, ...]) -> str:
+    return "[" + ", ".join(json.dumps(value) for value in values) + "]"
+
+
+def config_text() -> str:
+    """Fixed app-server configuration; contains no credential or request input.
+
+    The platform's tools come from the guest's MCP server ``platform`` exactly as Claude Code gets them
+    (``images/mcp.json``): the same streamable HTTP endpoint, the session token as bearer (``bearer_token_env_var``:
+    the program reads it from the unit's environment, it is never in this file) and the same allow-list
+    (``enabled_tools`` = ``sandbox.settings.MCP_TOOLS``, the managed settings' ``mcp__platform__*`` rules), approved
+    without asking like Claude Code's allow rules (``default_tools_approval_mode`` ``approve``). ``required``: the
+    program does not start without them. Web search, updates and the features of ``DISABLED_FEATURES`` are off; no
+    ``AGENTS.md`` of the workspace is read as instructions (``project_doc_max_bytes`` 0: ADR-045's protected
+    instruction file, which the program's own edits could otherwise write; the session's harness reaches it as its
+    developer instructions); no project is trusted, so a workspace's own ``.codex/config.toml`` is never loaded.
+    """
+
+    features = "".join(f"{name} = false\n" for name in DISABLED_FEATURES)
     return (
         'model_provider = "agent-gateway"\n'
+        'web_search = "disabled"\n'
+        "check_for_update_on_startup = false\n"
+        "project_doc_max_bytes = 0\n"
+        "project_doc_fallback_filenames = []\n"
+        "\n"
+        "[features]\n"
+        f"{features}"
         "\n"
         "[model_providers.agent-gateway]\n"
         'name = "DFX Agent Gateway"\n'
@@ -65,6 +106,14 @@ def config_text() -> str:
         'wire_api = "responses"\n'
         "supports_websockets = false\n"
         "requires_openai_auth = false\n"
+        "\n"
+        f"[mcp_servers.{MCP_SERVER}]\n"
+        f'url = "{MCP_URL}"\n'
+        f'bearer_token_env_var = "{settings.SESSION_TOKEN_ENV}"\n'
+        "required = true\n"
+        f"startup_timeout_sec = {MCP_STARTUP_SECONDS}\n"
+        'default_tools_approval_mode = "approve"\n'
+        f"enabled_tools = {_toml_list(settings.MCP_TOOLS)}\n"
         "\n"
         "[history]\n"
         'persistence = "none"\n'

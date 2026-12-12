@@ -7,6 +7,7 @@ Run as ``python3 -I fake_agy.py <scenario>``; the scenario names the behaviour:
   answers it got to stderr as one JSON line per answer, so the test can check them.
 * ``cancel`` - the turn waits for ``session/cancel`` and ends with ``cancelled``.
 * ``old`` - answers ``initialize`` with protocol 2.
+* ``nomcp`` - does not offer HTTP MCP servers (``mcpCapabilities.http`` false).
 * ``nomodel`` - lists no Gemini 4 Neon model.
 * ``exit`` - ends after ``initialize``.
 * ``load`` - offers ``loadSession`` and answers ``session/load``.
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Any
 
 SESSION = "acp-session-1"
 # The shape `agy acp` 1.5.30 answers (probed against the pinned binary): model IDs carry the effort.
@@ -28,12 +30,12 @@ MODELS = {
 }
 
 
-def send(message: dict) -> None:
+def send(message: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
 
 
-def receive() -> dict | None:
+def receive() -> dict[str, Any] | None:
     line = sys.stdin.readline()
     return json.loads(line) if line else None
 
@@ -43,7 +45,7 @@ def note(value: object) -> None:
     sys.stderr.flush()
 
 
-def ask(request_id: int, method: str, params: dict) -> dict | None:
+def ask(request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any] | None:
     send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
     answer = receive()
     note(answer)
@@ -56,7 +58,7 @@ def main(scenario: str) -> None:
         if method == "initialize":
             note({"initialize": params})
             version = 2 if scenario == "old" else 1
-            capabilities = {"loadSession": scenario == "load"}
+            capabilities = {"loadSession": scenario == "load", "mcpCapabilities": {"http": scenario != "nomcp"}}
             send(
                 {
                     "jsonrpc": "2.0",
@@ -85,7 +87,8 @@ def main(scenario: str) -> None:
                 {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                 {"optionId": "no", "name": "Reject", "kind": "reject_once"},
             ]
-            ask(900, "session/request_permission", {"sessionId": sid, "toolCall": {"kind": "edit"}, "options": options})
+            edit = {"kind": "edit", "locations": [{"path": "/srv/sessions/s/work/notes.md"}]}
+            ask(900, "session/request_permission", {"sessionId": sid, "toolCall": edit, "options": options})
             ask(
                 901,
                 "session/request_permission",

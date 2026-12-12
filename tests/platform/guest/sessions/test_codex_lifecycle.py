@@ -12,17 +12,17 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_guest import codex_runtime, relay, sessions
+from agent_guest import codex_runtime, relay, sessions, toolsready
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
-from agent_guest.sandbox import unit
+from agent_guest.sandbox import settings, unit
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RULES, SESSION, request
 
@@ -65,9 +65,11 @@ def state_of(context: ControlContext) -> str | None:
 class FakeTransport:
     """Minimal deterministic app-server; every prompt receives one normalized message."""
 
-    def __init__(self, fail_start: bool = False, on_turn: Any = None) -> None:
+    def __init__(self, fail_start: bool = False, on_turn: Any = None, listed: Any = None) -> None:
         self.fail_start = fail_start
         self.on_turn = on_turn
+        self.listed = listed
+        """The program's ``tools/list`` on the guest's MCP server while its thread starts (None: never)."""
         self.messages: list[bytes] = []
         self.requests: list[dict[str, Any]] = []
         self.read_timeouts: list[float] = []
@@ -87,6 +89,8 @@ class FakeTransport:
             if self.fail_start:
                 answers.append({"id": request_id, "error": {"code": -1, "message": "no"}})
             else:
+                if self.listed is not None:
+                    self.listed()
                 answers.append({"id": request_id, "result": {"thread": {"id": "thread-1"}}})
         elif method == "turn/start":
             if self.on_turn is not None:
@@ -145,16 +149,31 @@ class FakeLauncher:
     on_turn: Any = None
     calls: list[tuple[list[str], dict[str, str]]] = field(default_factory=list)
     process: FakeUnitProcess | None = None
+    listed: Any = None
+    lists: bool = True
 
     def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> FakeUnitProcess:
         self.calls.append((list(argv), dict(env)))
-        self.process = FakeUnitProcess(FakeTransport(self.fail_start, self.on_turn))
+        listed = self.listed if self.lists else None
+        self.process = FakeUnitProcess(FakeTransport(self.fail_start, self.on_turn, listed))
         return self.process
+
+
+def list_tools(manager: sessions.SessionManager) -> Callable[[], None]:
+    """The program lists the platform tools with its run's token (what the guest's MCP server reports, HOT-09)."""
+
+    def listed() -> None:
+        session = manager.context.state.session(SESSION)
+        assert session is not None
+        toolsready.mark(manager.context, SESSION, len(settings.MCP_TOOLS), session.token_sha256)
+
+    return listed
 
 
 def enable(manager: sessions.SessionManager, launcher: FakeLauncher) -> None:
     manager.codex_capability = codex_runtime.Capability()
     manager.codex_launcher = launcher
+    launcher.listed = list_tools(manager)
 
 
 def test_normal_session_create_route_accepts_only_the_explicit_capability(
@@ -271,7 +290,12 @@ def test_codex_is_disabled_without_the_attested_build_capability(
 def test_a_capability_lost_after_the_check_fails_the_sandbox(manager: sessions.SessionManager) -> None:
     enable(manager, FakeLauncher())
     checked = manager._check
-    manager._check = lambda data: (checked(data), setattr(manager, "codex_capability", None))  # type: ignore[method-assign]
+
+    def check_then_lose(data: Any) -> None:
+        checked(data)
+        manager.codex_capability = None
+
+    manager._check = check_then_lose  # type: ignore[method-assign]
     with pytest.raises(sessions.SessionError) as raised:
         manager.create(codex_request())
     assert raised.value.code == "sandbox_failed"

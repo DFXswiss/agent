@@ -7,12 +7,14 @@ import io
 import json
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
 from agent_guest import codex_runtime
+from agent_guest.sandbox import settings
 
 
 class FakeChild:
@@ -34,6 +36,45 @@ def test_fixed_configuration_has_no_credential_or_mutable_provider() -> None:
     assert "supports_websockets = false" in text
     assert 'persistence = "none"' in text
     assert "test-" not in text
+
+
+def test_the_program_gets_the_platform_tools_as_claude_code_and_nothing_else() -> None:
+    config = tomllib.loads(codex_runtime.config_text())
+    # the same server as Claude Code's (images/mcp.json): streamable HTTP on the guest, the session token as bearer
+    mcp = json.loads((Path(__file__).parents[3] / "images" / "mcp.json").read_text(encoding="utf-8"))
+    claude = mcp["mcpServers"][settings.MCP_SERVER]
+    assert config["mcp_servers"] == {
+        "platform": {
+            "url": claude["url"],
+            "bearer_token_env_var": "PLATFORM_SESSION_TOKEN",
+            "required": True,
+            "startup_timeout_sec": 30,
+            "default_tools_approval_mode": "approve",
+            "enabled_tools": list(settings.MCP_TOOLS),
+        }
+    }
+    assert claude["headers"] == {"Authorization": "Bearer ${PLATFORM_SESSION_TOKEN}"}
+    # the same allow-list as the managed settings' mcp__platform__* rules
+    allowed = {rule for rule in settings.build_settings()["permissions"]["allow"] if rule.startswith("mcp__platform__")}
+    assert allowed == {f"mcp__platform__{tool}" for tool in config["mcp_servers"]["platform"]["enabled_tools"]}
+    # layer 1 of ADR-008 (ADR-021): no command execution, no web, no subagents, apps, plugins or memories, no update
+    assert config["web_search"] == "disabled"
+    assert config["check_for_update_on_startup"] is False
+    assert config["features"] == dict.fromkeys(codex_runtime.DISABLED_FEATURES, False)
+    assert {"shell_tool", "multi_agent"} <= set(codex_runtime.DISABLED_FEATURES)
+    assert "projects" not in config  # no trusted project: a workspace's own .codex/config.toml is never loaded
+    assert (config["project_doc_max_bytes"], config["project_doc_fallback_filenames"]) == (0, [])  # no AGENTS.md
+    assert set(config) == {
+        "model_provider",
+        "web_search",
+        "check_for_update_on_startup",
+        "project_doc_max_bytes",
+        "project_doc_fallback_filenames",
+        "features",
+        "model_providers",
+        "mcp_servers",
+        "history",
+    }
 
 
 @pytest.mark.parametrize("content", [None, "{", "[]", "{}", '{"codex_app_server": {}}'])

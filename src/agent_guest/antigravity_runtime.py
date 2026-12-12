@@ -18,17 +18,24 @@ reaches the VM: ``--login`` is never on the command line, and access kinds other
 0. Only access kind ``api_key`` starts (owner point ADR-1027 section 12 a and b: a login's token must never reach the
    VM); any other kind is ``combination_unavailable`` detail ``relay`` before the program is asked anything.
 1. ``initialize`` with ``protocolVersion`` 1 and no client capability (no file system, no terminal); another protocol
-   version fails the start.
-2. ``session/new`` with the workspace as ``cwd`` and the platform's MCP server (``http``, the session token as bearer),
-   or ``session/load`` of the session's conversation when the program offers ``loadSession`` and one is given.
+   version, or a program that does not offer HTTP MCP servers (``agentCapabilities.mcpCapabilities.http``), fails the
+   start.
+2. ``session/new`` with the workspace as ``cwd`` and the platform's MCP server exactly as Claude Code gets it
+   (``images/mcp.json``: ``http``, ``/mcp`` of the guest, the session token as bearer; the guest's MCP server serves
+   the session's allow-list), or ``session/load`` of the session's conversation when the program offers
+   ``loadSession`` and one is given; both with the built-in tools of ``DISABLED_TOOLS`` filtered out
+   (``_meta.agy.disabledTools``). The session manager delivers no prompt before the program listed the tools.
 3. ``session/set_model`` with the session's model exactly as the program lists it (``gemini-4-neon-<effort>``, efforts
    ``low``, ``medium``, ``high``, ``xhigh``; none: ``gemini-4-neon-medium``, ADR-1027 section 12 e); a model the program
    does not list is ``model_not_allowed`` - never another model, never another program (no fallback).
 4. ``prompt(text)`` -> ``session/prompt``; its ``stopReason`` ends the turn (``Outcome``). ``interrupt`` sends
    ``session/cancel``; the turn then ends ``cancelled``.
 5. Requests of the program: ``session/request_permission`` is answered from ``PERMITTED_KINDS`` (reading, searching,
-   thinking and editing, as the first program's tool list; executing, fetching, deleting, moving and everything else
-   take the program's reject option, else ``cancelled``); every other request gets ``-32601``. ``session/update``
+   thinking and editing, as the first program's tool list) and the guest's policy for every location of the call
+   (``paths``, ``path_check``: an edit names at least one location strictly inside the workspace, no protected name
+   of ``policy`` or ``PROGRAM_PROTECTED``; a read only inside the workspace); executing, fetching, deleting, moving,
+   everything else and every refused location take the program's reject option, else ``cancelled``; every other
+   request gets ``-32601``. ``session/update``
    notifications of the session are counted, their text chunks collected, and passed to the sink.
 
 ``AcpSession`` adapts it to the session manager's worker interface of the second program (``codex_stdio``: ``start``,
@@ -59,6 +66,7 @@ from agent_guest.codex_stdio import (
     TeardownResult,
     TurnResult,
 )
+from agent_guest.policy import Policy
 from agent_guest.transcript import MAX_TEXT, Record, cut
 
 PROGRAM = "antigravity-cli"
@@ -76,6 +84,28 @@ SETTINGS = {"modelProvider": "gemini", "disableSlashCommands": True}
 MODEL_RE = re.compile(r"gemini-4-neon-(low|medium|high|xhigh)")
 DEFAULT_MODEL = "gemini-4-neon-medium"
 PERMITTED_KINDS = frozenset({"read", "search", "think", "edit"})
+DISABLED_TOOLS: tuple[str, ...] = (
+    "run_command",
+    "manage_task",
+    "invoke_subagent",
+    "run_workflow",
+    "schedule",
+    "search_web",
+    "read_url_content",
+    "generate_image",
+    "ask_question",
+)
+"""The program's built-in tools filtered out of the session (``_meta.agy.disabledTools`` of ``session/new`` and
+``session/load``, antigravity.google changelog "per-session tool filtering"; the names are the documented built-in tool
+names, docs/sdk/tools): command execution, subagents, workflows, schedules, web access, image generation and questions.
+A defence in depth: the permission answer (step 5) refuses the same kinds whether or not the filter applies."""
+PROGRAM_PROTECTED = frozenset({".agents", ".gemini", ".codex", "gemini.md"})
+"""Names below the workspace the programs load as configuration or instructions (``.agents/mcp_config.json``, the
+workspace's MCP servers of antigravity.google/docs/mcp; ``.gemini``; ``.codex``; ``GEMINI.md``), protected for an edit
+in addition to the guest policy's names (``policy.PROTECTED_DIRS``/``PROTECTED_FILES``: ``.claude``, ``.git``,
+``AGENTS.md`` and the others)."""
+PathCheck = Callable[[str, str], bool]
+"""``(kind, path) -> allowed``: the guest's decision for one location of a permission request."""
 ALLOW_KINDS = ("allow_once",)
 REJECT_KINDS = ("reject_once", "reject_always")
 STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
@@ -146,8 +176,29 @@ def settings_text() -> str:
 
 
 def argv(binary: str = BINARY) -> list[str]:
-    """``agy acp``: the ACP server over stdio, telemetry off; no ``--login``, no prompt on the command line."""
-    return [binary, "acp", "--disable-telemetry"]
+    """``agy acp``: the ACP server over stdio, telemetry off; no ``--login``, no prompt on the command line.
+    ``--process-per-session``: "required for HTTP MCP servers that your editor configures" (antigravity.google
+    docs/ide/extensions/acp) - the platform's MCP server of ``session/new`` is one."""
+    return [binary, "acp", "--process-per-session", "--disable-telemetry"]
+
+
+def path_check(rules: Policy) -> PathCheck:
+    """The guest's decision for a location of a permission request: an ``edit`` as the policy decides ``Write``
+    (strictly inside the workspace, no protected name, no hard link) and no name of ``PROGRAM_PROTECTED`` below the
+    workspace; every other kind as the policy decides ``Read`` (inside the workspace or the own harness file)."""
+
+    def allowed(kind: str, path: str) -> bool:
+        if kind != "edit":
+            return rules.evaluate("Read", {"file_path": path}).decision == "allow"
+        decision = rules.evaluate("Write", {"file_path": path})
+        if decision.decision != "allow":
+            return False
+        # the workspace (/srv/sessions/<id>/work) holds none of these names itself: every segment counts, of the path
+        # as asked and as resolved
+        names = {segment.casefold() for value in (path, decision.path or "") for segment in value.split("/")}
+        return names.isdisjoint(PROGRAM_PROTECTED)
+
+    return allowed
 
 
 @dataclass(frozen=True)
@@ -167,6 +218,8 @@ class AcpRuntime:
     token: str
     model_id: str | None
     sink: Callable[[str, dict[str, Any]], None] = lambda kind, body: None
+    paths: PathCheck = lambda kind, path: False
+    """The guest's decision for the locations of a permission request (``path_check``); by default none is allowed."""
     access: str = "api_key"
     timeout: float = 120.0
     conversation: str | None = None
@@ -194,8 +247,14 @@ class AcpRuntime:
         )
         if answer.get("protocolVersion") != PROTOCOL_VERSION:
             raise RuntimeFailure("agent_start_failed")
-        capabilities = answer.get("agentCapabilities")
-        loads = isinstance(capabilities, dict) and capabilities.get("loadSession") is True
+        found = answer.get("agentCapabilities")
+        capabilities: dict[str, Any] = found if isinstance(found, dict) else {}
+        loads = capabilities.get("loadSession") is True
+        mcp = capabilities.get("mcpCapabilities")
+        if not isinstance(mcp, dict) or mcp.get("http") is not True:
+            # ACP: a client sends an HTTP MCP server only to an agent that offers it; without the platform's tools
+            # the session does not run (as Claude Code's, HOT-09)
+            raise RuntimeFailure("agent_start_failed")
         servers = [
             {
                 "type": "http",
@@ -204,14 +263,14 @@ class AcpRuntime:
                 "headers": [{"name": "Authorization", "value": f"Bearer {self.token}"}],
             }
         ]
+        meta = {"agy": {"disabledTools": list(DISABLED_TOOLS)}}
+        common = {"cwd": self.workspace, "mcpServers": servers, "_meta": meta}
         session_id: object
         if self.conversation is not None and loads:
-            loaded = self._call(
-                "session/load", {"sessionId": self.conversation, "cwd": self.workspace, "mcpServers": servers}
-            )
+            loaded = self._call("session/load", {"sessionId": self.conversation, **common})
             session_id, models = self.conversation, loaded.get("models")
         else:
-            created = self._call("session/new", {"cwd": self.workspace, "mcpServers": servers})
+            created = self._call("session/new", common)
             session_id, models = created.get("sessionId"), created.get("models")
         if not isinstance(session_id, str) or not session_id:
             raise RuntimeFailure("agent_start_failed")
@@ -285,12 +344,21 @@ class AcpRuntime:
             {"jsonrpc": "2.0", "id": message["id"], "error": {"code": METHOD_NOT_FOUND, "message": "not offered"}}
         )
 
-    @staticmethod
-    def _permission(params: Mapping[str, Any]) -> dict[str, Any]:
-        call = params.get("toolCall")
-        kind = call.get("kind") if isinstance(call, dict) else None
+    def _permitted(self, call: object) -> bool:
+        """Step 5: a permitted kind, and every location the guest allows (an ``edit`` names at least one)."""
+        if not isinstance(call, dict) or call.get("kind") not in PERMITTED_KINDS:
+            return False
+        kind = str(call["kind"])
+        found = call.get("locations")
+        locations = found if isinstance(found, list) else []
+        paths = [item.get("path") if isinstance(item, dict) else None for item in locations]
+        if kind == "edit" and not paths:
+            return False
+        return all(isinstance(path, str) and self.paths(kind, path) for path in paths)
+
+    def _permission(self, params: Mapping[str, Any]) -> dict[str, Any]:
         options = [item for item in params.get("options") or () if isinstance(item, dict)]
-        wanted = ALLOW_KINDS if kind in PERMITTED_KINDS else REJECT_KINDS
+        wanted = ALLOW_KINDS if self._permitted(params.get("toolCall")) else REJECT_KINDS
         for option in options:
             if option.get("kind") in wanted and isinstance(option.get("optionId"), str):
                 return {"outcome": "selected", "optionId": option["optionId"]}
@@ -476,10 +544,20 @@ class AcpSession:
 
 
 def session(
-    pipe: Any, workspace: str, token: str, *, model_id: str | None, access: str, instructions: str | None = None
+    pipe: Any,
+    workspace: str,
+    token: str,
+    *,
+    model_id: str | None,
+    access: str,
+    paths: PathCheck,
+    instructions: str | None = None,
 ) -> AcpSession:
-    """The worker's session over the unit's byte transport."""
-    runtime = AcpRuntime(ChunkTransport(pipe), workspace=workspace, token=token, model_id=model_id, access=access)
+    """The worker's session over the unit's byte transport; ``paths`` decides the locations of its permission requests
+    (``path_check`` of the session's policy)."""
+    runtime = AcpRuntime(
+        ChunkTransport(pipe), workspace=workspace, token=token, model_id=model_id, access=access, paths=paths
+    )
 
     def close() -> None:
         with contextlib.suppress(Exception):
