@@ -616,7 +616,7 @@ covers that.
 | RV-12 | low | moves | threshold, fallback | `src/agent_runner/workvm/browser_helper.py` `STREAM_FPS` (40), `STREAM_QUALITY` (41), `STREAM_WIDTH` (42), `stream_argv` (56); `src/agent_runner/workvm/browser_live.py` `MAX_FPS` (49), `DEFAULT_KBPS` (52) | that the live picture is captured at 5 frames per second, JPEG quality 60 and width 1280, posted at most 5 times per second, and paced at 1000 kbit/s until the hub's first answer names a rate. | WP-04 |
 | SE-05 | low | moves | estimate | `src/agent_runner/admission.py` `Admission.estimate_s` (362) | the predicted wait of a queued request, extrapolated from this device's admissions of the last 30 minutes. | WP-LOAD |
 | SE-19 | low | moves | policy-check | `src/agent_runner/sessions/journal.py` `_state_fields` (185-201) | that a guest's `failed` report is accepted only with a reason of a closed list; a guest claiming `capacity_exhausted` or the like is refused (and the session then fails `guest_unreachable`). | WP-06 |
-| SE-22 | low | moves | threshold, policy-check | `src/agent_runner/sessions/clip.py` `cap`, `clip` | that tool input, result and file patches keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound. | WP-06 |
+| SE-22 | low | moves | threshold, policy-check | `src/agent_runner/sessions/clip.py` `cap`, `clip` | that tool input and result keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound (a file change carries no patch to cap since 2026-12-12; the reduction of tool and file records to metadata before it is the contract's form, `agent_guest.contentfree`, no decision of the device). | WP-06 |
 | SE-23 | low | moves | threshold, measure-decide | `src/agent_runner/sessions/readwatch.py` `ReadWatch._observe` | that a call picked up or answered after more than 30 s is an alert, audited at most once per session in 10 minutes. | WP-06 |
 | SE-30 | low | moves | policy-check, local-state, threshold | `src/agent_runner/prompts/deliver.py` `Deliverer.interrupts` (436-460) | that an `interrupt_at` of the desired state is skipped when this daemon interrupted the session since, the guest accepted a prompt since (within the accepted clock skew), or the session no longer works. | WP-07 |
 | SE-39 | low | moves | schedule, threshold, choose | `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972) | that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent. | WP-07 |
@@ -806,6 +806,7 @@ covers that.
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
 | `src/agent_guest/config.py` | GU-16, GU-26, GU-29 |
+| `src/agent_guest/contentfree.py` | none - the contract's form of a tool or file record: metadata, no file content (owner decision of 2026-12-12; format) |
 | `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35 |
 | `src/agent_guest/contract_version.py` | none - version from files |
 | `src/agent_guest/control.py` | GU-08, GU-21 |

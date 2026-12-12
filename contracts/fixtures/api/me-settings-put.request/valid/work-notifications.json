@@ -1,0 +1,9 @@
+{
+  "model_access": "auto",
+  "model_id": null,
+  "locale": "de",
+  "work_notifications": {
+    "status": false,
+    "mentioned": true
+  }
+}

@@ -129,7 +129,8 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
   (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
   newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
-  `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
+  `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
+  none of them; the caps and the reduction act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`). Receipts below that position go an hour after they were stored (7

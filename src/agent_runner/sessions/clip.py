@@ -1,16 +1,18 @@
 """Clipping of tool and output records beyond the event bound (ADR-086 section 3; 04-crypto.md section 6.4 E8).
 
-The guest cuts `session.tool` fields (`input`, `result_summary`) and the `session.output` text at 64 Ki characters,
-but the runner encrypts the **escaped** body JSON: a control character becomes six bytes (`\\u001b`), so a record can
-exceed the ciphertext bound of 256 KiB and was skipped with a fact line. `clip(kind, body)` returns such a body
-clipped field by field instead: the largest clippable field first, cut to the longest prefix that lets the body fit,
-followed by the marker `[clipped: <n> more characters]` (a field that cannot make the body fit becomes its marker when
-that is shorter, and the next field is clipped); an output also gets `truncated: true`. A body that fits, a
-kind without clippable fields, or a body that is no JSON object of strings is returned unchanged (the seal checks then
-decide as before). The full content stays in the session's transcript in the guest.
+The guest cuts the `session.output` text at 64 Ki characters, but the runner encrypts the **escaped** body JSON: a
+control character becomes six bytes (`\\u001b`), so a record can exceed the ciphertext bound of 256 KiB and was
+skipped with a fact line. `clip(kind, body)` returns such a body clipped field by field instead: the largest clippable
+field first, cut to the longest prefix that lets the body fit, followed by the marker `[clipped: <n> more characters]`
+(a field that cannot make the body fit becomes its marker when that is shorter, and the next field is clipped); an
+output also gets `truncated: true`. A body that fits, a kind without clippable fields, or a body that is no JSON object
+of strings is returned unchanged (the seal checks then decide as before). The full content stays in the session's
+transcript in the guest.
 
-`cap(kind, body)` (HOT-37) bounds what is stored at all: a tool's `input`, `result_summary` and `input_summary` and a
-file's `patch` keep at most `FIELD_CAP` characters (the cut ones end with the same marker), whatever the event bound.
+`cap(kind, body)` (HOT-37) bounds what is stored at all: a tool's `input`, `result_summary` and `input_summary` keep
+at most `FIELD_CAP` characters (the cut ones end with the same marker), whatever the event bound. Since the owner's
+decision of 2026-12-12 these fields hold facts only (`agent_guest.contentfree`, applied before `cap`), far below the
+cap; a `session.file` holds no `patch` any more, so it has nothing to cap.
 """
 
 from __future__ import annotations
@@ -30,11 +32,10 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
 }
 MARKER = "\n[clipped: {n} more characters]"
 FIELD_CAP = 8192
-"""Characters a tool's input and result and a file's patch keep in the event (HOT-37, ADR-111 section 3): the view
-shows what was done, the full content stays in the session's transcript, its workspace and git."""
+"""Characters a tool's input and result keep in the event (HOT-37, ADR-111 section 3): the view shows what was done,
+the full content stays in the session's transcript, its workspace and git."""
 CAPPED: Mapping[str, tuple[str, ...]] = {
     "session.tool": ("input", "result_summary", "input_summary"),
-    "session.file": ("patch",),
 }
 
 

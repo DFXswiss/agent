@@ -2281,9 +2281,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
+    "read.org.usage.hours": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
+    "read.task.watchers": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
     "read.task.log": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
@@ -2484,6 +2486,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2636,6 +2639,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2687,6 +2691,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2806,6 +2811,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],
             "theme": [{"type": "string", "enum": ["system", "light", "dark"]}],
+            "notify_assigned": [{"type": "boolean"}],
+            "notify_status": [{"type": "boolean"}],
+            "notify_changed": [{"type": "boolean"}],
+            "notify_mentioned": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
@@ -3075,6 +3084,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["device_id", "vm_id"],
     },
     "task.pin": {"properties": {}, "required": []},
+    "task.mention": {
+        "properties": {
+            "event_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["event_id", "user_id"],
+    },
     "task.unlink": {
         "properties": {
             "link_id": [
@@ -3089,6 +3109,23 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["link_id", "kind", "other_task_id", "direction"],
     },
     "task.unpin": {"properties": {}, "required": []},
+    "task.unwatch": {
+        "properties": {
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ]
+        },
+        "required": ["user_id"],
+    },
+    "task.watch": {
+        "properties": {
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "source": [{"type": "string", "enum": ["manual", "creator", "assignee", "mention", "rule"]}],
+        },
+        "required": ["user_id", "source"],
+    },
     "terminal.close": {
         "properties": {
             "reason": [

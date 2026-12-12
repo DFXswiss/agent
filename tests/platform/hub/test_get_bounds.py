@@ -127,6 +127,12 @@ BOUNDS: dict[str, str] = {
     "/v1/me/subscriptions/usage/hours": (
         "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
     ),
+    # WS-HOURS (ADR-896 section 8), agent_hub.subscriptions.tokens.answer
+    "/v1/orgs/{org}/usage/hours": (
+        "structural: one row per hour of a span of at most 92 days (at most 2209), one line per person of the"
+        " organization who used it in the span (the membership, complete by design like /v1/orgs/{org}) and per access"
+        " kind (closed list), each line the numbers of those hours"
+    ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
         " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
@@ -174,6 +180,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
     "/v1/orgs/{org}/topics/{topic}/work": ONE,
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
+    # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/watchers": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     "/v1/orgs/{org}/devices": "paged",

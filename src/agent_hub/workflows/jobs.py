@@ -6,7 +6,9 @@ archives a status, or gives a topic another workflow, moves at most `store.MOVE_
 this job moves the rest, `store.MOVE_MAX` per transaction and `PASS_STEPS` transactions per pass, each with its audit
 rows and frames, so no transaction holds task rows longer than one step takes. What is left to do is read from the
 stored rows (an archived status with `move_to`, a topic's `mapping`), so a restart of the hub loses nothing. The job
-is integrity of stored data: it runs whatever the feature switch says (ADR-906 section 12, invariant 10).
+is integrity of stored data: it runs whatever the feature switch says (ADR-906 section 12, invariant 10). Its moves
+tell no watcher, by design (ADR-906 section 9): an administrative repoint of up to `store.MOVE_MAX` tasks per step, not
+a status change a person made (`store._move_tasks`).
 """
 
 from __future__ import annotations

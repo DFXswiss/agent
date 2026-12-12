@@ -583,7 +583,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
   colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
   of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)". The note behind
-  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use). The
+  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool). The
   hours are those of the viewer's clock (they begin at the minute of
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
@@ -599,6 +599,28 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
   use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
   person's use of other people's subscriptions (`subscriptions.hours.note.own`).
+  **The whole workspace** (WS-HOURS, ADR-896 §8; the owner, 2026-12-12: "Ich will hier beim Tokenverbrauch den
+  Gesamtverbrauch sehen, nicht nur meinen."): while the hub has the feature `workspace_usage` on (`GET /v1/config`;
+  `TokenUseChart`) and an organization is active, the chart counts every session of that organization on any access –
+  the DFX pool, a member's shared or own subscription, a member's API key, the DFX model access – and reads `GET
+  /v1/orgs/{org}/usage/hours` instead (`WorkspaceHoursChart`, `data-scope="workspace"`). Above the bars the hub's total
+  of the range ("Tokens of the workspace in this range") and the first five people of the hub's order with their
+  tokens, each named from the organization's member list (oneself "You"), and the link "Who used how much" to its list
+  of every person (`/subscriptions/usage/people`; the link names no count: that page counts subscriptions only). Below them a
+  switch "Split the bars by": "Person" (the default: one stacked part per person, the largest first, named so in the
+  legend, the tooltip and the data table) or "Access" (one part per access kind: "DFX pool", "Shared subscription of a
+  member", "A member's own subscription", "A member's API key", "DFX model access", "Access not reported"). A bar has at
+  most four parts, one per series colour of the theme: a split with more than four lines shows its first three and the
+  hub's sum of the others (`people_rest` / `categories_rest`) as one part, "n further people" / "n further kinds of
+  access" (`subscriptions.hours.rest.*`), so no two parts of a bar share a colour; the browser picks, it adds nothing up. The tooltip and the data table
+  also name the hub's total of the hour ("Total", a column of its own); the browser sums nothing. The note behind the
+  (i) (`subscriptions.hours.workspace.note`) says that a member's use for tasks of other workspaces is not counted and
+  that use without a subscription is counted since the hub records it (hub migration `20261212095519_token_usage`),
+  and that "Who used how much" counts subscriptions only, in every workspace: API keys, the DFX model access and token
+  files appear only in this chart, and a person active in several workspaces shows more on that page (ADR-896 §8d).
+  The bars keep the time axis and the range switch of the chart they replace; the parts are no lines of the course,
+  so they take the colours of their positions (at most four, above). Off, or without an active organization, the chart is the one above,
+  unchanged.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -1231,8 +1253,9 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 | Field | Shown (en / de) |
 |---|---|
 | `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device) |
-| `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` without `cut: true` and without `model_outdated: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
+| `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12) | no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet" |
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
@@ -1331,11 +1354,17 @@ the look of Claude Code started locally.
     searched for 2 patterns, called platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the
     denials below it (`⎿ 1 action not run · permission denied`, `│ Reason: PreToolUse:Grep hook error: …`) and
     "Interrupted · What should Claude do instead?" for a call without result; a click opens the calls, each
-    `● Name(args)` (green, red when it failed) with `⎿` and its result ("Read 2 lines", "Found 1 file", the output
-    folded after three lines into "… +N lines (ctrl+o to expand)", "Error: …" in red); every other tool call
-    (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is such a `● Name(args)` of its own;
-  - a file change: `● Update(path)`, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
-    green; a new file `● Write(path)` with `⎿ Wrote 3 lines to path`; runs of file changes `● Update(N files)`. The
+    `● Name(args)` (green, red when it failed) with `⎿` and its result ("Read 2 lines", "12 lines of output" - an event
+    keeps a result's line count, not its text, since the owner's decision of 2026-12-12 -, "Error: …" in red; an event
+    stored before shows its stored text, as the database holds it: "Found 1 file" or the output folded after three
+    lines into "… +N lines (ctrl+o to expand)");
+    every other tool call (`Agent`/`Task`, `TodoWrite`, `WebFetch`, …) is such a `● Name(args)` of its own;
+  - a file change: `● Update(path)` with `⎿ Updated path`, a written file `● Write(path)` with `⎿ Wrote path`, a
+    deleted one `● Delete(path)` with `⎿ Deleted path`; a new event carries no patch (ADR-025 addendum of 2026-12-12),
+    so it gets no diff rows. The frontend shows what the database holds: an event stored before that holds a patch is
+    drawn as Claude Code draws it, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
+    green, a new file `⎿ Wrote 3 lines to path`, folded after 50 rows (10 for a new file); runs of file changes
+    `● Update(N files)`. The
     successful edit tool call of a file change is not drawn as well (`withoutFileCalls`; the guest journals it as
     `session.tool` and as `session.file`); one without a file item of the same session (a path outside the workspace)
     stays a `● Update(path)` without result lines;
@@ -1600,7 +1629,9 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     (`data:` URL, the CSP stays `img-src 'self' data:`), a click toggles full size; every other file as a named entry
     with its size that fetches, opens and saves the file when clicked; a file that cannot be opened says so.
   - `session.output` – Markdown (§2.1 rules), per session; subagent outputs are indented with the subagent label.
-  - `session.tool` – collapsed row "Read src/app.py", "Edit …" (expand: input/result summaries, error flag).
+  - `session.tool` – collapsed row "Read src/app.py", "Edit …" (expand: the input's facts, the result - the first
+    line of an error, else its line count "12 lines" -, error flag). An event keeps no content of a file or output
+    since the owner's decision of 2026-12-12 (ADR-025 addendum); an event stored before shows its text as before.
   - `operation.params` / `operation.result` + `operation` rows – inline card with type, state badge (live), and
     result links (PR URL, commit SHA, comment URL, issue number and URL, connected login); duplicates show
     "duplicate of …" linking the original. Listed issues and pull requests (`github.list_issues`,
@@ -1609,11 +1640,17 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     comments; `github.update_issue` shows the new state and reason (KOR-25), `github.update_pull_request` the pull
     request (linked) and its state (HOT-30). Texts from GitHub are untrusted: they are
     rendered only as text (never as Markdown or HTML), and only `https:` URLs become links.
-  - `session.file` – "Changed `path`" with an expandable patch (monospace, no syntax highlighting dependency). The
-    patch is rendered only while expanded and at most 20 000 characters at a time ("Show more"). Two or more
+  - `session.file` – "Changed `path`" (or "Deleted") with its size and time. A new event carries no patch since the
+    owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git holds the change). The
+    frontend shows what the database holds: an event stored before that decision that holds a patch shows it as stored,
+    behind "Show changes" (monospace, no syntax highlighting dependency, rendered only while expanded and at most
+    20 000 characters at a time, "Show more"); whether such old data is removed is the owner's separate decision
+    (E-66). Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
     expands to the list of files, 50 at a time ("Show more files", at most 200 rendered; beyond that the first files
-    give way behind "Show previous files"), each with its own expandable patch.
+    give way behind "Show previous files"), each with its path, size and, when stored, its patch. A link to the commit or pull request of a
+    change is not shown: the event names neither, and the client derives no such link of its own (the frontend shows
+    what the database holds).
   - `session.hook` with `deny` – muted row "Blocked: <tool> (<reason>)".
   - `session.status` errors and task/session state changes – system rows.
   - `session.status` `waiting` (KOR-25, `03-api.md` §10) – a card for the task owner only: "waiting for the GitHub
