@@ -6,6 +6,7 @@ of a person's tasks, and every refusal and malformed answer."""
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from agent_platform import costs
 from agent_platform.account import Account
 from agent_platform.errors import NEXT, PlatformError
 from agent_runner.crypto.ids import uuid7
+from tests.platform.contracts.harness import CONTRACTS, Contracts
 
 from .conftest import Tool
 from .hubfake import HubFake, Json, Request, User
@@ -23,6 +25,8 @@ from .seeding import private_org, reader
 ON = {"work_management": True, "cost_monitoring": True}
 LABELS = {"real": "Real costs (charged)", "computed": "Computed costs (equivalent at market prices)"}
 TYPES = ("tokens", "vcpu", "memory", "disk", "mac", "egress")
+FIXTURES = CONTRACTS / "fixtures" / "api"
+SCHEMAS = Contracts.load()
 
 
 def totals(real: int, computed: int) -> dict[str, Any]:
@@ -274,6 +278,53 @@ def test_person_without_costs_answers_zeros_and_an_empty_cursor_ends(tool: Tool,
     code, shown = tool.run("costs", "person", "--org", org, "--user", user)
     assert code == 0, shown
     assert (shown["tasks"], shown["next_before"], shown["name"]) == ([], None, None)
+
+
+# --- the shared contract ---
+
+
+@pytest.mark.parametrize("fixture", ["basic", "empty-truncated"])
+def test_overview_of_the_shared_fixtures_and_queries_of_the_contract(
+    tool: Tool, on: HubFake, account: User, fixture: str
+) -> None:
+    """The hub's answers of `contracts/fixtures/api/org-costs.response/valid` pass unchanged (besides the tool's
+    additions), and every query the tool sends matches `contracts/api/org-costs.request.json`."""
+    org = private_org(on, account)
+    answer = {**json.loads((FIXTURES / "org-costs.response" / "valid" / f"{fixture}.json").read_text()), "org_id": org}
+    route = Served(on, f"/v1/orgs/{org}/costs", (200, copy.deepcopy(answer)))
+    for argv in (
+        (),
+        ("--period", "range", "--from", "2026-12-01T00:00:00.000Z", "--to", "2026-12-08T00:00:00.000Z"),
+        ("--period", "7d", "--bucket", "hour", "--tz", "Europe/Zurich", "--all-people", "--all-tasks"),
+    ):
+        code, shown = tool.run("costs", "overview", "--org", org, *argv)
+        assert code == 0, shown
+        added = ("ok", "labels", "headline", "by_person", "top_tasks")
+        assert {k: v for k, v in shown.items() if k not in added} == {
+            k: v for k, v in answer.items() if k not in ("by_person", "top_tasks")
+        }
+        assert [{k: v for k, v in row.items() if k != "name"} for row in shown["by_person"]] == answer["by_person"]
+        assert [{k: v for k, v in r.items() if k != "responsible"} for r in shown["top_tasks"]] == answer["top_tasks"]
+    for query in route.queries:
+        SCHEMAS.validate("api/org-costs.request.json", query)
+
+
+def test_person_of_the_shared_fixture_and_queries_of_the_contract(tool: Tool, on: HubFake, account: User) -> None:
+    org = private_org(on, account)
+    answer = {
+        **json.loads((FIXTURES / "org-costs-person.response" / "valid" / "basic.json").read_text()),
+        "org_id": org,
+    }
+    user = answer["user_id"]
+    route = Served(on, f"/v1/orgs/{org}/costs/people/{user}", (200, copy.deepcopy(answer)))
+    for argv in ((), ("--period", "30d", "--tz", "UTC", "--before", "c-50")):
+        code, shown = tool.run("costs", "person", "--org", org, "--user", user, *argv)
+        assert code == 0, shown
+        added = ("ok", "labels", "headline", "name", "next_before")
+        assert {k: v for k, v in shown.items() if k not in added} == {k: v for k, v in answer.items() if k != "next"}
+        assert shown["next_before"] is None
+    for query in route.queries:
+        SCHEMAS.validate("api/org-costs-person.request.json", query)
 
 
 # --- the switch, refusals and malformed answers ---
