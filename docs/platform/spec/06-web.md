@@ -2845,7 +2845,7 @@ task by its number and, where the caller reads it, its title.
      amount, share, quantity with unit; "without a price" for `unpriced_quantity`). The hub lists only the types with a
      quantity or an amount in the span (`by_type`); a type it leaves out is not shown. Tokens open "By model" in a
      `Disclosure` (the hub's `models`, the first five rows, then "Show all {n}" with n = the hub's `models_count`, the
-     models with a cost in the span before the hub's cut, to `/o/:org/costs/models`; on the page of one person the same
+     models with tokens or a charge in the span before the hub's cut, to `/o/:org/costs/models`; on the page of one person the same
      with the person's `models_count`, to `/o/:org/costs/people/:user/models`).
   3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours,
      and below it one of the real costs (tokens, runtime) - the chart conventions of the subscription charts (`Chart`
@@ -2897,7 +2897,9 @@ task by its number and, where the caller reads it, its title.
   disk, Mac - reserved capacity x the time it was held x the market price in force then; egress - bytes x the GiB price;
   each market price with provider, product, region, the price list's address and the day it was read
   (`rates.market_prices`); real tokens - tokens x the price list's price per million tokens x the factor of the access
-  kind; real runtime - VM hours x the price per hour of its size (`price_list_versions`).
+  kind; real runtime - VM hours x the price per hour of its size (`price_list_versions`). Only the overview's answer
+  names `rates`: on the page of one person each (i) shows the formula alone, without bases, market prices or price list
+  versions.
 - **Empty, loading, failure** as the subscription charts show them; a period without costs shows "No costs in this
   period" and the headline figures at 0.
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list

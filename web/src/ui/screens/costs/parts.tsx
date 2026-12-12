@@ -335,10 +335,12 @@ export function Headline({ view }: { readonly view: CostView }) {
           </dd>
           {without !== null && without.realMicroUsd > 0 && (
             <dd className={QUIET} data-testid="costs.without-task">
-              {t('costs.without-task', {
-                amount: money(without.realMicroUsd),
-                count: formatNumber(without.charges, locale),
-              })}
+              {without.charges === 1
+                ? t('costs.without-task.one', { amount: money(without.realMicroUsd) })
+                : t('costs.without-task', {
+                    amount: money(without.realMicroUsd),
+                    count: formatNumber(without.charges, locale),
+                  })}
             </dd>
           )}
         </div>

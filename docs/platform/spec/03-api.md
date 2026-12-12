@@ -1400,7 +1400,8 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
   models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
                                                     # at most 1000 (MODELS_MAX)
   models_truncated?,                                # true when the span has more models; absent otherwise
-  models_count,                                     # how many models the span has, before the cut (for "Show all")
+  models_count,                                     # the models with tokens or a charge in the span, before the cut
+                                                    # (for "Show all"; also a model whose amounts are 0)
   limits: { people, tasks, models },                # the caps this answer cut at: people 10 (people=all: 10 000),
                                                     # tasks 10 (tasks=all: 1000), models 1000 - no client copies one
   by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,

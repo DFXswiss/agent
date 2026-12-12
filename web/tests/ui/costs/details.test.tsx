@@ -82,7 +82,7 @@ describe('a period the hub refuses', () => {
   });
 
   it.each([
-    ['/bucket', 'bucket', 'Hours can only be shown for a span of at most 7 days'],
+    ['/bucket', 'bucket', 'Hours can only be shown for a period of at most 7 days'],
     ['/period', 'period', 'The hub does not take this period'],
   ])('is said at the switch %s names', async (pointer, field, words) => {
     open(`${COSTS}?period=7d&bucket=hour`, () => {

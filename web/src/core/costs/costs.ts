@@ -144,7 +144,7 @@ export interface CostView {
   readonly models: readonly ModelRow[];
   /** The span has more models than the hub lists (`models_truncated`, at most 1000 listed). */
   readonly modelsTruncated: boolean;
-  /** How many models have a cost in the span, before the hub's cut (`models_count`; 0 where it names none). */
+  /** The models with tokens or a charge in the span, before the hub's cut (`models_count`; 0 where it names none). */
   readonly modelsCount: number;
   /** The caps of the hub's lists (`limits`), for the hints of a cut list. */
   readonly limits: CostLimits;

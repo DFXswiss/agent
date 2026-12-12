@@ -60,10 +60,10 @@ Each market price applies from its `valid_from` on and keeps its source (provide
 address, day read; `GET /v1/orgs/{org}/market-prices`); consumption keeps the price of its time (`price_id`). A quantity
 for which no price was in force is named "without a price" and left out of the amounts, as in ADR-477.
 
-**The rates and where they come from.** No rate is a constant of the code or the client; each answer names the rates
-of its span in `rates`:
+**The rates and where they come from.** No rate is a constant of the code or the client; the overview names the rates
+of its span in `rates` (one person's answer names none):
 
-| Rate | Source | Kept in | Named in the answer |
+| Rate | Source | Kept in | Named in the overview |
 |---|---|---|---|
 | vCPU-hour, GiB-hour of memory, GiB-month of disk, hour of a dedicated Mac, GiB of egress (computed) | the public on-demand price list of a cloud provider, read by the operator and entered with its provider, product, region, price list address and the day it was read (`agent-hub consumption price add`, audited as `consumption.price_added`; a valid-from never in the past) | `hub.market_price` (pico-USD per unit, exact; `agent_hub.consumption.prices`) | `rates.market_prices`: every entry in force somewhere in the span, as `GET /v1/orgs/{org}/market-prices` shows it |
 | tokens (computed) | per `usage` item: the provider's reported cost (`provider`, only the platform's OpenRouter access reports it), else the model catalog's list price of the tokens (`list_price`, `AGENT_HUB_MODEL_CATALOG`), else the subscription equivalent (`subscription_equivalent`) | the `cost_micro_usd` of `usage_counter`, `usage_model_counter` and `cost_hour` | `rates.token_bases`: the bases of the span's sessions |
@@ -168,7 +168,9 @@ READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the d
   to the day before, so the span starts with the next whole hour (and is empty until then) - one day bucket, today's.
 - **Types** are listed in `by_type` only when they have a quantity or an amount in the span.
 - **A cost** is a real or computed amount above 0: a task with only held time or quantities without a price is neither
-  counted (`totals.tasks`, `totals.people`) nor listed; its quantities stay in the totals.
+  counted (`totals.tasks`, `totals.people`) nor listed; its quantities stay in the totals. This rule applies to tasks
+  and people only: a model is listed and counted (`models_count`) when it has tokens or a charge in the span, also
+  with amounts of 0, because its token quantity is useful.
 - **The orders are the hub's**, the clients order nothing: `people_sort` (computed, real, tasks), `tasks_sort` and a
   person's `sort` (computed, real, number), `models_sort` of both answers (computed, real, tokens; the unknown model
   always last), each `<key>_desc|asc`, default `computed_desc`, ties by the computed and real amounts (descending)

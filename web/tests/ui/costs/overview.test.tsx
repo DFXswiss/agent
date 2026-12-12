@@ -68,6 +68,25 @@ describe('the overview of the costs', () => {
     expect(screen.getByTestId('costs.bucket.day')).toHaveAttribute('aria-checked', 'true');
   });
 
+  it.each([
+    ['en', 1, 'Charged without a task: $0.34 (1 charge)'],
+    ['en', 2, 'Charged without a task: $0.34 (2 charges)'],
+    // the German amount has a no-break space before its sign
+    ['de', 1, 'Ohne Task belastet: 0,34 $ (1 Buchung)'],
+    ['de', 2, 'Ohne Task belastet: 0,34 $ (2 Buchungen)'],
+  ] as const)('names the charges without a task in the %s singular or plural (%i)', async (locale, charges, words) => {
+    open(
+      COSTS,
+      () => {
+        const answer = overview();
+        return { ...answer, totals: { ...answer.totals, without_task: { real_micro_usd: 340_000, charges } } };
+      },
+      locale,
+    );
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    expect(text('costs.without-task')).toBe(words);
+  });
+
   it('names no spread when the exact recording began exactly at the start of the span', async () => {
     // the span begins at `recorded_since`: nothing of it lies before the exact recording
     open(COSTS, () => overview({ extra: { recorded_since: FROM } }));
@@ -390,7 +409,9 @@ describe('the overview of the costs', () => {
 
   it('asks nothing for a chosen span whose fields are no times, and says so', async () => {
     const { targets } = open(`${COSTS}?period=range&from=soon&to=2026-12-02T20:00`, () => overview());
-    expect(await screen.findByTestId('costs.range-invalid')).toHaveTextContent('Enter a start and an end of the span.');
+    expect(await screen.findByTestId('costs.range-invalid')).toHaveTextContent(
+      'Enter a start and an end of the period.',
+    );
     expect(screen.getByTestId('costs.from')).toHaveValue('');
     expect(screen.queryByTestId('costs.loading')).toBeNull();
     expect(targets()).toEqual([]);
