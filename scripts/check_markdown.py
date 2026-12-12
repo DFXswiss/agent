@@ -84,6 +84,9 @@ DATA_TABLES: dict[tuple[str, str], str] = {
     ),
     ("docs/platform/adr/902-no-ci-before-review-1.md", "| Workflow | Before | Now | Reason |"): _CI_START_RULE,
     ("docs/a38.md", "| Path | Role |"): _CI_START_RULE,
+    # a legacy test (ADR-001), which stays as it is
+    ("DESIGN.md", "| Type | Tag | Who writes | Who executes |"): "tests/test_order_docs.py",
+    ("DESIGN.md", "| Draft idea | Why refused |"): "tests/test_order_docs.py",
 }
 
 # Protected names (ADR-045, ADR-492): a platform session can neither check out nor write nor commit them.

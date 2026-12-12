@@ -133,6 +133,11 @@ def test_no_boundary(text: str) -> None:
     assert found(text) == []
 
 
+def test_a_code_span_may_continue_on_the_next_line() -> None:
+    assert found("A `code\nspan. With` end\n") == []
+    assert found("A `code\nspan. With end\n") == ["a.md:2: one-sentence-per-line: a new sentence starts at column 7"]
+
+
 def test_boundaries_of_a_text() -> None:
     assert TOOL.boundaries("One. Two! Three? (Four.) Five") == [(4, 5), (9, 10), (16, 17), (24, 25)]
     assert TOOL.boundaries("End. ") == []

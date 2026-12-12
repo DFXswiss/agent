@@ -67,8 +67,9 @@ Exemptions, each named in the check:
   The legacy files the owner already allowed to change (the `ORDERED_*` sets of that test, among them `CONTRIBUTING.md`, `REVIEW.md` and `DESIGN.md`) are converted and checked.
 - **Data tables** (`DATA_TABLES`): a table that a test reads row by row as data keeps its form, and the rules `table-prose` and `line-length` skip its rows.
   Each entry names the file, the header row and the test that reads it; the list may only shrink, and an entry leaves it in the change that makes its test read a list.
-  The 17 entries: the tables Actions, Routes and Without a person of `agent-parity.md` (`test_agent_parity.py`, `test_without_person.py`), the summary and the modules of `runner-logic-inventory.md` (`test_runner_decisions.py`), the five kinds of requirement tables of `spec/01-requirements.md` (`test_konzept.py`), the rules and the concordance of `key-model.md` (`test_key_model.py`),
-  the register of `spec/15-prerequisites.md` (`test_prerequisites.py`), the metrics of `spec/08-monitoring.md` section 3 (`monitoring/test_assets.py`), the [open deviations](../KONZEPT.md#d-offen) of part D of `KONZEPT.md` (`test_konzept_part_d.py`, one table by ADR-835), the workflow table of ADR-902 and the adopter's files of `docs/a38.md` (`test_ci_start_rule.py`).
+  The 19 entries: the tables Actions, Routes and Without a person of `agent-parity.md` (`test_agent_parity.py`, `test_without_person.py`), the summary and the modules of `runner-logic-inventory.md` (`test_runner_decisions.py`), the five kinds of requirement tables of `spec/01-requirements.md` (`test_konzept.py`), the rules and the concordance of `key-model.md` (`test_key_model.py`),
+  the register of `spec/15-prerequisites.md` (`test_prerequisites.py`), the metrics of `spec/08-monitoring.md` section 3 (`monitoring/test_assets.py`), the [open deviations](../KONZEPT.md#d-offen) of part D of `KONZEPT.md` (`test_konzept_part_d.py`, one table by ADR-835), the workflow table of ADR-902 and the adopter's files of `docs/a38.md` (`test_ci_start_rule.py`),
+  and the activity catalog and the refused draft ideas of `DESIGN.md` (`tests/test_order_docs.py`, a legacy test that stays as it is).
   Their rows still conflict as before; turning them into lists needs a change of each reading test and is open.
 
 ### 3. The conversion
@@ -93,6 +94,8 @@ the HTML of `markdown-it-py` (CommonMark with tables) is identical modulo whites
 A pull request that changed a converted file conflicts once with `develop`.
 Merge `develop` as usual, then run `python3 scripts/reflow_markdown.py --resolve <file>...` with the conflicting Markdown files: it reads base, ours and theirs from git's index, reflows each and merges them again with `git merge-file`.
 Changes in different sentences then merge; what remains is a conflict of the same sentence, marked as usual.
+Lines of the branch that merged without a conflict keep their old form: run `python3 scripts/check_markdown.py` and reflow every file it names with `python3 scripts/reflow_markdown.py <file>...`.
+On #982 (the case of the context) the merge of the conversion conflicted in `spec/02-data-model.md`, `spec/03-api.md` and `spec/04-crypto.md`; `--resolve` merged all three without a conflict left, also the clause #960 and #982 had both changed in the row `POST /v1/tasks`, and the reflow of the branch's own lines left the check without a finding.
 
 ## Consequences
 

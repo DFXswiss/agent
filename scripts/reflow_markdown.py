@@ -24,8 +24,9 @@ Recipe for a branch that conflicts with the conversion (ADR-1040 section 4): mer
 then run `python3 scripts/reflow_markdown.py --resolve <file>...` at the root of the repository with every conflicting
 Markdown file. It reads the three sides of each file from git's index (base, ours, theirs), reflows each of them and
 merges them again with `git merge-file`: a change of the branch and a change of `develop` in different sentences then
-merge without conflict; what remains is a conflict of the same sentence, marked as usual. Check the result, `git add`
-the files and commit the merge.
+merge without conflict; what remains is a conflict of the same sentence, marked as usual. Lines of the branch that
+merged without a conflict keep their old form: run `python3 scripts/check_markdown.py` and reflow every file it names
+(`python3 scripts/reflow_markdown.py <file>...`). Check the result, `git add` the files and commit the merge.
 """
 
 from __future__ import annotations
