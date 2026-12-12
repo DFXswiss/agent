@@ -1,0 +1,9 @@
+{
+  "mailbox": {
+    "id": "0193002d-0000-7000-8000-0000000000d2",
+    "name": "office",
+    "email": "office@example.com"
+  },
+  "message_id": "178.1.3@example.com",
+  "drafted": true
+}
