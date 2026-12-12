@@ -7,7 +7,8 @@
 // - the **bandwidth choice** (Economical, Standard, Sharp), kept in this browser and sent as `browser_kbps`;
 // - the **action record**, newest first, in a window of `RECORD_ROWS` rows (never the whole record in the page):
 //   time, tool and action, target, typed text (as stored: passwords are masked by the runner), page, title, result or
-//   error, notice and the picture after the action – read and decoded only for the rows in the window; opening reads
+//   error, notice and the picture after the action (none for a look at an unchanged page, labelled as such: its page
+//   is the last picture before it) – read and decoded only for the rows in the window; opening reads
 //   the newest page only, an older page is read when the window reaches beyond the held entries;
 // - the note that the work VM's own browser is neither recorded nor live (E-09).
 //

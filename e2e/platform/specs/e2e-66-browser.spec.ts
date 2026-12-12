@@ -5,7 +5,8 @@
 //
 // Task 1: the session opens the platform browser on the site, signs in through the form (the password is masked in
 // the record), waits while the user watches the page live (desktop or phone, by the project), downloads the report
-// and closes the browser: every action is in the record with the picture after it, the file came down once, the VM
+// and closes the browser: every action is in the record with its page (its own picture, or for a look at an unchanged
+// page the last picture kept before it), the file came down once, the VM
 // is deleted with `browser_closed`, and no live frame is posted before anybody watches or after the viewer left.
 // Task 2: a tool call opens the browser implicitly, the browser VM is stopped by force, the next action answers that
 // the browser was started again (a fresh VM, `restarted`), and the browser is left alone until the idle teardown
@@ -31,6 +32,15 @@ const URL_MARK = 'kz63-url-m2n6b4v8';
 const CANARIES = [PASSWORD, 'kz63-report-a1s5d9f3', URL_MARK, 'kz63-prompt-g3h7j1k5', 'kz63-answer-p4s8d2f6'];
 const PROMPT = 'E2E63-BROWSER kz63-prompt-g3h7j1k5: sign in to the example site and download the report';
 const FAILOVER = 'E2E63-FAILOVER: open the example site in the browser';
+/** Tools that only look at the page (with the tab list): their entry may carry no picture when the page is unchanged. */
+const LOOKS = new Set([
+  'browser_snapshot',
+  'browser_wait',
+  'browser_evaluate',
+  'browser_hover',
+  'browser_screenshot',
+  'browser_dialog',
+]);
 
 interface VmRow {
   readonly lima_name: string;
@@ -105,7 +115,9 @@ test('@E2E-66 @needs-vm @needs-workvm the platform browser signs in, downloads, 
   await expectAnswerInChat(page, 'The report is in the workspace kz63-answer-p4s8d2f6.');
   expect(await orchestrator.call('GET', '/site')).toEqual({ logins: 1, failed_logins: 0, downloads: 1 });
 
-  // The record: every action with the picture after it; the password masked.
+  // The record: every action has its entry and its page - a page-changing action in its own picture, a look at an
+  // unchanged page (`image_omitted` `unchanged`) in the last picture kept before it (ADR-085 addendum of
+  // 2026-12-12); the password masked.
   const actions = await taskBodies(page, orchestrator, onboarded, task, 'browser.action');
   const tools = actions.map((body) => body.tool);
   expect(tools).toEqual(expect.arrayContaining(['browser_type', 'browser_snapshot', 'browser_download']));
@@ -115,11 +127,19 @@ test('@E2E-66 @needs-vm @needs-workvm the platform browser signs in, downloads, 
   const typed = actions.filter((body) => body.tool === 'browser_type');
   expect(typed.map((body) => body.text)).toEqual(['ada', '••••']);
   expect(JSON.stringify(actions)).not.toContain(PASSWORD);
+  let pictured = false;
   for (const body of actions) {
     expect(body.ok).toBe(true);
     const image = body.image as { type: string; width: number; data: string } | null;
+    const looks = LOOKS.has(String(body.tool)) || (body.tool === 'browser_tabs' && body.action === 'tabs.list');
+    if (looks && image === null) {
+      expect(body.image_omitted).toBe('unchanged');
+      expect(pictured).toBe(true); // the page is in an earlier entry's picture
+      continue;
+    }
     expect(image?.type).toBe('image/jpeg');
     expect(image!.width).toBeLessThanOrEqual(960);
+    pictured = true;
   }
   const download = actions.find((body) => body.tool === 'browser_download')!;
   expect(String(download.url)).toContain('/account');

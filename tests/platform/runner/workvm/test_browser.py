@@ -676,6 +676,25 @@ def test_a_picture_that_was_not_kept_is_no_last_picture(world: World) -> None:
     ]
 
 
+def test_a_picture_whose_event_was_not_written_is_no_last_picture(world: World) -> None:
+    world.browser.script += [looking(JPEG), looking(OTHER_JPEG), looking(OTHER_JPEG)]
+
+    async def body(vms: WorkVms) -> None:
+        browsers = make(vms)
+        await browsers.call("env", session(), "browser_navigate", {"url": "https://a.test/"})
+        world.emit_error = RuntimeError("down")
+        await browsers.call("env", session(), "browser_click", {"target": "e1"})  # page B, its event is lost
+        world.emit_error = None
+        await browsers.call("env", session(), "browser_snapshot", {})
+
+    world.run(body)
+    assert "runner.browser event_failed kind=browser.action error=RuntimeError" in world.logs
+    assert [(b["tool"], b["image"], b["image_omitted"]) for b in events(world, "browser.action")] == [
+        ("browser_navigate", kept(JPEG), None),
+        ("browser_snapshot", kept(OTHER_JPEG), None),  # the record holds no picture of page B yet
+    ]
+
+
 def test_the_last_picture_is_forgotten_at_a_restart_and_at_the_close(world: World) -> None:
     async def restart(vms: WorkVms, browsers: Browsers) -> None:
         assert list(browsers.pictures) == [browser_rows(world)[0]["browser_id"]]

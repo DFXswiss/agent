@@ -9,7 +9,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no
-- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) with the picture after it, the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
+- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) whose page is in its own picture or, for a look at an unchanged page (`image_omitted` `unchanged`, addendum of 2026-12-12), in the last picture kept before it, the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
 
 ## Context
 - Concept idea 28 ([KONZEPT](../KONZEPT.md#k-idee-28)): browser use is requested through the platform; it provides an
@@ -172,8 +172,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - The hub learns no picture, URL, typed text or page content: actions and frames are encrypted under the
   workgroup key. It sees that a browser session exists (operation record), when frames flow (sizes, rate) and who
   watches.
-- Stored volume: one event of up to about 140 KiB per action (typically 60–90 KiB); a browser session of 500 actions
-  is about 40 MB at the hub. The record view loads pages on demand and never holds the whole record.
+- Stored volume: one event per action, of up to about 140 KiB (typically 60–90 KiB) when it carries a picture and of
+  about 1 KiB when it does not; a browser session of 500 actions was about 40 MB at the hub while every action kept a
+  picture, and is less since the addendum of 2026-12-12 by the share of looks at an unchanged page. The record view
+  loads pages on demand and never holds the whole record.
 - A browser VM costs a VM start (warm pool: about 0.1 s; cold: about 8 s) and is billed like a work VM.
 - Out of scope: tests (ADR-080), billing logic beyond the VM extension point, a resume on another device (KOR-58),
   input into the live picture, JavaScript evaluation, uploads.

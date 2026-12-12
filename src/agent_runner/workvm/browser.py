@@ -579,8 +579,6 @@ class Browsers:
     ) -> None:
         action, target, text = describe(tool, arguments)
         image, omitted = picture(answer, self.pictures.get(row.browser_id) if reads_only(tool, arguments) else None)
-        if image is not None and answer.image is not None:
-            self.pictures[row.browser_id] = digest(answer.image.jpeg)
         body = {
             "browser_id": row.browser_id,
             "seq": seq,
@@ -599,7 +597,10 @@ class Browsers:
             "image": image,
             "image_omitted": omitted,
         }
-        await self._emit(row, "browser.action", body)
+        written = await self._emit(row, "browser.action", body)
+        if written and image is not None and answer.image is not None:
+            # only a picture the record holds is the last picture: after a failed write the next look keeps its own
+            self.pictures[row.browser_id] = digest(answer.image.jpeg)
 
     # -- browser sessions and their VMs ------------------------------------------------------------------------
 
@@ -840,11 +841,14 @@ class Browsers:
         }
         await self._emit(row, "browser.state", body)
 
-    async def _emit(self, row: BrowserRow, kind: str, body: Mapping[str, Any]) -> None:
+    async def _emit(self, row: BrowserRow, kind: str, body: Mapping[str, Any]) -> bool:
+        """Write the event; False when the write failed (logged, never raised)."""
         try:
             await self.workvms.deps.emit(Identity(row.org_id, row.wg_id, row.task_id, row.session_id), kind, body)
         except Exception as error:  # the record must not break the browser; the log keeps the fact
             self.log(f"event_failed kind={kind} error={type(error).__name__}")
+            return False
+        return True
 
 
 def _copy(exported: Path, out: tarfile.TarFile, wanted: Sequence[tuple[int, str]]) -> None:

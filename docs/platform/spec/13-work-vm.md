@@ -1264,8 +1264,10 @@ search is not switched on: open a search page with url, like a person."
   look at an app running in the work VM, the session uses `workvm_browse` or a Playwright script there (not recorded,
   not live, E-09).
 - Watch only: a captcha or a second factor that needs a person goes through `human.question`.
-- The record keeps every action and its picture like every event of the task (no own quota; a session of 500
-  actions is about 40 MB at the hub).
+- The record keeps an entry for every action like every event of the task (no own quota); its page is in the entry's
+  own picture or, for a look at an unchanged page (`image_omitted` `"unchanged"`, §13.5), in the last picture kept
+  before it. An entry with a picture is up to about 140 KiB, one without about 1 KiB: a session of 500 actions was
+  about 40 MB at the hub while every action kept a picture, and is less by the share of such looks.
 
 ### 13.7 Web search (KOR-29 stage c)
 Claude Code's own `WebSearch` (run by the model provider) is allowed for sessions whose model access is `api_key` or

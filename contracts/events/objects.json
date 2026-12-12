@@ -3686,7 +3686,7 @@
     },
     "body_browser_action": {
       "type": "object",
-      "description": "one tool call of a platform browser session with the picture after it (13-work-vm.md section 13.5, ADR-085); text of a password field is ••••",
+      "description": "one tool call of a platform browser session with the picture after it, or none for a look at an unchanged page (image_omitted unchanged) (13-work-vm.md section 13.5, ADR-085); text of a password field is ••••",
       "properties": {
         "browser_id": {
           "$ref": "../ops/objects.json#/$defs/browser_id"

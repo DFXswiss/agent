@@ -1715,7 +1715,8 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - the **action record**: the session's `browser.action` events, newest first, loaded page by page
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`) and shown in a window (never the whole record in the
   page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error, notice, and the
-  picture after the action (decoded only for rows in view); live entries arrive as `browser_action` frames (not
+  picture after the action (decoded only for rows in view; a look at an unchanged page has none and is labelled
+  "unchanged", its page is the last picture before it); live entries arrive as `browser_action` frames (not
   replayed on reconnect: the tab pulls the newest page again);
 - the note that the free browser of the work VM (`workvm_browse` and scripts) is neither recorded nor live (E-09).
 
