@@ -11,6 +11,7 @@ import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
+import '../../core/i18n/lazy/credentials';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
 

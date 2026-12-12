@@ -14,6 +14,7 @@ import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { CheckFlow } from './CheckFlow';
 import { BUTTON, PRIMARY } from './DevicePicker';
+import '../../../../core/i18n/lazy/credentials';
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 
