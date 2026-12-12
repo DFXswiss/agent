@@ -22,8 +22,10 @@ coalesced:
    its pure-Python walk over tens of thousands of members held the interpreter lock the event loop needs), the other
    CPU or disk bound steps - sealing, reading cached chunks, removing the scratch directory and evicted objects - in
    the threads of `bulkio` (review no. 8, HOT-49) - and its `context.json` must name this session and
-   task; an archive whose transcript and workspace are unchanged (`Context.content_sha256`, review no. 11) ends
-   here (`identical`). Before that, a `working` session whose conversation ends with a final answer
+   task; an archive whose content is unchanged (`Context.content_sha256`, review no. 11: the transcript and, since
+   the ADR-072 addendum of 2026-12-12, `unsaved`) ends here (`identical`) - only when the state of the checkpoint it
+   equals is known (an older guest's: `DueSession.archive_state`), which it writes again; else it is taken anew.
+   Before that, a `working` session whose conversation ends with a final answer
    (`Context.turn_ended`) and did not change since its export before (`Context.conversation_sha256`, the conversation
    file alone; `_watch_turn`) may wait for input while it counts as working - the end of its turn never arrived. The
    runner asks its guest to end that turn (`_missed_end`, control action `end_turn`, only a guest that has it): the

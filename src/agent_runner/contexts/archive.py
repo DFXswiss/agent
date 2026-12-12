@@ -26,9 +26,11 @@ the host):
   record without a `tool_use` block: the agent waits for input (`checkpoint`, a missed end of a turn), and
   `Context.conversation_sha256` hashes that file alone.
   `Context.content_sha256` is the
-  SHA-256 over the transcript and workspace members only (path, kind, executable bit, link target, content) - not
-  over `context.json`, whose `created_at` differs in every export - so an unchanged conversation is recognised
-  (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or `context_invalid`.
+  SHA-256 over the transcript and workspace members (path, kind, executable bit, link target, content), the `unsaved`
+  of `context.json` and an older guest's `git.json` (ADR-072 addendum 2026-12-12: what git does not hold is part of
+  what changed) - not over the rest of `context.json`, whose `created_at` differs in every export - so an unchanged
+  conversation is recognised (review no. 11). Anything else is `ArchiveInvalid` with the tarsafe code or
+  `context_invalid`.
 - `compress_chunks(source, emit)`: gzip (level 6) of the archive, cut into pieces of exactly `CHUNK_BYTES` (the last
   one shorter) that `emit(index, piece)` receives one after the other; memory stays bounded by two pieces and every
   byte is copied a bounded number of times (review no. 8).

@@ -505,13 +505,16 @@ class _UnsavedWalk(files._Export):
 
     def directory(self, parent: int, name: str, path: str, depth: int) -> None:
         assert self.counter is not None
-        self.counter.present(path)
         if depth <= files.MAX_DEPTH:
             try:
                 os.close(files.open_dir(parent, name))
-            except FilesError:
-                self.skip(path, "unreadable")  # a directory that does not open: its content is unread
+            except (FilesError, OSError):
+                # a directory that does not open (`open_dir` raises a plain OSError for EACCES, EIO, ENOKEY): its
+                # content is unread - also an unreadable repository directory, whose tracked paths are then never
+                # reported deleted (it is not `present`)
+                self.skip(path, "unreadable")
                 return
+        self.counter.present(path)
         super().directory(parent, name, path, depth)
 
 
@@ -652,6 +655,10 @@ def unsaved(session: Session, stage: str, trees: list[Tree]) -> tuple[dict[str, 
     except FilesError as error:
         if error.code != "size_exceeded":
             raise
+        return None, len(walk.files), walk.bytes
+    except OSError:
+        # an entry that failed between its check and its read (a directory listing the kernel refuses): the walk is
+        # not complete, so nothing is counted - the checkpoint is still taken (`git_unsaved`, not counted)
         return None, len(walk.files), walk.bytes
     finally:
         os.close(root)

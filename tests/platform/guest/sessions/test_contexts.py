@@ -482,6 +482,65 @@ def test_the_unsaved_walk_counts_what_changes_while_it_is_read(
     assert found["unread"] == 1  # the directory where a file was seen: counted, never silent
 
 
+def refuse_directories(monkeypatch: pytest.MonkeyPatch, names: set[str], error: int = errno.EACCES) -> None:
+    """The kernel refuses to open the directories `names` (the tests run as root, for which `chmod 000` changes
+    nothing): `os.open` raises the plain OSError, so the real `files.open_dir` re-raises it as it does for EACCES,
+    EIO or ENOKEY (Review 1 of #1042 at fa374418: a double raising `FilesError` hid that path)."""
+    real_open = os.open
+
+    def refusing(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path in names and flags == files.DIR_FLAGS:
+            raise OSError(error, os.strerror(error), path)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refusing)
+
+
+@pytest.mark.parametrize("error", [errno.EACCES, errno.EIO, errno.ENOKEY])
+def test_an_unreadable_repository_directory_is_unread_never_deleted(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: int,
+) -> None:
+    """Review 1 of #1042 at fa374418: a repository directory that does not open is `unread` with its path - the
+    checkpoint goes on (before, the plain OSError of `open_dir` failed the export with 503 on every retry) - and none
+    of its tracked paths is reported deleted (before, it was `present` before the open)."""
+    base = build_session(manager, context)
+    repo = base / "work" / REPO_DIR
+    (repo / "src").mkdir(parents=True, exist_ok=True)
+    (repo / "src" / "a.py").write_bytes(b"a\n")
+    tree = {"src/a.py": blob(b"a\n"), "README.md": blob(b"# r\n")}
+    session = context.state.session(OLD)
+    assert session is not None
+    refuse_directories(monkeypatch, {REPO_DIR.rsplit("/", 1)[-1]}, error)
+    found, _count, _size = contexts.unsaved(
+        session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
+    )
+    assert found is not None
+    assert found["deleted"] == 0
+    assert REPO_DIR in found["paths"]
+    assert not [path for path in found["paths"] if path.startswith(f"{REPO_DIR}/")]
+
+
+def test_a_walk_the_kernel_breaks_off_is_not_counted(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OSError of the walk itself (a listing that fails after its directory opened) leaves the count out - the
+    checkpoint is still taken, uncounted - instead of failing the export."""
+    build_session(manager, context)
+    session = context.state.session(OLD)
+    assert session is not None
+
+    def broken(self: Any, fd: int, prefix: str, depth: int) -> None:
+        raise OSError(errno.EIO, "listing failed")
+
+    monkeypatch.setattr(contexts._UnsavedWalk, "children", broken)
+    found, count, size = contexts.unsaved(session, str(tmp_path), [])
+    assert (found, count, size) == (None, 0, 0)
+
+
 def test_links_unreadable_files_and_directories_are_counted(
     manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -505,20 +564,15 @@ def test_links_unreadable_files_and_directories_are_counted(
     }
     session = context.state.session(OLD)
     assert session is not None
-    real_read, real_open_dir = os.read, files.open_dir
+    real_read = os.read
 
     def read(fd: int, size: int) -> bytes:
         if os.fstat(fd).st_size == len(b"# r\n"):
             raise OSError(errno.EIO, "unreadable")
         return real_read(fd, size)
 
-    def open_dir(parent: int, name: str) -> int:
-        if name == "locked":
-            raise FilesError("unavailable")
-        return real_open_dir(parent, name)
-
     monkeypatch.setattr(os, "read", read)
-    monkeypatch.setattr(files, "open_dir", open_dir)
+    refuse_directories(monkeypatch, {"locked"})
     found, _count, _size = contexts.unsaved(
         session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
     )
