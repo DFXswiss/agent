@@ -83,6 +83,7 @@ describe('watched browsers of the app session', () => {
     watches(app).watch('other-org', 'x', listener(), 3000);
     expect(lists).toEqual([]);
     app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
     expect(wirings[0]!.browsers).toEqual(['a']);
     expect(wirings[0]!.browserKbps).toBe(250);
     const b = app.browser.watches((changed) => new BrowserWatchList(changed)).watch(org, 'b', listener(), 1000);
@@ -99,6 +100,7 @@ describe('watched browsers of the app session', () => {
     const view = listener();
     watches(app).watch(org, 's', view, 1000);
     app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
     wirings[0]!.onFrame!('browser_live', { session_id: 's', frame: {} });
     wirings[0]!.onFrame!('hello', { stream_id: 'x', heads: {}, hub_time: '' });
     wirings[0]!.onFrame!('browsers_refused', { sessions: ['s'] });
