@@ -102,6 +102,9 @@ NAMES = (
     "CONTEXT_WORKSPACE_MIB",
     "CONTEXT_TRANSCRIPT_MIB",
     "CONTEXT_WAIT_SECONDS",
+    # The central model relay of a central executor (ADR-538 section 3a)
+    "RELAY_URL",
+    "RELAY_LISTEN",
     # DFX model access on own hardware (ADR-081 section 7)
     "OPENROUTER_MANAGEMENT_KEY_FILE",
     "DFX_KEY_MAX_HEADROOM_USD",
@@ -247,6 +250,11 @@ class Config:
     vm_prefix: str
     operator_subscription_dir: Path | None = None
     """Directory of the operator's subscription token files (platform devices only; KOR-23, ADR-052)."""
+    relay_url: str | None = None
+    """`RELAY_URL`: the base URL at which the guests reach this central executor's model relay (`https://…/relay/v1`,
+    named in every grant it issues; ADR-538 section 3a). Unset: this installation runs no relay."""
+    relay_listen: tuple[str, int] | None = None
+    """`RELAY_LISTEN`: `host:port` the relay listens on behind the host's TLS front (ADR-538 section 3a)."""
     operator_subscription_orgs: frozenset[str] = frozenset()
     """Organizations whose sessions may use the operator's subscriptions; only together with the directory."""
     operator_github_token_file: Path | None = None
@@ -522,7 +530,28 @@ def load_config(
         test_pool_empty=test_pool_empty,
         guest_operator_root=operator_root_raw == "on",
         guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
+        **_relay(raw, device_kind, test_mode),
     )
+
+
+class _RelaySettings(TypedDict):
+    relay_url: str | None
+    relay_listen: tuple[str, int] | None
+
+
+def _relay(raw: Callable[[str], str], device_kind: str | None, test_mode: bool) -> _RelaySettings:
+    """`RELAY_URL` and `RELAY_LISTEN` (ADR-538 section 3a): both or neither, never on a device of an organization (the
+    central executor is a platform device; before enrollment the kind is not known yet), the URL a base URL of the
+    form `_url` accepts, the listen address `host:port`."""
+    url, listen = raw("RELAY_URL"), raw("RELAY_LISTEN")
+    if not url and not listen:
+        return {"relay_url": None, "relay_listen": None}
+    if not url or device_kind == "org":
+        raise RunnerError("config_invalid", "RELAY_URL")
+    host, _, port = listen.rpartition(":")
+    if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise RunnerError("config_invalid", "RELAY_LISTEN")
+    return {"relay_url": _url(url, "RELAY_URL", test_mode).rstrip("/"), "relay_listen": (host, int(port))}
 
 
 class _WorkVmSettings(TypedDict):
@@ -600,6 +629,8 @@ def environment(config: Config) -> dict[str, str]:
         "MAC_MDM_COMMAND": config.mac_mdm_command,
         "MAC_OPERATORS": ",".join(sorted(config.mac_operators)) or None,
         "LOGIN_SANDBOX": None if config.login_sandbox == "vm" else config.login_sandbox,
+        "RELAY_URL": config.relay_url,
+        "RELAY_LISTEN": None if config.relay_listen is None else f"{config.relay_listen[0]}:{config.relay_listen[1]}",
     }
     for name, value in optional_text.items():
         if value is not None:
