@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-host-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/host request",
+  "description": "Body of PUT /v1/workgroups/{wg}/host (03-api.md section 4.5, ADR-904 decision 13): the caller releases the laptop bridge to the workgroup or takes it back; a release needs a workgroup of the caller's private organization where the caller is the only writer (403 forbidden, reason not_owner_only).",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "enabled"
+  ],
+  "additionalProperties": false
+}
