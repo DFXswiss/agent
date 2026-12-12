@@ -181,10 +181,7 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: str
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((n) => n + 1), []);
   useLiveReload(app.store, reload);
-  const query = useMemo(
-    () => ({ state, ...(wg !== '' && { wg }), ...(task !== '' && { task }) }),
-    [state, wg, task],
-  );
+  const query = useMemo(() => ({ state, ...(wg !== '' && { wg }), ...(task !== '' && { task }) }), [state, wg, task]);
   useEffect(() => {
     let live = true;
     listMilestones(app.tasks, org, query).then(
@@ -294,9 +291,16 @@ export function MilestonesAllScreen() {
         intro: (
           <>
             {taskValue !== '' && (
-              <p className="flex min-w-0 flex-wrap items-center gap-x-3 text-sm text-gray-700" data-testid="milestones.all.task">
+              <p
+                className="flex min-w-0 flex-wrap items-center gap-x-3 text-sm text-gray-700"
+                data-testid="milestones.all.task"
+              >
                 {t('milestone.all.task')}
-                <Link className={LINK} to={milestonePath(org, undefined, 'all')} data-testid="milestones.all.task.reset">
+                <Link
+                  className={LINK}
+                  to={milestonePath(org, undefined, 'all')}
+                  data-testid="milestones.all.task.reset"
+                >
                   {t('milestone.all.task.reset')}
                 </Link>
               </p>

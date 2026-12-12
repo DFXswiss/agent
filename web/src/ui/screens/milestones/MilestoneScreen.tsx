@@ -676,12 +676,7 @@ function Section(props: {
   const { t, locale } = useI18n();
   return (
     <section className="rounded-lg border border-gray-200 bg-white px-3" data-testid={`milestone.${props.id}`}>
-      <Disclosure
-        summary={props.summary}
-        hint={props.hint}
-        urlKey={props.id}
-        testId={`milestone.${props.id}.section`}
-      >
+      <Disclosure summary={props.summary} hint={props.hint} urlKey={props.id} testId={`milestone.${props.id}.section`}>
         <div className="flex min-w-0 flex-col gap-3">
           {props.children}
           {props.total > OVERVIEW_LIMIT && (

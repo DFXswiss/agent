@@ -121,7 +121,9 @@ describe('the milestones of a task', () => {
     ]);
     // no state, no figure: those are the milestone pages'
     expect(screen.getByTestId('task.details.milestones').querySelector('[data-state]')).toBeNull();
-    await waitFor(() => expect(screen.getByTestId('task.details.milestones.all')).toHaveAttribute('href', allOfTask(t)));
+    await waitFor(() =>
+      expect(screen.getByTestId('task.details.milestones.all')).toHaveAttribute('href', allOfTask(t)),
+    );
   });
 
   it('leads to all of them when the hub names more than ten open ones, and only there for ended ones', async () => {
