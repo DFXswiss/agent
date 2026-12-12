@@ -6,9 +6,9 @@
 // A message shows who wrote it ("You", the other person's name, marked when an agent of the person signed it), "New"
 // while the signed-in person has not read it, its time (a chat shows the clock, the date in front when not today), the
 // message it answers and its text; one that failed a check shows "Message could not be verified", never content. On the
-// landing page a text longer than one short line shows its first line (`previewOf`), and the whole text opens below it
-// on request (closed by default), so ten long messages keep the page short (ADR-796 C2, C6); the full list shows every
-// text whole. While the page is visible, the newest unread message from the other person among the ten shown is marked
+// landing page a text longer than one short line shows its beginning (`previewOf`) in the line of its sender, and the
+// whole text opens below that line on request (closed by default), so ten long messages keep the page short (ADR-796
+// C2, C6); the full list shows every text whole. While the page is visible, the newest unread message from the other person among the ten shown is marked
 // read (the hub counts). The composer (the shared `TextComposer`) sends to the other person while both are members
 // (Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it); a refused send
 // keeps the text, and the same text after a failure whose outcome is unknown sends the same sealed message again.
@@ -44,18 +44,21 @@ export const QUOTE_CHARS = 80;
 
 const length = (text: string): number => [...text].length;
 
-/** The first `QUOTE_CHARS` characters of a text, on one line. */
-export function quote(text: string): string {
+/** The most characters of the preview of a long text on the landing page: it fits the line of its sender and time. */
+export const PREVIEW_CHARS = 48;
+
+/** The first `chars` characters of a text, on one line. */
+export function quote(text: string, chars = QUOTE_CHARS): string {
   const line = text.replace(/\s+/g, ' ');
-  return length(line) > QUOTE_CHARS ? `${[...line].slice(0, QUOTE_CHARS).join('')}…` : line;
+  return length(line) > chars ? `${[...line].slice(0, chars).join('')}…` : line;
 }
 
 /**
  * The preview of a text on the landing page (ADR-796 C2: the page stays short however long the messages are): null
- * when the text is one short line that is shown as it is, else its first line of `QUOTE_CHARS` characters (`quote`).
+ * when the text is one short line that is shown as it is, else its first `PREVIEW_CHARS` characters on one line.
  */
 export function previewOf(text: string): string | null {
-  const line = quote(text);
+  const line = quote(text, PREVIEW_CHARS);
   return line === text ? null : line;
 }
 
@@ -103,20 +106,12 @@ function Answered({ item }: { readonly item: Item }) {
   );
 }
 
-/** A verified text: whole on the full list; on the landing page a long one as its preview that opens the whole text. */
-function Text({ text, preview }: { readonly text: string; readonly preview: boolean }) {
-  const short = preview ? previewOf(text) : null;
-  if (short === null) return <MessageText text={text} />;
-  return (
-    <Disclosure summary={short} testId="direct.message.more">
-      <MessageText text={text} />
-    </Disclosure>
-  );
-}
-
 function MessageRow({ item }: RowProps<Item>) {
   const { t, locale } = useI18n();
   const { message, onReply } = item;
+  // on the landing page a long text is its preview in the line of the sender (one line per message on a desktop); the
+  // whole text opens below that line on request (closed by default); the full list shows every text whole
+  const short = item.preview && message.status === 'verified' ? previewOf(message.text!) : null;
   return (
     <article className="flex min-w-0 flex-col gap-1" data-testid="direct.message">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -134,6 +129,11 @@ function MessageRow({ item }: RowProps<Item>) {
             <TimeLabel at={message.at} variant="log" testId="direct.message.time" />
           </span>
         )}
+        {short !== null && (
+          <Disclosure summary={short} inline testId="direct.message.more">
+            <MessageText text={message.text!} />
+          </Disclosure>
+        )}
         {onReply !== null && message.status === 'verified' && (
           <button
             type="button"
@@ -149,12 +149,12 @@ function MessageRow({ item }: RowProps<Item>) {
         )}
       </header>
       <Answered item={item} />
-      {message.status === 'verified' ? (
-        <Text text={message.text!} preview={item.preview} />
-      ) : (
+      {message.status !== 'verified' ? (
         <p className="italic text-gray-600" data-testid="direct.message.unverifiable">
           {t('direct.message.unverifiable')}
         </p>
+      ) : (
+        short === null && <MessageText text={message.text!} />
       )}
     </article>
   );

@@ -21,6 +21,7 @@ import { preloadScreens } from '../../src/ui/lazy/screen';
 import { servedRoutes } from '../../src/ui/router';
 import {
   ConversationScreen,
+  PREVIEW_CHARS,
   previewOf,
   quote,
   QUOTE_CHARS,
@@ -799,8 +800,10 @@ describe('quotes of a reply', () => {
 
   it('previews a long or multi-line text on the landing page, and shows a short line as it is', () => {
     expect(previewOf('Hallo Bob')).toBeNull();
-    expect(previewOf('x'.repeat(QUOTE_CHARS))).toBeNull();
-    expect(previewOf('x'.repeat(QUOTE_CHARS + 1))).toBe(`${'x'.repeat(QUOTE_CHARS)}…`);
+    expect(previewOf('x'.repeat(PREVIEW_CHARS))).toBeNull();
+    expect(previewOf('x'.repeat(PREVIEW_CHARS + 1))).toBe(`${'x'.repeat(PREVIEW_CHARS)}…`);
+    // shorter than the quote of a reply: it fits the line of the sender and the time
+    expect(PREVIEW_CHARS).toBeLessThan(QUOTE_CHARS);
     expect(previewOf('first\nsecond')).toBe('first second');
   });
 });
@@ -833,6 +836,9 @@ describe('the landing page of a long conversation (ADR-796 C2, C6)', () => {
     const first = within(messages[0]!).getByTestId('direct.message.more.toggle');
     expect(first).toHaveTextContent(`8 ${'Ein langer Absatz. '.repeat(5)}`.slice(0, 40));
     expect(first).toHaveTextContent('…');
+    // the preview stands in the line of the sender; no text below it while it is closed
+    expect(first.closest('header')).toBe(within(messages[0]!).getByTestId('direct.message.from').closest('header'));
+    expect(within(messages[0]!).queryByTestId('community.message.text')).toBeNull();
     fireEvent.click(first);
     expect(within(messages[0]!).getByTestId('community.message.text')).toHaveTextContent('Das Ende.');
     expect(within(messages[0]!).getByTestId('direct.message.reply')).toBeInTheDocument();
