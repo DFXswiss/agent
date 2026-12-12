@@ -1,5 +1,6 @@
-"""Test support of the contexts suites (U-HUB-contexts): sealed checkpoints and logs (ADR-080 section 3) of a session of
-the outbox scene, uploads and commits signed by the device's own key (`tests/platform/hub/outbox/support.py`)."""
+"""Test support of the contexts suites (U-HUB-contexts): sealed checkpoints of a session of the outbox scene, uploads
+and commits signed by the device's own key (`tests/platform/hub/outbox/support.py`), and logs (ADR-080 section 3) as
+a hub before 2026-12-12 stored them (`Checkpoints.stored`)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from typing import Any
 import httpx
 
 from agent_hub.crypto import context, runlog
-from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
@@ -172,13 +173,47 @@ class Checkpoints:
         assert response.status_code == 200, response.text
         return sealed
 
-    def logged(self, task: str, session: str, output: bytes = b"1 passed\n", device: Actor | None = None) -> Sealed:
-        """A committed log."""
-        sealed = self.seal_log(task, session, output, device)
-        self.upload(sealed, session, device)
-        response = self.commit(sealed, device)
-        assert response.status_code == 200, response.text
+    def stored(self, sealed: Sealed, *, kind: str | None = None, complete: bool = True) -> Sealed:
+        """`sealed` written straight into the store as a hub before 2026-12-12 kept it - a log or a workspace copy
+        (`kind`, default the object's own) with its chunks, complete or still uploading. Since the owner's decision of
+        that day no route takes such an object (ADR-080 and ADR-631, addenda); what was stored stays (E-66)."""
+        desk, manifest = self.outbox.desk, sealed.manifest
+        now = desk.hub.clock()
+        desk.execute(
+            "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size,"
+            " epoch, digest, manifest_text, sig, created_at, updated_at, completed_at, kind) VALUES (%s, %s, %s, %s,"
+            " %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            sealed.object_id,
+            manifest["org"],
+            manifest["wg"],
+            manifest["task"],
+            manifest["session"],
+            manifest["author"],
+            "complete" if complete else "uploading",
+            len(sealed.chunks),
+            sum(map(len, sealed.chunks)),
+            manifest["epoch"] if complete else None,
+            manifest["digest"] if complete else None,
+            canonical(manifest).decode("ascii") if complete else None,
+            b64u_decode(sealed.sig) if complete else None,
+            now,
+            now,
+            now if complete else None,
+            kind or sealed.kind,
+        )
+        for index, chunk in enumerate(sealed.chunks):
+            desk.execute(
+                "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)",
+                sealed.object_id,
+                index,
+                chunk,
+                context.chunk_hash(chunk),
+            )
         return sealed
+
+    def logged(self, task: str, session: str, output: bytes = b"1 passed\n", device: Actor | None = None) -> Sealed:
+        """A complete log stored before 2026-12-12 (`stored`)."""
+        return self.stored(self.seal_log(task, session, output, device))
 
 
 def error(response: httpx.Response) -> tuple[int, Json]:

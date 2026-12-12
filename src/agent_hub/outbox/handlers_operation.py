@@ -2,8 +2,7 @@
 
 The operation was registered through `POST /v1/device/operations` (HUB-12); the outbox reports how its execution went.
 `device:session`: the operation must belong to the pushing device (`404 not_found` for an unknown operation,
-`403 forbidden` for another device's), or be a `test.run` the hub handed to the pushing device (ADR-631 section 8,
-`agent_hub.handover.runs.reporter`); a final step releases the workspace copy of such a run. An operation the hub
+`403 forbidden` for another device's). An operation the hub
 routed to a central executor (`executor_id`, rule E-62, ADR-538 section 4, step P1) is reported by that executor, whose
 `operation.result` event it then names; the session's device may only give it up (`expired`, `403 forbidden` for
 every other step). Allowed steps: `accepted` →
@@ -35,7 +34,6 @@ from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.handover import runs
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
@@ -139,8 +137,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         depth,
         executor,
     ) = found
-    if not runs.reporter(connection, operation, item.device):
-        _check_reporter(item.device, device, executor, body.state)
+    _check_reporter(item.device, device, executor, body.state)
     if state == body.state:
         return
     if state not in ALLOWED_FROM[body.state]:
@@ -174,8 +171,6 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     )
     if body.state in RELEASES_SLOT:
         connection.execute("DELETE FROM hub.dedupe_slot WHERE operation_id = %s", (operation,))
-    if final:
-        runs.ended(connection, operation, item.now)
     append_audit(
         connection,
         AuditRow(

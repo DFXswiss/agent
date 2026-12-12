@@ -4,7 +4,6 @@ sweep, the countdown of an implicit start and the log of a long job."""
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 from collections import Counter
 from datetime import timedelta
@@ -20,7 +19,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import RUN_CUT, RUN_HEAD, RUN_OUTPUT_LIMIT, CallFailed, Identity, WorkVms
+from agent_runner.workvm.manager import RUN_CUT, RUN_HEAD, RUN_OUTPUT_LIMIT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, TASK, TASK_B, World, session
@@ -303,40 +302,23 @@ def test_an_implicit_start_announces_itself_first(world: World) -> None:
     assert [state for state, _reason in states(world)] == ["starting", "created"]
 
 
-def test_a_long_job_is_kept_as_a_log_and_the_teardown_waits_for_it(world: World) -> None:
-    long_output = b"x" * (RUN_OUTPUT_LIMIT + 10)
-    world.scripts["noisy"] = (long_output, "exited", 0)
-    world.scripts["broken"] = (long_output, "exited", 0)
-    captured: list[tuple[str, str, int]] = []
-
-    async def capture(vm: WorkVm, identity: Identity, job_id: str, output_bytes: int) -> dict[str, Any] | None:
-        await asyncio.sleep(0.01)
-        if len(captured) == 1:
-            captured.append((vm.id, job_id, output_bytes))
-            raise OSError("disk full")
-        captured.append((vm.id, job_id, output_bytes))
-        return {
-            "object_id": "0193000a-0000-7000-8000-0000000000c1",
-            "bytes": output_bytes,
-            "stored_bytes": 1,
-            "truncated": True,
-        }
-
-    world.capture = capture
+def test_a_long_job_names_its_log_on_the_machine_and_uploads_nothing(world: World) -> None:
+    """The final event of a job with more output than it keeps names the size and that the complete output stays in
+    the work VM (`workvm_output` with an offset reads it while the VM lives); no log object is written - the hub stores
+    no full log (ADR-080, addendum of 2026-12-12). A job within the limit names no log."""
+    world.scripts["noisy"] = (b"x" * (RUN_OUTPUT_LIMIT + 10), "exited", 0)
+    world.scripts["quiet"] = (b"short", "exited", 0)
 
     async def body(vms: WorkVms) -> None:
         await vms.call(None, session(), "workvm_exec", {"command": "noisy", "sync": "none"})
-        await vms.call(None, session(), "workvm_exec", {"command": "broken", "sync": "none"})
+        await vms.call(None, session(), "workvm_exec", {"command": "quiet", "sync": "none"})
         vm = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
         assert vm is not None
-        assert vms.captures[vm.id]
         await vms.delete(vm, reason="released")
-        assert not vms.captures[vm.id]
 
     world.run(body)
-    assert [output for _vm, _job, output in captured] == [RUN_OUTPUT_LIMIT + 10] * 2
     finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert finals[0]["log"]["truncated"] is True
+    assert finals[0]["log"] == {"bytes": RUN_OUTPUT_LIMIT + 10, "kept": "machine"}
     # HOT-37: the event keeps the start and the end of the output, never more than RUN_OUTPUT_LIMIT characters
     kept = finals[0]["output"]
     assert len(kept) == RUN_OUTPUT_LIMIT
@@ -344,39 +326,6 @@ def test_a_long_job_is_kept_as_a_log_and_the_teardown_waits_for_it(world: World)
     assert kept.endswith("x" * 100)
     assert RUN_CUT in kept
     assert "log" not in finals[1]
-    assert any("capture_failed" in line for line in world.logs)
-
-
-def test_a_capture_of_a_vm_that_is_gone_records_the_run_without_a_log(world: World) -> None:
-    world.scripts["noisy"] = (b"y" * (RUN_OUTPUT_LIMIT + 1), "exited", 0)
-    calls: list[str] = []
-
-    async def capture(*_args: Any) -> dict[str, Any] | None:
-        calls.append("called")
-        return None
-
-    world.capture = capture
-
-    async def body(vms: WorkVms) -> None:
-        original = records.get
-
-        async def gone(db: Any, workvm_id: str) -> WorkVm | None:
-            return None if asyncio.current_task() is not main else await original(db, workvm_id)
-
-        main = asyncio.current_task()
-        records_get = records.get
-        records.get = gone
-        try:
-            await vms.call(None, session(), "workvm_exec", {"command": "noisy", "sync": "none"})
-            for tasks in vms.captures.values():
-                await asyncio.gather(*tasks)
-        finally:
-            records.get = records_get
-
-    world.run(body)
-    assert calls == []
-    finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert "log" not in finals[0]
 
 
 def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_run(

@@ -78,11 +78,9 @@ registration runs in one transaction:
    section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
    peer_outdated`, nothing stored).
 
-5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
-   with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
-   answers the stored decision although the copy was released -, the devices with room are computed before the audit
-   lock, and an accepted run is booked on one of them under it and answered with `handed_to`; otherwise the copy is
-   released (kept, never deleted: KONZEPT E-66) and the run starts on the session's device.
+5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
+   workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
+   refused `400 request_invalid` like any unknown field.
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
@@ -112,7 +110,6 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, 
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.github import identities
-from agent_hub.handover import runs
 from agent_hub.models import access
 from agent_hub.operations import children, dedupe, labels, limits, remote
 from agent_hub.operations.children import Parent
@@ -149,14 +146,6 @@ class DedupeRequest(Strict):
     tag: B64u32
 
 
-class WorkspaceCopy(Strict):
-    """The sealed copy of the workspace a `test.run` of a device short of room is handed over with (ADR-631 section
-    8): the object of kind `workspace` and the RAM of the run's VM."""
-
-    object_id: Uuid7
-    memory_mib: Annotated[int, Field(ge=1, le=runs.MEMORY_MAX_MIB)]
-
-
 class RegistrationRequest(Strict):
     """Body of `POST /v1/device/operations` (`contracts/api/device-operations.request.json`)."""
 
@@ -177,19 +166,16 @@ class RegistrationRequest(Strict):
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
     person_request: requests.PersonRequest | None = None
-    workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
 
     def check_form(self) -> None:
-        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); a workspace copy
-        only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` only with `local_check: "passed"`
-        (the contract's `oneOf`)."""
+        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` only with
+        `local_check: "passed"` (the contract's `oneOf`)."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
-        runs.check_form(self.type, self.local_check, self.workspace_copy is not None)
 
 
 @dataclass
@@ -382,9 +368,6 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
-    handed = runs.handed_to(connection, operation)
-    if handed is not None:
-        body["handed_to"] = str(handed)
     unchanged()
     return Outcome({**body, "replayed": True})
 
@@ -582,33 +565,16 @@ def register(
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
-    handover: runs.Gate = runs.OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
-    start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
-    presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
-    (`agent_hub.handover.runs`)."""
+    start on another device (`agent_hub.operations.children`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")
     session = _session(connection, UUID(request.session_id), device)
-    copy = request.workspace_copy
-    # ADR-631 section 1: the room is computed before the audit lock; only the bookings are read again under it
-    found = (
-        None
-        if copy is None
-        else runs.plan(
-            connection,
-            handover,
-            runs.task_row(connection, session.task_id),
-            device,
-            memory_mib=copy.memory_mib,
-            now=now,
-        )
-    )
     events = [request.params_event]
     created: dict[str, str] = {}
     if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
@@ -641,10 +607,6 @@ def register(
     ).fetchone()
     if inserted is None:
         return _replay(connection, request, stored.id)
-    if copy is not None:
-        # only a new operation checks its copy: a repeated registration finds it released once the run was decided
-        # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
-        runs.check_copy(connection, device, UUID(request.session_id), copy.object_id)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -734,12 +696,6 @@ def register(
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
     )
     _announce_executor(outcome, executor)
-    if copy is not None:
-        handed = runs.hand(
-            connection, operation, state, found, object_id=copy.object_id, memory_mib=copy.memory_mib, now=now
-        )
-        if handed is not None:
-            outcome.body["handed_to"] = str(handed)
     if state == "accepted" and request.type == PERSON_REQUEST:
         captured = requests.create(
             connection,

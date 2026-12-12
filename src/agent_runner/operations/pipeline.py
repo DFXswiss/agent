@@ -140,7 +140,6 @@ from agent_runner.github import app as github_app
 from agent_runner.github import identity, label_ci, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.handover import runs as handed_runs
 from agent_runner.model import orders, policy
 from agent_runner.operations import checks, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
@@ -177,6 +176,12 @@ from agent_runner.sync.http import HubClient
 from agent_runner.sync.outbox import event_draft
 from agent_runner.sync.seal import Sealer, check_draft
 from agent_runner.vm import records as vm_records
+
+
+def _handed(op: Operation) -> bool:
+    """The operation carries a mark of the withdrawn handover (`HANDED_MARKS`)."""
+    checked = op.checked or {}
+    return any(mark in checked for mark in HANDED_MARKS)
 
 
 def _interrupted(op_type: str) -> OperationFailed:
@@ -230,16 +235,13 @@ RETRY_AFTER_MAX_S = 60.0
 PERIOD_S = 5.0
 KEY_WAIT_S = 2.0
 DUPLICATE_POLL_S = 1.0
-TEST_RUN = "test.run"
-REMOTE_PULL_S = 30.0
-"""How often a run handed to another device pulls the inbox for its result (ADR-631 section 8, `_remote`)."""
-HUB_ENDED = {
-    "expired": "The hub expired the run before the device it was handed to started it.",
-    "failed": "The hub ended the run without a result of the device it was handed to.",
-}
-"""A handed run the hub ended itself, without a result of its target (`handed_runs_out`): why it ended here."""
-CopyFor = Callable[[Operation, LocalSession, Mapping[str, Any]], Awaitable[dict[str, Any] | None]]
-"""The workspace copy of a `test.run` for a device with room (`handover.runs.copy_for`), None: it runs here."""
+HANDED_MARKS = ("handed_to", "handed_in")
+"""The marks a runner before the ADR-631 addendum of 2026-12-12 stored with a `test.run` it handed to another device
+(`handed_to`) or took from one (`handed_in`): such an operation found after the update ends visibly (`_withdrawn`)."""
+WITHDRAWN = (
+    "The handover of test runs to another device was withdrawn: the hub stores no copy of a workspace (ADR-631,"
+    " addendum of 2026-12-12). Start the run again; it runs on the device of its session."
+)
 ANSWER_ATTEMPTS = 3
 ANSWER_BACKOFF_S = 1.0
 ANSWER_WINDOW_S = 900.0
@@ -371,7 +373,6 @@ class Pipeline:
         refresh: Refresh = _no_refresh,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         random: Callable[[], float] = _random.random,
-        copy_for: CopyFor | None = None,
     ) -> None:
         self.env = env
         self.sealer = sealer
@@ -389,10 +390,6 @@ class Pipeline:
         """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
         self.refresh = refresh
-        self.copy_for = copy_for
-        """ADR-631 section 8: the workspace copy of a `test.run` handed to a device with room (`handover.runs`)."""
-        self._remote_refreshed: dict[str, float] = {}
-        """Operation ID -> pipeline clock of the last inbox pull for a handed run's result (`_remote`)."""
         self.sleep = sleep
         self.registrar = register.Registrar(client, clock=env.clock, sleep=sleep, random=random, log=env.log)
         self.trigger = asyncio.Event()
@@ -515,8 +512,8 @@ class Pipeline:
             op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)
-        if op.state == "accepted" and handed_runs.handed_to(op) is not None:
-            op = await self._remote(op)
+        if op.state == "accepted" and _handed(op):
+            op = await self._withdrawn(op)
         elif op.state == "accepted" and self._accepted_age(op) >= ACCEPTED_EXPIRY_S:
             op = await self._expire(op, "timeout")
         elif op.state == "accepted":
@@ -525,8 +522,8 @@ class Pipeline:
             op = await self._finish(op, failure=_interrupted(op.type))
         if op.state == "duplicate" and op.answer is None:
             op = await self._duplicate(op)
-        if op.answer is not None and op.answered_at is None and handed_runs.handed_in(op) is not None:
-            async with self.env.transaction() as conn:  # the source's session takes the result from the hub
+        if op.answer is not None and op.answered_at is None and "handed_in" in (op.checked or {}):
+            async with self.env.transaction() as conn:  # no session of this device waits for it (`_withdrawn`)
                 await records.update(conn, op.id, answered_at=self.now())
         elif op.answer is not None and op.answered_at is None:
             await self._deliver(op)
@@ -957,9 +954,6 @@ class Pipeline:
                         ).error()
                     if error is not None and op.local_error is None:
                         checked = {"error": error}
-                    copy = checked.get("workspace_copy")
-                    if isinstance(copy, dict) and built.body["local_check"] == "passed":
-                        built.body["workspace_copy"] = copy  # ADR-631 section 8 (`_copy`)
                     slot = built.body["dedupe"]
                     tag = None if slot is None else slot["tag"]
                     await records.update(conn, op.id, registration=built.body, checked=checked, dedupe_tag=tag)
@@ -971,25 +965,12 @@ class Pipeline:
                 self.line(f"waiting_for_key operation_id={op.id}")
                 await self.sleep(min(KEY_WAIT_S, remaining))
 
-    async def _copy(self, op: Operation, error: dict[str, Any] | None, checked: dict[str, Any]) -> dict[str, Any]:
-        """ADR-631 section 8: a `test.run` that passed its checks gets the copy of its workspace for a device with
-        room when this device would not start its VM now (`handover.runs.copy_for`); stored with the checks."""
-        if error is not None or op.type != TEST_RUN or self.copy_for is None:
-            return checked
-        session = await self._session(op)
-        copy = None if session is None else await self.copy_for(op, session, checked.get("params", op.params))
-        if copy is None:
-            return checked
-        self.line(f"workspace_copy operation_id={op.id} object_id={copy['object_id']}")
-        return {**checked, "workspace_copy": copy}
-
     async def _register(self, op: Operation) -> Operation:
         if op.registration is None:
             found = await self._checks(op)
             if found is None:
                 return op
             op, error, checked = found
-            checked = await self._copy(op, error, checked)
             deadline = self.env.clock() + max(0.0, EXPIRY_S - self._since_start(op))
             prepared = await self._prepare(op, deadline, error, checked)
             if prepared is None:
@@ -1093,10 +1074,6 @@ class Pipeline:
         if decision.state == "accepted":
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, state="accepted", child_session_id=decision.child_session_id)
-                if decision.handed_to is not None:  # ADR-631 section 8: it runs there, never here
-                    handed = {**(op.checked or {}), handed_runs.HANDED_TO: decision.handed_to}
-                    await records.update(conn, op.id, checked=handed)
-                    self.line(f"handed operation_id={op.id} device_id={decision.handed_to}")
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
                 if decision.child_session_id is not None and decision.child_elsewhere:
@@ -1182,9 +1159,7 @@ class Pipeline:
 
     async def _execute(self, op: Operation) -> Operation:
         executor = self.executors.get(op.type)
-        handed = handed_runs.handed_in(op)
-        # ADR-631 section 8: a run another device handed over bears its session's IDs, not a session of this device
-        session = await self._session(op) if handed is None else handed_runs.bearer(op, self.now())
+        session = await self._session(op)
         if executor is None or session is None:
             return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
         transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
@@ -1329,81 +1304,27 @@ class Pipeline:
         await self._child_order_settled(op)
         return await self._reload(op.id)
 
-    # -- runs handed to another device (ADR-631 section 8) ---------------------------------------------------------
+    # -- runs handed over before the withdrawal (ADR-631, addendum of 2026-12-12) ----------------------------------
 
-    async def _remote_outcome(self, op: Operation, ended: Mapping[str, Any] | None) -> results.Outcome | None:
-        """The target's result: the one the hub attested (`handed_runs_out`) when it names one, else the first
-        result of the operation signed by the device it was handed to."""
-        author = handed_runs.handed_to(op)
-        assert author is not None  # `_remote` runs only for a handed run
-        async with store_session(self.env.db) as conn:
-            if ended is not None and ended["result_event_id"] is not None:
-                return await results.attested_outcome(
-                    conn,
-                    self.env.storage_key,
-                    str(ended["result_event_id"]),
-                    operation_id=op.id,
-                    wg_id=op.wg_id,
-                    author=author,
-                )
-            return await results.authored_outcome(conn, self.env.storage_key, op.id, wg_id=op.wg_id, author=author)
-
-    async def _remote(self, op: Operation) -> Operation:
-        """A run the hub handed to another device: its result is that device's `operation.result` (any remote result,
-        `results.authored_outcome`), stored as this operation's outcome and answered as today; the inbox is pulled
-        at most every `REMOTE_PULL_S` while it waits. The hub's final state comes with the device state
-        (`handed_runs_out`): a result it attests is taken exactly; a run it ended itself (expired, or failed without a
-        result of the target) ends with its code (`timeout` for an expiry) and `HUB_ENDED`. No result within the
-        run's time limit plus `REMOTE_SLACK_S` ends it `failed` (`timeout`, retryable) with that reason: it is never
-        run here."""
-        ended = handed_runs.hub_end(self.env.desired, op.id)
-        outcome = await self._remote_outcome(op, ended)
-        last = self._remote_refreshed.get(op.id)
-        if outcome is None and (last is None or self.env.clock() - last >= REMOTE_PULL_S):
-            self._remote_refreshed[op.id] = self.env.clock()
-            try:
-                await self.refresh()
-            except Exception as exc:
-                self.line(f"refresh_failed operation_id={op.id} error={type(exc).__name__}")
-            outcome = await self._remote_outcome(op, ended)
-        if outcome is None and ended is not None and ended["result_event_id"] is None:
-            # the hub ended the run itself (expired, or failed without a result of the target): its reason
-            code = (
-                "timeout" if ended["state"] == "expired" else known_code(str(ended["error_code"] or "upstream_error"))
-            )
-            error = {
-                "code": code,
-                "retryable": True,
-                "message": HUB_ENDED.get(str(ended["state"]), HUB_ENDED["failed"]),
-            }
-            ended_answer = {"operation_id": op.id, "status": "failed", "error": error}
-            self._remote_refreshed.pop(op.id, None)
-            return await self._final(op, "failed", ended_answer, error_code=code, retryable=True, event=False)
-        if outcome is None:
-            if op.age < handed_runs.wait_limit(op):
-                return op
-            error = {"code": "timeout", "retryable": True, "message": handed_runs.LOST}
-            lost: dict[str, Any] = {"operation_id": op.id, "status": "failed", "error": error}
-            transition = {"operation_id": op.id, "state": "failed", "error_code": "timeout", "retryable": True}
-            self._remote_refreshed.pop(op.id, None)
-            return await self._final(op, "failed", lost, error_code="timeout", retryable=True, transition=transition)
-        self._remote_refreshed.pop(op.id, None)
-        if outcome.status == "succeeded":
-            fields: dict[str, object] = {"state": "succeeded", "result": outcome.result}
-            answer: dict[str, Any] = {"operation_id": op.id, "status": "succeeded", "result": outcome.result}
-        else:
-            assert outcome.error is not None
-            error = clean_error(outcome.error)
-            fields = {
-                "state": "failed",
-                "error_code": known_code(str(error["code"])),
-                "retryable": error.get("retryable"),
-            }
-            answer = {"operation_id": op.id, "status": "failed", "error": error}
-        async with self.env.transaction() as conn:
-            await records.update(conn, op.id, answer=answer, **fields)
-        self.line(f"remote_result operation_id={op.id} state={fields['state']}")
-        return await self._reload(op.id)
+    async def _withdrawn(self, op: Operation) -> Operation:
+        """An accepted `test.run` an older runner of this device handed to another device (`handed_to`) or took from
+        one (`handed_in`): it is never run or waited for any more, it ends `failed` (`upstream_error`, retryable) with
+        `WITHDRAWN`. One this device handed away is its own session's: the event and the transition tell the hub. One it
+        took belongs to a session of another device: no event and no transition of this device, and no session here
+        waits for its answer (`process`)."""
+        error = {"code": "upstream_error", "retryable": True, "message": WITHDRAWN}
+        answer: dict[str, Any] = {"operation_id": op.id, "status": "failed", "error": error}
+        own = "handed_in" not in (op.checked or {})
+        transition = {"operation_id": op.id, "state": "failed", "error_code": "upstream_error", "retryable": True}
+        return await self._final(
+            op,
+            "failed",
+            answer,
+            error_code="upstream_error",
+            retryable=True,
+            event=own,
+            transition=transition if own else None,
+        )
 
     # -- duplicates ----------------------------------------------------------------------------------------------
 
@@ -1599,19 +1520,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
     async def refresh() -> object:
         return None if inbox is None else await inbox.pull_all()
 
-    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the environment imports the extension points
-    from agent_runner.workvm.service import testruns_for  # noqa: PLC0415
-
-    async def copy_for(_op: Operation, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any] | None:
-        return await handed_runs.copy_for(
-            testruns_for(context),
-            contexts_for(context),
-            service.env.desired,
-            env=service.env,
-            session=session,
-            params=params,
-        )
-
     built = Pipeline(
         service.env,
         client=sync.client,
@@ -1621,6 +1529,5 @@ def pipeline_for(context: Any) -> Pipeline | None:
         notify=finished_notifier(package),
         refresh=refresh,
         sleep=context.host.sleep,
-        copy_for=copy_for,
     )
     return install(context, built)

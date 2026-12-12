@@ -281,6 +281,16 @@ def test_log_of_a_work_vm_job(tool: Tool, hub: HubFake, account: User) -> None:
     refused = tool.run("test", "log", "j-0000000000cc", "--session", session)[1]
     assert (refused["error"], refused["reason"]) == ("not_found", "no_log")
     assert tool.run("test", "log", "j-0000000000dd", "--session", session)[1]["error"] == "not_found"
+    # since the ADR-080 addendum of 2026-12-12 a job names only the size of its output and that it stays on its machine
+    on_machine = {"bytes": 70000, "kept": "machine"}
+    device_event(hub, account, device, "workvm.run", {**run_body("j-0000000000ee"), "log": on_machine}, **place)
+    refused = tool.run("test", "log", "j-0000000000ee", "--session", session)[1]
+    assert (refused["error"], refused["reason"], refused["kept"], refused["bytes"]) == (
+        "not_found",
+        "log_not_kept",
+        "machine",
+        70000,
+    )
     # `session workvm` keeps a job with its log
     assert [run["log"] for run in tool.run("session", "workvm", "--session", session)[1]["runs"] if "log" in run] == [
         log
@@ -334,6 +344,10 @@ def test_log_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     device_event(hub, account, device, "test.run", body("tr-00000000000a"), **place)
     assert tool.run("test", "log", "tr-00000000000a", "--session", session)[1]["reason"] == "no_log"
     assert tool.run("test", "log", "tr-00000000000b", "--session", session)[1]["error"] == "not_found"
+    # a run since the ADR-080 addendum of 2026-12-12: the hub keeps no full log, the command says so
+    device_event(hub, account, device, "test.run", final("tr-00000000000c", {"bytes": 9, "kept": "nowhere"}), **place)
+    refused = tool.run("test", "log", "tr-00000000000c", "--session", session)[1]
+    assert (refused["error"], refused["reason"], refused["kept"]) == ("not_found", "log_not_kept", "nowhere")
     del logs_of(hub)[forged_log["object_id"]]
     assert tool.run("test", "log", forged, "--session", session)[1]["hub_error"] == "not_found"
 
@@ -342,7 +356,14 @@ def test_contract_check_of_the_body() -> None:
     assert testruns.parse_run(body()) is not None
     log = {"object_id": uuid7(), "bytes": 10, "stored_bytes": 4, "truncated": True}
     assert testruns.parse_run(final("tr-000000000001", log)) is not None
+    # the log reference since the ADR-080 addendum of 2026-12-12: the size and where the output is kept
+    for kept in ("machine", "nowhere"):
+        assert testruns.parse_run(final("tr-000000000001", {"bytes": 10, "kept": kept})) is not None
     for bad in (
+        body(log={"bytes": 10, "kept": "hub"}),
+        body(log={"bytes": -1, "kept": "nowhere"}),
+        body(log={"bytes": 10}),
+        body(log={"bytes": 10, "kept": "nowhere", "stored_bytes": 10}),
         body(run_id="tr-1"),
         body(kind="perf"),
         body(state="done"),

@@ -7,9 +7,9 @@
   `restore_failures`, `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`,
   ADR-791).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
-  `uploads`, `uploaded`, `finish_object`, `retry_upload`, `restart_upload`, `delete_object`, `cache_rows`), and the
-  logs of test runs and work VM jobs (`kind` `log`, KOR-43, ADR-080 section 3; `objects_of_task` lists only
-  checkpoints).
+  `uploads`, `uploaded`, `finish_object`, `retry_upload`, `delete_object`, `cache_rows`), and the
+  logs of test runs and work VM jobs an older runner sealed (`kind` `log`, KOR-43; since the ADR-080 addendum of
+  2026-12-12 none is sealed or sent, `Checkpointer.upload` refuses them; `objects_of_task` lists only checkpoints).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
   (`involvement_work`, `pull_of_branch`, `read_before`, `involvement_state`).
@@ -540,14 +540,6 @@ async def finish_object(conn: AsyncConnection[Any], object_id: str, state: str, 
 async def retry_upload(conn: AsyncConnection[Any], object_id: str, next_at: datetime) -> None:
     await conn.execute(
         "UPDATE runner.context_object SET attempts = attempts + 1, next_at = %s WHERE object_id = %s",
-        (next_at, object_id),
-    )
-
-
-async def restart_upload(conn: AsyncConnection[Any], object_id: str, next_at: datetime) -> None:
-    """Upload the object again from its first chunk (the hub dropped the interrupted upload of a log)."""
-    await conn.execute(
-        "UPDATE runner.context_object SET uploaded = 0, attempts = attempts + 1, next_at = %s WHERE object_id = %s",
         (next_at, object_id),
     )
 

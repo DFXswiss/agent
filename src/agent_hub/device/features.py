@@ -78,8 +78,8 @@ only for a device that announced it, decides again for the live sessions of a de
 time (`agent_hub.models.access.adopt`), and answers `child_access` only to such a device (the parser of an older
 runner refuses unknown fields of that answer).
 
-`ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
-a CI check of a device short of room only to such a device (`agent_hub.handover.target`).
+`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; since the
+ADR-631 addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it.
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
@@ -126,7 +126,7 @@ PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 CI_CHECKS = "ci.checks"
-"""The runner has a CI area that runs checks: the hub hands CI checks only to such a device (ADR-631 section 8)."""
+"""The runner has a CI area that runs checks (module docstring)."""
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 TELEGRAM = "telegram"

@@ -56,9 +56,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
-            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
-            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire);"
+            " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
             " live rows move to context_object_removed",
         ),
         "context_chunk": (
@@ -351,8 +350,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_handover": (
             "record",
-            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
-            " after it ended (KONZEPT E-66; the writer has no DELETE)",
+            "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
+            " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

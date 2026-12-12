@@ -398,8 +398,7 @@ def result_event(kit_: OKit, seq: int, label: str, body: dict[str, Any], ref: st
 
 def test_verified_result_events_are_kept_once_per_author_and_the_first_counts(rig: Rig) -> None:
     """One row per operation and author (migration `0080_operation_result_per_event`): a second result of the same
-    device is dropped, so the rows of an operation stay bounded; another device's result is kept beside it (the forged
-    first result of `test_handed_runs.py`)."""
+    device is dropped, so the rows of an operation stay bounded; another device's result is kept beside it."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)

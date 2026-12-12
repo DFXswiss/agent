@@ -505,10 +505,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_handover": (
             "kept",
-            "never deleted (ON DELETE RESTRICT); the state only moves forward (booked, running, ended or gone),"
-            " started_at, the outcome and the cancel are set once; every step of a device is audited (ci.handover,"
-            " ci.handover_reported, ci.handover_cancelled), a stale one ends as gone by handover.expire"
-            " (0105_handed_runs, handover/checks.py)",
+            "never deleted (ON DELETE RESTRICT); no row is written or changed any more since the ADR-631 addendum"
+            " of 2026-12-12 (0105_handed_runs); the rows written before stay as they are",
         ),
         "central_certificate": (
             "kept",

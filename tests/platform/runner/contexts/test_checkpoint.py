@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -447,6 +448,24 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
         ck.contexts.cache.remove(obj.object_id)
         assert await worker.upload(obj) == "refused"
         assert any("code=chunk_missing" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_log_an_older_runner_sealed_is_never_sent(rig: Rig) -> None:
+    """ADR-080, addendum of 2026-12-12: the hub stores no full log. A log an older runner sealed into the cache before
+    the update ends `refused` without any request to the hub."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await taken(ck, sid) == "taken"
+        [obj] = await objects(ck)
+        requests = list(ck.hub.targets)
+        assert await worker.upload(replace(obj, kind="log")) == "refused"
+        assert ck.hub.targets == requests
+        assert (await objects(ck))[0].state == "refused"
+        assert any("upload_skipped code=log_not_kept kind=log" in line for line in ck.lines)
 
     run(rig, body)
 

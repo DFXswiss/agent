@@ -84,7 +84,9 @@ class ChunkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     session_id: Uuid7
     ct: str
-    kind: Literal["context", "log", "workspace"] = "context"
+    kind: Literal["context"] = "context"
+    """Only a checkpoint: the hub stores no log and no workspace copy (owner decision of 2026-12-12, ADR-080 and
+    ADR-631 addenda); `log` and `workspace` are refused `400 request_invalid` at `/kind`."""
     size: int | None = Field(default=None, ge=1, le=MAX_SAFE)
     """The sealed bytes of the whole object (its manifest's `size`): an object declared above its limit is refused at
     its first chunk (`store.put_chunk`)."""
@@ -197,8 +199,6 @@ def _limits(context: HubContext) -> store.Limits:
         max_object_bytes=config.context_max_object_bytes,
         org_bytes=config.context_org_bytes,
         keep=config.context_keep,
-        log_org_bytes=config.log_org_bytes,
-        log_max_object_bytes=config.log_max_object_bytes,
     )
 
 
@@ -244,7 +244,6 @@ async def put_chunk(
                 ct=ct,
                 now=now,
                 limits=limits,
-                kind=body.kind,
                 size=body.size,
             ),
         )
@@ -262,7 +261,7 @@ def _record_refusal(context: HubContext, device: UUID, refused: store.QuotaRefus
 @router.post("/v1/device/contexts/{object}/commit", auth="device", right="device:session")
 async def post_commit(context: Context, principal: ActiveDevice, object: str, body: CommitRequest) -> dict[str, Any]:
     object_id = path_id(object)
-    now, keep, log_keep = context.clock(), context.config.context_keep, context.config.log_keep
+    now, keep = context.clock(), context.config.context_keep
     return await _device_work(
         context,
         principal,
@@ -275,7 +274,6 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
             sig=body.sig,
             now=now,
             keep=keep,
-            log_keep=log_keep,
         ),
     )
 
@@ -286,7 +284,7 @@ async def get_object(context: Context, principal: ActiveDevice, object: str) -> 
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: store.get_object(connection, view, object_id, device),
+        lambda connection, view, _device: store.get_object(connection, view, object_id),
         read=True,
     )
 
@@ -302,7 +300,7 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: store.get_chunk(connection, view, object_id, number, device),
+        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
         read=True,
     )
 

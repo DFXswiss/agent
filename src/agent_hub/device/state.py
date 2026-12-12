@@ -78,11 +78,6 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "capacity_move": lambda: OMIT,  # ADR-631: only behind the gate `AGENT_HUB_CAPACITY_MOVE` (`agent_hub.capacity`)
     "queue_move": lambda: OMIT,  # ADR-953: always provided by `agent_hub.capacity` (the move of a stuck work start)
     "outside_claims": lambda: OMIT,  # ADR-775 section 3: only with that gate and a log login (`agent_hub.loki`)
-    "handed_runs": lambda: OMIT,  # ADR-631 section 8: only while runs are handed to the device (`agent_hub.handover`)
-    "ci_handovers": lambda: OMIT,  # ADR-631 section 8: only while CI checks are handed to the device
-    "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away
-    "handed_runs_out": lambda: OMIT,  # ADR-631 section 8: only while runs the device handed away ended lately
-    "handover_room": lambda: OMIT,  # ADR-631 section 8: only while a short device may hand a CI check over
 }
 """The fields sections provide, with the value of a field no area provides."""
 

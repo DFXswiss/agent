@@ -373,16 +373,15 @@ class HubConfig:
     """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
     the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
     on a device with room (`agent_hub.operations.placement.device_for`, called by
-    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`,
-    and hands a `test.run` or a CI check of a device short of room to a device with room (`agent_hub.handover`), so a
-    device state may list `handed_runs`, `ci_handovers` and `handover_room` (default `0`: no release is asked and no
-    operation refused, every child starts on its parent's device, every run and check stays on its session's device,
-    and an open mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its
-    prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
-    completes the move of a session released before - so switching the gate off strands no mark; a run or check handed
-    before the gate went off still ends on its target). Except the queue rule of ADR-953 (`agent_hub.capacity.stuck`):
-    whatever the gate says it asks for the release of a task whose work VM start is stuck, computes the room after a
-    turn it flagged and lists its own release requests to the device, and every device state carries `queue_move`."""
+    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`
+    (default `0`: no release is asked and no operation refused, every child starts on its parent's device, and an open
+    mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its prompts for
+    the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which completes
+    the move of a session released before - so switching the gate off strands no mark). A test run or a CI check is
+    never handed to another device, whatever the gate says (ADR-631, addendum of 2026-12-12). Except the queue rule of
+    ADR-953 (`agent_hub.capacity.stuck`): whatever the gate says it asks for the release of a task whose work VM start
+    is stuck, computes the room after a turn it flagged and lists its own release requests to the device, and every
+    device state carries `queue_move`."""
     features: feature_file.Switches = feature_file.OFF
     """The feature switches of this hub's environment, from the versioned file `agent_hub/features.json` and the
     host of `AGENT_HUB_PUBLIC_URL` (ADR-906 section 11, `agent_hub.features`); a configuration built without the file

@@ -507,9 +507,13 @@ class Checkpointer:
 
     async def upload(self, obj: StoredObject) -> str:
         """`committed`, `retry`, `refused` or `expired` (see the module docstring); a checkpoint above the limit a
-        refusal of the same session named before is not sent (`ContextEnv.object_limits`)."""
+        refusal of the same session named before is not sent (`ContextEnv.object_limits`). A log an older runner sealed
+        is never sent: the hub stores no full log (ADR-080, addendum of 2026-12-12); it ends `refused` and leaves the
+        cache."""
+        if obj.kind != "context":
+            return await self._finish(obj, "refused", f"upload_skipped code=log_not_kept kind={obj.kind}")
         limit = self.env.object_limits.get(obj.session_id)
-        if obj.kind == "context" and limit is not None and obj.bytes > limit:
+        if limit is not None and obj.bytes > limit:
             return await self._finish(
                 obj, "refused", f"upload_skipped code=quota_exceeded bytes={obj.bytes} limit={limit}"
             )
@@ -528,8 +532,6 @@ class Checkpointer:
                 if data is None:
                     return await self._finish(obj, "refused", "upload_refused code=chunk_missing")
                 body: dict[str, object] = {"session_id": obj.session_id, "ct": b64u_encode(data)}
-                if obj.kind == "log":
-                    body["kind"] = "log"
                 if declared:
                     body["size"] = int(obj.manifest["size"])
                 await env.hub.request("PUT", f"/v1/device/contexts/{oid}/chunks/{index}", body)
@@ -550,23 +552,14 @@ class Checkpointer:
             if _expired(refused, commit=commit, started=started):
                 return await self._expired(obj, refused.code)
             learned = _object_limit(refused)
-            if obj.kind == "context" and learned is not None:
+            if learned is not None:
                 env.object_limits[obj.session_id] = learned
             return await self._finish(obj, "refused", f"upload_refused code={refused.code}")
         return await self._finish(obj, "committed", "checkpoint_committed")
 
     async def _expired(self, obj: StoredObject, code: str) -> str:
-        """The hub dropped the interrupted upload: the object stays local, the session's checkpoint is due again; a log
-        (it cannot be taken again) is uploaded again from its first chunk under the same ID (its manifest is still
-        valid)."""
+        """The hub dropped the interrupted upload: the object stays local, the session's checkpoint is due again."""
         env = self.env
-        if obj.kind == "log":
-            async with env.sessions.transaction() as conn:
-                await store.restart_upload(
-                    conn, obj.object_id, env.now() + timedelta(seconds=retry_delay(obj.attempts))
-                )
-            env.line(f"upload_expired code={code} object_id={obj.object_id} session_id={obj.session_id} again=1")
-            return "expired"
         async with env.sessions.transaction() as conn:
             await store.finish_object(conn, obj.object_id, "refused", env.now())
             await store.mark_due(

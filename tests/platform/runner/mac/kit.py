@@ -132,7 +132,6 @@ class MacWorld:
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[MacWorld], Any] | None = None
     exhausted: set[str] = field(default_factory=set)
-    capture: Any = None
     offers: list[tuple[str, str]] = field(default_factory=list)
     """The screens offered (box name, problem) while a box waits for a click in Setup Assistant."""
     offer_error: Exception | None = None
@@ -277,7 +276,6 @@ class MacWorld:
             sleep=sleep,
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
-            capture=world.capture,
             offer_screen=offer_screen,
         )
 
