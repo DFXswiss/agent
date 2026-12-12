@@ -64,7 +64,9 @@ companion change for ADR-072 and ADR-111 §1.
     | every other tool (other MCP servers, a tool of a later Claude Code) | nothing | - |
 
     A kept value is reduced by its key: a path at most 4096 characters, a URL 2048, a command only its program name,
-    any other text its first line at most 256; a number, a flag, a list of at most 20 short texts.
+    any other text its first line at most 256; a number, a flag. A list only under `allowed_domains`/`blocked_domains`
+    of `WebSearch` (at most 20 domains, each its first line); a command given as a list keeps at most the program name
+    of its first item, every other key no list - so no list of scripts or other free text travels.
   - `input_summary`: the first path, pattern, URL, query, type, description or command of the facts (≤ 256).
   - `result_summary`: empty for a successful call - its result is the file read, the lines found or a command's output.
     A failed call keeps only what cannot quote output, a file or a page: a built-in file tool (`Read`, `Write`,

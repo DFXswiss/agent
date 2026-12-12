@@ -232,6 +232,36 @@ def test_each_kept_value_is_reduced_by_its_key() -> None:
     assert cf.input_facts("Grep", odd) == {"-n": True, "offset": -3}
 
 
+@pytest.mark.parametrize("tool", ["Bash", "mcp__platform__workvm_exec"])
+def test_a_command_given_as_a_list_keeps_at_most_the_program_name(tool: str) -> None:
+    script = [f"python -c '{SECRET}'", f"echo {SECRET}"]
+    facts = cf.input_facts(tool, {"command": script})
+    assert facts == {"command": "python", "command_lines": 2}  # the list's items are counted, never kept
+    assert SECRET not in json.dumps(cf.tool_record("t", tool, {"command": script}, "", is_error=False, duration_ms=1))
+    assert cf.input_facts(tool, {"command": ["A=1 make", "x"]}) == {"command_lines": 2}  # no plain program name
+    assert cf.input_facts(tool, {"command": []}) == {"command_lines": 0}
+    assert cf.input_facts(tool, {"command": [3, "git"]}) == {"command_lines": 2}
+
+
+def test_a_list_is_kept_only_under_a_list_key() -> None:
+    """Free text in a list - descriptions, patterns, paths, queries - is no fact: only the domains of WebSearch keep a
+    list."""
+    keys = (
+        ("Bash", "description"),
+        ("Grep", "pattern"),
+        ("Read", "file_path"),
+        ("WebSearch", "query"),
+        ("WebFetch", "url"),
+        ("Task", "description"),
+        ("mcp__platform__browser_type", "target"),
+    )
+    for tool, key in keys:
+        assert key not in cf.input_facts(tool, {key: [SECRET, "b"]})
+    assert cf.input_facts("WebSearch", {"blocked_domains": ["a.example", "b.example"]}) == {
+        "blocked_domains": ["a.example", "b.example"]
+    }
+
+
 @pytest.mark.parametrize(
     ("command", "kept"),
     [

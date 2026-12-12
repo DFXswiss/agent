@@ -19,8 +19,10 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
   (``_value``): a path at most ``PATH_CHARS`` characters, a URL ``URL_CHARS``, a shell command only its program name
   (``program``: the first whitespace-separated word, at most ``PROGRAM_CHARS`` characters, and only when it is a plain
   word of ``PROGRAM_RE`` - else nothing; ``command_lines`` counts its lines), so no code of a command travels, also not
-  a one-line script; any other text its first line at most ``TEXT_CHARS``; a number, a flag, a list of at most
-  ``LIST_ITEMS`` short texts.
+  a one-line script; any other text its first line at most ``TEXT_CHARS``; a number, a flag. A list is kept only
+  under a key of ``LIST_KEYS`` (the domains of ``WebSearch``: at most ``LIST_ITEMS`` texts, each its first line); a
+  command key keeps of a list at most the program name of its first item, every other key nothing - so no list of
+  free text (a list of scripts under ``command``) travels.
   Content an input carries - ``content`` of ``Write``, ``old_string``/``new_string`` of ``Edit``, ``edits``,
   ``new_source``, ``todos``, a prompt, the ``params`` of an operation - is replaced by a count (``COUNTS``:
   ``content_lines``, ``old_lines``, ``new_lines``, ``edits``, ``source_lines``, ``todos``, ``questions``). A tool not
@@ -100,6 +102,8 @@ TOOL_KEYS = ("tool_use_id", "name", "is_error", "duration_ms")
 PATH_KEYS = frozenset({"file_path", "notebook_path", "path", "cwd"})
 URL_KEYS = frozenset({"url"})
 COMMAND_KEYS = frozenset({"command"})
+LIST_KEYS = frozenset({"allowed_domains", "blocked_domains"})
+"""The only keys whose list is kept (each item its first line): domain names, no free text."""
 
 FACTS: Mapping[str, tuple[str, ...]] = {
     "Read": ("file_path", "offset", "limit", "pages"),
@@ -289,14 +293,24 @@ def _text(key: str, value: str) -> str | None:
 
 
 def _value(key: str, value: object) -> object | None:
-    """The fact a kept key carries, None when its value is no fact (an object, a long list, a float)."""
+    """The fact a kept key carries, None when its value is no fact (an object, a list outside ``LIST_KEYS``, a long
+    list, a float)."""
     if isinstance(value, bool):
         return value
     if type(value) is int:
         return value if -MAX_COUNT <= value <= MAX_COUNT else None
     if isinstance(value, str):
         return _text(key, value)
-    if isinstance(value, list) and len(value) <= LIST_ITEMS and all(isinstance(item, str) for item in value):
+    return _list(key, value) if isinstance(value, list) else None
+
+
+def _list(key: str, value: list[Any]) -> object | None:
+    """The fact of a list: under a command key the program name of its first item (never the further items), under a
+    key of ``LIST_KEYS`` its short texts, else nothing."""
+    if key in COMMAND_KEYS:
+        first = value[0] if value else None
+        return program(first) if isinstance(first, str) else None
+    if key in LIST_KEYS and len(value) <= LIST_ITEMS and all(isinstance(item, str) for item in value):
         return [first_line(item, TEXT_CHARS) for item in value]
     return None
 
