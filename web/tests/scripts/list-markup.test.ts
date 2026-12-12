@@ -117,6 +117,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
   },
+  'src/ui/pulls/Responsible.tsx': {
+    count: 1,
+    reason:
+      'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
+      'counted line), only on request',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
@@ -266,12 +272,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
-  'src/ui/composer/DeviceChoice.tsx': {
-    count: 2,
-    reason:
-      'native <option>s of the devices assigned to one workgroup (administrative assignments, as GET ' +
-      '/v1/workgroups/{wg}) and of the live VMs of one device (bounded by its VM limit)',
-  },
   'src/ui/screens/devices/DeviceCard.tsx': {
     count: 2,
     reason:
@@ -398,6 +398,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the org workgroups with their access (the invited accounts are a Picker)',
   },
   'src/ui/screens/devices/AddDevice.tsx': { count: 1, reason: 'the org workgroups as checkboxes' },
+  'src/ui/screens/devices/DevicesScreen.tsx': {
+    count: 1,
+    reason:
+      'the retired org devices an admin must still remove (ADR-1006): at most RETIRED_SHOWN (5) at a time, the rest ' +
+      'counted; each removal shows the next',
+  },
   'src/ui/screens/devices/dialogs.tsx': {
     count: 1,
     reason: 'native <option>s of the org workgroups (the candidates are a Picker)',

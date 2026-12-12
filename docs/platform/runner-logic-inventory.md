@@ -801,6 +801,7 @@ covers that.
 | `src/agent_guest/apisock.py` | none - local socket transport |
 | `src/agent_guest/attach.py` | none - ssh/tmux mechanics |
 | `src/agent_guest/authguard.py` | GU-08 |
+| `src/agent_guest/bootkey.py` | none - draws the guest's boot key and opens items sealed to it (crypto, ADR-538 section 3) |
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
@@ -1103,6 +1104,8 @@ covers that.
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
+| `src/agent_runner/github/label_ci.py` | none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing |
+| `src/agent_runner/github/label_names.py` | none - tells whether a label list or a request names the label `ci` (facts for the hub) |
 | `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44 |
 | `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45 |
 | `src/agent_runner/github/listing.py` | GA-46 |
@@ -1154,6 +1157,9 @@ covers that.
 | `src/agent_runner/handover/runs.py` | EA-01, EA-02, SE-45 |
 | `src/agent_runner/hardware.py` | none - reports name proposal |
 | `src/agent_runner/host.py` | none - host injection seams |
+| `src/agent_runner/hostbridge/__init__.py` | none - package docstring only |
+| `src/agent_runner/hostbridge/answer.py` | none - verifies and opens the laptop bridge's sealed answer (crypto, format: the header names this operation, the author is the task owner or the owner's agent in the verified log, the signature and the workgroup key) and checks the result against the type's contract (format); the hub decided the use (ADR-904 stage S4a, rule E-76) |
+| `src/agent_runner/hostbridge/executors.py` | none - carries out `host.exec` and `host.file`: relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound) |
 | `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound) |
 | `src/agent_runner/identity.py` | CR-54 |
 | `src/agent_runner/inbox/__init__.py` | none - empty file |
@@ -1223,6 +1229,8 @@ covers that.
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
 | `src/agent_runner/mail/oauth.py` | none - carries out what the hub decides (ADR-904 S2c): the hub decides each use of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, rule E-62: never a platform runner device) and the write-back of a rotated refresh token; the device writes once and never retries (a failed write keeps the documented residual), caches and schedules nothing; the public-address check protects the device (zero trust), the token timeout is transport; the device classifies a failure as retryable or not like every executor (CR-42), it repeats nothing itself |
 | `src/agent_runner/mail/reader.py` | CR-42 |
+| `src/agent_runner/mail/rules.py` | none - the rules between the fields of the writing mail operations (format, bound: at most 50 recipients, the schema's own bound) |
+| `src/agent_runner/mail/writer.py` | none - carries out `mail.draft`, `mail.send` and `mail.label` of the central executor after the hub decided the use (`mail.use`, rule E-76: `mailboxes.use`); the folder by its special-use flag, else its usual name, reads the mailbox, which only the executing side may (content the hub must not read, E-76); `TIMEOUT_SECONDS` transport |
 | `src/agent_runner/metrics/__init__.py` | none - empty file |
 | `src/agent_runner/metrics/counters.py` | CT-37 |
 | `src/agent_runner/metrics/cpu.py` | none - measures the CPU of every VM and reports it (physics, format) |
@@ -1282,6 +1290,7 @@ covers that.
 | `src/agent_runner/operations/drain.py` | SE-51 |
 | `src/agent_runner/operations/executors.py` | SE-48 |
 | `src/agent_runner/operations/extensions.py` | SE-42 |
+| `src/agent_runner/operations/hold.py` | none - carries out the hub's hold of a send for the owner's confirmation (ADR-904 decision 8, the one reading for `telegram.send` and `mail.send`): acts when the hub says so and asks again after the hub's `retry_after_seconds`, `decision_missing` without the hub's schedule (rule E-76); `MAX_ASK_AGAIN` is the contract's bound (format, bound) |
 | `src/agent_runner/operations/journal.py` | SE-33 |
 | `src/agent_runner/operations/pipeline.py` | EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51 |
 | `src/agent_runner/operations/records.py` | SE-50 |
@@ -1420,6 +1429,7 @@ covers that.
 | `src/agent_runner/session_api/journal.py` | AS-03 |
 | `src/agent_runner/sessions/__init__.py` | none - empty |
 | `src/agent_runner/sessions/agent_name.py` | none - formatting rule only |
+| `src/agent_runner/sessions/bootkey.py` | none - reads the public boot key of a session start answer (format, ADR-538 section 3) |
 | `src/agent_runner/sessions/clip.py` | SE-22 |
 | `src/agent_runner/sessions/consume.py` | SE-24 |
 | `src/agent_runner/sessions/consumers.py` | none - verified event storage |
@@ -1535,7 +1545,7 @@ covers that.
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport) |
 | `src/agent_runner/vaultuse/telegram.py` | none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off |
-| `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, `decision_missing` without the hub's schedule) |
+| `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, through `operations/hold.py`, `decision_missing` without the hub's schedule) |
 | `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
 | `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
 | `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76; `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |

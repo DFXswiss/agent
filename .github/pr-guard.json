@@ -1,5 +1,6 @@
 {
   "schema": "pr-guard/v1",
+  "public_ci_on_github": true,
   "a38": {
     "enforce": [
       "develop"
@@ -33,12 +34,14 @@
     ],
     "ignored_workflows": [
       ".github/workflows/ci-after-review-1.yml",
+      ".github/workflows/ci-cancel-nothing.yml",
       ".github/workflows/ci-cancel-platform-pr-check.yml",
       ".github/workflows/ci-cancel-platform-runner.yml",
       ".github/workflows/ci-cancel-platform-static.yml",
       ".github/workflows/ci-cancel-platform-web-e2e.yml",
       ".github/workflows/ci-cancel-platform-web.yml",
-      ".github/workflows/ci-cancel-test.yml"
+      ".github/workflows/ci-cancel-test.yml",
+      ".github/workflows/ci-cancel.yml"
     ],
     "required_checks": {
       ".github/workflows/platform-pr-check.yml": [

@@ -244,7 +244,7 @@ def test_a_guest_without_adr_631_sees_device_short_as_upstream_error(rig: Rig) -
         await k.instruct(sid, ALICE)
         group = {"type": "workvm.request", "state": "failed", "error_code": "device_short", "count": 1}
         found: list[object] = []
-        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631"]), ("0.7.0", [])):
+        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631", "HOST-BRIDGE"]), ("0.7.0", [])):
             async with k.env.pool.connection() as conn:
                 await conn.execute(
                     "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, changes)
@@ -253,6 +253,28 @@ def test_a_guest_without_adr_631_sees_device_short_as_upstream_error(rig: Rig) -
             groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
             found.append(groups[0]["error_code"])
         assert found == ["upstream_error", "device_short", "upstream_error"]
+
+    analysis(rig, body)
+
+
+def test_a_guest_without_adr_983_sees_label_forbidden_as_params_invalid(rig: Rig) -> None:
+    """`subagents.guest_features.LABELS`: a guest without the change ADR-983 knows no `label_forbidden`; one with it
+    reads the code as it is."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        await k.instruct(sid, ALICE)
+        group = {"type": "github.update_pull_request", "state": "rejected", "error_code": "label_forbidden", "count": 1}
+        found: list[object] = []
+        for changes in (["ADR-631", "HOST-BRIDGE"], ["ADR-631", "HOST-BRIDGE", "ADR-983"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", ("0.33.0", changes)
+                )
+            hub.raw["operations"] = (200, {"groups": [dict(group)], "truncated": False})
+            groups = (await k.ok(sid, "list_workgroup_operations", {"group_by": "type"}))["groups"]
+            found.append(groups[0]["error_code"])
+        assert found == ["params_invalid", "label_forbidden"]
 
     analysis(rig, body)
 

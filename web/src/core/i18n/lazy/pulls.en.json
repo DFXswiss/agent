@@ -1,6 +1,6 @@
 {
   "title": "Pull requests of {wg}",
-  "intro": "The pull requests linked to the tasks of this workgroup, with their state read fresh from GitHub.",
+  "intro": "The open pull requests linked to the tasks of this workgroup, with the state the platform keeps; a state that is not current is read fresh from GitHub in the background.",
   "levels": "Workgroups",
   "wg.unnamed": "Unnamed workgroup",
   "screen.loading": "Loading…",
@@ -8,7 +8,7 @@
   "loading": "Loading the pull requests…",
   "load-failed": "The pull requests could not be loaded: {reason}",
   "reload": "Try again",
-  "empty": "No pull request is linked to a task of this workgroup yet.",
+  "empty": "No open pull request is linked to a task of this workgroup.",
   "empty.task": "No pull request is linked to this task yet.",
   "line.more": "{count} more – all in the task",
   "unavailable": "Pull request (details unavailable)",
@@ -27,6 +27,7 @@
   "state.missing": "Not readable",
   "state.failed": "The state could not be read: {reason}",
   "state.failed.short": "State not readable",
+  "kept.updating": "Updating…",
   "missing.not_found": "GitHub does not know this pull request.",
   "missing.repo_not_accessible": "The GitHub account does not reach this repository.",
   "missing.repo_not_allowed": "The repository is not on the workgroup's repository list.",
@@ -144,5 +145,17 @@
   "auto-merge.invalid.checks": "At most 20 check names, each without spaces at its start or end.",
   "auto-merge.invalid.quietMinutes": "Enter a whole number from 0 to 1440.",
   "auto-merge.save": "Save",
-  "auto-merge.saved": "Saved."
+  "auto-merge.saved": "Saved.",
+  "responsible.none": "No task of the workgroups you read is linked to this pull request.",
+  "responsible.others": "Tasks of other workgroups that took part",
+  "responsible.others.more": "Further tasks of other workgroups that took part: {count}. Their workgroups show them.",
+  "responsible.person.assignee": "Responsible: {name} (assignee)",
+  "responsible.person.opener": "Responsible: {name} (opened the task)",
+  "responsible.title": "Responsible",
+  "responsible.member": "a member of the organization",
+  "responsible.copy-id": "Copy the person's ID",
+  "responsible.unresolved.older_hub": "The platform does not name the responsible person yet (an older version). Please report this.",
+  "responsible.unresolved.assignee_unresolved": "The task's assignee is not a member of the organization. Please report this.",
+  "responsible.unresolved.opener_unresolved": "Who opened the task could not be determined. Please report this.",
+  "responsible.unresolved.task_unread": "The task's details were not part of the answer. Please report this."
 }

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/device.retire.json",
+  "title": "audit detail device.retire",
+  "description": "detail of audit rows with action device.retire: a platform operator (actor_id) retired the device (device_id, target) for good with POST /v1/platform/devices/{device}/retire (ADR-1006); org_id is the owning organization of an org device, null for a platform device. kind is the device's kind, state_before its state before the retirement (it is removed afterwards), vms the VM rows marked deleted, requests the open device requests failed and dfx_keys the DFX keys of the device revoked in the same transaction. Written only by the first retirement; a repeat writes no row. The operator's reason stays on the device row (device.retire_reason) and is never part of the detail. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "$ref": "../common.json#/$defs/device_kind"
+    },
+    "state_before": {
+      "type": "string",
+      "description": "the device state before the retirement",
+      "enum": [
+        "pending_certification",
+        "active",
+        "decertified"
+      ]
+    },
+    "vms": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "requests": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "dfx_keys": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "kind",
+    "state_before",
+    "vms",
+    "requests",
+    "dfx_keys"
+  ],
+  "additionalProperties": false
+}

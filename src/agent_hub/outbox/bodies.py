@@ -97,6 +97,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.context_fact",
     "vault.ssh",
     "vault.telegram",
+    "mail.write",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -136,6 +137,8 @@ OPERATION_ERROR_CODES = (
     "mode_not_instructed",
     "mode_needs",
     "device_short",
+    "host_offline",
+    "label_forbidden",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -217,6 +220,8 @@ OperationErrorCode = Literal[
     "mode_not_instructed",
     "mode_needs",
     "device_short",
+    "host_offline",
+    "label_forbidden",
 ]
 
 
@@ -992,6 +997,19 @@ class MailRead(Strict):
     result: Literal["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"]
 
 
+class MailWrite(Strict):
+    """`mail.write` (ADR-904 stage S2a): a session drafted, sent or labelled mail in a mailbox - which of the three,
+    the number of recipients and the outcome, never an address, the subject, the body, a flag or a folder."""
+
+    operation_id: Uuid7
+    owner_id: Uuid7
+    action: Literal["draft", "send", "label"]
+    recipients: Annotated[int, Field(ge=0, le=50)]
+    result: Literal[
+        "ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout", "hub_unreachable"
+    ]
+
+
 class DfxRead(Strict):
     """`dfx.read` (ADR-110 section 6): a session queried the DFX debug endpoint - table, a filter summary of columns
     and operators, the number of rows and the outcome, never a value."""
@@ -1163,6 +1181,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.model_switched": ModelSwitched,
     "session.prompt_withdrawn": NoDetail,
     "mail.read": MailRead,
+    "mail.write": MailWrite,
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
     "vault.web_request": VaultWebRequest,
@@ -1226,6 +1245,7 @@ class AuditBody(Strict):
         "session.context_fact",
         "vault.ssh",
         "vault.telegram",
+        "mail.write",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

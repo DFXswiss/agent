@@ -15,6 +15,13 @@ durable `session_ping` row of the session delivered (an unknown ping or one of a
 without marking anything, unless the ID is one of the hub's pings of that session (`404 not_found`, a hub ping is never
 a runner ping; other sessions' pings are not looked at, so a device learns nothing about them). The device is trusted
 for its own sessions here as for every runner-side audit row: nothing ties a runner ping ID to a ping the hub knows.
+
+A read row (`read.*`, a session's read of the platform such as `read.session.get_operation`) goes through the read
+windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): the first read of a key in its window
+(everything the row says except its time) is appended in the push's transaction, so it is committed with the push's
+receipt; an identical read while that window is open writes no row and is counted after the commit, in the window's
+`audit.repeat` row. A session that polls an operation or a subagent therefore leaves one row and a count per 300 s,
+not one row per poll. A push that is rolled back leaves neither a row nor a count.
 """
 
 from __future__ import annotations
@@ -24,10 +31,13 @@ from uuid import UUID
 from agent_hub.audit.agents import session_actor
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.errors import HubError
+from agent_hub.http.readlog import read_key
 from agent_hub.outbox.base import ItemContext, session_on_device
 from agent_hub.outbox.bodies import AuditBody
 
 PING_DELIVERED = "ping.delivered"
+READ_PREFIX = "read."
+"""The reads of a session (`read.session.<tool>`): counted in the read windows of `agent_hub.http.readlog`."""
 RUNNER_PING_KINDS = frozenset({"subagent.finished", "operation.finished"})
 
 
@@ -73,22 +83,30 @@ def handle(item: ItemContext, body: AuditBody) -> None:
     if body.action == PING_DELIVERED:
         _mark_ping(item, body, session)
     actor = None if session is None else session_actor(item.connection, session)
-    append_audit(
-        item.connection,
-        AuditRow(
-            at=item.now,
-            actor_kind="device" if actor is None else actor.kind,
-            actor_id=item.device if actor is None else actor.id,
-            action=body.action,
-            result=body.result,
-            org_id=org,
-            wg_id=wg,
-            task_id=task,
-            session_id=session,
-            device_id=item.device,
-            target_kind=body.target_kind,
-            target_id=body.target_id,
-            detail=body.detail,
-            on_behalf_of=None if actor is None else actor.on_behalf_of,
-        ),
+    row = AuditRow(
+        at=item.now,
+        actor_kind="device" if actor is None else actor.kind,
+        actor_id=item.device if actor is None else actor.id,
+        action=body.action,
+        result=body.result,
+        org_id=org,
+        wg_id=wg,
+        task_id=task,
+        session_id=session,
+        device_id=item.device,
+        target_kind=body.target_kind,
+        target_id=body.target_id,
+        detail=body.detail,
+        on_behalf_of=None if actor is None else actor.on_behalf_of,
     )
+    log = item.push.read_log
+    if log is None or not body.action.startswith(READ_PREFIX):
+        append_audit(item.connection, row)
+        return
+    window, key = log.repeat_window(row), read_key(row)
+    if window is not None or key in item.push.reads:
+        item.later.append(lambda _context: log.count(row, window=window))
+        return
+    stored = append_audit(item.connection, row)
+    item.push.reads.add(key)
+    item.later.append(lambda _context: log.opened(stored))
