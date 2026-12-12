@@ -3,8 +3,10 @@
 
 `client(request)` opens the client of the identity the pre-check resolved (`identity.current`, KOR-47) and turns
 every failure into `CheckFailed`: a missing or refused connection (`NotConnected`, `401`) is `github_not_connected`,
-any other GitHub failure `upstream_error` (a pre-check is not retried; the session may request the operation again;
-an organisation that requires SSO authorisation of the token is named, `ops.SSO_REQUIRED`). `repository(client,
+a `403` of any request in the block what the repository check would answer for it (`reach.forbidden`: the next step
+of an access refusal, the missing permission of a company account's App), any other GitHub failure `upstream_error`
+(a pre-check is not retried; the session may request the operation again; an organisation that requires SSO
+authorisation of the token is named, `ops.SSO_REQUIRED`). `repository(client,
 repo)` is `GET /repos/{repo}` with an access refusal -> `repo_not_accessible` with the one next step
 (`reach.refusal`, KOR-65) and returns the answer (default branch, `html_url`), so the pre-checks need no second
 request for it. `writable(client, repo)` adds where a write goes: the repository itself, or the fork of an identity
@@ -25,12 +27,18 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 
 @asynccontextmanager
 async def client(request: PrecheckRequest) -> AsyncIterator[GitHubClient]:
+    opened: GitHubClient | None = None
     try:
         async with ops.identity_client(request.context, request.operation, identity.current().data()) as opened:
             yield opened
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError as error:
+        # a `403` of a later read (`GET /pulls/{n}` of `github.merge_base`): the same cause and next step as the
+        # repository check, never the general sentence
+        refused = reach.forbidden(opened, request.params.get("repo"), error)
+        if refused is not None:
+            raise refused from None
         if error.kind == "unauthorized":
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
         raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCESS_FAILED) from None

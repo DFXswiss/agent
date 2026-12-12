@@ -642,6 +642,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.fields",
                         "label.profile",
                         "view.profile",
+                        "filter.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -915,9 +916,65 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": [{"type": "integer", "minimum": 0, "maximum": 20}],
             "waited_seconds": [{"type": "integer", "minimum": 0, "maximum": 330}],
             "timed_out": [{"type": "boolean"}],
-            "result": [{"type": "string", "enum": ["ok", "not_found", "upstream_error", "timeout"]}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"],
+                }
+            ],
         },
         "required": ["operation_id", "owner_id", "folder", "count", "waited_seconds", "timed_out", "result"],
+    },
+    "mail.write": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "action": [{"type": "string", "enum": ["draft", "send", "label"]}],
+            "recipients": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "params_invalid",
+                        "rights_denied",
+                        "not_found",
+                        "upstream_error",
+                        "timeout",
+                        "hub_unreachable",
+                    ],
+                }
+            ],
+        },
+        "required": ["operation_id", "owner_id", "action", "recipients", "result"],
+    },
+    "mail.settings": {
+        "properties": {"business": [{"type": "boolean"}], "confirm": [{"type": "boolean"}]},
+        "required": ["business", "confirm"],
+    },
+    "mail.use": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "action": [{"type": "string", "enum": ["draft", "send", "label"]}],
+            "held": [{"type": "boolean"}],
+            "reason": [{"type": "string", "enum": ["workgroup", "owner", "declined", "unconfirmed"]}],
+        },
+        "required": ["operation_id", "action"],
+    },
+    "mail.confirm": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "allow": [{"type": "boolean"}],
+        },
+        "required": ["operation_id", "allow"],
     },
     "model.provider_outside_allowlist": {
         "properties": {
@@ -2719,6 +2776,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.fields",
                         "label.profile",
                         "view.profile",
+                        "filter.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -3134,6 +3192,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "confirm": [{"type": "boolean"}],
         },
         "required": ["sessions", "confirm"],
+    },
+    "mailbox.use": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["operation_id"],
     },
     "vault.use": {
         "properties": {

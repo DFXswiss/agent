@@ -236,11 +236,12 @@ Operation types and parameter examples:
 - `github.create_issue` – open an issue (`body` and `labels` optional); the result names its number and URL:
   `{"type": "github.create_issue", "params": {"repo": "example-org/example-repo", "title": "Login fails on Safari", "body": "Steps to reproduce: …", "labels": ["bug"]}}`
 - `github.update_issue` – close or reopen an issue (`state_reason` only together with `state`), change its title or
-  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`:
+  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`. On a pull request's number
+  it takes `state` alone and closes or reopens the pull request:
   `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
-  `labels` (it never merges, closes or approves):
+  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request):
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
@@ -332,7 +333,8 @@ Operation types and parameter examples:
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you. Never read a mailbox in a work VM and never
-  ask for a mailbox password:
+  ask for a mailbox password. A mailbox that signs in at its provider is read the same way; when the answer says that
+  its owner signs in again, tell the person that command and never try a sign-in yourself:
   `{"type": "mail.find", "params": {"mailbox": "signup", "from": "noreply@example.com", "wait_seconds": 300, "body": true}}`
 - `dfx.debug` – a read-only query of the DFX production database through the debug endpoint, with the debug sign-in
   your task owner released to this workgroup (the tool `dfx_debug` takes the same query): table, select, where,
@@ -414,6 +416,18 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `mail.draft` – store a plain-text draft (`to`, `cc`, `bcc`, `subject`, `body`; no attachments) in the drafts folder
+  of a mailbox released to this workgroup, for its owner to finish:
+  `{"type": "mail.draft", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.send` – send a plain-text mail as the mailbox's owner (at most 50 addresses in `to`, `cc` and `bcc`; no
+  attachments). A personal mailbox writes only in its owner's own tasks; a mailbox whose owner asked to confirm every
+  message answers `pending` until the owner confirmed it (within 15 minutes; the owner sees and decides it with the
+  held Telegram messages, `agent-platform vault held` and `vault decide`): tell the person and do not request it
+  again. Give every send an `idempotency_key`, so a repetition never sends twice:
+  `{"type": "mail.send", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.label` – set or clear flags of one mail of a `mail.find` answer (`add`, `remove`: `seen`, `flagged`,
+  `answered` or a keyword) and/or move it (`move`: `inbox`, `spam`, `archive`, `trash`):
+  `{"type": "mail.label", "params": {"mailbox": "office", "id": "inbox:12", "add": ["seen"], "move": "archive"}}`
 - `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
   (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
   `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most

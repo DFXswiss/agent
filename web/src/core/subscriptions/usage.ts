@@ -16,6 +16,11 @@
 // subscription, person or session row is left out (nothing is shown twice). Per person the hub lists every session
 // that used the subscription in the span (`bySession`, ADR-103 section 5): session and task, whether the caller reads
 // the task's workgroup (then its title may be opened), the first and the last use and the person's tokens in it.
+//
+// Per person across every subscription (`people`, `peopleTotal`; the owner's decision of 2026-12-11) the hub computes
+// the consumption in percent of one subscription's quota (`quotaPercent`: the sum of the person's estimated shares;
+// 100 = one full window of one subscription), its share of everybody's consumption and of everybody's tokens, and the
+// subscriptions the person used as the detail; the page shows them as they come, in the hub's order.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -89,9 +94,42 @@ export interface SubscriptionUsage {
   readonly people: readonly PersonUsage[];
 }
 
+/** One subscription a person used, with the person's figures of it (the detail of a person). */
+export interface PersonSubscription {
+  readonly subscriptionId: string;
+  readonly tokens: number;
+  /** 0..1: the person's share of the tokens on that subscription. */
+  readonly tokenShare: number;
+  /** The person's estimated share of that subscription's quota in percent, null without a measured window. */
+  readonly estimatedPercent: number | null;
+}
+
+/** One person across every subscription of the answer (the owner's decision of 2026-12-11), as the hub computes it. */
+export interface PersonOverall extends UsageFigures {
+  readonly userId: string;
+  /** The consumption in percent of one subscription's quota (100 = one full window of one subscription), null without
+   *  a measured window (always for a chosen span). */
+  readonly quotaPercent: number | null;
+  /** 0..1: the person's share of everybody's consumption, null with `quotaPercent` null. */
+  readonly quotaShare: number | null;
+  /** 0..1: the person's share of everybody's tokens. */
+  readonly tokenShare: number;
+  /** The subscriptions the person used, the largest estimated share first. */
+  readonly subscriptions: readonly PersonSubscription[];
+}
+
+/** The figures of every person together. */
+export interface PeopleTotal extends UsageFigures {
+  readonly people: number;
+  readonly quotaPercent: number | null;
+}
+
 export interface UsageAnswer {
   readonly period: UsagePeriod;
   readonly subscriptions: readonly SubscriptionUsage[];
+  /** The people, the most consumed first (the hub's order). */
+  readonly people: readonly PersonOverall[];
+  readonly peopleTotal: PeopleTotal;
 }
 
 const time = (value: unknown): number | null => {
@@ -196,11 +234,57 @@ function subscription(value: unknown): SubscriptionUsage | null {
   };
 }
 
-/** The checked answer (module comment). */
+/** A consumption in percent of one subscription's quota: a number of at least 0 or null; undefined when malformed. */
+function quota(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function personSubscription(value: unknown): PersonSubscription | null {
+  if (!isRecord(value) || typeof value.subscription_id !== 'string') return null;
+  const tokens = count(value.tokens);
+  const tokenShare = share(value.token_share, 1);
+  const estimated = value.estimated_percent === null ? null : share(value.estimated_percent, 1000);
+  if (tokens === null || tokenShare === null || (value.estimated_percent !== null && estimated === null)) return null;
+  return { subscriptionId: value.subscription_id, tokens, tokenShare, estimatedPercent: estimated };
+}
+
+function personOverall(value: unknown): PersonOverall | null {
+  if (!isRecord(value) || typeof value.user_id !== 'string' || !Array.isArray(value.subscriptions)) return null;
+  const found = figures(value);
+  const quotaPercent = quota(value.quota_percent);
+  const quotaShare = value.quota_share === null ? null : share(value.quota_share, 1);
+  const tokenShare = share(value.token_share, 1);
+  if (found === null || quotaPercent === undefined || tokenShare === null) return null;
+  if (value.quota_share !== null && quotaShare === null) return null;
+  // a malformed subscription of the detail is left out, as a malformed person is (module comment)
+  const subscriptions = value.subscriptions.flatMap((item) => {
+    const use = personSubscription(item);
+    return use === null ? [] : [use];
+  });
+  return { ...found, userId: value.user_id, quotaPercent, quotaShare, tokenShare, subscriptions };
+}
+
+function peopleTotal(value: unknown): PeopleTotal | null {
+  if (!isRecord(value)) return null;
+  const found = figures(value);
+  const people = count(value.people);
+  const quotaPercent = quota(value.quota_percent);
+  return found === null || people === null || quotaPercent === undefined ? null : { ...found, people, quotaPercent };
+}
+
+/** The checked answer (module comment); without the people or their total it is `unavailable`. */
 export function parseUsage(body: unknown): UsageAnswer {
-  if (!isRecord(body) || !Array.isArray(body.subscriptions) || !PERIODS.includes(body.period as UsagePeriod)) {
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.subscriptions) ||
+    !Array.isArray(body.people) ||
+    !PERIODS.includes(body.period as UsagePeriod)
+  ) {
     throw new HubError('unavailable', 200);
   }
+  const total = peopleTotal(body.people_total);
+  if (total === null) throw new HubError('unavailable', 200);
   const seen = new Set<string>();
   const subscriptions = body.subscriptions.flatMap((item) => {
     const found = subscription(item);
@@ -208,7 +292,14 @@ export function parseUsage(body: unknown): UsageAnswer {
     seen.add(found.subscriptionId);
     return [found];
   });
-  return { period: body.period as UsagePeriod, subscriptions };
+  const named = new Set<string>();
+  const people = body.people.flatMap((item) => {
+    const found = personOverall(item);
+    if (found === null || named.has(found.userId)) return [];
+    named.add(found.userId);
+    return [found];
+  });
+  return { period: body.period as UsagePeriod, subscriptions, people, peopleTotal: total };
 }
 
 /** A local calendar day `YYYY-MM-DD` as Unix ms of its local midnight, null when it is no day. */

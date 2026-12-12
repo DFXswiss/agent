@@ -249,6 +249,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
     # 0101_session_model_binding; 16 = update)
     expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
+    # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
+    # stages S2a and S2b, migration 20261212090949_hold_subjects)
+    expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
     assert sorted(rows) == sorted(expected)
 
 

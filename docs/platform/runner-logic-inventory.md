@@ -63,7 +63,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 22 | 78 | 192 |
 | total | 433 | 54 | 95 | 582 |
 
-582 items in 815 modules; 347 modules decide nothing (their line in the module table names why).
+582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -589,7 +589,7 @@ covers that.
 | GA-27 | low | moves | retry-policy, threshold, schedule | `src/agent_runner/github/device_flow.py` `start` (168), `poll` (220), `_device_code` (193), constants (120-128) | three attempts for the device code (2 s, 8 s), five unreachable polls in a row, the poll interval and its growth, the flow's end. | WP-26 |
 | GA-35 | low | moves | policy-check, local-state | `src/agent_runner/github/identity.py` `check_account` (717), `same_account` (751), `CHECKED` (164) | that a token must name the record's account (`GET /user`, or `GET /app` for an App) and that a passed check is not repeated for the record version in this daemon. | WP-26 |
 | GA-36 | low | moves | measure-decide | `src/agent_runner/github/identity.py` `foreign` (266), `foreign_counts` (253) | nothing beyond the refusal of GA-31; it counts and logs per daemon (the exemption for `own_read` is a rule). | WP-26 |
-| GA-37 | low | moves | threshold, policy-check, fallback | `src/agent_runner/github/issues.py` `list_issues` (154), `update_issue` (253-258), constants (49-53) | defaults (`open`, `created`, `desc`, 30), at most 10 GitHub pages per operation, what is cut, and that `update_issue` never edits a pull request. | WP-27 |
+| GA-37 | low | moves | threshold, policy-check, fallback | `src/agent_runner/github/issues.py` `list_issues` (154), `update_issue` (259-268), constants (49-53) | defaults (`open`, `created`, `desc`, 30), at most 10 GitHub pages per operation, what is cut, and that `update_issue` changes nothing of a pull request but its state (closes or reopens it). | WP-27 |
 | GA-53 | low | moves | threshold, choose | `src/agent_runner/github/merge_base.py` `fill` (598), `_merge` (770), `_read_blobs` (582), constants (91-97) | a merge fails after 600 s, after more than 1000 single reads; archives instead of blobs above 20 missing contents; 8 reads at once. | WP-27 |
 | GB-06 | low | moves | threshold, local-state, retry-policy | `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626) | that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick. | WP-28 |
 | GB-16 | low | moves | policy-check | `src/agent_runner/github/ops.py` `text`, `integer`, `obj`, `flag` and the patterns (48-57, 318-343) | that an answer outside the result contract is `upstream_error` instead of being passed on. | WP-26 |
@@ -1221,7 +1221,10 @@ covers that.
 | `src/agent_runner/mail/__init__.py` | none - docstring only |
 | `src/agent_runner/mail/executors.py` | CR-42 |
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
+| `src/agent_runner/mail/oauth.py` | none - carries out what the hub decides (ADR-904 S2c): the hub decides each use of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, rule E-62: never a platform runner device) and the write-back of a rotated refresh token; the device writes once and never retries (a failed write keeps the documented residual), caches and schedules nothing; the public-address check protects the device (zero trust), the token timeout is transport; the device classifies a failure as retryable or not like every executor (CR-42), it repeats nothing itself |
 | `src/agent_runner/mail/reader.py` | CR-42 |
+| `src/agent_runner/mail/rules.py` | none - the rules between the fields of the writing mail operations (format, bound: at most 50 recipients, the schema's own bound) |
+| `src/agent_runner/mail/writer.py` | none - carries out `mail.draft`, `mail.send` and `mail.label` of the central executor after the hub decided the use (`mail.use`, rule E-76: `mailboxes.use`); the folder by its special-use flag, else its usual name, reads the mailbox, which only the executing side may (content the hub must not read, E-76); `TIMEOUT_SECONDS` transport |
 | `src/agent_runner/metrics/__init__.py` | none - empty file |
 | `src/agent_runner/metrics/counters.py` | CT-37 |
 | `src/agent_runner/metrics/cpu.py` | none - measures the CPU of every VM and reports it (physics, format) |
@@ -1281,6 +1284,7 @@ covers that.
 | `src/agent_runner/operations/drain.py` | SE-51 |
 | `src/agent_runner/operations/executors.py` | SE-48 |
 | `src/agent_runner/operations/extensions.py` | SE-42 |
+| `src/agent_runner/operations/hold.py` | none - carries out the hub's hold of a send for the owner's confirmation (ADR-904 decision 8, the one reading for `telegram.send` and `mail.send`): acts when the hub says so and asks again after the hub's `retry_after_seconds`, `decision_missing` without the hub's schedule (rule E-76); `MAX_ASK_AGAIN` is the contract's bound (format, bound) |
 | `src/agent_runner/operations/journal.py` | SE-33 |
 | `src/agent_runner/operations/pipeline.py` | EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51 |
 | `src/agent_runner/operations/records.py` | SE-50 |
@@ -1515,6 +1519,7 @@ covers that.
 | `src/agent_runner/telegram/bridge.py` | EC-03, TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10 |
 | `src/agent_runner/telegram/client.py` | TG-06, TG-10 |
 | `src/agent_runner/telegram/forms.py` | TG-04, TG-11 |
+| `src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (format); its only bound is the agent tool's prompt length |
 | `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
 | `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |
@@ -1533,7 +1538,7 @@ covers that.
 | `src/agent_runner/vaultuse/__init__.py` | none - package docstring only |
 | `src/agent_runner/vaultuse/executors.py` | none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport) |
 | `src/agent_runner/vaultuse/telegram.py` | none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off |
-| `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, `decision_missing` without the hub's schedule) |
+| `src/agent_runner/vaultuse/telegramform.py` | none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, through `operations/hold.py`, `decision_missing` without the hub's schedule) |
 | `src/agent_runner/vaultuse/item.py` | none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on |
 | `src/agent_runner/vaultuse/vm.py` | none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76); the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`) |
 | `src/agent_runner/vaultuse/ssh.py` | none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76; `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`); `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds |

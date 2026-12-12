@@ -613,8 +613,9 @@ def test_a_relayed_notice_acts_for_the_person_of_the_sessions_last_turn(
 def test_the_watch_reads_with_a_token_for_the_repository_only(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 1 of review 1: the client is opened for exactly the link's repository with `contents: read`, so a
-    company App identity gets a token that may read the pull request and its trees (ADR-681)."""
+    """Defect 1 of review 1: the client is opened for exactly the link's repository with `contents: read` and
+    `pull_requests: read` (`ops.READ_CONTENTS`), so a company App identity gets a token that may read the pull request
+    and its trees (ADR-681)."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
