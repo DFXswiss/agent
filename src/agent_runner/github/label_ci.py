@@ -33,7 +33,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_cli.a38_review import REVIEW_BEGIN, ReviewError, parse_review_block
+from agent_cli.a38_review import REVIEW_BEGIN, parse_review_block
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_names import adds_ci_text, has_ci
 
@@ -98,11 +98,12 @@ def _condition(body: str) -> bool:
 
 
 def _block(body: str) -> dict[str, Any] | None:
-    """The review block as the guard's `parse_review_block` reads it, else None - also for a block nested too deep to
-    parse, so such a comment does not count and never stops the reading of the others."""
+    """The review block as the guard's `parse_review_block` reads it, else None - also for a block nested too deep or
+    with an integer too long to parse (`ValueError`, as the gate's `block` catches it; `ReviewError` is one), so such a
+    comment does not count and never stops the reading of the others."""
     try:
         return parse_review_block(body)
-    except (ReviewError, RecursionError):
+    except (ValueError, RecursionError):
         return None
 
 

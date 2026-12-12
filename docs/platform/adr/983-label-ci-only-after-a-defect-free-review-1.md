@@ -80,7 +80,8 @@ The platform has no generic GitHub pass-through for a session. What stays outsid
 session runs in its own work VM with a credential of its own or a vault item released into the VM as a variable or
 file (13-work-vm.md: "Credentials you choose to use there are your own responsibility"): the platform cannot judge what
 an arbitrary program sends. The same holds for a session that sets a label in GitHub's web interface through the
-platform browser signed in to GitHub. Closing these paths needs a decision of the owner (for example no GitHub token as
+platform browser signed in to GitHub, and for a workflow a pushed branch adds that labels the pull request with the
+repository's own token (`on: push` with `issues: write`). Closing these paths needs a decision of the owner (for example no GitHub token as
 a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR does not take it.
 
 ### 4. The contract

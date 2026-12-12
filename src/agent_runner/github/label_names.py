@@ -243,10 +243,10 @@ def graphql_texts(body: object, query: str) -> list[str] | None:
         for text in pending:
             try:
                 value = load(text)
-            except (DuplicateKeyError, RecursionError):
-                return None
-            except ValueError:
-                continue
+            except json.JSONDecodeError:
+                continue  # no JSON: searched as the text it is
+            except (ValueError, RecursionError):
+                return None  # JSON that does not read to the end: a key twice, nested or an integer too long
             if too_deep(value):
                 return None
             inner.extend(_strings(value))

@@ -157,25 +157,30 @@ def test_only_a_clean_review_1_of_a_trusted_poster_names_a_head() -> None:
     assert label_ci.review1_head({"body": None}) is None
 
 
-def deep_review(depth: int = 20_000) -> dict[str, Any]:
-    """A Review 1 comment whose machine block nests lists deeper than `json.loads` parses."""
+def deep_review(depth: int = 20_000, value: str | None = None) -> dict[str, Any]:
+    """A Review 1 comment whose machine block nests lists deeper than `json.loads` parses (or holds `value`)."""
     found = review(kind="Bot", login="dfx-agent[bot]")
-    block = '{"head":"' + HEAD + '","defects":0,"x":' + "[" * depth + "]" * depth + "}"
+    inner = "[" * depth + "]" * depth if value is None else value
+    block = '{"head":"' + HEAD + '","defects":0,"x":' + inner + "}"
     start, end = found["body"].index("```json\n") + 8, found["body"].index("\n```\n<!-- /A38")
     return {**found, "body": found["body"][:start] + block + found["body"][end:]}
 
 
 def test_a_review_block_nested_too_deep_does_not_count_and_the_others_are_read() -> None:
     """Review 2 of #983 at 7438216: such a comment is no Review 1 - it neither raises nor hides a later clean one."""
-    assert len(deep_review()["body"]) < 65536  # GitHub's comment limit
-    assert label_ci.review1_head(deep_review()) is None
+    long_int = deep_review(value="9" * 5000)  # longer than Python's int-string limit (Review 1 of #983 at d11ad00)
+    for broken in (deep_review(), long_int):
+        assert len(broken["body"]) < 65536  # GitHub's comment limit
+        assert label_ci.review1_head(broken) is None
 
     class Client:
         async def items(self, path: str, max_pages: int) -> list[dict[str, Any]]:
-            return [deep_review(), review(kind="Bot", login="dfx-agent[bot]")]
+            return [deep_review(), long_int, review(kind="Bot", login="dfx-agent[bot]")]
 
     found = asyncio.run(label_ci._review1(Client(), REPO, 5, HEAD))  # type: ignore[arg-type]
     assert found is True
+    gate = gate_module()
+    assert gate["review1_head"](long_int) is None  # the gate skips it as well
 
 
 # --- the name and what a request is ----------------------------------------------------------------------------
@@ -441,6 +446,12 @@ def test_a_graphql_mutation_in_the_query_string_or_in_a_json_text_is_named() -> 
     assert label_names.graphql_texts({"q": "[" * 100_000 + "]" * 100_000}, "") is None
     assert label_names.graphql_texts(None, "q=%" + "25" * label_names.DECODE_ROUNDS + "41") is None
     assert label_names.adds_ci("POST", "/graphql", {"q": '{"a":1,"a":2}'})
+    # JSON with an integer too long for Python counts, it hides the escaped key (Review 1 of #983 at d11ad00)
+    hidden = escaped[:-1] + ',"n":' + "9" * 5000 + "}"
+    assert label_names.graphql_texts({"v": hidden}, "") is None
+    assert label_names.adds_ci("POST", "/graphql", {"query": mutation, "variables": hidden})
+    assert label_names.adds_ci_text("POST", "/graphql", json.dumps({"query": mutation, "variables": hidden}))
+    assert label_names.graphql_texts({"v": "not json {"}, "") is not None
     # a GraphQL query or a mutation without a label passes, also with JSON variables and a query string
     assert not label_names.adds_ci_text("POST", "/graphql", json.dumps({"query": "query{viewer{login}}"}), "a=label")
     reaction = {"query": 'mutation{addReaction(input:{subjectId:"x",content:HOORAY}){clientMutationId}}'}
