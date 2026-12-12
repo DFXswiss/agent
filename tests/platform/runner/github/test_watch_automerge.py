@@ -273,6 +273,53 @@ def test_an_order_that_misses_a_field_reports_no_facts_and_merges_nothing(
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
+@pytest.mark.parametrize("identity", [IDENTITY, None])
+def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, identity: str | None
+) -> None:
+    """ADR-695 section 10 point 2 (defect 1 of Review 2 on #956): a link that is no candidate any more is assigned with
+    `attempt` null (and `identity_id` null while the workgroup holds it) only for its pending outcome. A device that
+    never began the hub's attempt (the answer that ordered it was lost) never merges it, also when an answer names an
+    attempt; one that carried the attempt out reports its outcome, also when the facts cannot be read."""
+    github = start_github(world=world())
+    hub = MergeHub()
+    with_hub(monkeypatch, hub)
+    state = World()
+    state.install(monkeypatch)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        tag = await candidate(r, hub, sid, order(identity_id=identity))
+        await watch.run_once(deliverer)
+        assert merged_part(hub)["attempt"] is None
+        assert (merged_part(hub)["facts"] is None) == (identity is None)
+        assert len(state.reads) == (1 if identity else 0)
+        if identity is None:  # no merge account: an attempt of an answer is not carried out either
+            key = "A" * 43
+            hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key}
+            await watch.run_once(deliverer)
+        assert (state.merges, state.opened, await attempts(r)) == ([], [], [])
+        # a device that carried out the attempt the hub ordered while the link was a candidate
+        hub.items[0]["auto_merge"] = order()
+        await watch.run_once(deliverer)
+        facts = merged_part(hub)["facts"]
+        ordered = {"id": str(uuid7()), "head_key": facts["head_key"], "facts_key": facts["facts_key"]}
+        hub.orders[tag] = ordered
+        await watch.run_once(deliverer)
+        assert len(state.merges) == 1
+        # then the link is no candidate any more: only the stored outcome goes with the report
+        hub.items[0]["auto_merge"] = order(identity_id=identity)
+        state.unread = True
+        await watch.run_once(deliverer)
+        assert merged_part(hub) == {"facts": None, "attempt": {"id": ordered["id"], "outcome": "merged", "code": None}}
+        await watch.run_once(deliverer)  # the hub took it with the last answer
+        assert merged_part(hub) == {"facts": None, "attempt": None}
+        assert len(state.merges) == 1
+        assert await attempts(r) == [(ordered["id"], "merged", None, True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
+
+
 def test_a_failure_of_auto_merge_ends_only_its_part_of_the_link(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

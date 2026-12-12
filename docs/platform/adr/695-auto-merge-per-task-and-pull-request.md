@@ -192,10 +192,15 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    the switch of the workgroup is on and names a merge account; its task is open; and the hub has not stopped it (§7).
    Only then does the assignment item of the watch carry `auto_merge`: the built-in protected paths of §4, the names of
    the release branches (`staging`, `main`), the extra checks to read and an `attempt` the hub orders (below). A link
-   that is no candidate gets no field, and the device reads nothing more than today - except a link with an **open
-   attempt** (state `merging`, the workgroup switch on with a merge account): it stays assigned with its field, also
-   once its pull request has an outcome or its task is closed, until the hub took the device's report of that attempt,
-   so the hub's own merge is never lost; such a closed task is never reopened or woken (no notice, no session).
+   that is no candidate gets no field, and the device reads nothing more than today - except a link whose **outcome
+   is pending** (state `merging`: the hub ordered an attempt and has not taken its outcome): it stays assigned with
+   its field, also once its pull request has an outcome, its task is closed, nothing wants it any more, the switch is
+   off or the merge account is no longer valid, until the hub took the device's report of that attempt, so the hub's
+   own merge is never lost. Only a candidate's field carries the `attempt` as an order (and names the merge account
+   only while the workgroup holds nothing); for any other link it is null, so a device that has not begun the attempt
+   never carries it out after auto-merge was stopped, and only reports an outcome it stored. Such a closed task is
+   never reopened or woken, and its report stores nothing but that outcome (no merge state, notice, session or audit
+   of the conflict watch).
 3. **Facts (device, measured).** For an item with `auto_merge` the watching device reads the pull request's facts on
    its current head and reports them with the item (`auto_merge.facts`): open, draft, fork; the human draft hold as
    lifecycle reconciliation reads it; whether the base is listed in `auto_merge.bases` of the trusted

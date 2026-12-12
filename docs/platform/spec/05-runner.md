@@ -3146,8 +3146,10 @@ behind the others in the hub's order.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
-candidate, or one with an open attempt whose outcome the hub has not taken yet (also of an ended pull request or a closed
-task, ADR-695 §10 point 2); an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
+candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link nothing
+wants any more, with the workgroup switch off or without a valid merge account, ADR-695 §10 point 2): for such a link
+that is no candidate the hub sends `attempt` null (and `identity_id` null while the workgroup holds it), so the device
+carries nothing out and only reports an outcome it stored; an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
 attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
@@ -3163,7 +3165,8 @@ list GitHub cuts counts as protected); the approvals of the head; the named chec
 state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
 04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch). A fact that cannot be read is
 its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
-read, or an `auto_merge` that misses a field (ADR-820 §4) is `facts` null. An `attempt` the assignment or the answer of
+read, or an `auto_merge` that misses a field or names no merge account (ADR-820 §4) is `facts` null; the oldest
+outcome the hub has not taken is reported also then. An `attempt` the assignment or the answer of
 a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
 never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
 `facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is

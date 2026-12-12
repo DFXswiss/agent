@@ -107,14 +107,15 @@ differently on the same tip was never told.
    reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 7. **Auto-merge** (ADR-695 section 10, `automerge`): an assignment item that carries `auto_merge` is a link the hub
-   made an auto-merge candidate, or one with an open attempt whose outcome the hub has not taken yet. Its report item
-   carries `auto_merge {facts, attempt}`: an attempt the assignment orders is carried out first (the facts read again
-   right before the merge call; merged only on the same head key and facts key, with the merge account the hub names,
-   and an attempt ID at most once), then the facts of the head as it
-   is now are read with the merge account (null when they cannot be read, or when the order misses a field), and the
-   oldest outcome the hub has not taken is added. An outcome is reported until the hub's answer names its item
-   (`answered`); an attempt the hub orders in its answer is carried out right after the report, and its outcome goes
-   with the next one. An item without `auto_merge` is read and reported exactly as before.
+   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for such a link that is no
+   candidate the hub orders nothing: `attempt` null, and `identity_id` null while the workgroup holds it, so only a
+   stored outcome is reported). Its report item carries `auto_merge {facts, attempt}`: an attempt the assignment
+   orders is carried out first (the facts read again right before the merge call; merged only on the same head key and
+   facts key, with the merge account the hub names, and an attempt ID at most once), then the facts of the head as it
+   is now are read with the merge account (null when they cannot be read, or when the order misses a field or names no
+   merge account), and the oldest outcome the hub has not taken is added. An outcome is reported until the hub's
+   answer names its item (`answered`); an attempt the hub orders in its answer is carried out right after the report,
+   and its outcome goes with the next one. An item without `auto_merge` is read and reported exactly as before.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the

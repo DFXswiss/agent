@@ -60,9 +60,11 @@ device holds the session's records, the person of its last turn and the workgrou
 pull request with the identity the task's operations use (ADR-078). When the task gets a new main session on another
 device, the next read assigns the link there. The hub stays blind: links are opened on the device. A merged pull
 request is no longer assigned; the least recently reported links come first (`polled_at`, at most 500 per read).
-Amended by [ADR-695](695-auto-merge-per-task-and-pull-request.md) §10 point 2: a link with an open auto-merge attempt
-(state `merging`, the workgroup switch on with a merge account) stays assigned, also with an outcome, a merged report
-or a closed task, until the hub took the report of that attempt (§4 and §5 below hold with this exception).
+Amended by [ADR-695](695-auto-merge-per-task-and-pull-request.md) §10 point 2: a link whose auto-merge outcome is
+pending (state `merging`: the hub ordered an attempt and has not taken its outcome) stays assigned, also with an
+outcome, a merged report, a closed task, nothing that wants it, the switch off or no valid merge account, until the hub
+took the report of that attempt; it carries the attempt as an order only while it is a candidate (§4 and §5 below hold
+with this exception).
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
 has no link of its own: its device also watches every pull request the task brought its base into with
@@ -178,8 +180,9 @@ person stopped the session, no device free) waits for the next main session of t
 ### 4. Closed tasks
 
 A closed task is never reopened by the watch: its links are not assigned, a report of one is `found: false` - except
-a link with an open auto-merge attempt (§1, ADR-695), which stays assigned and found only for that attempt's outcome,
-without any notice, session start or `pr.conflict` audit. Its
+a link whose auto-merge outcome is pending (§1, ADR-695), which stays assigned and found only for that outcome: its
+report stores no merge state and keeps no notice, starts no session and audits no `pr.conflict`, so a reopened task's
+next report detects such a conflict as new. Its
 conflict stays visible as the last stored `watch` of the link and in `pr list`/`pr show`, which read a stored state
 the hub no longer calls current (older than 15 minutes) fresh through a device. A person who writes into the task reopens it as always; its next session
 is told by the watch.
@@ -191,7 +194,7 @@ the single link read and the `link` of ADR-650's `GET /v1/workgroups/{wg}/pr-inv
 show` reads
 (`conflict_since`: since when the link has been in a conflict without a break, also across newer conflict keys). A
 link whose pull request has an outcome (`pr_link.outcome`, `POST /v1/device/pr-outcomes`) is no longer assigned
-(unless it has an open auto-merge attempt, §1) and shows that outcome as its state, not its last report.
+(unless its auto-merge outcome is pending, §1) and shows that outcome as its state, not its last report.
 `current` is the hub's decision, on its own clock, whether the stored state may be shown as it is: `merged` always (it
 never changes), `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old
 (`watch.CURRENT_S`), `checking` never. The rule lives in the hub alone ([KONZEPT E-58](../KONZEPT.md#e-58): no client

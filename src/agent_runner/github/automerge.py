@@ -10,7 +10,11 @@ with no other identity.
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key}`). An order that misses a field or holds
 one out of form is no order: its facts are reported null (ADR-820 section 4, `decision_missing`), never filled with a
-default of the device's own, and its attempt is not carried out.
+default of the device's own, and its attempt is not carried out. So is an `identity_id` null, which the hub sends only
+for a link whose attempt's outcome it has not taken while the workgroup holds the link (switch off, no valid merge
+account): the device reads nothing with it. For such a link, and for every link whose outcome is pending and that is
+no candidate any more, `attempt` is null: the device carries nothing out - an attempt it has no row for is never
+begun - and only reports the oldest outcome it stored that the hub has not taken (`outcome_of`, also without facts).
 
 **Facts** (`read_facts`), every one a flag, a state word, a count or a time - no name, path or text of the repository
 reaches the hub; the head and the facts only as opaque keys (`crypto.prnotice.head_key`, `facts_key`). A fact that

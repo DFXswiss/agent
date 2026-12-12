@@ -11,15 +11,20 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 - **Candidate** (`Link.candidate`): the link's setting is `on`, or `inherit` while the working mode `auto_merge` is on
   for its task; the workgroup switch is on and names a merge account that is still a company GitHub record of the
   organization enabled for the workgroup (ADR-681); the task is open; the pull request has no outcome; and the hub has
-  not ended auto-merge of the link (`merged`, `stopped`). Only a candidate's assignment item, and that of a link with
-  an open attempt, carries `auto_merge` (`assignments`).
-- **Open attempt** (`Link.attempt_open`, `OPEN_ATTEMPT`): the hub ordered an attempt (`merging`) whose outcome it has
-  not taken, and the workgroup switch is on and names a merge account. The device merges right after the report that
-  ordered it, and `POST /v1/device/pr-outcomes` or the closing of the task (ADR-387) may come before its next report:
-  such a link stays assigned with its attempt (`agent_hub.contexts.watch`), also with an outcome, a merged watch state
-  or a closed task, its report is taken and its state shown as `merging` until the device reports the outcome. The
-  outcome is decided as always, but a link that is no candidate any more gets no new order. A switch turned off holds
-  the attempt (no device carries it out) until it is on again.
+  not ended auto-merge of the link (`merged`, `stopped`). Only a candidate's assignment item, and that of a link whose
+  outcome is pending, carries `auto_merge` (`assignments`).
+- **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
+  it has not taken. The device merges right after the report that ordered it, and `POST /v1/device/pr-outcomes`, the
+  closing of the task (ADR-387) or a change of the link's setting, the task's mode or the workgroup's switch or merge
+  account may come before its next report: such a link stays assigned (`agent_hub.contexts.watch`) - also with an
+  outcome, a merged watch state, a closed task, nothing that wants it, the switch off or no valid merge account - only
+  so the device can report the outcome it stored; its report is taken and its state shown as `merging` until then. The
+  outcome is decided as always, but a link that is no candidate gets no new order.
+- **Carried out** (`Link.may_carry_out`): the assignment hands the attempt to the device as an order (`attempt`) only
+  while the link is a candidate (above, with the merge account as `candidate` decides it); for every other link whose
+  outcome is pending `attempt` is null, so a device that has not begun the attempt never carries it out, and
+  `identity_id` names the merge account only while the workgroup holds nothing (`Link.blocker` None), else it is null
+  (the device then reads nothing and only reports an outcome it stored).
 - **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
   `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
   one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
@@ -27,13 +32,14 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `waiting`/`unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with it; none missing and
   the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which the answer hands to the
   device at once. A new head resets the refusals. While an attempt is open, a report without its outcome changes
-  nothing: the assignment carries the attempt until the device reports it.
+  nothing: the assignment carries the attempt (while the link is a candidate) until the device reports it.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link the setting or the mode wants that the workgroup
   switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing
   wants any more (setting `off`, `inherit` with the mode off, or its task closed) and a link whose pull request ended
-  without the hub's merge (a person merged or closed it) show state and reason null - only the hub's `merged` and an
-  open attempt's `merging` stay shown.
+  without the hub's merge (a person merged or closed it) show state and reason null - only the hub's `merged` and the
+  `merging` of a link whose outcome is pending stay shown; a pending outcome is also shown `merging` instead of the
+  workgroup's `waiting`.
 - **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
   again change nothing and audit nothing); `pr.auto_merge` for every order and outcome with the flags the hub decided on
   (never a key). The caller counts the events after the commit (`metrics.count`, `agent_auto_merge_total{result}`).
@@ -189,10 +195,17 @@ class Link:
         return self.wanted and self.blocker is None and self.task_open and not self.ended and not self.done
 
     @property
-    def attempt_open(self) -> bool:
-        """The hub ordered an attempt whose outcome it has not taken (`merging`) while the workgroup switch is on and
-        names the merge account the order carries (module docstring, "Open attempt"; `OPEN_ATTEMPT` in SQL)."""
-        return self.state is not None and self.state.state == MERGING and self.enabled and self.identity_id is not None
+    def outcome_pending(self) -> bool:
+        """The hub ordered an attempt whose outcome it has not taken (`merging`, which the schema keeps exactly with an
+        attempt): the link stays assigned so the device can report it (module docstring, "Outcome pending";
+        `OUTCOME_PENDING` in SQL)."""
+        return self.state is not None and self.state.state == MERGING
+
+    @property
+    def may_carry_out(self) -> bool:
+        """The assignment hands the pending attempt to the device as an order: only a candidate's (module docstring,
+        "Carried out")."""
+        return self.candidate and self.outcome_pending
 
 
 _LINKS = (
@@ -210,12 +223,11 @@ _LINKS = (
     " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
     " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
 )
-OPEN_ATTEMPT = (
-    "EXISTS (SELECT 1 FROM hub.auto_merge_state a JOIN hub.auto_merge_release r ON r.wg_id = a.wg_id"
-    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag AND a.state = 'merging'"
-    " AND r.enabled AND r.identity_id IS NOT NULL)"
+OUTCOME_PENDING = (
+    "EXISTS (SELECT 1 FROM hub.auto_merge_state a"
+    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag AND a.state = 'merging')"
 )
-"""`Link.attempt_open` of the `hub.pr_link` row aliased `{link}`, for the watch's assignment and report
+"""`Link.outcome_pending` of the `hub.pr_link` row aliased `{link}`, for the watch's assignment and report
 (`agent_hub.contexts.watch`): a plain read without a lock."""
 
 
@@ -288,10 +300,10 @@ def view(link: Link) -> dict[str, Any]:
         "reason": None if state is None else state.reason,
     }
     # nothing wants it any more, or its pull request ended without the hub's merge (a person merged or closed it,
-    # `ended`): no old state, only the hub's merge stays shown - and an open attempt (`merging`) until its outcome is
-    # taken (the link stays assigned with it, also once its task closed or its pull request ended)
+    # `ended`): no old state, only the hub's merge stays shown - and a pending outcome (`merging`) until it is taken
+    # (the link stays assigned for it, whatever changed since the order)
     gone = not (link.wanted and link.task_open) or link.ended
-    if link.attempt_open:
+    if link.outcome_pending:
         pass  # the stored `merging`
     elif gone and (state is None or state.state != MERGED):
         shown = {"state": None, "reason": None}
@@ -316,22 +328,23 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
-    """The `auto_merge` of an assignment item, None for a link that is no candidate and has no open attempt (module
-    docstring)."""
-    if not (link.candidate or link.attempt_open):
+    """The `auto_merge` of an assignment item, None for a link that is no candidate and whose outcome is not pending;
+    the attempt only for a candidate (`may_carry_out`), the merge account only while the workgroup holds nothing
+    (module docstring, "Carried out")."""
+    if not (link.candidate or link.outcome_pending):
         return None
-    state = link.state
     return {
-        "identity_id": str(link.identity_id),
+        "identity_id": str(link.identity_id) if link.blocker is None else None,
         "protected_paths": list(PROTECTED_PATHS),
         "release_bases": list(RELEASE_BASES),
         "checks": list(link.conditions.checks),
-        "attempt": _order(state) if state is not None and state.state == MERGING else None,
+        "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
     }
 
 
 def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[str, Any]]:
-    """The `auto_merge` of the candidates among `keys` (`GET /v1/device/pr-watch`)."""
+    """The `auto_merge` of the candidates among `keys` and of the links whose outcome is pending
+    (`GET /v1/device/pr-watch`)."""
     found = {key: assignment(link) for key, link in links(connection, keys).items()}
     return {key: value for key, value in found.items() if value is not None}
 

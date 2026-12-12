@@ -2123,6 +2123,40 @@ def test_the_report_item_carries_out_the_ordered_attempt_then_reads_the_facts(
     with_env(store_dsn, body)
 
 
+@pytest.mark.parametrize("identity", [IDENTITY, None])
+def test_a_pending_outcome_without_an_order_is_reported_and_nothing_merges(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, identity: str | None
+) -> None:
+    """ADR-695 section 10 point 2 (defect 1 of Review 2 on #956): the hub sends a link whose outcome alone is pending
+    with `attempt` null - and `identity_id` null while the workgroup holds it. A device without a row for the hub's
+    attempt carries nothing out and reports nothing; a device that stored the outcome reports it, also when the facts
+    cannot be read; nothing merges either way."""
+    merger = Merger()
+    merger.install(monkeypatch)
+    reads: list[str] = []
+
+    async def facts_of(env: Any, target: Any, order: Any) -> automerge.Read | None:
+        reads.append(order.identity_id)
+        return None  # the facts cannot be read
+
+    monkeypatch.setattr(automerge, "facts_of", facts_of)
+    raw = order_json(identity_id=identity)
+
+    async def body(env: Any) -> None:
+        assert await automerge.item(env, TARGET, raw) == {"facts": None, "attempt": None}
+        assert await rows(env) == []
+        # the device merged right after the report that ordered it; the answer of its next report was lost
+        assert await automerge.begin(env, TARGET, ATTEMPT)
+        await automerge.finish(env, ATTEMPT_ID, automerge.MERGED, None)
+        found = await automerge.item(env, TARGET, raw)
+        assert found == {"facts": None, "attempt": {"id": ATTEMPT_ID, "outcome": "merged", "code": None}}
+        assert merger.puts() == []
+        assert merger.opened == []
+        assert reads == ([IDENTITY, IDENTITY] if identity else [])  # no merge account: nothing read
+
+    with_env(store_dsn, body)
+
+
 # --- the merge account ----------------------------------------------------------------------------------------------
 
 
