@@ -43,7 +43,8 @@ follow-up prompt), §5, §7 and §8 for the type `deploy.approval_request` (sect
   `origin`) and the passkey error codes of 03-api.md §11 ([ADR-006](006-passkey-prf-key-management.md) for the PRF key
   management, which this decision does not use); the operation `human.approval` with the attention category
   `needs_decision/approval` and its notification (ADR-076); records sealed under the owner's `CK`, released to
-  workgroups and used only for the owner's own instructions ([ADR-110](110-dfx-debug-queries-by-the-platform.md) §3);
+  workgroups and used by every turn of the owner's tasks ([ADR-110](110-dfx-debug-queries-by-the-platform.md) §3 as
+  amended by ADR-636);
   signed commits with the owner's GitHub identity (`github.commit`); every credential function in the central executor
   ([ADR-538](538-a-runner-is-only-hardware.md)).
 - **Verified on 2026-12-08** with OpenSSH 10.3 (`ssh-keygen -Y verify`), a software P-256 key standing in for the
@@ -211,7 +212,7 @@ the past or a lifetime `not-after − issued` above the target's maximum (sectio
 line. The text came from an untrusted writer of the mailbox; the
 platform shows it, signs nothing else and never renders a text of its own from it.
 
-**`deploy.approval_request` `{target, request?, commit_sha?, approver?, note?}`** – class `merge` (ADR-524 §7:
+**`deploy.approval_request` `{target, request?, commit_sha?, approver, note?}`** – class `merge` (ADR-524 §7:
 releasing to production belongs with merging). `target` names one of the owner's `deploy_gate_target` records by its
 label (`^[a-z0-9][a-z0-9-]{0,62}$`, section 4). Exactly one of `request` (the `<id>` of a request in the mailbox, as
 the release automation writes it after a merge; `^[a-z0-9][a-z0-9-]{0,62}$`, otherwise `params_invalid`) and
