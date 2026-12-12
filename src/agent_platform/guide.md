@@ -842,6 +842,41 @@ writes each new picture as `live-<seq>.jpg`; pictures come only while someone wa
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
 
+**Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
+with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and
+nothing is sent). Its pull requests and its checklist decide whether it is reached, its tasks are the work that leads
+there. `--org` may be left out when your user is a member of one organization only.
+
+```sh
+agent-platform milestone create --org <org_id> --title "<title>" --goal "<goal>" --target <YYYY-MM-DD> --responsible me   # [--wg <wg_id>] [--time HH:MM] [--tz <zone>]
+agent-platform milestone list --org <org_id>            # open ones by target with counts; --state ended, --wg <wg_id>, --task <task_id>
+agent-platform milestone show --milestone <milestone_id>   # state, reasons, figures, pull requests, tasks, checklist, missing
+agent-platform milestone edit --milestone <milestone_id> --target <YYYY-MM-DD>   # or --title, --goal, --time HH:MM | --no-time, --tz, --responsible
+agent-platform milestone link-pr <owner>/<name>#<n> --milestone <milestone_id>   # [--wg <wg_id>] a pull request linked to a task
+agent-platform milestone unlink-pr <owner>/<name>#<n> --milestone <milestone_id>
+agent-platform milestone link-task --milestone <milestone_id> --task <task_id>
+agent-platform milestone unlink-task --milestone <milestone_id> --task <task_id>
+agent-platform milestone item add --milestone <milestone_id> --text "<step without a pull request>"
+agent-platform milestone item done --milestone <milestone_id> --item <item_id>   # --undo takes the tick back
+agent-platform milestone item remove --milestone <milestone_id> --item <item_id>
+agent-platform milestone close --milestone <milestone_id>   # cancels a milestone that is not reached
+```
+
+The hub computes the state and the tool shows it as it is: `open`, `at_risk` (72 hours before the target, a pull
+request closed without a merge or `missing` - its link to the task was removed -, or nothing linked yet), `overdue`,
+`reached` (every pull request merged and every checklist item ticked; it stays reached) or `cancelled`, with its
+`reasons` (`due_soon`, `pr_closed`, `pr_missing`, `empty`, `prs_open`, `items_open`) and `figures`; the responsible
+member is notified of at risk, overdue and reached. The title, goal and item texts are sealed: the tool opens them
+(`profile`/`text_state`: `available`, `locked`, `none`, `unverified`). The target is a day, an optional local time (else
+the end of the day) and a zone (`--tz`, default this machine's; `edit` keeps the stored zone). `link-pr` takes a pull
+request that is linked to a task (`pr_not_linked`: link it first with `agent-platform pr link <pull> --task
+<task_id>`); linked in several workgroups of the organization it needs `--wg` (`ambiguous`, `wgs`); one the milestone
+holds already under another link is refused (`pr_in_milestone`). A reached or cancelled milestone takes no change but
+its title and goal (`milestone_ended`). Nothing is deleted: unlinking and removing end a row. Who may: reading needs
+membership (of a workgroup milestone read access there), creating an admin, editing and closing an admin or the
+responsible member (of a workgroup milestone write access for all three), linking and the checklist every member
+(write access).
+
 **Whiteboards** (one per organization, workgroup and task; `--wg` and `--task` choose the level):
 
 ```sh

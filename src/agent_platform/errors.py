@@ -432,6 +432,42 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
         "instead (`agent-platform device pause`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "milestones_off"): (
+        "Milestones are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
+        "switched per environment by the platform, not by a setting of yours: keep the goal on a whiteboard "
+        "(`agent-platform whiteboard add`) meanwhile, and run the command again once they are switched on."
+    ),
+    ("hub_refused", "milestone_ended"): (
+        "The milestone is reached or cancelled: its target, responsible member, pull requests, tasks and checklist "
+        "stay as they are (its title and goal may still be corrected with `milestone edit --title --goal`); nothing "
+        "was changed. Create a new milestone for further work (`agent-platform milestone create`)."
+    ),
+    ("hub_refused", "milestone_field"): (
+        "The hub refused a field of the milestone (`field`), nothing was changed: `target` a day YYYY-MM-DD of the "
+        "years 1900-2999, `time` a local time HH:MM that exists on that day in that zone (not the hour a clock skips), "
+        "`tz` UTC or a region's zone the hub lists, `responsible` a member of the organization (of a workgroup "
+        "milestone one with write access there), `wg` a workgroup of the organization (of a workgroup milestone only "
+        "its own), `task` a task of the milestone's workgroup. Correct it and run the command again."
+    ),
+    ("invalid_argument", "milestone_field"): (
+        "A field of the milestone is out of form (`field`): `title` one line of 1-120 characters, `goal` 1-500 "
+        "characters, `text` (a checklist item) 1-300 characters, `target` a day YYYY-MM-DD of the years 1900-2999, "
+        "`time` HH:MM, `tz` UTC or a region's zone such as Europe/Zurich, `wg` the milestone's own workgroup. Nothing "
+        "was sent."
+    ),
+    ("invalid_argument", "pr_in_milestone"): (
+        "The milestone holds this pull request already, under another link (`link_id`: it was linked to another task "
+        "or in another workgroup); nothing was changed. `agent-platform milestone show --milestone <milestone_id>` "
+        "lists it; take it out with `milestone unlink-pr` first to link the other one."
+    ),
+    ("invalid_argument", "profile_locked"): (
+        "The milestone's title and goal cannot be opened with the keys held here, so one of them cannot be kept; "
+        "nothing was changed. Give both, `--title` and `--goal`."
+    ),
+    ("not_found", "not_in_milestone"): (
+        "The pull request or task is not in the milestone (or not one you can read): "
+        "`agent-platform milestone show --milestone <milestone_id>` lists what it holds."
+    ),
     ("hub_refused", "device_online"): (
         "The device is online: only an offline device can be retired; nothing was changed. A running device is ended "
         "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "

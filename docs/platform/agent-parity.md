@@ -289,6 +289,17 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | session-starts | screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session, every subagent at any depth with short ID, model, start time and how many it started; the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715) | `session starts --org --task`, `task pin --task`, `task unpin --task` | done |
 | task-import | – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7) | `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map` | done |
 | task-query | – (agent only until the web client's query field of work package WM-11: find tasks with a query of the query language - the hub part as the filter `query` of the task list and the counters with `tz`, the rest evaluated over the rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6) | `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter` | done |
+| milestones-overview | screens/milestones (`/o/:org/milestones`, the one place of the milestone list: the hub's counts of the open ones - open, at risk, overdue -, then at most ten open milestones by target, each with its sealed title, state, target, the figures of merged pull requests and done checklist items and the responsible member; behind the feature `milestones`, ADR-1049 §9) | `milestone list --org` (the hub's counts and the open milestones by target with title, state, reasons and figures) | done |
+| milestones-all | screens/milestones (`/o/:org/milestones/all`: every milestone, filtered by `open\|ended` and workgroup, searched over the opened titles) | `milestone list --org --wg --state` | done |
+| milestones-home | screens/home (the line "Milestones: overdue, at risk, open" from the hub's counts, ADR-1049 §9) | `milestone list --org` (its counts) | done |
+| task-milestones | screens/task (tab "Details": the milestones the task or one of its pull requests belongs to, ADR-1049 §9) | `milestone list --org --task` | done |
+| milestone-detail | screens/milestones (`/o/:org/milestones/:milestone` and its full lists `/prs`, `/tasks`, `/items`: state with reasons, target, responsible member, figures, what is missing, the pull requests opened from their link rows, the tasks and the checklist with its opened texts; `hidden` counts what the reader cannot read) | `milestone show --org --milestone` | done |
+| milestone-create | screens/milestones (`/o/:org/milestones/new`: title and goal sealed as `milestone.profile`, workgroup or none, target day, optional time, zone, responsible member) | `milestone create --org --wg --title --goal --target --time --tz --responsible` | done |
+| milestone-edit | screens/milestones (`/o/:org/milestones/:milestone/edit`: a new sealed title or goal, target or responsible member) | `milestone edit --org --milestone --title --goal --target --time\|--no-time --tz --responsible` | done |
+| milestone-cancel | screens/milestones ("Cancel milestone" of the detail page, confirmed) | `milestone close --org --milestone` | done |
+| milestone-prs | screens/milestones (add a pull request linked to a task by its address, found in the milestone's workgroup or a chosen one; take one out) | `milestone link-pr --org --milestone --wg`, `milestone unlink-pr --org --milestone` | done |
+| milestone-tasks | screens/milestones (add a task, take one out) | `milestone link-task --org --milestone --task`, `milestone unlink-task --org --milestone --task` | done |
+| milestone-items | screens/milestones (the checklist: add an item with its sealed text, tick it or take the tick back, remove it) | `milestone item add --org --milestone --text`, `milestone item done --org --milestone --item --undo`, `milestone item remove --org --milestone --item` | done |
 
 ## Routes
 
@@ -377,6 +388,18 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |
 | `GET /v1/orgs/{org}/attention/summary` | attention-view, home-overview |
 | `GET /v1/orgs/{org}/tasks/counts` | tasks-dashboard |
+| `POST /v1/orgs/{org}/milestones` | milestone-create |
+| `GET /v1/orgs/{org}/milestones` | milestones-overview, milestones-all, milestones-home, task-milestones |
+| `GET /v1/orgs/{org}/milestones/{milestone}` | milestone-detail, milestone-edit |
+| `PUT /v1/orgs/{org}/milestones/{milestone}` | milestone-edit |
+| `POST /v1/orgs/{org}/milestones/{milestone}/cancel` | milestone-cancel |
+| `POST /v1/orgs/{org}/milestones/{milestone}/prs` | milestone-prs |
+| `POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end` | milestone-prs |
+| `POST /v1/orgs/{org}/milestones/{milestone}/tasks` | milestone-tasks |
+| `POST /v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | milestone-tasks |
+| `POST /v1/orgs/{org}/milestones/{milestone}/items` | milestone-items |
+| `PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done` | milestone-items |
+| `POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end` | milestone-items |
 | `GET /v1/me/attention/summary` | home-overview |
 | `GET /v1/me/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
