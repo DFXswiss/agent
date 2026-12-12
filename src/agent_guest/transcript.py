@@ -46,6 +46,11 @@ A transcript restored from a context checkpoint (``contexts.py``, ADR-072) holds
 conversation, which the chat already shows. The session manager writes their record keys (``baseline_keys``) to the
 root-only ``<session base>/transcript-baseline.json`` (``write_baseline``) before the session is ready; the follower
 counts them as journaled (``load_baseline``), so a restore never posts the earlier turns again.
+
+The hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum 2026-12-12). The journal never carries one:
+a picture of a tool result becomes the text ``[image]`` there (``_result_text``). A context checkpoint keeps the
+structure of each line instead, so the resumed conversation still loads: ``without_pictures`` replaces every picture
+of a transcript line (``NO_PICTURE``, see its docstring).
 """
 
 from __future__ import annotations
@@ -137,6 +142,58 @@ def _result_text(content: object) -> str:
                 parts.append(f"[{block['type']}]")
         return "\n".join(parts)
     return "" if content is None else json.dumps(content, sort_keys=True, ensure_ascii=False)
+
+
+NO_PICTURE = "[image not stored: the hub stores no pictures]"
+"""What a context checkpoint holds instead of a picture (``without_pictures``)."""
+PICTURE_MARK = b'"image"'
+"""Every picture of a transcript line is an object ``"type":"image"`` (Claude Code writes plain JSON, no escapes)."""
+PICTURE_PAYLOADS = frozenset({"base64", "data"})
+"""The keys that carry the bytes of a picture outside a content block (``toolUseResult`` of ``Read``, MCP results)."""
+
+
+def _no_picture(found: dict[str, Any]) -> dict[str, Any]:
+    """``found`` (an object ``"type":"image"``) without its picture: a content block of a message or tool result (it
+    has a ``source``) becomes a text block, any other such object keeps its shape with every ``base64``/``data``
+    string inside it replaced by ``NO_PICTURE``."""
+    if "source" in found:
+        return {"type": "text", "text": NO_PICTURE}
+    stack: list[Any] = [found]
+    while stack:
+        value = stack.pop()
+        for key, item in list(value.items()) if isinstance(value, dict) else list(enumerate(value)):
+            if isinstance(item, str) and key in PICTURE_PAYLOADS:
+                value[key] = NO_PICTURE
+            elif isinstance(item, (dict, list)):
+                stack.append(item)
+    return found
+
+
+def without_pictures(line: bytes) -> bytes:
+    """A transcript ``line`` (with its line feed) without pictures, for a context checkpoint: every object
+    ``"type":"image"`` is replaced (``_no_picture``) and the line written again as compact JSON; a line without one is
+    returned as it is. A line that names a picture but is no JSON is left out (``b""``): its bytes cannot be checked,
+    and Claude Code could not read it anyway."""
+    if PICTURE_MARK not in line:
+        return line
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return b""
+    holder: list[Any] = [record]
+    changed = False
+    stack: list[Any] = [holder]
+    while stack:
+        value = stack.pop()
+        for key, item in list(value.items()) if isinstance(value, dict) else list(enumerate(value)):
+            if isinstance(item, dict) and item.get("type") == "image":
+                value[key] = _no_picture(item)
+                changed = True
+            elif isinstance(item, (dict, list)):
+                stack.append(item)
+    if not changed:
+        return line
+    return json.dumps(holder[0], ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 def summary(tool_input: object) -> str:
