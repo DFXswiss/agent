@@ -11,7 +11,8 @@
 // The order of the answers is safe by construction (`reduce`): every read of a page - its first page, an automatic
 // re-read, "Reload", a further page - takes the next number of one counter of the page; a change of the request or
 // "Reload" starts a new generation (the number of its first read). An answer or a failure is applied only when it is
-// the newest of its kind in the current generation; a further page only while it is the one on its way.
+// the newest of its kind in the current generation; a further page only while it is the one on its way. Every
+// applied success clears the failure shown before it (a first page, a further page and a new generation alike).
 import { useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../../core/calm/query';
@@ -197,9 +198,11 @@ function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
       // only the further page on its way: a new generation ends it, and while it is on its way the list does not change
       // (no first page is applied or read), so it continues the cursor it was asked for
       if (action.n !== state.busy) return state;
+      // every success clears the failure it supersedes: a further page that arrives ends the failure of a former
+      // further page and that of an earlier first-page read alike, as the list now holds current data of the hub
       return 'value' in action.result
         ? // "Load more" is offered only once the first page was read
-          { ...state, busy: null, paged: true, value: action.result.value(state.value!) }
+          { ...state, busy: null, paged: true, value: action.result.value(state.value!), error: null }
         : { ...state, busy: null, error: action.result.failure };
   }
 }

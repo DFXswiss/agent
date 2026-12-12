@@ -2,7 +2,9 @@
 // only the newest current state, whatever order the hub's answers arrive in. Every pair of overlapping requests - the
 // first read, an automatic re-read (`useFreshReload`), "Reload", a change of the period and "Load more" - is played in
 // both orders of arrival, each answer a success or a failure, and checked against the rules the page keeps (`expected`
-// below). Then the three cases a review reproduced, step by step on the pages.
+// below). On one person's page every such pair is followed by "Load more" in every order where they overlap, so a
+// further page that answers after a failed further page or a failed first-page read is played too. Then the cases a
+// review reproduced, step by step on the pages.
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -124,8 +126,9 @@ class Expected {
     if (this.busy !== k) return;
     this.busy = null;
     if (ok) {
+      // a success clears the failure it supersedes, a further page's or an earlier first page's: the list is current
       this.paged = true;
-      this.shown = { ...this.shown, tasks: [...this.shown.tasks, k], next: null };
+      this.shown = { ...this.shown, tasks: [...this.shown.tasks, k], error: null, next: null };
     } else this.shown = { ...this.shown, error: `failed-${k}` };
   }
 
@@ -199,59 +202,114 @@ function mount(page: Page) {
 
 const KINDS: readonly Kind[] = ['first', 'auto', 'reload', 'period', 'more'];
 
-/** Every pair of overlapping requests of `page`: `a` asked before `b`, both answered in `order`, each `ok` or not. */
-function matrix(page: Page) {
+/** One step of a sequence: the request at `index` is asked, or its answer (`ok` as the row says) arrives. */
+type Step = { readonly ask: number } | { readonly arrive: number };
+
+/** A sequence of requests (`kinds[i]` the request `i`, `oks[i]` whether it answers) and the steps it is played in. */
+interface Row {
+  readonly kinds: readonly Kind[];
+  readonly oks: readonly boolean[];
+  readonly steps: readonly Step[];
+  readonly label: string;
+}
+
+const verb = (ok: boolean) => (ok ? 'answers' : 'fails');
+
+/** Every pair of overlapping requests of `page`: `a` asked before `b`, both answered in either order, each `ok` or not. */
+function pairs(page: Page): Row[] {
   const kinds = page === 'overview' ? KINDS.filter((kind) => kind !== 'more') : KINDS;
   return kinds.flatMap((a) =>
     kinds
-      .filter((b): b is Exclude<Kind, 'first'> => b !== 'first')
+      .filter((b) => b !== 'first')
       .flatMap((b) =>
-        (['ab', 'ba'] as const).flatMap((order) =>
-          [true, false].flatMap((okA) => [true, false].map((okB) => ({ a, b, order, okA, okB }))),
+        ([0, 1] as const).flatMap((x) =>
+          [true, false].flatMap((okA) =>
+            [true, false].map((okB) => ({
+              kinds: [a, b],
+              oks: [okA, okB],
+              steps: [{ ask: 0 }, { ask: 1 }, { arrive: x }, { arrive: 1 - x }],
+              label: `${a} ${verb(okA)}, then ${b} ${verb(okB)}, arriving ${x === 0 ? 'in order' : 'in reverse'}`,
+            })),
+          ),
         ),
       ),
   );
 }
 
-const name = (row: { a: Kind; b: Kind; order: 'ab' | 'ba'; okA: boolean; okB: boolean }) =>
-  `${row.a} ${row.okA ? 'answers' : 'fails'}, then ${row.b} ${row.okB ? 'answers' : 'fails'}, arriving ${
-    row.order === 'ab' ? 'in order' : 'in reverse'
-  }`;
+/** One person's page: a pair `a`, `b` as above, then "Load more" (`c`), asked after the pair's first answer arrived -
+ *  the other one still on its way, arriving before or after `c` - or after both: a further page that answers after a
+ *  failure of a former further page or of a first-page read, in every order of arrival where they overlap. */
+function triples(): Row[] {
+  const schedules = (x: number): readonly (readonly Step[])[] => [
+    [{ ask: 0 }, { ask: 1 }, { arrive: x }, { ask: 2 }, { arrive: 1 - x }, { arrive: 2 }],
+    [{ ask: 0 }, { ask: 1 }, { arrive: x }, { ask: 2 }, { arrive: 2 }, { arrive: 1 - x }],
+    [{ ask: 0 }, { ask: 1 }, { arrive: x }, { arrive: 1 - x }, { ask: 2 }, { arrive: 2 }],
+  ];
+  const said = (steps: readonly Step[], kinds: readonly Kind[], oks: readonly boolean[]) =>
+    steps
+      .map((step) => ('ask' in step ? `ask ${kinds[step.ask]}` : `${kinds[step.arrive]} ${verb(oks[step.arrive]!)}`))
+      .join(', ');
+  return KINDS.flatMap((a) =>
+    KINDS.filter((b) => b !== 'first').flatMap((b) =>
+      [0, 1].flatMap((x) =>
+        schedules(x).flatMap((steps) =>
+          [true, false].flatMap((okA) =>
+            [true, false].flatMap((okB) =>
+              [true, false].map((okC) => {
+                const kinds: Kind[] = [a, b, 'more'];
+                const oks = [okA, okB, okC];
+                return { kinds, oks, steps, label: said(steps, kinds, oks) };
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
 
-describe.each(['overview', 'person'] as const)('the %s page with two overlapping requests', (page) => {
-  it.each(matrix(page).map((row) => ({ ...row, label: name(row) })))('$label', async ({ a, b, order, okA, okB }) => {
-    const hub = mount(page);
-    const expected = new Expected(page);
-    await settle();
-    expect(hub.calls).toHaveLength(1);
-    // the request `a` follows the first read, which the page shows already (but when `a` is the first read itself)
-    if (a !== 'first') {
-      await hub.answer(1, true);
-      expected.arrive(1, true);
-    }
-    const asked: (number | null)[] = [];
-    for (const kind of [a, b]) {
+/** Plays `row` on `page` and checks the page against the rules after each step. */
+async function play(page: Page, { kinds, oks, steps }: Row) {
+  const hub = mount(page);
+  const expected = new Expected(page);
+  await settle();
+  expect(hub.calls).toHaveLength(1);
+  // the requests follow the first read, which the page shows already (but when the first request is that read itself)
+  if (kinds[0] !== 'first') {
+    await hub.answer(1, true);
+    expected.arrive(1, true);
+  }
+  const asked: (number | null)[] = [];
+  for (const step of steps) {
+    if ('ask' in step) {
+      const kind = kinds[step.ask]!;
       if (kind === 'first') {
-        asked.push(1);
+        asked[step.ask] = 1;
         continue;
       }
       hub.ask(kind);
       await settle();
-      asked.push(expected.start(kind));
+      asked[step.ask] = expected.start(kind);
       // the page asks exactly what the rules let it ask
       expect(hub.calls).toHaveLength(expected.calls);
+      continue;
     }
-    const [first, second] = order === 'ab' ? [0, 1] : [1, 0];
-    for (const index of [first!, second!]) {
-      const k = asked[index]!;
-      if (k === null) continue;
-      const ok = index === 0 ? okA : okB;
-      await hub.answer(k, ok);
-      expected.arrive(k, ok);
-      // after each arrival, not only at the end
-      expect(hub.shown()).toEqual(expected.view());
-    }
-  });
+    const k = asked[step.arrive]!;
+    if (k === null) continue;
+    const ok = oks[step.arrive]!;
+    await hub.answer(k, ok);
+    expected.arrive(k, ok);
+    // after each arrival, not only at the end
+    expect(hub.shown()).toEqual(expected.view());
+  }
+}
+
+describe.each(['overview', 'person'] as const)('the %s page with two overlapping requests', (page) => {
+  it.each(pairs(page))('$label', (row) => play(page, row));
+});
+
+describe("the person page with a further page after two requests ('Load more' third)", () => {
+  it.each(triples())('$label', (row) => play('person', row));
 });
 
 describe('the cases of the review', () => {
@@ -305,6 +363,46 @@ describe('the cases of the review', () => {
     await act(async () => firsts[1]!(personAnswer(BOB, [personTask(task(5), 5, true)], 'c5')));
     expect(screen.getAllByTestId('costs.task.link').map((link) => link.textContent)).toEqual(['Task #1', 'Task #2']);
     expect(screen.queryByTestId('costs.person.page.rows.load-more')).toBeNull();
+  });
+
+  describe('4: a further page that arrives clears the failure line above the list', () => {
+    it("after a failed 'Load more' and a successful retry the failure line does not stay above the loaded list", async () => {
+      const more: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
+      open(`/o/${ORG}/costs/people/${BOB}`, (target) => {
+        if (paramsOf(target).before === 'c1') return new Promise((resolve, reject) => more.push({ resolve, reject }));
+        return personAnswer(BOB, [personTask(task(1), 1, true)], 'c1');
+      });
+      await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
+      fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+      await act(async () => more[0]!.reject(new HubError('unavailable', 503)));
+      await screen.findByTestId('costs.failed');
+      // the retry answers
+      fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+      await act(async () => more[1]!.resolve(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
+      await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
+      expect(screen.queryByTestId('costs.failed')).toBeNull();
+    });
+
+    it("an earlier failed automatic re-read does not stay shown after a successful 'Load more'", async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      let firsts = 0;
+      let releaseMore: (value: unknown) => void = () => undefined;
+      open(`/o/${ORG}/costs/people/${BOB}`, (target) => {
+        if (paramsOf(target).before === 'c1') return new Promise((resolve) => (releaseMore = resolve));
+        firsts += 1;
+        // the first read answers, the automatic re-read fails
+        return firsts === 1
+          ? personAnswer(BOB, [personTask(task(1), 1, true)], 'c1')
+          : Promise.reject(new HubError('unavailable', 503));
+      });
+      await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
+      act(() => void vi.advanceTimersByTime(REFRESH_MS));
+      await screen.findByTestId('costs.failed');
+      fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+      await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
+      await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
+      expect(screen.queryByTestId('costs.failed')).toBeNull();
+    });
   });
 
   describe('3: overlapping automatic re-reads of the same request answer out of order', () => {

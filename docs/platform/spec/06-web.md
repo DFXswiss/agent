@@ -2830,7 +2830,9 @@ live channel reconnects; one person's page is not read again by itself while a f
 on its way or more than the first page is shown. An answer is applied only if it is the newest of the current request
 (period, order) since its last "Reload": late answers and failures of earlier reads - a former period or order, before
 "Reload", an older re-read, a first page asked before the viewer's "Load more" - are dropped, and a further page only
-continues the first page it was asked for (`web/src/ui/screens/costs/useCosts.ts`). Money is
+continues the first page it was asked for (`web/src/ui/screens/costs/useCosts.ts`). Every applied success clears the
+failure shown before it: a further page that arrives ends the failure line of a failed "Load more" and that of an
+earlier failed re-read alike, as the list then holds current data of the hub. Money is
 shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
 task by its number and, where the caller reads it, its title.
 
