@@ -136,11 +136,18 @@ describe('the icon rail between md and lg', () => {
   it('describes nothing and renders no badge component while no organization is active', () => {
     const nav = rail('/x', { org: null });
     // the entries that need an org are left out; Community's count still describes it
-    expect(within(nav).getAllByRole('link').map((link) => link.dataset.testid)).toEqual(['shell.nav.community']);
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((link) => link.dataset.testid),
+    ).toEqual(['shell.nav.community']);
     expect(screen.getByTestId('shell.nav.community')).toHaveAccessibleDescription('3 new');
     // an entry with a badge component but no org: neither the component nor a description
     cleanup();
-    rail('/x', { org: null, entries: [{ id: 'lone', order: 1, to: '/x', labelKey: 'community.nav', Badge: Decisions }] });
+    rail('/x', {
+      org: null,
+      entries: [{ id: 'lone', order: 1, to: '/x', labelKey: 'community.nav', Badge: Decisions }],
+    });
     expect(screen.queryByTestId('decisions')).toBeNull();
     expect(screen.getByTestId('shell.nav.lone.badges')).toBeEmptyDOMElement();
     expect(screen.getByTestId('shell.nav.lone')).toHaveAccessibleName('Community');
