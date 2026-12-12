@@ -33,7 +33,8 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 ## Teil A – Das Konzept
 
 Wortlaut der abgeschlossenen Konzeptfassung des Auftraggebers (47 Ideen, Stand 21. November 2026), unverändert bis
-auf die Anker, die Überschriftenebenen und eine kenntlich gemachte Kürzung (Servernamen, [Teil D](#d-kuerzungen)).
+auf die Anker, die Überschriftenebenen und kenntlich gemachte Kürzungen (Servernamen, ein privates Repository;
+[Teil D](#d-kuerzungen)).
 Die Ideen 26–47 sind im Original nummeriert; Abschnitte 1–14 und 16 tragen ihre Abschnittsnummer.
 
 **Frühere Nummerierung.** Bis zum 23. November 2026 wurde nach einer Kurzfassung (Ideen 1–26) gebaut. Ältere Texte,
@@ -120,7 +121,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 ### 7. Monitoring
 - <a id="k-7-b1"></a>Vollständiges Ressourcenmonitoring auf den Ebenen **physisches Gerät → Lima-VM → KI-Session**.
 - <a id="k-7-b2"></a>CPU, RAM, Speicher, Netzwerk, Laufzeit, Erreichbarkeit, Zustand und freie Kapazität müssen sichtbar und historisiert sein.
-- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus `DFXswiss/server` wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten.
+- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus **[dem privaten Server-Repository von DFX]** wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten. *(Name des Repositorys neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 - <a id="k-7-b4"></a>Monitoring-Systeme dürfen getrennt betrieben werden, sollen aber technologisch konsistent sein.
 - <a id="k-7-b5"></a>Relevante Metriken werden auch in `agent.dfx.swiss` angezeigt.
 - <a id="k-7-b6"></a>Optionale spätere Erweiterungen: Engpasswarnungen und kapazitätsbasierte Task-Verteilung.
@@ -193,7 +194,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 ### 14. Repositories
 - <a id="k-14-b1"></a>https://github.com/DFXswiss/agent
 - <a id="k-14-b2"></a>https://github.com/DFXswiss/agent-core
-- <a id="k-14-b3"></a>https://github.com/DFXswiss/server
+- <a id="k-14-b3"></a>**[das private Server-Repository von DFX (Monitoring-Stack)]** *(Link auf das Repository neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 
 ---
 Diese Datei dokumentiert die im Gespräch festgelegten Anforderungen. Technische Empfehlungen und offene Punkte sind als solche gekennzeichnet; es handelt sich noch nicht um eine verifizierte Implementierungsspezifikation.
@@ -2828,6 +2829,10 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - [§3 Punkt 8](#k-3-b8): Die beiden Servernamen der initialen Serverzuordnung sind durch „[…]“ ersetzt. Gemeint ist:
   ein DFX-Server betreibt den Hub (`agent-core`), ein anderer die DFX-Cloud-Sessions (in der Spezifikation „hub
   device“ und „runner device“).
+- [§7 Punkt 3](#k-7-b3) und [§14 Punkt 3](#k-14-b3): Name und Link des privaten Server-Repositorys von DFX sind durch
+  eine neutrale Beschreibung ersetzt (Entscheid des Auftraggebers vom 2026-12-11: „KONZEPT.md lines 123 and 196:
+  reword neutrally (no private repository name, no link to it), adjust the pinning test, new PR with both reviews“).
+  Gemeint ist weiterhin dasselbe Repository mit dem bewährten Monitoring-Stack.
 - In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
