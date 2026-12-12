@@ -203,6 +203,17 @@ def test_without_the_hub_reads_keep_the_write_reserve_of_15_percent_background_4
     assert not quota.Budget().low(now)
 
 
+def test_the_window_left_is_the_view_s_and_a_gate_open_since_now_is_not_low() -> None:
+    now = 100.0
+    assert quota.Budget().left(now) == 1.0  # nothing named: the whole window
+    nameless = quota.Budget(limit=LIMIT, remaining=6000)  # GitHub named no reset to this daemon
+    nameless.shared = shared(6000, reset=1900.0)
+    assert nameless.left(now) == pytest.approx((1900.0 - now) / quota.WINDOW_S)
+    reopened = local(5000)
+    reopened.blocked_until = now
+    assert not reopened.low(now)
+
+
 def test_the_fair_share_counts_the_sessions_of_every_daemon() -> None:
     now = 2000.0  # 44 % of the window left
     budget = local(2000)  # 30 % of the budget left: behind the window, below half
