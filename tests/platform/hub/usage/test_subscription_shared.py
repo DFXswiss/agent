@@ -393,6 +393,21 @@ def test_shared_brief_leaves_out_the_use_and_the_tasks_and_reads_neither(
     assert brief == {key: value for key, value in full.items() if key not in {"mine", "tasks", "tasks_truncated"}}
 
 
+def test_another_value_of_shared_is_refused(meter: Meter) -> None:
+    """`shared` knows only `brief` (SUB-SHARED-BRIEF): another value is `400 request_invalid` with the pointer, also
+    when a client sends it against the contract (the test client's request check is off for this request)."""
+    writer = meter.scene.writer
+    hooks = meter.hub.base.event_hooks
+    meter.hub.base.event_hooks = {"request": [], "response": hooks["response"]}
+    try:
+        refused = writer.browser.get("/v1/me/subscriptions", params={"shared": "full"})
+    finally:
+        meter.hub.base.event_hooks = hooks
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"] == "request_invalid"
+    assert refused.json()["detail"] == {"pointers": ["/shared"]}
+
+
 def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     unread = _record(meter, reader, primary=False)

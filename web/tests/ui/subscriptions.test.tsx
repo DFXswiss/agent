@@ -763,6 +763,25 @@ describe('the page', () => {
     expect(t.client.of(SUMMARY)).toHaveLength(1);
   });
 
+  it('reports a failed opening of the records with its code and opens them again on "Reload"', async () => {
+    const t = await fullWorld();
+    // the logs cannot be read at all (a refresh that throws at once): the records are not opened
+    t.context.refreshLog.mockImplementation(() => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, ALL, '/subscriptions/all');
+    const failed = await screen.findByTestId('subscriptions.load-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent('The subscriptions could not be loaded');
+    t.context.refreshLog.mockImplementation(async () => true);
+    fireEvent.click(screen.getByTestId('subscriptions.reload'));
+    await waitFor(() => expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull());
+    await opened();
+    expect(t.client.of(LIST)).toHaveLength(2);
+    toggle(category('workspace'), true);
+    expect(screen.getAllByText('Team').length).toBeGreaterThan(0);
+  });
+
   it('opens the records once the figures are there, so the hub answers the figures first', async () => {
     const t = await fullWorld();
     const figures = deferred<unknown>();

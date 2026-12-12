@@ -271,14 +271,11 @@ def subscription_usage(
     span: Span,
     caller: UUID,
     narrow: Narrow = Narrow(),
-    details: bool = True,
     workspace: list[str] | None = None,
     pairs: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     """One entry of the answer (module docstring): `workspace` the caller's workspace organizations of a subscription of
-    another owner in the caller's workspace (ADR-896), None for one outside it. Without `details` (`_window_use`, which
-    needs the figures only) no per-session breakdown is read: the entry is only `since`, `until`, `measured` and
-    `people` (each `user_id` and `SHARED_FIGURES`), with no total. `pairs` (with `details`) collects per person the
+    another owner in the caller's workspace (ADR-896), None for one outside it. `pairs` collects per person the
     sessions of the rows the caller sees, for `people_of`."""
     own = owner == caller
     seen = {
@@ -306,14 +303,6 @@ def subscription_usage(
         sessions = connection.execute(SESSIONS, seen).fetchone()
         assert sessions is not None
         total = _figures(tuple(sums[name] for name in COUNTS), int(sessions[0]))
-    if not details:
-        people = [{name: person[name] for name in ("user_id", *SHARED_FIGURES)} for person in people]
-        return {
-            "since": format_time(span.since),
-            "until": format_time(span.until),
-            "measured": span.measured,
-            "people": people,
-        }
     detail = _by_session(connection, seen, narrow, caller=caller) if people else {}
     for person in people:
         rows = detail.get(person["user_id"], [])
