@@ -13,6 +13,7 @@ centrally: wherever section 2 or P4 leaves "the pool device's controller" on a d
 device only runs the CI VMs the hub orders, like any other VM. A table of P4 that would keep data only on a device
 reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
+Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine is not named yet (sections 1, 8 and 9). The two further questions of the former D-538-2 stay open as D-538-4 and D-538-5 (section 9).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -93,7 +94,9 @@ sentence names devices of an organization itself, that sentence holds.
   §6).
 - **Central executor.** A principal of the platform that runs on a host the platform operates – never on a runner
   device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
-  which host is open decision D-538-2 (recommendation: a host of its own, not the hub host). It is the only holder of the
+  by decision D-538-2 of the owner (2026-12-12, section 9) it runs on a host of its own - neither the hub host nor any
+  runner device - that runs these login VMs; which machine that is, is not named yet, and no central executor is
+  installed in production before it is. It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2. It is enrolled and certified in the platform log exactly as a
   platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
@@ -118,7 +121,7 @@ sentence names devices of an organization itself, that sentence holds.
 
 | Function today on the runner | Central executor |
 |---|---|
-| Setup-token relay, full login, mailbox automation (`claude.login`), `credential.check`, `mailbox.check` | The same handlers in the central executor; Claude Code is installed on its host only (the setup-token relay and the full login's `claude auth login`, as a host process until D-538-2 decides otherwise, section 8); the login's Chromium runs only in the login VMs (row below). The hub offers these device requests only to a central executor. |
+| Setup-token relay, full login, mailbox automation (`claude.login`), `credential.check`, `mailbox.check` | The same handlers in the central executor; Claude Code is installed on its host only (the setup-token relay and the full login's `claude auth login`, as a host process until open decision D-538-4 decides otherwise, section 8); the login's Chromium runs only in the login VMs (row below). The hub offers these device requests only to a central executor. |
 | Renewal of further subscriptions, quota of every subscription, the operator pool's quota, the platform key's spend | The central executor's periodic tasks; the election of ADR-090 §4 runs among central executors only. |
 | Operator subscription token files | Further subscriptions of the operator with `use: pool` ([ADR-090](090-every-subscription-logged-in-centrally.md) §3), logged in centrally; no token file exists any more. |
 | Operator GitHub token file | A GitHub identity record of the operator (company record of the operator organization, [ADR-078](078-github-identities.md)). |
@@ -596,7 +599,7 @@ path is removed only after every running session moved over by itself.
   the guest of a hosted orchestrator holds the agent's own key pair in memory, which opens what the agent's user can
   read - that user's `CK`, every scope of the user and every credential record of the user (KM-40). This is the same
   residual as for a compromised runner host below, with the same remedy (a new pairing of the orchestrator, the old
-  agent revoked) and the same decision (D-538-2).
+  agent revoked) and the same open decision (D-538-5).
 - *A person who drives a login's browser* (screen of ADR-106) or a page that attacks it: it acts inside that login's
   VM on the central executor's host, which holds no key of the central executor and only that login's magic link and
   session; what it reaches is that one login, as today on a runner device. Residual: an escape from the VM would reach
@@ -610,7 +613,8 @@ path is removed only after every running session moved over by itself.
   version is pinned and passes the upgrade gate
   ([claude-code-upgrade-gate.md](../runbooks/claude-code-upgrade-gate.md)) before it is installed. Whether the
   program of both ways moves into a login VM as the browser does - then no foreign program runs on that host - is
-  decided with D-538-2 (section 9; recommendation: yes); until then this is an accepted residual.
+  open decision D-538-4 (section 9; recommendation: yes); until then this is an accepted residual. The host decision
+  D-538-2 (2026-12-12) did not take it.
 - *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
@@ -648,8 +652,8 @@ path is removed only after every running session moved over by itself.
   running on it, the agent's own key pair in that guest's memory (KOR-57, KM-41), which opens what the agent's user
   can read: that user's `CK`, every scope of the user and every credential record of the user (KM-40). It never takes
   a provider credential, the central platform key or the keys of users whose orchestrator does not run on it. The
-  residual is accepted until the owner decides where orchestrator sessions run (with D-538-2, for example only on
-  hosts the operator hardens); its remedy is a new pairing of the orchestrator and the revocation of the old agent
+  residual is accepted until the owner decides where orchestrator sessions run (open decision D-538-5, for example
+  only on hosts the operator hardens); its remedy is a new pairing of the orchestrator and the revocation of the old agent
   ([ADR-320](320-hosted-orchestrator.md)).
 - *Compromised CI controller* (its account or the host of its pool device), until P4: besides the App key it holds the
   registry token of the withdrawn exception of section 6 (E-78) and can publish any image under the image repositories of the
@@ -663,13 +667,14 @@ path is removed only after every running session moved over by itself.
   (section 4a). Mitigation: decertification of the central executor (its certificate, a new epoch of the central
   platform key, rotation of the organization and workgroup keys by their holders and of every person's `CK` and every
   organization's `cred` scope by the clients as in P6, and re-issue of the operator's secrets at their providers),
-  the hardening of its host and D-538-2.
+  the hardening of its host and, by D-538-2, a host of its own that is neither the hub host nor a runner device, so
+  that it shares no host with the hub application or with session VMs.
 - *Hub application*: unchanged; it never holds the platform key, `CK` or a credential.
 - *Compromised hub host*: today it yields ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003). A central
   executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
   give whoever controls the host the platform key, every `CK` and the keys of every organization with platform access.
-  That would deviate from §5 and is why D-538-2 recommends a host of its own; if the owner chooses the hub host, the
-  deviation goes into [KONZEPT part D](../KONZEPT.md#d-offen) with that decision.
+  That would deviate from §5. D-538-2 (2026-12-12) rules the hub host out: the central executor runs on a host of its
+  own, so no deviation from §5 arises from it, and none goes into [KONZEPT part D](../KONZEPT.md#d-offen).
 
 ### 9. Open decisions
 
@@ -686,18 +691,16 @@ path is removed only after every running session moved over by itself.
   gateway, and the organization's runner host controls that VM's memory (section 8), so whoever controls that host
   can take the credential - unlike section 3 for platform devices, where no provider credential reaches a VM. The
   customer accepts this for its own hardware with (b).
-- **D-538-2** Where the central executor runs. Its host must run the login VMs of section 2: hardware
-  virtualization for Lima, the work image with its updates, and room for the parallel logins of ADR-100. Options:
-  (a) a process under its own account on the hub host - meets it only if the hub host can run Lima VMs; (b) a service
-  VM on the hub host - would need VMs inside a VM, so it meets it only with nested virtualization, which the platform's
-  hosts do not offer today; (c) a host of its own that the platform operates (neither the hub host nor a runner
-  device), chosen with virtualization - meets it. Recommendation: (c), because it meets the requirement and because
-  with (a) or (b) a compromised hub host would reach every credential and every organization key (section 8), against
-  [§5](../KONZEPT.md#k-5). With it the owner also decides where hosted orchestrator sessions run, whose guest holds
-  the agent's key pair (section 8): on any runner device as today, or only on hosts the operator hardens; and whether
-  Claude Code of both login ways - `claude setup-token` of the relay and `claude auth login` of the full login - runs
-  as a process of the central executor's host, as section 2 says, or in a login VM like the login's browser (section
-  8; recommendation: in a login VM).
+- **D-538-2** Where the central executor runs - **decided by the owner on 2026-12-12** ("go" to the recommendation
+  (c)): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the
+  login VMs (Lima) of section 2. Which physical machine becomes that host is not named yet; no central executor is
+  installed in production until a concrete host is named. The options were: (a) a process under its own account on
+  the hub host; (b) a service VM on the hub host, which would need nested virtualization; (c) a host of its own that
+  the platform operates, chosen with virtualization. Options (a) and (b) are ruled out: with them a compromised hub
+  host would reach every credential and every organization key (section 8), against [§5](../KONZEPT.md#k-5). The
+  requirement stays: the host must run the login VMs - hardware virtualization for Lima, the work image with its
+  updates, and room for the parallel logins of ADR-100. The two further questions the text of D-538-2 named are not
+  part of this decision and stay open as D-538-4 and D-538-5.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
   towards the readers - it checks each prompt's author signature (B2) before it seals the prompt to the session key,
   seals and signs the session's events under the workgroup key (E3/E5 of 04-crypto.md §6.4 extended to central
@@ -729,6 +732,12 @@ path is removed only after every running session moved over by itself.
   its own. Recommendation: (a), because it
   needs no new key in the guest beyond the session key and keeps every reader's verification rules as they are apart
   from one new author kind.
+- **D-538-4** Whether Claude Code of both login ways - `claude setup-token` of the relay and `claude auth login` of
+  the full login - runs as a process of the central executor's host, as section 2 says, or in a login VM like the
+  login's browser (section 8). Recommendation: in a login VM, so that no foreign program runs on the host that holds
+  the keys.
+- **D-538-5** Where hosted orchestrator sessions run, whose guest holds the agent's key pair (section 8): on any
+  runner device as today, or only on hosts the operator hardens.
 
 ### 10. Superseded parts
 

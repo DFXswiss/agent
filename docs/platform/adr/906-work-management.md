@@ -711,7 +711,8 @@ are not used.
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
   test, so a new code is added in both places in one pull request. A priority icon is one per urgency of the
   existing closed list (ADR-107); it needs no list of its own.
-- **Tokens, light and dark.** The pages of the app have one look today and no choice of a theme. The colours
+- **Tokens, light and dark.** Before this design the pages of the app had one look and no choice of a theme (they
+  still have, while the switch is off). The colours
   become semantic tokens with a light and a dark set for every page of the app (open decision D-906-4); a person's
   choice is stored centrally, and the client follows the system until the person chooses. What has a look of its own
   on the base keeps it and takes no part in the theme – among it the public landing page at `/`, in the look of
@@ -767,6 +768,52 @@ Settled by the packages WM-04 (theme), WM-06 (shared parts), WM-08 (task page), 
 "Create") and WM-23 (shortcuts, palette, bulk edit), and for its own page by each web package, in their own pull
 requests: routes and their fields, rights per route, audit and read actions, contracts, database tables and indexes,
 bounds, pages and their routes, commands and options, tests.
+
+**Built by WM-04: the theme** (pull request #972; the specification is 06-web.md §12.3a, "Theme: light and dark").
+
+- *The setting.* One column, `hub.user_settings.theme` (`system`, `light`, `dark`; default `system`; hub migration
+  `20261211172650_user_theme`), a plaintext preference like the language (02-data-model.md §2.1; 04-crypto.md §7).
+  `system` is the value of a person who chose nothing: the client follows the device. No new route: the existing
+  `PUT /v1/me/settings` takes the optional field `theme` (without it the stored theme stays, so the language and
+  model pages and an older client never reset it) and `GET /v1/me` answers it with the settings (03-api.md §4.1;
+  `contracts/changes/WM-04.md`). Right: the person's own settings, as before. Audit: the existing action
+  `settings.put`, whose detail gains `theme`; an overwritten theme stays in `hub.row_history` (invariant 5). Agent
+  tool: `settings set --theme system|light|dark` (11-agent-access.md §8.4; agent-parity.md, row
+  `settings-appearance`).
+- *The switch* (section 11; invariants 10 and 11). While `work_management` is off, `theme` in a request is
+  `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, the web client applies no
+  theme and shows no section, and `settings set --theme` ends with `work_management_off` before it writes; the
+  column, its check and a value stored earlier stay as they are.
+- *The tokens.* `web/theme/tokens.ts` is the one list. The existing pages keep their classes: a token names the
+  palette steps it stands for and takes its light value from them, so the light theme is the base look colour for
+  colour and only the dark values are new. Solid fills under white text, marks in a status colour and light text on
+  a surface that stays dark are the same in both themes and stand on a list with their reasons; a test fails for a
+  colour class in the web client's sources – any colour utility of Tailwind with a step of any Tailwind scale or
+  `white` or `black`, behind any variant and with any opacity – that is neither a token's nor on that list, and for a
+  colour utility with a value in brackets that is not clearly no colour (a length, a number, an address, a non-colour
+  type hint, a listed keyword; a variable without a type hint counts as a colour). The exact rule, with what the
+  test reads and what it does not, is 06-web.md §12.3a. New parts (WM-06 and later) draw with the namespace
+  `theme` (`bg-theme-surface`).
+- *What keeps its look.* The landing page, the page "Claude Code" with its text protocol, and whatever names the
+  class `theme-base` carry the light set themselves. While the landing page or the page "Claude Code" is shown, no
+  look is applied to the document at all – no `data-theme` on the root, so the canvas, the root's scroll bar and the
+  browser's `theme-color` are those of before the theme, also on a navigation inside the app to and from the page.
+  Toasts, tooltips and command blocks stay dark in both themes.
+- *The page.* The section "Appearance" of the existing page "Preferences" (`/settings/preferences`), built from the
+  existing switch of a few values (`ToggleGroup`); no new page, no new route of the web client, no navigation entry.
+- *Settled here because the design left it open.* (1) Before the sign-in and until the profile is read, the client
+  follows the device: nobody has chosen yet as far as the client knows, and it keeps no copy of the choice in the
+  browser (E-50). A person whose choice differs from their device therefore sees the device's look on the sign-in
+  page and for the moment until `GET /v1/me` answers. (2) Before the hub's configuration is read – the start loader
+  and the two blocking pages – the client cannot know the switch and applies no theme. (3) Charts read their colours
+  from the tokens when they are drawn, because a canvas takes no class.
+- *Calm pages* (invariant 13). No new page. The existing page "Preferences" gains one section of three buttons, a
+  sentence and the answer of a save: no list, no figure, no time, no code and no ID; measured with the section, the
+  page is 1292 px high at 1470 × 923 and 1492 px at 390 × 844 (C2: at most 1385 and 2532), and each button is at least
+  44 px high. No entry of the calm guard's allow-list was added.
+- *Design acceptance.* The pictures – light and dark, desktop and phone – are
+  [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
+- *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
 

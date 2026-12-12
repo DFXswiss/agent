@@ -25,7 +25,7 @@ import { backgroundJobs, JobRunner, type JobRegistration } from '../jobs';
 import { INTERVAL_MS } from '../jobs/catch-up';
 import { applyFrame } from '../net/frames';
 import { connectLive, type LiveConnection, type LiveWiring } from '../net/live';
-import { hostOf, RENEW_BEFORE_MS, type Session, type SessionNotice, SignedClient } from '../net/signedFetch';
+import { hostOf, HubError, RENEW_BEFORE_MS, type Session, type SessionNotice, SignedClient } from '../net/signedFetch';
 import type { Persist, StoredSession } from '../persist';
 import type { DeviceKeys } from '../persist/device-key';
 import { isRecord } from '../registry';
@@ -34,7 +34,8 @@ import { EventReader } from '../store/reader';
 import { noteSession, sessionRenewed } from '../store/slices/connection';
 import { setIdentity, setProfile, setSession } from '../store/slices/me';
 import { addKeys, ensureOrg, setLog } from '../store/slices/orgs';
-import { setActiveOrg, setLocale, setPhase, setPrfMissing } from '../store/slices/session';
+import { setActiveOrg, setLocale, setPhase, setPrfMissing, setTheme } from '../store/slices/session';
+import { settingsTheme, type ThemeChoice } from '../theme/theme';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { anonClient, type AnonRequest } from './anon';
@@ -292,6 +293,7 @@ export class AppSession {
     if (!isRecord(me) || me.user_id !== this.userId) fail('header_invalid');
     setProfile(this.store, me);
     setLocale(this.store, settingsLocale(me));
+    setTheme(this.store, settingsTheme(me));
     return me;
   }
 
@@ -612,6 +614,25 @@ export class AppSession {
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
     setProfile(this.store, { ...profile, settings: isRecord(saved) ? saved : body });
     setLocale(this.store, locale);
+  }
+
+  /** `PUT /v1/me/settings` with a new theme (06-web.md section 12.3a; ADR-906 section 10, WM-04): the stored model
+   * settings unchanged, `locale` the one the interface shows. The hub's answer is what the client then shows: an
+   * answer that does not carry the theme sent is `unavailable`, and nothing changes. */
+  async saveTheme(theme: ThemeChoice, locale: Locale): Promise<void> {
+    const profile = this.store.getState().me.profile;
+    const settings = isRecord(profile?.settings) ? profile.settings : {};
+    const body = {
+      model_access: typeof settings.model_access === 'string' ? settings.model_access : 'auto',
+      model_id: typeof settings.model_id === 'string' ? settings.model_id : null,
+      locale,
+      theme,
+    };
+    const saved = await this.client.request('PUT', '/v1/me/settings', { body });
+    if (!isRecord(saved) || saved.theme !== theme) throw new HubError('unavailable', 200);
+    setProfile(this.store, { ...profile, settings: saved });
+    setLocale(this.store, locale);
+    setTheme(this.store, theme);
   }
 
   async #clear(): Promise<void> {

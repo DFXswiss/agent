@@ -17,7 +17,7 @@ import {
   isVaultName,
   MULTILINE,
   updateItem,
-  VAULT_KINDS,
+  FORM_KINDS,
   type VaultEntry,
   type VaultKind,
 } from '../../../../core/vault/items';
@@ -132,7 +132,7 @@ export function VaultForm({
               onChange={(event) => setKind(event.target.value as VaultKind)}
               data-testid="vault.form.kind"
             >
-              {VAULT_KINDS.map((option) => (
+              {FORM_KINDS.map((option) => (
                 <option key={option} value={option}>
                   {t(`vault-view.kind.${option}`)}
                 </option>

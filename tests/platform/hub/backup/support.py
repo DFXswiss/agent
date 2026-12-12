@@ -684,6 +684,22 @@ class Estate:
                     writer.id,
                 ),
             ),
+            # a telegram.send of the org's session the hub held for the writer's confirmation (ADR-904 stage S2b)
+            (
+                "INSERT INTO hub.vault_send (operation_id, item_id, org_id, wg_id, task_id, session_id, asked_at,"
+                " confirm_by, until) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    operation,
+                    self.vault_item,
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    now,
+                    writer.id,
+                    now + timedelta(minutes=15),
+                ),
+            ),
             # the writer's personal rules of a workgroup (ADR-478 section 3)
             (
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

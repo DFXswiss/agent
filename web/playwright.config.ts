@@ -29,6 +29,8 @@ const MOBILE_SPECS = [
   'community.spec.ts',
   'subscriptions.spec.ts',
   'support.spec.ts',
+  // the theme (ADR-906 section 10, WM-04): the dark pages and the person's choice on a phone too
+  'theme.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [

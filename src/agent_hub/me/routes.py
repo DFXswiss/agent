@@ -18,11 +18,17 @@
   `{own_to_dfx, operator_to_platform}` (ADR-081 section 1, KOR-50), without it the stored fallback settings stay. The
   settings of `GET /v1/me` and the answer of the PUT always carry `fallback` (defaults false/true). A changed
   fallback sends `reconcile {}` to the devices running the user's live sessions after the commit. While the feature
-  `work_management` is on (ADR-906 sections 9 and 11), the settings also carry `work_notifications`, the person's
-  preference per notification kind of work management (a key per kind, true unless switched off), and the PUT takes
-  it optionally: the named keys are set, the others stay; a key the hub does not know, an empty object and the field
-  itself while the feature is off are `400 request_invalid` at `/work_notifications`
-  (`agent_hub.notifications.preferences`). A changed key is part of the audit row (`notify_<key>`).
+  `work_management` is on (ADR-906 sections 10 and 11, work package WM-04) the body optionally takes `theme`
+  (`system`, `light` or `dark`: the theme the person chose for the web client; `system` follows the device and is the
+  value of a person who chose nothing), without it the stored theme stays, and the settings of `GET /v1/me`, the
+  answer of the PUT and the audit row carry `theme`. While the feature is off, `theme` in a request is
+  `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, and the stored value stays
+  as it is (the column and its check are there in every environment). While the feature is on (ADR-906 sections 9
+  and 11, work package WM-16a), the settings also carry `work_notifications`, the person's preference per
+  notification kind of work management (a key per kind, true unless switched off), and the PUT takes it optionally:
+  the named keys are set, the others stay; a key the hub does not know, an empty object and the field itself while
+  the feature is off are `400 request_invalid` at `/work_notifications` (`agent_hub.notifications.preferences`). A
+  changed key is part of the audit row (`notify_<key>`).
 The read log of the GETs is written by the pipeline (`read_resource`).
 """
 
@@ -47,6 +53,7 @@ from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
@@ -94,34 +101,44 @@ class Settings(Strict):
     model_id: ModelId | None
     locale: Literal["de", "en"]
     fallback: Fallback | None = None
+    theme: Literal["system", "light", "dark"] | None = None
     work_notifications: dict[PreferenceKey, bool] | None = Field(default=None, max_length=PREFERENCES_MAX)
     """The person's notification preferences per kind of work management (ADR-906 section 9): the named keys are
     set, the others stay (`agent_hub.notifications.preferences`)."""
 
     @model_validator(mode="after")
-    def _fallback_not_null(self) -> Settings:
+    def _optional_not_null(self) -> Settings:
         if "fallback" in self.model_fields_set and self.fallback is None:
             raise ValueError("fallback is an object when given")
-        return self
-
-    @model_validator(mode="after")
-    def _work_notifications_not_null(self) -> Settings:
+        if "theme" in self.model_fields_set and self.theme is None:
+            raise ValueError("theme is a code when given")
         if "work_notifications" in self.model_fields_set and self.work_notifications is None:
             raise ValueError("work_notifications is an object when given")
         return self
+
+
+DEFAULT_THEME = "system"
+"""`theme` of a user without stored settings (the default of `hub.user_settings.theme`): the web client follows the
+device (ADR-906 section 10)."""
 
 
 def _user(principal: Principal) -> uuid.UUID:
     return cast(uuid.UUID, principal.principal_id)
 
 
-def settings_body(row: tuple[Any, ...]) -> dict[str, Any]:
-    return {
+def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
+    """The settings of a person from `(model_access, model_id, locale, fallback_own_to_dfx,
+    fallback_operator_to_platform, theme)`; `theme` only while work management is on in this hub's environment
+    (ADR-906 section 12, invariant 11: with the switch off the answer is the one of before)."""
+    body = {
         "model_access": row[0],
         "model_id": row[1],
         "locale": row[2],
         "fallback": {"own_to_dfx": row[3], "operator_to_platform": row[4]},
     }
+    if switches.enabled(WORK_MANAGEMENT):
+        body["theme"] = row[5]
+    return body
 
 
 def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
@@ -131,9 +148,10 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         identity = connection.execute(
             "SELECT i.kem_pub, i.sig_pub, COALESCE(s.model_access, 'auto'), s.model_id, COALESCE(s.locale, 'en'),"
-            " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true)"
+            " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true),"
+            " COALESCE(s.theme, %s)"
             " FROM hub.user_identity i LEFT JOIN hub.user_settings s ON s.user_id = i.user_id WHERE i.user_id = %s",
-            (user_id,),
+            (DEFAULT_THEME, user_id),
         ).fetchone()
         if identity is None:
             raise HubError("not_found")
@@ -160,7 +178,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
     return {
         "user_id": str(user_id),
         "identity": {"kem_pub": b64url_encode(bytes(identity[0])), "sig_pub": b64url_encode(bytes(identity[1]))},
-        "settings": settings_body(identity[2:]) | notified,
+        "settings": settings_body(identity[2:], context.config.features) | notified,
         "orgs": [
             {
                 "org_id": str(org_id),
@@ -301,13 +319,18 @@ def check_model(config: HubConfig, settings: Settings) -> None:
 
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
+    switches = context.config.features
+    if settings.theme is not None and not switches.enabled(WORK_MANAGEMENT):
+        # a field of a feature that is off here is refused like a field the hub does not take (ADR-906 section 11)
+        raise HubError("request_invalid", detail={"pointers": ["/theme"]})
     check_model(context.config, settings)
     if settings.work_notifications is not None:
-        preferences.check(settings.work_notifications, context.config.features)
+        preferences.check(settings.work_notifications, switches)
     now = context.clock()
     fallback = settings.fallback
     own, operator = (None, None) if fallback is None else (fallback.own_to_dfx, fallback.operator_to_platform)
-    effects, switches = Effects(), list[Notification]()
+    theme = settings.theme
+    effects, notices = Effects(), list[Notification]()
     with transaction(context.pool) as connection:
         before = connection.execute(
             "SELECT fallback_own_to_dfx, fallback_operator_to_platform, model_access, model_id"
@@ -316,23 +339,38 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         ).fetchone()
         row = connection.execute(
             "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx,"
-            " fallback_operator_to_platform) VALUES (%s, %s, %s, %s, %s, COALESCE(%s, false), COALESCE(%s, true))"
+            " fallback_operator_to_platform, theme)"
+            " VALUES (%s, %s, %s, %s, %s, COALESCE(%s, false), COALESCE(%s, true), COALESCE(%s, %s))"
             " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access,"
             " model_id = EXCLUDED.model_id, locale = EXCLUDED.locale, updated_at = EXCLUDED.updated_at,"
             " fallback_own_to_dfx = COALESCE(%s, hub.user_settings.fallback_own_to_dfx),"
-            " fallback_operator_to_platform = COALESCE(%s, hub.user_settings.fallback_operator_to_platform)"
-            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform",
-            (user_id, settings.model_access, settings.model_id, settings.locale, now, own, operator, own, operator),
+            " fallback_operator_to_platform = COALESCE(%s, hub.user_settings.fallback_operator_to_platform),"
+            " theme = COALESCE(%s, hub.user_settings.theme)"
+            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform, theme",
+            (
+                user_id,
+                settings.model_access,
+                settings.model_id,
+                settings.locale,
+                now,
+                own,
+                operator,
+                theme,
+                DEFAULT_THEME,
+                own,
+                operator,
+                theme,
+            ),
         ).fetchone()
-        body = settings_body(cast(tuple[Any, ...], row))
+        body = settings_body(cast(tuple[Any, ...], row), switches)
         # the named notification preferences are set, the others stay; a changed one is part of the audit row
-        notified = preferences.put(connection, user_id, settings.work_notifications, context.config.features)
+        notified = preferences.put(connection, user_id, settings.work_notifications, switches)
         body |= notified.answer
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
             # the hub decides the model access of the owner's live sessions again (ADR-818 section 6)
-            occasions.settings(connection, user_id, now, config=context.config, effects=effects, notices=switches)
+            occasions.settings(connection, user_id, now, config=context.config, effects=effects, notices=notices)
         devices = (
             []
             if former[:2] == after
@@ -358,6 +396,8 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     "model_id": body["model_id"],
                     "locale": body["locale"],
                     **body["fallback"],
+                    # the theme only while work management is on (`settings_body`)
+                    **({"theme": body["theme"]} if "theme" in body else {}),
                     **notified.audit,
                 },
             ),
@@ -365,7 +405,7 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     for device in devices:  # the runners deliver the new fallback with the owner's sessions (KOR-50)
         hint(device, "reconcile")
     effects.flush()
-    publish_rows(switches, context.pool)
+    publish_rows(notices, context.pool)
     return body
 
 

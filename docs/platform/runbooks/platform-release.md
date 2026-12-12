@@ -32,12 +32,39 @@ and a failure of the host (step 3) marks nothing: the timer tries the same commi
 | 3 | only with a pending migration: a restore point, the physical copy of the running database (ADR-618 section 1) | nothing changed; the commit is not marked. A release with a pending migration never goes on without its restore point, in every environment |
 | 4 | stop the running hub (exactly one hub process per database) | the old hub keeps running: start nothing new |
 | 5 | `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction | `failed <step>`; the commit is marked. Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore. Step 2 had a pending migration: start no image yet. Wait, at most two minutes, until no backend holds the advisory lock `MIGRATE_LOCK` of `agent_hub.db.migrate` in the hub's database (`pg_locks`: `locktype = 'advisory'`, `database` the hub database, `classid = 0`, `objid = 742180100`, `objsubid = 1`; the migrate transaction holds it until it has ended on the server, also after its client lost the connection), then run `migrate --plan --list` of the new image: the same pending versions as in step 2 - rolled back, start the previous image, no restore; nothing pending any more - the connection broke during the commit and the migration is applied, take the way back of step 6; anything else (the lock still held after two minutes, the lock check or the plan red, or other pending versions) - unknown whether it is applied: keep the hub stopped, alert that it is stopped, repeat until they answer; a fault that stays needs a person, and no newer head starts a release meanwhile |
-| 6 | start the hub of the new image and check it (`GET /v1/health`, the checks of the stack) | the commit is marked. Without a migration in step 5: start the previous image on the same database. After an applied migration: restore the restore point of step 3, then start the previous image; writes since step 3 are lost. Never start the previous image without that restore: `agent-hub serve` does not read the schema version and would run on the newer schema |
+| 6 | start the hub of the new image and check it (`GET /v1/health` answers `200`, the checks of the stack; once the image build passes the commit, `commit` of the answer equals the release commit - `unknown` is no reason for red, §0.1) | the commit is marked. Without a migration in step 5: start the previous image on the same database. After an applied migration: restore the restore point of step 3, then start the previous image; writes since step 3 are lost. Never start the previous image without that restore: `agent-hub serve` does not read the schema version and would run on the newer schema |
 
 An environment whose release turned red keeps running its previous commit - except while the outcome of a red
 step 5 is unknown: then it runs no hub until the second read of step 5 decides. Each environment has its own database,
 keys and registrations ([hub-operation.md §2](hub-operation.md#2-configuration-agent_hub_-fail-closed)): nothing of
 production is ever used in DEV or STG.
+
+### 0.1 Which commit runs
+
+Check which commit the hub of an environment runs with its health answer, anonymously:
+
+```sh
+curl -fsS https://dev-agent.dfx.swiss/v1/health
+# {"ok":true,"version":"0.1.0","commit":"<40 hex>"}
+```
+
+`commit` is the full SHA of the commit the running hub image was built from: the image carries it as
+`AGENT_HUB_COMMIT`, set from the build argument of step 1 (the hub's `RELEASE_COMMIT`, §1.1), so the way back of
+steps 5 and 6, which starts the previous image, also reports the previous commit. After a release, `commit` equals the
+head of the environment's branch (`git rev-parse origin/develop` for DEV, `origin/staging` for STG, `origin/main` for
+production) once the timer has released it; another commit means the release is still running or turned red and the
+hub runs the commit before (§0). `"unknown"` means the image was built without the commit: a fault of the image
+build, not of the hub - the hub serves normally, and the image build of the stack must pass the commit. `version` is
+the same on every environment and release and says nothing about the commit; the `commit` of `/build-manifest.json`
+describes the web files, not the running hub process.
+
+**Order of the image build change, per environment.** A hub from before the setting `AGENT_HUB_COMMIT` refuses it like
+every unknown `AGENT_HUB_*` name and does not start (`… is not a hub setting`); step 2 does not see it (`migrate` reads
+no hub settings), so step 6 turns red and, after an applied migration, the restore of step 3 loses the writes since
+then. The image build of an environment therefore sets `AGENT_HUB_COMMIT` only once the environment's branch contains
+the setting: DEV after its merge into `develop`, STG and production only after their release pull requests brought it
+to `staging` and `main`. The image build of each environment changes on its own, never all three at once. A release
+back to a commit from before the setting needs the image build without it.
 
 ## 1. What one release does
 
@@ -77,7 +104,7 @@ component runs (its base) and the release commit; its docstring names exactly wh
 
 | Component | Base | Changed by |
 |---|---|---|
-| hub (with web, model catalog, migrations) | the hub's `RELEASE_COMMIT` | `src/agent_hub/`, `src/agent_core/`, `web/` without its tests, lint, format and dev-server files and the agent guide `src/agent_platform/guide.md` its build serves, the `hub` extra and build metadata of `pyproject.toml`, `contracts/model-catalog.example.json` |
+| hub (with web, model catalog, migrations) | the hub's `RELEASE_COMMIT` (what runs: `commit` of `GET /v1/health`, §0.1) | `src/agent_hub/`, `src/agent_core/`, `web/` without its tests, lint, format and dev-server files and the agent guide `src/agent_platform/guide.md` its build serves, the `hub` extra and build metadata of `pyproject.toml`, `contracts/model-catalog.example.json` |
 | hub stack | the running stack commit | the stack files of the infrastructure repository |
 | runner | the device's `current` | every module the daemon can import (all of `agent_runner` and what it imports, transitively), every file of the `agent_runner` packages it loads and the data the other packages it loads declare (`[tool.setuptools.package-data]`), the files of its tree it reads while it runs (`images/workvm.yaml`, the slot template, and the work image sources its work VM service computes its source tag from and compares with the ready image: `images/workvm/`, `images/no-auto-updates-check.sh` and the work image's pins `node`, `node_tarball_url`, `node_tarball_sha256` of `images/versions.json` - only on a device with work VMs; not the other pins, which only the `doctor` and `image build` commands read), the runner's dependencies |
 | runner store migrations | the device's `current` | migration files (`.sql`) below `src/agent_runner/store/migrations/` the release has and `current` does not have the same: decides only the way back - a started daemon of such a release migrated the store, so a red switch ends with exit 3 instead of starting the previous release (§4 `way_back_migrated`). A release back to an older commit lacks migrations and migrates nothing: its way back is the normal one |
