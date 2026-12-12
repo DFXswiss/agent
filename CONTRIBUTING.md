@@ -69,7 +69,7 @@ The review does not change files.
   Every Markdown prose line holds at most one sentence, and no line is longer than 400 characters.
   A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.
   What a change adds to a statement is a new line or a new list entry, never a clause appended inside an existing sentence.
-  `make platform-lint` runs `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
+  The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
 - The static script runs `pytest` on the exact clean signed final head before Ready for review.
   Model lanes never execute tests themselves.
   Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).

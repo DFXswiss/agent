@@ -40,7 +40,9 @@ Changes to the same line, or to two directly neighbouring lines, still conflict:
 
 ### 2. The check
 
-`scripts/check_markdown.py` runs in `make platform-lint`, so the light job `platform-static` runs it, without a new workflow and without a heavy suite.
+`scripts/check_markdown.py` runs in the required check `platform-pr-check` (step `python3 -I scripts/check_markdown.py`), which the gate `ci after review 1` dispatches for every pull request, one that changes only Markdown included, and on every push to `develop`, `staging` and `main`.
+It also runs in `make platform-lint` (the light job `platform-static` and the platform check `static`, which runs for a change of Markdown files too: `MARKDOWN_PATHS` of `scripts/agent_ci_check.py`).
+No heavy suite runs it; the gate's pinned script and the start rule of ADR-902 are unchanged.
 It reads every git-tracked `*.md` file (`git ls-files -z -- '*.md'`; outside a git checkout every `*.md` file below the root but `.git` and `node_modules`) and prints one line `<file>:<line>: <rule>: <reason>` per finding.
 The exit code is 1 when there is one.
 Its rules, exactly:
@@ -53,31 +55,34 @@ Its rules, exactly:
   A prose line is a line of a paragraph as CommonMark parses it: headings, table rows, HTML blocks, code, front matter and link reference definitions are no prose lines.
   The block scanner of the check follows CommonMark with GitHub tables; it classified every line of the 842 tracked files exactly like `markdown-it-py` (CommonMark preset with tables), apart from the front matter of six skill files, which `markdown-it-py` does not know without a plugin.
 - `table-prose`: a cell of a table has more than 120 characters or holds a sentence boundary.
-- `data-table`: an entry of the list of data tables (below) names a table the file no longer has.
+- `data-table`: an entry of the list of kept tables (below) names a table the file no longer has.
 
 The heuristic finds the boundaries that matter and almost no false ones; it misses a boundary before a digit or a lower-case word, and the bound is the backstop for what it misses.
 
 Exemptions, each named in the check:
 
 - **Protected names** (`EXEMPT_NAMES`): every file named `agents.md` in any case (`AGENTS.md`, `docs/platform/agents.md`, `web/public/agents.md`), which a platform session can neither check out nor write nor commit (ADR-045, ADR-492).
-- **Legacy files** (`EXEMPT_FILES`, `EXEMPT_PREFIXES`): the 21 Markdown files outside the platform areas of ADR-001 that `tests/platform/test_legacy_untouched.py` keeps unchanged unless the owner orders a change:
-  `README.md`, `PROTOCOL.md`, `KEY-PROTOCOL.md`, `RECORD-PROTOCOL.md`, six files of `docs/` (`a38-job-adapters.md`, `conflict-mandate.md`, `device-protocol.md`, `github-accounts.md`, `github-app-company-identity.md`, `team-record.md`), the six legacy skills (`skills/session-store/SKILL.md`, `src/agent_cli/skills/*/SKILL.md`) and the Browser Use pilot `pilots/browser_use/`,
-  whose benchmark prompts also keep the bytes its recorded results were measured with.
-  A file leaves the list in the change that converts it by such an order.
-  The legacy files the owner already allowed to change (the `ORDERED_*` sets of that test, among them `CONTRIBUTING.md`, `REVIEW.md` and `DESIGN.md`) are converted and checked.
-- **Data tables** (`DATA_TABLES`): a table that a test reads row by row as data keeps its form, and the rules `table-prose` and `line-length` skip its rows.
-  Each entry names the file, the header row and the test that reads it; the list may only shrink, and an entry leaves it in the change that makes its test read a list.
-  The 19 entries: the tables Actions, Routes and Without a person of `agent-parity.md` (`test_agent_parity.py`, `test_without_person.py`), the summary and the modules of `runner-logic-inventory.md` (`test_runner_decisions.py`), the five kinds of requirement tables of `spec/01-requirements.md` (`test_konzept.py`), the rules and the concordance of `key-model.md` (`test_key_model.py`),
-  the register of `spec/15-prerequisites.md` (`test_prerequisites.py`), the metrics of `spec/08-monitoring.md` section 3 (`monitoring/test_assets.py`), the [open deviations](../KONZEPT.md#d-offen) of part D of `KONZEPT.md` (`test_konzept_part_d.py`, one table by ADR-835), the workflow table of ADR-902 and the adopter's files of `docs/a38.md` (`test_ci_start_rule.py`),
-  and the activity catalog and the refused draft ideas of `DESIGN.md` (`tests/test_order_docs.py`, a legacy test that stays as it is).
-  Their rows still conflict as before; turning them into lists needs a change of each reading test and is open.
+- **Legacy files** (`EXEMPT_FILES`, `EXEMPT_PREFIXES`): the 21 Markdown files outside the platform areas of ADR-001 that `tests/platform/test_legacy_untouched.py` freezes:
+  `README.md`, `PROTOCOL.md`, `KEY-PROTOCOL.md`, `RECORD-PROTOCOL.md`, six files of `docs/` (`a38-job-adapters.md`, `conflict-mandate.md`, `device-protocol.md`, `github-accounts.md`, `github-app-company-identity.md`, `team-record.md`), the six legacy skills (`skills/session-store/SKILL.md`, `src/agent_cli/skills/*/SKILL.md`) and the Browser Use pilot `pilots/browser_use/`.
+  The task asked for every tracked Markdown file; these stay because that test refuses any change of them, and converting one needs an `ORDERED_*` entry for it in that test.
+  Frozen, they get no parallel changes and so no conflicts of parallel pull requests; the Browser Use pilot also keeps the exact prompt bytes its recorded results were measured with.
+  A file leaves the list in the change that converts it.
+  The legacy files that test already lets change (its `ORDERED_*` sets, among them `CONTRIBUTING.md`, `REVIEW.md` and `DESIGN.md`) are converted and checked.
+- **Kept tables** (`DATA_TABLES`): a table a concrete rule forces to stay a table; `table-prose` skips its rows, `line-length` holds for them like for every line.
+  A test that reads a table as data is no such rule: it reads the list through `tests/platform/doc_rows.py`, which reads a table as well.
+  The two entries: the activity catalog and the refused draft ideas of `DESIGN.md`, whose rows `tests/test_order_docs.py` matches as whole lines; that legacy test may not change (ADR-001).
+  The two rows of the catalog longer than 400 characters (`usage.snapshot`, `lane.run`) stand in a list right below it.
+  `test_the_exemptions_only_shrink` of `tests/platform/test_check_markdown.py` keeps both lists from growing.
+  Every other table that tests read as data is a list now: the actions, routes, hosted orchestrator and steps without a person of `agent-parity.md`, the summary and the modules of `runner-logic-inventory.md`, the requirement tables of `spec/01-requirements.md`, the rules and the concordance of `key-model.md`, the register of `spec/15-prerequisites.md`, the metrics of `spec/08-monitoring.md`,
+  the workflow table of ADR-902, the adopter's files of `docs/a38.md`
+  and the [open deviations](../KONZEPT.md#d-offen) of part D of `KONZEPT.md`; ADR-835 asked that they stay one block without a gap (a blank line ended the former table), and `test_konzept_part_d.py` now checks that the list has no line between its entries that belongs to none.
 
 ### 3. The conversion
 
 `scripts/reflow_markdown.py` converted every tracked Markdown file once, and it is the tool for every later reflow.
 It changes line breaks only:
 
-1. A table that breaks `table-prose` or `line-length` and is no data table becomes a list as rule 3 describes.
+1. A table that breaks `table-prose` or `line-length` and is no kept table becomes a list as rule 3 describes.
    An escaped pipe `\|` of a cell becomes `|`, as the table showed it.
    A pipe inside a code span stays inside its cell: GitHub splits a row at such a pipe and drops the cells beyond the header's, so the text behind it was in the file but not on the page (rows of `spec/03-api.md` such as `POST /v1/tasks`); the list shows it now.
 2. A prose line with a sentence boundary is split there; the new line keeps the block quote markers and the indentation of the list item's content.
@@ -99,9 +104,9 @@ On #982 (the case of the context) the merge of the conversion conflicted in `spe
 
 ## Consequences
 
-- Every new or changed Markdown text follows the rules; `platform-static` fails with `file:line` and the rule's name otherwise.
+- Every new or changed Markdown text follows the rules; the required check `platform-pr-check` fails with `file:line` and the rule's name otherwise, before the merge of every pull request.
   The guide (`src/agent_platform/guide.md`) and `CONTRIBUTING.md` state the rule for everyone who writes documentation.
-- The gate `ci after review 1` dispatches `platform-static` only for a change that touches its paths (`scripts/`, `src/`, `tests/platform/`, `Makefile` and others, not `docs/`), so a pull request that changes only Markdown gets the check on its push to `develop`, not before; closing that gap needs a change of the gate's pinned script and is a person's decision.
-- Open: the data tables of `DATA_TABLES` stay tables until their tests read lists.
-- Open: the 21 legacy files of `EXEMPT_FILES` and `EXEMPT_PREFIXES` stay as they are until the owner orders their conversion (ADR-001, `tests/platform/test_legacy_untouched.py`).
+- The step in `.github/workflows/platform-pr-check.yml` is a change of a workflow file and needs a person's review (ADR-692, ADR-902 section "limits").
+- Open: the 21 legacy files of `EXEMPT_FILES` and `EXEMPT_PREFIXES` stay as they are until an `ORDERED_*` entry of `tests/platform/test_legacy_untouched.py` lets one change.
 - Tests that read Markdown read it without its line breaks where a sentence or an entry may now span lines: the digest of part A of `KONZEPT.md` covers the wording with every run of whitespace as one space (`test_konzept.py`), an ADR's index entries may continue on indented lines (`test_docs.py`), and the summary of ADR-902 is read with its continuation lines (`test_ci_start_rule.py`).
+  Tests that read a table as data read its list through `tests/platform/doc_rows.py` (`test_agent_parity.py`, `test_without_person.py`, `test_runner_decisions.py`, `test_konzept.py`, `test_key_model.py`, `test_prerequisites.py`, `monitoring/test_assets.py`, `test_konzept_part_d.py`, `test_runner_only_hosts_vms.py`).
