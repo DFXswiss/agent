@@ -64,8 +64,8 @@ class Watch:
 
 
 class FakeChrome:
-    """A developer-protocol endpoint on the loopback: answers `Target`, `Page`, `Runtime` and `Input` calls as Chrome
-    does, records every call, and fails a method with `errors[method]` (an error answer), `hang` (no answer) or
+    """A developer-protocol endpoint on the loopback: answers `Target`, `Page`, `Runtime`, `Input` and `Fetch` calls as
+    Chrome does, records every call, and fails a method with `errors[method]` (an error answer), `hang` (no answer) or
     `close` (the connection ends)."""
 
     def __init__(self) -> None:
@@ -82,9 +82,18 @@ class FakeChrome:
         self.errors: dict[str, Json] = {}
         self.hang: set[str] = set()
         self.close: set[str] = set()
-        self.server: Server = serve(self.handler, "127.0.0.1", 0)
+        self.paused: list[str] = []
+        """Addresses of requests the browser pauses (`Fetch.requestPaused`) before it answers a navigation; `PAUSED` in
+        `loaded` pauses one more while the bridge waits for the page."""
+        self.server: Server = serve(self.handler, "127.0.0.1", 0, process_request=self.version)
         self.port = self.server.socket.getsockname()[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def version(self, connection: ServerConnection, request: Any) -> Any:
+        """`/json/version` on the same port, as Chrome answers it (for `PORT_ENV`)."""
+        if request.path == "/json/version":
+            return connection.respond(200, json.dumps({"webSocketDebuggerUrl": self.url}))
+        return None
 
     @property
     def url(self) -> str:
@@ -110,6 +119,9 @@ class FakeChrome:
             if method in self.errors:
                 connection.send(json.dumps({"id": call["id"], "error": self.errors[method]}))
                 continue
+            if method == "Page.navigate":
+                for number, url in enumerate(self.paused):
+                    connection.send(json.dumps(self.pause(f"R{number}", url, call["sessionId"])))
             connection.send(json.dumps({"id": call["id"], "result": self.result(method, call.get("params", {}))}))
             if method == "Page.navigate":
                 for event in self.loaded:
@@ -117,7 +129,16 @@ class FakeChrome:
                         connection.close()
                         return
                     sent = {"method": event, "params": {}, "sessionId": call["sessionId"]}
+                    if event == "PAUSED":  # odd parts of a paused request are answered all the same
+                        sent = {"method": "Fetch.requestPaused", "params": {"requestId": "RL", "request": "odd"}}
+                    if event == "PAUSED-ODD":
+                        sent = {"method": "Fetch.requestPaused", "params": "odd", "sessionId": call["sessionId"]}
                     connection.send(event if event == "[]" else json.dumps(sent))
+
+    @staticmethod
+    def pause(request: str, url: str, session: str) -> Json:
+        params = {"requestId": request, "request": {"url": url}, "resourceType": "Document"}
+        return {"method": "Fetch.requestPaused", "params": params, "sessionId": session}
 
     def result(self, method: str, params: Json) -> Any:
         answers: dict[str, Callable[[], Any]] = {
@@ -212,7 +233,8 @@ def test_the_bridge_connects_only_to_a_loopback_endpoint_the_owner_opened(user_h
 
     environ = {hostchrome.PORT_ENV: "9333"}
     assert hostchrome.endpoint(environ, user_home, get) == f"ws://127.0.0.1:9333{BROWSER_PATH}"
-    assert asked == [("http://127.0.0.1:9333/json/version", {"timeout": 3.0, "follow_redirects": False})]
+    options = {"timeout": 3.0, "follow_redirects": False, "trust_env": False}
+    assert asked == [("http://127.0.0.1:9333/json/version", options)]
     for port in ("x", "0", "65536", "-1"):
         with pytest.raises(Unavailable):
             hostchrome.endpoint({hostchrome.PORT_ENV: port}, user_home, get)
@@ -279,7 +301,7 @@ def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home
         operate(home, user_home, "host.browser.snapshot", {})
     assert chrome.methods().count("Target.createTarget") == 5
     # the protocol domains the bridge uses: never Network, Storage or Browser (cookies, passwords)
-    assert {method.split(".")[0] for method in chrome.methods()} <= {"Target", "Page", "Runtime", "Input"}
+    assert {method.split(".")[0] for method in chrome.methods()} <= {"Target", "Page", "Runtime", "Input", "Fetch"}
 
 
 # --- the actions -----------------------------------------------------------------------------------------------------
@@ -384,7 +406,8 @@ def test_evaluate_answers_the_value_as_json_text_and_a_throw_as_a_failed_action(
     found = operate(home, user_home, "host.browser.evaluate", {"expression": "1 + 2", "snapshot": False})
     assert (found["value"], found["truncated"]) == ("3", False)
     call = next(call for call in chrome.calls if call["params"].get("expression") == "1 + 2")
-    assert call["params"] == {"expression": "1 + 2", "returnByValue": True, "awaitPromise": True, "userGesture": True}
+    # no user gesture: the expression opens no popup (Review 1 of #1044 at c68142f, defect 2)
+    assert call["params"] == {"expression": "1 + 2", "returnByValue": True, "awaitPromise": True}
     chrome.evaluated = {"result": {"type": "string", "value": "x" * (hostchrome.MAX_VALUE + 10)}}
     long = operate(home, user_home, "host.browser.evaluate", {"expression": "big()"})
     assert (len(long["value"]), long["truncated"]) == (hostchrome.MAX_VALUE, True)
@@ -528,6 +551,131 @@ def test_a_call_past_its_time_closes_the_tab_and_a_browser_that_does_not_close_i
     assert chrome.methods().count("Target.closeTarget") == before
 
 
+def test_the_endpoints_port_is_refused_on_any_host_and_the_browser_fails_such_requests(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 of #1044 at c68142f, defect 1: a `navigate` to the endpoint's port is never sent, whatever the host; the
+    tab's requests to it or to a loopback host are failed by the browser while the operation runs (`Fetch`), also
+    those a redirect or the page's own script makes."""
+    url = f"http://devtools.example:{chrome.port}/json/list"
+    found = operate(home, user_home, "host.browser.navigate", {"url": url, "snapshot": False})
+    assert (found["ok"], found["error"]) == (False, hostchrome.REFUSED_ADDRESS)
+    assert "Page.navigate" not in chrome.methods()
+    enabled = next(call for call in chrome.calls if call["method"] == "Fetch.enable")
+    assert (enabled["params"], enabled["sessionId"]) == ({"patterns": hostchrome.blocked_patterns(chrome.port)}, "S-T1")
+    assert {"urlPattern": f"*://*:{chrome.port}/*"} in enabled["params"]["patterns"]
+    # the browser pauses a request to the endpoint (a redirect, a frame, the page's fetch): the bridge fails it
+    chrome.paused = [f"http://127.0.0.1:{chrome.port}/json/list"]
+    chrome.loaded = ["PAUSED", "PAUSED-ODD", hostchrome.INTERACTIVE, hostchrome.LOADED]
+    assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+    failing = [call for call in chrome.calls if call["method"] == "Fetch.failRequest"]
+    assert [call["params"] for call in failing] == [
+        {"requestId": "R0", "errorReason": "BlockedByClient"},
+        {"requestId": "RL", "errorReason": "BlockedByClient"},
+        {"requestId": None, "errorReason": "BlockedByClient"},
+    ]
+    assert [call.get("sessionId") for call in failing] == ["S-T1", None, "S-T1"]
+    assert all(call["id"] > hostchrome.FAILED_REQUEST for call in failing)
+
+
+@pytest.mark.parametrize(
+    ("host", "local"),
+    [
+        ("localhost", True),
+        ("Localhost.", True),
+        ("a.b.localhost", True),
+        ("", True),
+        ("127.0.0.1", True),
+        ("127.255.0.9", True),
+        ("127.1", True),
+        ("0x7f.1", True),
+        ("2130706433", True),
+        ("0", True),
+        ("0.0.0.0", True),
+        ("[::1]", True),
+        ("::", True),
+        ("::ffff:127.0.0.1", True),
+        ("example.com", False),
+        ("localhost.example.com", False),
+        ("10.0.0.1", False),
+        ("::ffff:10.0.0.1", False),
+        ("2001:db8::1", False),
+    ],
+)
+def test_the_hosts_of_this_computer(host: str, local: bool) -> None:
+    assert hostchrome.local_host(host) is local
+
+
+def test_a_kept_tab_at_the_endpoint_is_closed_and_popups_of_the_tab_are_closed_after_each_operation(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 of #1044 at c68142f, defects 1 and 2: a page script that moved the kept tab to the endpoint between two
+    operations gets no operation there - the tab is closed and a new one opened; every page the tab opened (and the
+    pages those opened) is closed after the operation, never another tab of the owner."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.targets[1]["url"] = f"http://localhost:{chrome.port}/json/list"
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"] == [{"targetId": "T1"}]
+    assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T2"}
+    chrome.calls.clear()
+    chrome.targets += [
+        {"targetId": "P1", "type": "page", "url": "https://a.example/", "openerId": "T2"},
+        {"targetId": "P2", "type": "page", "url": "https://b.example/", "openerId": "P1"},
+        {"targetId": "W1", "type": "worker", "url": "https://a.example/w.js", "openerId": "T2"},
+        {"targetId": "O2", "type": "page", "url": "https://c.example/", "openerId": "OWNER"},
+    ]
+    operate(home, user_home, "host.browser.click", {"target": "e1"})
+    closed = [call["params"]["targetId"] for call in chrome.calls if call["method"] == "Target.closeTarget"]
+    assert closed == ["P1", "P2", "P1", "P2"]  # before the operation (left from an earlier one) and after it
+    # a tab that shows another page, or no web page at all, is kept
+    chrome.targets[2]["url"] = "chrome-error://chromewebdata/"
+    chrome.calls.clear()
+    chrome.targets = [target for target in chrome.targets if target["targetId"] not in ("P1", "P2")]
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert "Target.closeTarget" not in chrome.methods()
+    assert "Target.createTarget" not in chrome.methods()
+
+
+def test_the_connections_to_the_endpoint_never_use_a_proxy(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1044 at c68142f, defect 3: with every proxy variable of the environment set, the `json/version`
+    request and the protocol connection go straight to the loopback; the proxy sees nothing."""
+    seen: list[Any] = []
+    proxy = socket.socket()
+    proxy.bind(("127.0.0.1", 0))
+    proxy.listen()
+    proxy.settimeout(0.05)
+    stop = threading.Event()
+
+    def accept() -> None:
+        while not stop.is_set():
+            try:
+                connection, _ = proxy.accept()
+            except TimeoutError:
+                continue
+            seen.append(connection.recv(200))
+            connection.close()
+
+    listening = threading.Thread(target=accept, daemon=True)
+    listening.start()
+    address = f"http://127.0.0.1:{proxy.getsockname()[1]}"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "WS_PROXY"):
+        monkeypatch.setenv(name, address)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    environ = {hostchrome.PORT_ENV: str(chrome.port)}
+    try:
+        # the protocol connection alone (the port from `DevToolsActivePort`), then with the `json/version` request
+        assert operate(home, user_home, "host.browser.snapshot", {})["ok"] is True
+        assert operate(home, user_home, "host.browser.snapshot", {}, environ=environ)["ok"] is True
+    finally:
+        stop.set()
+        listening.join()
+        proxy.close()
+    assert seen == []
+
+
 def test_a_connection_that_does_not_open_is_no_browser() -> None:
     def opener(url: str, **options: Any) -> Any:
         raise OSError("refused")
@@ -567,6 +715,20 @@ def test_a_call_past_the_operations_time_fails(chrome: FakeChrome) -> None:
         ("host.browser.evaluate", {}),
         ("host.browser.screenshot", {"full_page": "yes"}),
         ("host.browser.screenshot", {"cookies": True}),
+        # this computer: the browser's own endpoint and every loopback spelling (Review 1 of #1044 at c68142f, defect 1)
+        ("host.browser.navigate", {"url": "http://127.0.0.1:9222/json/list"}),
+        ("host.browser.navigate", {"url": "http://localhost:9222/json/list"}),
+        ("host.browser.navigate", {"url": "http://LOCALHOST./"}),
+        ("host.browser.navigate", {"url": "http://app.localhost/"}),
+        ("host.browser.navigate", {"url": "http://127.1:9222/"}),
+        ("host.browser.navigate", {"url": "http://0x7f000001:9222/"}),
+        ("host.browser.navigate", {"url": "http://2130706433:9222/"}),
+        ("host.browser.navigate", {"url": "http://0.0.0.0:9222/"}),
+        ("host.browser.navigate", {"url": "http://0:9222/"}),
+        ("host.browser.navigate", {"url": "http://[::1]:9222/"}),
+        ("host.browser.navigate", {"url": "http://[::ffff:127.0.0.1]:9222/"}),
+        ("host.browser.navigate", {"url": "http://user@127.0.0.1:9222/"}),
+        ("host.browser.navigate", {"url": "http://example.com:99999/"}),
     ],
 )
 def test_parameters_outside_the_contract_are_refused_on_the_laptop(
@@ -668,18 +830,31 @@ PAGE = b"""<!doctype html><html><head><title>Start</title></head><body>
 <input id="s" placeholder="Name"></form>
 <p>Some text</p>
 <div style="display:none"><a href="/hidden">Hidden link</a></div>
+<a href="/popup" target="_blank">New window</a>
 </body></html>"""
+HOST = "bridge.test"
+"""The test pages' host: Chromium maps it to the loopback (`--host-resolver-rules`), as the bridge refuses every
+loopback address itself (Review 1 of #1044 at c68142f, defect 1)."""
+COOKIE = "secret-httponly-cookie"
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
     ticks: ClassVar[list[float]] = []
     """The times of the requests to `/tick`: a timer of the page that still runs."""
+    devtools: ClassVar[str] = ""
+    """Where `/redirect` sends the browser: the developer endpoint's `json/list`."""
 
     def do_GET(self) -> None:
         if self.path.startswith("/tick"):
             _Pages.ticks.append(time.monotonic())
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", _Pages.devtools)
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
+        self.send_header("Set-Cookie", f"session={COOKIE}; HttpOnly; Path=/")
         self.end_headers()
         self.wfile.write(PAGE)
 
@@ -704,6 +879,7 @@ def real_chrome(user_home: Path) -> Iterator[str]:
             "--disable-gpu",
             "--remote-debugging-port=0",
             f"--user-data-dir={profile}",
+            f"--host-resolver-rules=MAP {HOST} 127.0.0.1",
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
@@ -716,7 +892,8 @@ def real_chrome(user_home: Path) -> Iterator[str]:
         while not (user_home / hostchrome.ACTIVE_PORT).exists():
             assert time.monotonic() < until, "Chromium wrote no DevToolsActivePort"
             time.sleep(0.1)
-        yield f"http://127.0.0.1:{pages.server_address[1]}/start"
+        _Pages.devtools = f"http://127.0.0.1:{_devtools_port(user_home)}/json/list"
+        yield f"http://{HOST}:{pages.server_address[1]}/start"
     finally:
         pages.shutdown()
         process.kill()
@@ -756,7 +933,7 @@ def test_the_real_chrome_is_driven_through_its_developer_protocol(
     bad = operate(home, user_home, "host.browser.click", {"target": "[[["})
     assert bad["error"] == "the target is no ref of the last snapshot and no valid CSS selector"
     counted = operate(home, user_home, "host.browser.evaluate", {"expression": "document.querySelectorAll('a').length"})
-    assert counted["value"] == "2"
+    assert counted["value"] == "3"
     thrown = operate(home, user_home, "host.browser.evaluate", {"expression": "(() => { throw new Error('boom') })()"})
     assert (thrown["ok"], thrown["error"].split("\n")[0]) == (False, "Error: boom")
     picture = operate(home, user_home, "host.browser.screenshot", {})
@@ -837,3 +1014,105 @@ def test_a_call_past_its_time_closes_the_real_tab(
     page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
     assert page["ok"] is True
     assert json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"] != target
+
+
+def _devtools_port(user_home: Path) -> int:
+    return int((user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[0])
+
+
+def _urls(user_home: Path) -> list[str]:
+    """The addresses of the real Chromium's open tabs."""
+    listed = httpx.get(f"http://127.0.0.1:{_devtools_port(user_home)}/json/list", timeout=5.0).json()
+    return [str(page["url"]) for page in listed if page.get("type") == "page"]
+
+
+def _bridge_url(home: Home, user_home: Path) -> str:
+    """The address of the bridge's kept tab in the real Chromium (empty without one)."""
+    target = json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"]
+    listed = httpx.get(f"http://127.0.0.1:{_devtools_port(user_home)}/json/list", timeout=5.0).json()
+    return next((str(page["url"]) for page in listed if page["id"] == target), "")
+
+
+def _attack(user_home: Path) -> str:
+    """The page's own script asks the browser's developer endpoint for every cookie and every tab (the reviewer's
+    probe of Review 1 of #1044 at c68142f, defect 1): what it got, `error` or `timeout`."""
+    lines = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")
+    socket_url = json.dumps(f"ws://127.0.0.1:{lines[0]}{lines[1]}")
+    return (
+        "new Promise((resolve) => { const out = []; let ws;"
+        f" try {{ ws = new WebSocket({socket_url}); }} catch (error) {{ resolve('error ' + error); return; }}"
+        " ws.onopen = () => { ws.send(JSON.stringify({id: 1, method: 'Storage.getCookies'}));"
+        " ws.send(JSON.stringify({id: 2, method: 'Target.getTargets'})); };"
+        " ws.onmessage = (event) => { out.push(event.data); if (out.length === 2) resolve(out.join(' ')); };"
+        " ws.onerror = () => resolve('error'); setTimeout(() => resolve('timeout ' + out.join(' ')), 3000); })"
+    )
+
+
+def _no_secrets(home: Home, user_home: Path) -> None:
+    """The page's script reaches neither the endpoint's WebSocket nor its HTTP list."""
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": _attack(user_home), "snapshot": False})
+    assert COOKIE not in found.get("value", ""), found
+    assert "targetInfos" not in found.get("value", ""), found
+    listed = f"fetch('http://127.0.0.1:{_devtools_port(user_home)}/json/list').then((r) => r.text(), (e) => 'error')"
+    fetched = operate(home, user_home, "host.browser.evaluate", {"expression": listed, "snapshot": False})
+    assert "webSocketDebuggerUrl" not in fetched.get("value", ""), fetched
+
+
+def test_the_real_tab_never_reaches_the_browsers_own_endpoint(home: Home, user_home: Path, real_chrome: str) -> None:
+    """Review 1 of #1044 at c68142f, defect 1, reproduced in real headless Chromium: at c68142f a `navigate` to
+    `http://127.0.0.1:<port>/json/list` (or a `location` set by `evaluate`) put the bridge's tab at the endpoint's own
+    origin, and the next `evaluate` read the `HttpOnly` cookie and every tab through the endpoint's WebSocket. Now the
+    address is refused, the browser fails the tab's requests to it (a redirect, `location`, `fetch`), a tab moved there
+    between operations is closed, and the page's script gets neither cookies nor tabs."""
+    port = _devtools_port(user_home)
+    assert operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})["ok"] is True
+    devtools = f"http://127.0.0.1:{port}/json/list"
+    # the page's own script moves the tab there: while the operation runs the browser fails the request (the tab shows
+    # Chrome's error page under that address), and the next operation closes a tab found at that address
+    moving = f"location.href = {json.dumps(devtools)}; new Promise((resolve) => setTimeout(resolve, 500))"
+    with contextlib.suppress(Unavailable):  # the failed navigation ends the expression's page
+        operate(home, user_home, "host.browser.evaluate", {"expression": moving, "snapshot": False})
+    _no_secrets(home, user_home)
+    assert not _bridge_url(home, user_home).startswith(f"http://127.0.0.1:{port}")
+    plain = f"location.href = {json.dumps(devtools)}"
+    operate(home, user_home, "host.browser.evaluate", {"expression": plain, "snapshot": False})
+    time.sleep(1.0)
+    _no_secrets(home, user_home)
+    # a redirect of a page to the endpoint
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/redirect")})
+    _no_secrets(home, user_home)
+    assert not _bridge_url(home, user_home).startswith(f"http://127.0.0.1:{port}")
+    # the address itself: a loopback host is refused before anything runs, the endpoint's port on any host as well
+    assert refused(home, user_home, "host.browser.navigate", {"url": devtools}) == "invalid"
+    mapped = operate(home, user_home, "host.browser.navigate", {"url": f"http://{HOST}:{port}/json/list"})
+    assert (mapped["ok"], mapped["error"]) == (False, hostchrome.REFUSED_ADDRESS)
+    _no_secrets(home, user_home)
+    # the page moves itself there after the operation (no interception between operations): the next one closes it
+    assert operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})["ok"] is True
+    late = f"setTimeout(() => {{ location.href = {json.dumps(devtools)}; }}, 300); 1"
+    operate(home, user_home, "host.browser.evaluate", {"expression": late, "snapshot": False})
+    time.sleep(1.5)
+    _no_secrets(home, user_home)
+    assert not any(url.startswith(f"http://127.0.0.1:{port}") for url in _urls(user_home)), _urls(user_home)
+
+
+def test_popups_of_the_real_tab_are_closed(home: Home, user_home: Path, real_chrome: str) -> None:
+    """Review 1 of #1044 at c68142f, defect 2, reproduced in real headless Chromium: at c68142f a link with
+    `target=_blank` clicked by the bridge, or `window.open` in an `evaluate` (run with a user gesture), opened a page
+    that survived the operation, off and the tab's closing, signed in as the owner. Now every page the tab opened is
+    closed after each operation, and `evaluate` opens none."""
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome})
+    opened = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- link "New window"')})
+    assert opened["ok"] is True
+    assert not any(url.endswith("/popup") for url in _urls(user_home)), _urls(user_home)
+    switch = threading.Timer(1.0, lambda: hostgate.off_marker(home).touch(mode=0o600))
+    switch.start()
+    try:
+        expression = "window.open('/popup'); new Promise(() => {})"
+        reason = refused(
+            home, user_home, "host.browser.evaluate", {"expression": expression}, watch=hostgate.OffWatch(home)
+        )
+    finally:
+        switch.join()
+    assert reason == "off"
+    assert not any(url.endswith("/popup") for url in _urls(user_home)), _urls(user_home)

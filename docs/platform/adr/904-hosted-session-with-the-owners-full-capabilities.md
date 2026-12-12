@@ -240,8 +240,16 @@ that lists the row, or the question the row names); **no** – not possible, wit
   owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
   its own; a switch off ends a browser operation within a fraction of a second, also while a call waits for the
   browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
-  running; it uses only the `Target`, `Page`, `Runtime` and `Input` domains, never a cookie or password store, and a
-  snapshot never shows a password field's value. Residual, accepted with this section: the tab has the owner's
+  running; it uses only the `Target`, `Page`, `Runtime`, `Input` and `Fetch` domains, never a cookie or password
+  store, and a snapshot never shows a password field's value. The tab never reaches the browser's own developer
+  endpoint, whose origin could read every cookie and tab: a `navigate` to a loopback address or to the endpoint's port
+  is refused, while an operation runs the browser fails the tab's requests to them (`Fetch`; also a redirect, a
+  `location` set by `evaluate` or a `fetch`), a tab found at such an address is closed before the next operation, and
+  `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies); every popup the tab opened is closed after
+  each operation, `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy
+  (Review 1 of #1044 at c68142f). The script of `host.applescript`, the expression of `evaluate`, the typed text and
+  the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
+  decision of 2026-12-12). Residual, accepted with this section: the tab has the owner's
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
   reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate. A session that waits
   with `wait_seconds` makes the hub notify the owner - the notification `host.waiting` of the task, in the app and as a

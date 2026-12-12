@@ -130,8 +130,12 @@ REFUSED_PATHS = (
     "Library/Keychains",
     ".aws",
     ".docker/config.json",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Chromium",
 )
-"""Credential stores below the owner's home that `host.file` never reads or writes (best effort)."""
+"""Credential stores below the owner's home that `host.file` never reads or writes (best effort); the Chrome profiles
+hold the cookies and `DevToolsActivePort`, the port of the browser's developer endpoint (Review 1 of #1044 at c68142f,
+defect 1)."""
 
 
 def refused_command(command: str) -> bool:
