@@ -170,7 +170,8 @@ MANDATORY = [
     # ADR-085 (KOR-44): the platform browser for what a person does in a browser, recorded and watched live
     "For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page",
     "use the platform browser with the `mcp__platform__browser_*` tools",
-    "every action is recorded with a picture of the page and the user can watch it live",
+    # ADR-085 amendment of 2026-12-12: the record is text only, the hub stores no pictures
+    "every action is recorded as text and the user can watch it live",
     "The first `browser_*` call opens it.",
     "Close it with type `browser.close` when you are done",
     "The platform browser reaches the internet, not your work VM.",

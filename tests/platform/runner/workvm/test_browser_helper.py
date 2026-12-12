@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 from typing import Any
 
@@ -12,7 +11,7 @@ import pytest
 from agent_runner.workvm import browser_helper as helper
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 
-from .kit import JPEG, browser_answer
+from .kit import OLD_PICTURE, browser_answer
 
 
 def result(value: Any, *, code: int = 0, truncated: bool = False) -> ShellResult:
@@ -48,14 +47,22 @@ def test_a_valid_answer_is_parsed_and_cut() -> None:
     assert answer.snapshot.endswith(helper.TRUNCATED)
     assert answer.result is not None
     assert answer.result.endswith(helper.TRUNCATED)
-    assert answer.image == helper.Image(960, 600, JPEG)
     assert answer.file == helper.File("/var/lib/workvm-browser/downloads/a b.pdf", "a b.pdf", 3)
     assert answer.tabs == [{"index": 0, "url": "https://example.test/", "title": "Example", "active": True}]
-    short = helper.parse_answer(result(browser_answer(image=None, error=None, result="1")))
-    assert (short.image, short.error, short.result, short.snapshot) == (None, None, "1", '- heading "Example" [ref=e1]')
+    short = helper.parse_answer(result(browser_answer(error=None, result="1")))
+    assert (short.error, short.result, short.snapshot) == (None, "1", '- heading "Example" [ref=e1]')
+    assert not hasattr(short, "image")
 
 
-GOOD_IMAGE = {"width": 1, "height": 1, "jpeg": base64.b64encode(b"j").decode()}
+@pytest.mark.parametrize("picture", [OLD_PICTURE, None, "not a picture", {"width": 0}])
+def test_the_picture_of_an_older_helper_is_dropped_unread(picture: object) -> None:
+    """A helper of a work image built before 2026-12-12 adds `image` to every answer: the answer is taken, whatever
+    that key holds, and the picture never reaches the runner's `Answer` (ADR-085 amendment of 2026-12-12)."""
+    parsed = helper.parse_answer(result(browser_answer(image=picture)))
+    assert parsed == helper.parse_answer(result(browser_answer()))
+    assert "image" not in vars(parsed)
+
+
 REFUSED: list[Any] = [
     browser_answer(extra=1),
     {**browser_answer(), "ok": None},
@@ -70,10 +77,7 @@ REFUSED: list[Any] = [
     browser_answer(tabs=[{"index": 0, "url": "u", "title": "t", "active": True}] * 65),
     browser_answer(masked=None),
     browser_answer(result=7),
-    browser_answer(image={"width": 1, "height": 1}),
-    browser_answer(image={**GOOD_IMAGE, "jpeg": "!!"}),
-    browser_answer(image={**GOOD_IMAGE, "jpeg": ""}),
-    browser_answer(image={**GOOD_IMAGE, "width": 0}),
+    browser_answer(image=OLD_PICTURE, extra=1),
     browser_answer(file={"path": "/etc/passwd", "name": "passwd", "bytes": 1}),
     browser_answer(file={"path": "/var/lib/workvm-browser/../x", "name": "x", "bytes": 1}),
     browser_answer(file={"path": "/var/lib/workvm-browser/" + "a" * 4096, "name": "x", "bytes": 1}),

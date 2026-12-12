@@ -12,9 +12,9 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   `BROWSER_SEARCH_URL` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the VM
   (`UPLOADS/<random>/<n>/<name>`, passed as `files`), the helper runs the action (`workvm-browser call`, untrusted
   answer, `browser_helper`), a download or screenshot is brought into the workspace (`WorkVms.fetch_file`), the
-  `browser.action` event records it (password text masked, one-time `code`/`state` of a URL redacted - `redact_url` -,
-  the picture when it fits) and the answer carries
-  `browser_id` and `seq`. A failed action is `ok: false`, not a tool error.
+  `browser.action` event records it as text (password text masked, one-time `code`/`state` of a URL redacted -
+  `redact_url`; no picture of the page: the hub stores no pictures, ADR-085 amendment of 2026-12-12) and the answer
+  carries `browser_id` and `seq`. A failed action is `ok: false`, not a tool error.
 - **failure and restart**: a call that runs into its time limit is `ok: false` `timeout` and keeps the VM; only a VM
   that then fails the `selftest` probe (10 s), or whose helper answered outside the closed schema, is deleted
   (`vm_lost`). The next call of an open browser session without a running VM (lost, or deleted by a runner restart or
@@ -44,7 +44,6 @@ from typing import Any
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 
 from agent_runner import bulkio, sealfile
-from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sessions import moving
@@ -96,8 +95,6 @@ PROBE_TIMEOUT = 10.0
 START_PROBE_TIMEOUT = 45.0
 ACTION_LIMIT = 64
 EVENT_TEXT_LIMIT = 1024
-IMAGE_BYTES = 100 * 1024
-IMAGE_WIDTH = 960
 UPLOAD_BYTES = 100 * 1024 * 1024
 UPLOAD_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -x --no-same-owner -f - -C "$1"'
 FILE_TOOLS = frozenset({"browser_download", "browser_screenshot"})
@@ -157,7 +154,6 @@ def _blank(url: str, error: str) -> Answer:
         snapshot="",
         masked=False,
         result=None,
-        image=None,
         file=None,
     )
 
@@ -197,16 +193,6 @@ def describe(tool: str, arguments: Mapping[str, Any]) -> tuple[str, str | None, 
         ),
     }
     return action, target, texts.get(tool)
-
-
-def picture(answer: Answer) -> tuple[dict[str, Any] | None, str | None]:
-    """`(image, image_omitted)` of the event: the viewport JPEG when it fits (at most `IMAGE_BYTES`, `IMAGE_WIDTH`)."""
-    if answer.image is None:
-        return None, "unavailable"
-    if len(answer.image.jpeg) > IMAGE_BYTES or answer.image.width > IMAGE_WIDTH:
-        return None, "too_large"
-    image = answer.image
-    return {"type": "image/jpeg", "width": image.width, "height": image.height, "data": b64u_encode(image.jpeg)}, None
 
 
 @dataclass
@@ -549,8 +535,9 @@ class Browsers:
         notice: str | None,
         duration_ms: int,
     ) -> None:
+        """The `browser.action` entry of `seq`: text only, never a picture of the page (ADR-085 amendment of
+        2026-12-12)."""
         action, target, text = describe(tool, arguments)
-        image, omitted = picture(answer)
         body = {
             "browser_id": row.browser_id,
             "seq": seq,
@@ -566,8 +553,6 @@ class Browsers:
             "notice": notice,
             "at": _iso(self.now()),
             "duration_ms": duration_ms,
-            "image": image,
-            "image_omitted": omitted,
         }
         await self._emit(row, "browser.action", body)
 

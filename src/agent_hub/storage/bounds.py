@@ -49,7 +49,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event": (
             "retention",
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
-            " (browser.action pictures: prepared, --phase browser);"
+            " (browser.action: text only since 2026-12-12, the older ones with pictures: prepared, --phase browser);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),

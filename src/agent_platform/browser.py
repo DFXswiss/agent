@@ -2,14 +2,15 @@
 of `browser.state`, the session's Browser tab with its action record and its live picture).
 
 - `parse_state` and `parse_action`: decrypted `browser.state` and `browser.action` bodies checked against
-  13-work-vm.md section 13.5 (every field present, no other field); anything else is None and counted as `invalid`;
+  13-work-vm.md section 13.5 (every field present, no other field); anything else is None and counted as `invalid` -
+  also an action entry of the old form with a picture (`image`, `image_omitted`): the record is text only, the hub
+  stores no pictures (ADR-085 amendment of 2026-12-12);
 - `browser list --session|--task`: the browser sessions, the latest `browser.state` per `browser_id`, newest first.
   The events are the task's events of the workgroup scope, opened and verified like the chat; an event of another
   task, session or kind the hub slips in is left out (`unverified`);
 - `browser show --session [--browser]`: the action record, read with `kinds=browser.action` (a watched kind, never in
-  a default read) and `session=`, in record order; each entry with its picture's size, never the picture itself;
-- `browser frames --session [--browser] --output DIR`: the recorded pictures as `<browser_id>-<seq>.jpg`;
-- `browser frames --session --follow --output DIR [--kbps] [--seconds]`: watches live over `GET /v1/stream` with
+  a default read) and `session=`, in record order;
+- `browser frames --session --output DIR [--browser] [--kbps] [--seconds]`: watches live over `GET /v1/stream` with
   `browser=<session>` (an unsigned streaming answer; a refusal is a signed answer and verified). Each `browser_live`
   frame is opened with the workgroup key of its epoch (04-crypto.md section 4.13, `browserframe.open_frame`) and
   written as `live-<seq>.jpg`; a frame of another browser session than the session's newest open one (or the one
@@ -60,9 +61,6 @@ REASONS = (
     "restart",
     "failed",
 )
-OMITTED = ("too_large", "unavailable")
-IMAGE_BYTES = 160 * 1024
-IMAGE_WIDTH = 960
 KBPS_DEFAULT, KBPS_MIN, KBPS_MAX = 1000, 100, 10000
 SECONDS_DEFAULT, SECONDS_MAX = 60, 3600
 CONNECT_TIMEOUT_S = 30.0
@@ -74,24 +72,6 @@ LIVE_FRAME = "browser_live"
 _BROWSER_ID = workvm._pattern(browserframe.BROWSER_RE.pattern)
 _COUNT = workvm._COUNT
 _BOOL = workvm._one_of(True, False)
-
-
-def _image(value: object) -> bool:
-    """`{type: "image/jpeg", width, height, data}` with at most `IMAGE_WIDTH` px and `IMAGE_BYTES` decoded, or null."""
-    if value is None:
-        return True
-    shape: Mapping[str, workvm.Check] = {
-        "type": workvm._one_of("image/jpeg"),
-        "width": workvm._integer(1, IMAGE_WIDTH),
-        "height": workvm._integer(1, 100_000),
-        "data": workvm._text(IMAGE_BYTES * 2),
-    }
-    if not workvm._matches(value, shape):
-        return False
-    try:
-        return len(b64u_decode(cast(dict[str, Any], value)["data"])) <= IMAGE_BYTES
-    except CryptoError:
-        return False
 
 
 STATE_SHAPE: Mapping[str, workvm.Check] = {
@@ -123,11 +103,9 @@ ACTION_SHAPE: Mapping[str, workvm.Check] = {
     "notice": workvm._nullable(workvm._text(1024)),
     "at": workvm._time,
     "duration_ms": _COUNT,
-    "image": _image,
-    "image_omitted": workvm._nullable(workvm._one_of(*OMITTED)),
 }
 LIST_FIELDS = tuple(STATE_SHAPE)
-SHOW_FIELDS = tuple(key for key in ACTION_SHAPE if key != "image")
+SHOW_FIELDS = tuple(ACTION_SHAPE)
 
 
 def parse_state(body: object) -> dict[str, Any] | None:
@@ -214,21 +192,14 @@ def browsers(account: Account, session: str | None, task: str | None) -> dict[st
     return {"task_id": found.task, "session_id": session, "browsers": rows, **found.counts()}
 
 
-def _picture(body: Mapping[str, Any]) -> dict[str, Any] | None:
-    image = body["image"]
-    if image is None:
-        return None
-    return {"width": image["width"], "height": image["height"], "bytes": len(b64u_decode(image["data"]))}
-
-
 def record(account: Account, session: str, browser: str | None) -> dict[str, Any]:
-    """The action record of the session's browser sessions (or of `browser`), in record order."""
+    """The action record of the session's browser sessions (or of `browser`), in record order: text only."""
     found = _read(account, ACTION_KIND, session, None, browser)
-    actions = [{**{name: body[name] for name in SHOW_FIELDS}, "image": _picture(body)} for _event, body in found.items]
+    actions = [{name: body[name] for name in SHOW_FIELDS} for _event, body in found.items]
     return {"task_id": found.task, "session_id": session, "browser_id": browser, "actions": actions, **found.counts()}
 
 
-# --- writing pictures ---
+# --- writing the live pictures ---
 
 
 def _directory(output: str) -> None:
@@ -248,29 +219,6 @@ def _write(output: str, name: str, data: bytes) -> dict[str, Any]:
     except OSError:
         raise PlatformError("invalid_argument", reason="output_unwritable", file=path) from None
     return {"file": path, "bytes": len(data)}
-
-
-def recorded_frames(account: Account, session: str, browser: str | None, output: str) -> dict[str, Any]:
-    """The pictures of the action record as `<browser_id>-<seq>.jpg` in `output`."""
-    found = _read(account, ACTION_KIND, session, None, browser)
-    _directory(output)
-    written: list[dict[str, Any]] = []
-    without = 0
-    for _event, body in found.items:
-        if body["image"] is None:
-            without += 1
-            continue
-        name = f"{body['browser_id']}-{body['seq']}.jpg"
-        data = b64u_decode(body["image"]["data"])
-        written.append({"browser_id": body["browser_id"], "seq": body["seq"], **_write(output, name, data)})
-    return {
-        "task_id": found.task,
-        "session_id": session,
-        "output": output,
-        "frames": written,
-        "without_picture": without,
-        **found.counts(),
-    }
 
 
 # --- live ---
@@ -476,15 +424,11 @@ def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _frames(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    if args.follow:
-        return follow(account, args.session, args.browser, args.output, kbps=args.kbps, seconds=args.seconds)
-    if args.kbps is not None or args.seconds is not None:
-        raise PlatformError("invalid_argument", reason="follow_only")
-    return recorded_frames(account, args.session, args.browser, args.output)
+    return follow(account, args.session, args.browser, args.output, kbps=args.kbps, seconds=args.seconds)
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("browser", "the platform browser of sessions: browser sessions, action record, pictures, live")
+    group = tree.group("browser", "the platform browser of sessions: browser sessions, action record, live picture")
     listed = tree.command(
         group,
         "list",
@@ -501,10 +445,10 @@ def register(tree: Tree) -> None:
         group,
         "show",
         _show,
-        "the action record of a session's browser: each click, input and page with result and picture size",
+        "the action record of a session's browser: each click, input and page with its result, as text",
         example="agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]",
         words="browserprotokoll aktionen klicks eingaben nachvollziehen verlauf browser record actions clicks history",
-        then="agent-platform browser frames --session <session_id> --output pictures",
+        then="agent-platform browser frames --session <session_id> --output live",
         trim="last",
     )
     shown.add_argument("--session", required=True)
@@ -513,13 +457,12 @@ def register(tree: Tree) -> None:
         group,
         "frames",
         _frames,
-        "the pictures of a session's browser as JPEG files: the recorded ones, or with --follow the live picture",
-        example="agent-platform browser frames --session <session_id> --output pictures",
-        words="bilder screenshots livebild zuschauen mitschauen browser pictures screenshots live watch frames",
+        "watch a session's browser live: each new frame of the live picture as a JPEG file live-<seq>.jpg",
+        example="agent-platform browser frames --session <session_id> --output live [--seconds 60]",
+        words="livebild zuschauen mitschauen bildschirm browser live picture watch frames",
     )
     pictures.add_argument("--session", required=True)
     pictures.add_argument("--browser", help="only this browser session (br-…)")
     pictures.add_argument("--output", required=True, help="the directory for the JPEG files (created when missing)")
-    pictures.add_argument("--follow", action="store_true", help="watch live: write each new frame as live-<seq>.jpg")
     pictures.add_argument("--kbps", type=int, help=f"live bandwidth in kbit/s ({KBPS_MIN}-{KBPS_MAX}, {KBPS_DEFAULT})")
     pictures.add_argument("--seconds", type=int, help=f"watch this long (1-{SECONDS_MAX}, default {SECONDS_DEFAULT})")

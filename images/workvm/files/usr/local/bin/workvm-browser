@@ -9,7 +9,8 @@
 //
 // `call` and `stream` start the daemon as the transient unit `workvm-browser` when the socket does not answer and wait
 // for it (at most 15 s). The answer of `call` is {ok, error, notice, url, title, tab, tabs, snapshot, masked, result,
-// image, file}; a failed action is ok:false with error, never a crash, and the answer always shows the current page.
+// file}: text, never a picture of the page (ADR-085 amendment of 2026-12-12; the live picture is `stream`); a failed
+// action is ok:false with error, never a crash, and the answer always shows the current page.
 // The snapshot is built from the DOM of the main frame and its frames (section 13.4 line format); its refs are the
 // attribute `data-wb-ref` (`e12`, `f1e3` in frame f1), valid until the next snapshot. Nothing here restricts what a
 // page does: the VM is a temporary browser VM and the runner treats every answer as untrusted.
@@ -52,13 +53,6 @@ const RESULT_LIMIT = 24000;
 const ERROR_LIMIT = 2048;
 const NOTICE_LIMIT = 1024;
 const TRUNCATED = '[…truncated]';
-const IMAGE_BYTES = 100 * 1024;
-const IMAGE_LADDER = [
-  [960, 60],
-  [960, 45],
-  [960, 30],
-  [640, 30],
-];
 const MAX_TABS = 64;
 const MAX_FRAMES = 32;
 const REQUEST_LIMIT = 4 * 1024 * 1024;
@@ -414,14 +408,6 @@ class Browser {
         this.note('The snapshot could not be taken (the page was busy); call browser_snapshot again.');
       }
     }
-    answer.image = null;
-    if (page) {
-      try {
-        answer.image = await within(this.image(page), Math.min(3000, left() - 200));
-      } catch (error) {
-        answer.image = null;
-      }
-    }
     const notice = this.notices.join(' ');
     answer.notice = notice ? text(notice, NOTICE_LIMIT) : null;
     this.notices = [];
@@ -483,33 +469,6 @@ class Browser {
       result = result.slice(0, cut > 0 ? cut : room) + '\n' + TRUNCATED;
     }
     return result;
-  }
-
-  async image(page) {
-    const session = await this.context.newCDPSession(page);
-    try {
-      const metrics = await session.send('Page.getLayoutMetrics');
-      const view = metrics.cssVisualViewport || metrics.visualViewport;
-      for (const [width, quality] of IMAGE_LADDER) {
-        const scale = Math.min(1, width / view.clientWidth);
-        const shot = await session.send('Page.captureScreenshot', {
-          format: 'jpeg',
-          quality,
-          clip: { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale },
-        });
-        const bytes = Buffer.from(shot.data, 'base64');
-        if (bytes.length <= IMAGE_BYTES) {
-          const size = jpegSize(bytes) || {
-            width: Math.round(view.clientWidth * scale),
-            height: Math.round(view.clientHeight * scale),
-          };
-          return { width: size.width, height: size.height, jpeg: shot.data };
-        }
-      }
-      return null;
-    } finally {
-      session.detach().catch(() => {});
-    }
   }
 
   async target(value) {

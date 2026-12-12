@@ -197,10 +197,12 @@ PROC_TEXT = (
 prints them."""
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
 PAGE_URL = "https://example.test/"
+OLD_PICTURE = {"width": 960, "height": 600, "jpeg": base64.b64encode(JPEG).decode()}
+"""The picture of the page a helper of a work image built before 2026-12-12 added to every answer (`image`)."""
 
 
 def browser_answer(**changes: Any) -> dict[str, Any]:
-    """A valid `workvm-browser call` answer (section 13.3) with `changes`."""
+    """A valid `workvm-browser call` answer (section 13.3, text only) with `changes`."""
     answer: dict[str, Any] = {
         "ok": True,
         "error": None,
@@ -212,7 +214,6 @@ def browser_answer(**changes: Any) -> dict[str, Any]:
         "snapshot": '- heading "Example" [ref=e1]',
         "masked": False,
         "result": None,
-        "image": {"width": 960, "height": 600, "jpeg": base64.b64encode(JPEG).decode()},
         "file": None,
     }
     answer.update(changes)
