@@ -3836,6 +3836,40 @@
       "owner": "ADR-798"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/github-budgets",
+      "name": "device-github-budgets",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-github-budgets.request.json",
+      "response": "api/device-github-budgets.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1051"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/github-budgets",
+      "name": "platform-github-budgets",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-github-budgets.request.json",
+      "response": "api/platform-github-budgets.response.json",
+      "read_resource": "platform.github_budgets",
+      "streaming": false,
+      "owner": "ADR-1051"
+    },
+    {
       "method": "GET",
       "path": "/v1/me/subscriptions",
       "name": "subscriptions-list",

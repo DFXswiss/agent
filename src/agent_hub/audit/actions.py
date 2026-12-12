@@ -42,6 +42,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.github_identities",
         "read.device.github_events",
         "read.platform.github_hooks",
+        "read.platform.github_budgets",
         "github_hook.create",
         "github_hook.retire",
         "read.github_identity",

@@ -137,6 +137,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
         "ADR-940",  # the report of a monitor's run and of a delivered wake
+        "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

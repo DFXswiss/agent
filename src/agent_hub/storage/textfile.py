@@ -20,6 +20,20 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_deliveries_refused_total` | counter | `reason` (`headers`, `signature`, `body`, `owner`, `replay`) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
+| `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
+| `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
+| `agent_hub_github_budget_floor` | gauge | `identity`, `resource`, `lane` (`read`, `background`: it waits below) |
+| `agent_hub_github_budget_rate` | gauge | `identity`, `resource`, `lane` (counted requests per hour) |
+| `agent_hub_github_budget_held` | gauge | `identity`, `resource`, `lane` (holds of the last 15 minutes) |
+| `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
+| `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
+| `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
+
+The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
+minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
+waits for - was held for the quota in the last 15 minutes (ADR-1051 section 5); `agent-hub-github-app-events-missing`
+(critical) while a GitHub App does not send an event the hub routes, `agent-hub-github-hook-silent` while an owner's
+active hook has been silent for 30 minutes and the owner has open pull requests.
 
 The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
@@ -42,7 +56,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +64,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.github_budgets import store as budget_store
+from agent_hub.github_budgets import view
 from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
 from agent_hub.webhooks.store import Measure
@@ -142,6 +158,72 @@ def _start_failures(found: Mapping[str, int]) -> list[str]:
     ]
 
 
+def _budgets(found: Sequence[view.View]) -> list[str]:
+    """The lines of the GitHub budgets across the central executors (ADR-1051 section 5); none without a view."""
+    if not found:
+        return []
+    lines: list[str] = []
+
+    def gauge(name: str, text: str, rows: Sequence[tuple[view.View, str | None, object]]) -> None:
+        metric = f"agent_hub_github_budget_{name}"
+        lines.extend([f"# HELP {metric} {text}", f"# TYPE {metric} gauge"])
+        for item, lane, value in rows:
+            named = f'identity="{item.identity}",resource="{item.resource}"'
+            if lane is not None:
+                named += f',lane="{lane}"'
+            lines.append(f"{metric}{{{named}}} {value}")
+
+    gauge("limit", "The limit of a GitHub budget as GitHub names it.", [(i, None, i.limit) for i in found])
+    gauge(
+        "remaining",
+        "The lowest remaining of a GitHub budget the executors report.",
+        [(i, None, i.remaining) for i in found],
+    )
+    gauge(
+        "reset_timestamp_seconds",
+        "Unix time the window of a GitHub budget ends.",
+        [(i, None, int(i.reset)) for i in found],
+    )
+    floors = [(i, lane, i.floors[lane]) for i in found for lane in ("read", "background")]
+    gauge("floor", "The remaining below which the lane waits.", floors)
+    lanes = [(i, lane) for i in found for lane in view.LANES]
+    gauge(
+        "rate",
+        "Counted requests of the lane per hour.",
+        [(i, lane, round(i.rates.get(lane, 0.0))) for i, lane in lanes],
+    )
+    gauge(
+        "held",
+        "Requests of the lane held for the quota in the last 15 minutes.",
+        [(i, lane, i.held.get(lane, 0)) for i, lane in lanes],
+    )
+    gauge(
+        "held_longest_seconds",
+        "The longest hold of the lane in the last 15 minutes.",
+        [(i, lane, round(i.longest.get(lane, 0.0), 3)) for i, lane in lanes],
+    )
+    return lines
+
+
+def _webhook_alarms(apps: Sequence[tuple[str, list[str]]], owners: Sequence[tuple[str, int, int]]) -> list[str]:
+    """The lines of the webhook alarms (ADR-1051 section 5): per App the wanted events it does not send, per owner with
+    an active hook and open pull requests the seconds since its hooks' last delivery; none without either."""
+    lines: list[str] = []
+    if apps:
+        lines += [
+            "# HELP agent_hub_github_app_events_missing Webhook events a GitHub App does not send that the hub routes.",
+            "# TYPE agent_hub_github_app_events_missing gauge",
+            *(f'agent_hub_github_app_events_missing{{app="{slug}"}} {len(missing)}' for slug, missing in apps),
+        ]
+    if owners:
+        lines += [
+            "# HELP agent_hub_github_hook_silent_seconds Seconds since the last delivery of an owner's active hooks.",
+            "# TYPE agent_hub_github_hook_silent_seconds gauge",
+            *(f'agent_hub_github_hook_silent_seconds{{owner="{owner}"}} {seconds}' for owner, _n, seconds in owners),
+        ]
+    return lines
+
+
 def render(
     sizes: Sizes,
     active: int,
@@ -150,9 +232,12 @@ def render(
     *,
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
+    budgets: Sequence[view.View] = (),
+    apps: Sequence[tuple[str, list[str]]] = (),
+    owners: Sequence[tuple[str, int, int]] = (),
 ) -> str:
-    """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume and start
-    failures per device at Unix time `wall`."""
+    """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
+    failures per device and GitHub budgets at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -172,6 +257,8 @@ def render(
         *_volume_lines(data),
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
+        *_budgets(budgets),
+        *_webhook_alarms(apps, owners),
     ]
     return "\n".join(lines) + "\n"
 
@@ -207,5 +294,8 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             webhook_measure(connection, now),
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
+            budgets=budget_store.views(connection, now),
+            apps=budget_store.apps(connection, now),
+            owners=budget_store.owners(connection, now),
         ),
     )

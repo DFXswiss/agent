@@ -61,11 +61,11 @@ def test_a_step_that_began_writing_reads_in_the_write_lane() -> None:
     note = quota.Note()
     token = quota.NOTE.set(note)
     try:
-        assert quota.lane_of("GET", "github.push") == "read"
+        assert quota.lane_of("GET", "github.get_pull_request") == "read"
         assert quota.lane_of("GET", "keeper") == "background"
         quota.wrote()
         assert note.wrote
-        assert quota.lane_of("GET", "github.push") == "write"
+        assert quota.lane_of("GET", "github.get_pull_request") == "write"
         assert quota.lane_of("GET", "keeper") == "write"
     finally:
         quota.NOTE.reset(token)
@@ -77,7 +77,8 @@ def test_a_push_verifies_its_commits_below_the_read_floor(github: GitHub) -> Non
         gate.budgets["core"] = budget(100, reset=github.clock() + 600)  # 2 %: below the floor of reads
         client, _ = make(github, gate=gate)
         note = quota.Note()
-        tokens = quota.NOTE.set(note), caller("github.push", "s")
+        # a type that only reads, so its first read is a read (every request of github.push writes, ADR-1051)
+        tokens = quota.NOTE.set(note), caller("github.get_pull_request", "s")
         try:
             async with client:
                 with pytest.raises(GitHubError):  # a read before any write of the step waits for the reset
@@ -123,13 +124,14 @@ def test_only_a_write_that_changes_github_marks_the_step() -> None:
     run(body)
 
 
-def test_writes_always_go_background_keeps_the_last_30_percent_reads_the_last_5() -> None:
+def test_writes_always_go_background_keeps_the_last_40_percent_reads_the_last_15() -> None:
+    """ADR-1051: 40 % and 15 % while the daemon has no view of the hub (30 % and 5 % before)."""
     now = 100.0
     assert budget(1).hold("write", "s", now) is None
-    assert budget(1500).hold("background", None, now) is None
-    assert budget(1499).hold("background", None, now) == 900.0  # until the reset GitHub named
-    assert budget(250).hold("read", "s", now) is None
-    assert budget(249).hold("read", "s", now) == 900.0
+    assert budget(2000).hold("background", None, now) is None
+    assert budget(1999).hold("background", None, now) == 900.0  # until the reset GitHub named
+    assert budget(750).hold("read", "s", now) is None
+    assert budget(749).hold("read", "s", now) == 900.0
     assert quota.Budget().hold("background", None, now) is None  # GitHub named nothing yet
     assert budget(10, reset=50.0).hold("read", "s", now) is None  # the window has ended: full again
     nameless = quota.Budget(limit=LIMIT, remaining=10)
@@ -143,7 +145,7 @@ def test_below_half_and_behind_its_window_a_session_gets_no_more_than_its_even_p
     now = 100.0
     spent = {"busy": 2400, "quiet": 10}
     early = 3500.0  # 94 % of the window is left, 50 % of the budget: at this pace it ends before the reset
-    assert budget(2499, spent=spent).fair() == LIMIT * 0.95 / 2
+    assert budget(2499, spent=spent).fair() == LIMIT * 0.85 / 2  # without the write reserve (15 % since ADR-1051)
     # held until the window has passed as far as the budget: 3 400 s to the reset less the 49.98 % left
     assert budget(2499, reset=early, spent=spent).hold("read", "busy", now) == pytest.approx(3400.0 - 0.4998 * 3600)
     assert budget(2499, reset=early, spent=spent).hold("read", "quiet", now) is None

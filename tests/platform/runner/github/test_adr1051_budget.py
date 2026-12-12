@@ -1,0 +1,427 @@
+"""U-RUN-github ADR-1051: GitHub's quota never makes a step a person waits for wait.
+
+On 2026-12-12 the `core` budget of the DFX App installation (6 750 per hour) reached GitHub's own 0 at 14:42 UTC, 35
+minutes into its hour. Three central executors each scheduled against their own figures; a Review 1 comment (a write)
+waited 171.7 s, because the client held writes at a closed rate gate and the comment's guard reads were in the read
+lane. Each test here is red on the old state: a write waited at the gate, a write type's reads were reads, the floors
+were 30 % and 5 % of one daemon's figures, the fair share counted one daemon's sessions, and nothing told the hub or
+the operator.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+import pytest
+
+from agent_runner.github import quota
+from agent_runner.github.client import RATE_WAIT_MAX_S, GitHubError, RateGate
+
+from .conftest import REPO, GitHub
+from .test_client import make
+
+LIMIT = 6750
+
+
+def run(body: Callable[[], Coroutine[Any, Any, None]]) -> None:
+    asyncio.run(body())
+
+
+def shared(
+    remaining: int,
+    *,
+    reset: float = 3600.0,
+    until: float = 500.0,
+    floors: dict[str, int] | None = None,
+    following: dict[str, int] | None = None,
+    sessions: int = 0,
+) -> quota.Shared:
+    return quota.Shared(
+        limit=LIMIT,
+        remaining=remaining,
+        reset=reset,
+        sessions=sessions,
+        floors=floors if floors is not None else {"read": 1000, "background": 3000},
+        low=False,
+        until=until,
+        following=following if following is not None else {"read": 2000, "background": 4000},
+    )
+
+
+def local(remaining: int, *, reset: float = 3600.0) -> quota.Budget:
+    return quota.Budget(limit=LIMIT, remaining=remaining, reset=reset, window=reset)
+
+
+# -- lanes -----------------------------------------------------------------------------------------------------------
+
+
+def test_every_request_of_a_type_that_writes_is_in_the_write_lane() -> None:
+    """The comment's guard reads and a push's pre-check reads held the write a person waited for."""
+    for kind in sorted(quota.WRITE_KINDS):
+        assert quota.lane_of("GET", kind) == "write", kind
+    assert quota.lane_of("GET", "github.get_pull_request") == "read"
+    assert quota.lane_of("GET", "github.checkout") == "read"
+    assert quota.lane_of("GET", "keeper") == "background"
+    assert {
+        "github.comment",
+        "github.commit",
+        "github.create_branch",
+        "github.create_issue",
+        "github.create_pull_request",
+        "github.merge",
+        "github.merge_base",
+        "github.push",
+        "github.rebase",
+        "github.rerun",
+        "github.update_issue",
+        "github.update_pull_request",
+    } == quota.WRITE_KINDS
+
+
+# -- the view the scheduler goes by ----------------------------------------------------------------------------------
+
+
+def test_without_the_hub_the_daemon_goes_by_its_own_word() -> None:
+    now = 100.0
+    assert quota.Budget().current(now) is None
+    assert local(4000).current(now) == (LIMIT, 4000, 3600.0)
+    assert local(4000, reset=now).current(now) is None  # the window has ended: full again
+    nameless = quota.Budget(limit=LIMIT, remaining=10)
+    assert nameless.current(now) == (LIMIT, 10, None)
+    assert quota.Budget(limit=0, remaining=0, reset=3600.0).current(now) is None
+    assert quota.Budget(limit=1, remaining=0, reset=3600.0).current(now) == (1, 0, 3600.0)  # the smallest budget
+
+
+def test_the_lower_remaining_and_the_earlier_reset_win() -> None:
+    now = 100.0
+    budget = local(4000)
+    budget.shared = shared(2500, reset=3500.0)
+    assert budget.current(now) == (LIMIT, 2500, 3500.0)
+    budget.shared = shared(5000)
+    assert budget.current(now) == (LIMIT, 4000, 3600.0)  # this daemon's own word is lower
+    nameless = quota.Budget(limit=LIMIT, remaining=6000)
+    nameless.shared = shared(3000, reset=3000.0)
+    assert nameless.current(now) == (LIMIT, 3000, 3000.0)  # GitHub named no reset to this daemon
+
+
+def test_the_hub_view_alone_names_a_budget_this_daemon_never_asked() -> None:
+    budget = quota.Budget()
+    budget.shared = shared(1200)
+    assert budget.current(100.0) == (LIMIT, 1200, 3600.0)
+    assert budget.share(100.0) == pytest.approx(1200 / LIMIT)
+
+
+def test_what_this_daemon_spent_since_the_view_is_taken_from_it() -> None:
+    budget = quota.Budget()
+    budget.shared = shared(1200)
+    budget.spend("github.get_checks", "s", "read")
+    budget.spend("keeper", "s", "background")
+    assert budget.current(100.0) == (LIMIT, 1198, 3600.0)
+    assert budget.shared.spent == 2
+    gone = quota.Budget()
+    gone.shared = shared(1)
+    gone.spend("github.get_checks", None)
+    gone.spend("github.get_checks", None)
+    assert gone.current(100.0) == (LIMIT, 0, 3600.0)  # never below 0
+
+
+def test_a_view_that_ran_out_or_whose_window_ended_is_not_used() -> None:
+    budget = local(4000)
+    budget.shared = shared(100, until=99.0)
+    assert budget.current(100.0) == (LIMIT, 4000, 3600.0)
+    assert budget.view(100.0) is None
+    budget.shared = shared(100, reset=100.0)
+    assert budget.view(100.0) is None
+    budget.shared = shared(100, until=100.0)
+    assert budget.view(100.0) is None
+    budget.shared = shared(100, until=100.5, reset=100.5)
+    assert budget.view(100.0) is not None
+    budget.shared = quota.Shared(LIMIT, 100, 3600.0, 0, {}, False, 500.0)
+    budget.shared.limit = 0
+    assert budget.current(100.0) == (LIMIT, 4000, 3600.0)  # a view without a limit names nothing
+    smallest = quota.Budget()
+    smallest.shared = quota.Shared(1, 0, 3600.0, 0, {}, False, 500.0)
+    assert smallest.current(100.0) == (1, 0, 3600.0)
+
+
+# -- floors ----------------------------------------------------------------------------------------------------------
+
+
+def test_the_floors_are_the_hub_s_while_its_view_holds() -> None:
+    budget = local(4000)
+    assert budget.floors(LIMIT, 100.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    budget.shared = shared(4000, floors={"read": 1234, "background": 4321})
+    assert budget.floors(LIMIT, 100.0) == {"read": 1234.0, "background": 4321.0}
+    budget.shared = shared(4000, floors={})
+    assert budget.floors(LIMIT, 100.0) == {"read": 0.0, "background": 0.0}
+
+
+def test_after_the_reset_the_floors_of_the_following_window_hold_until_the_next_view() -> None:
+    """The operations held to the reset go on all at once; they must not use the new window's write reserve."""
+    budget = local(4000, reset=3600.0)
+    budget.shared = shared(100, reset=3600.0, until=3650.0, following={"read": 2500, "background": 5000})
+    assert budget.floors(LIMIT, 3600.0) == {"read": 2500.0, "background": 5000.0}
+    assert budget.floors(LIMIT, 3649.0) == {"read": 2500.0, "background": 5000.0}
+    assert budget.floors(LIMIT, 3650.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+    budget.shared = shared(100, reset=3600.0, until=3650.0, following={})
+    assert budget.floors(LIMIT, 3610.0) == {"read": LIMIT * 0.15, "background": LIMIT * 0.4}
+
+
+def test_writes_never_wait_reads_and_background_wait_below_their_floors() -> None:
+    now = 100.0
+    budget = local(5000)
+    budget.shared = shared(5000, floors={"read": 1000, "background": 3000})
+    assert budget.hold("write", "s", now) is None
+    budget.shared = shared(1, floors={"read": 1000, "background": 3000})
+    assert budget.hold("write", "s", now) is None
+    budget.shared = shared(3000, floors={"read": 1000, "background": 3000})
+    assert budget.hold("background", None, now) is None
+    budget.shared = shared(2999, floors={"read": 1000, "background": 3000})
+    assert budget.hold("background", None, now) == 3500.0
+    assert budget.hold("read", "s", now) is None
+    budget.shared = shared(1000, floors={"read": 1000, "background": 3000})
+    assert budget.hold("read", "s", now) is None
+    budget.shared = shared(999, floors={"read": 1000, "background": 3000})
+    assert budget.hold("read", "s", now) == 3500.0
+    assert budget.low(now)
+
+
+def test_without_the_hub_reads_keep_the_write_reserve_of_15_percent_background_40() -> None:
+    now = 100.0
+    assert local(1013).hold("read", "s", now) is None
+    assert local(1012).hold("read", "s", now) == 3500.0  # 15 % of 6 750 is 1 012.5
+    assert local(2700).hold("background", None, now) is None
+    assert local(2699).hold("background", None, now) == 3500.0
+    assert not local(2700).low(now)
+    assert local(2699).low(now)
+    blocked = local(5000)
+    blocked.blocked_until = now + 1
+    assert blocked.low(now)
+    assert blocked.hold("read", "s", now) is None  # a used-up budget is the rate gate's
+    assert not quota.Budget().low(now)
+
+
+def test_the_window_left_is_the_view_s_and_a_gate_open_since_now_is_not_low() -> None:
+    now = 100.0
+    assert quota.Budget().left(now) == 1.0  # nothing named: the whole window
+    nameless = quota.Budget(limit=LIMIT, remaining=6000)  # GitHub named no reset to this daemon
+    nameless.shared = shared(6000, reset=1900.0)
+    assert nameless.left(now) == pytest.approx((1900.0 - now) / quota.WINDOW_S)
+    reopened = local(5000)
+    reopened.blocked_until = now
+    assert not reopened.low(now)
+
+
+def test_the_fair_share_counts_the_sessions_of_every_daemon() -> None:
+    now = 2000.0  # 44 % of the window left
+    budget = local(2000)  # 30 % of the budget left: behind the window, below half
+    budget.spent.update({"busy": 1500, "quiet": 10})
+    budget.shared = shared(2000, sessions=2, until=3000.0, floors={"read": 500, "background": 3000})
+    assert budget.fair(now) == LIMIT * 0.85 / 2
+    assert budget.hold("read", "busy", now) is None  # 1 500 is less than its even part of two sessions
+    budget.shared = shared(2000, sessions=4, until=3000.0, floors={"read": 500, "background": 3000})
+    assert budget.fair(now) == LIMIT * 0.85 / 4
+    wait = budget.hold("read", "busy", now)
+    assert wait == pytest.approx((1600 / 3600 - 2000 / LIMIT) * 3600)
+    assert budget.hold("read", "quiet", now) is None
+    assert budget.fair() == LIMIT * 0.85 / 2  # without a time, only this daemon's sessions
+    alone = quota.Budget()
+    alone.shared = shared(2000, sessions=3, until=3000.0)
+    assert alone.fair(now) == LIMIT * 0.85 / 3  # the hub's limit while GitHub named none to this daemon
+
+
+def test_holds_and_counts_are_kept_for_the_next_report() -> None:
+    budget = local(4000)
+    budget.spend("github.get_checks", "s", "read")
+    budget.spend("github.comment", "s", "write")
+    budget.spend("keeper", "s", "background")
+    budget.spend("other", None)
+    budget.waited("read", 30.0)
+    budget.waited("read", 10.0)
+    budget.waited("write", 5.0)
+    assert budget.drained() == (
+        {"read": 2, "write": 1, "background": 1},
+        {"read": 2, "write": 1},
+        {"read": 30.0, "write": 5.0},
+    )
+    assert budget.drained() == ({}, {}, {})
+    assert budget.spent == {"s": 2}
+    budget.waited("read", 0.4)  # a hold shorter than a second is kept as it was
+    assert budget.drained()[2] == {"read": 0.4}
+
+
+def test_a_gate_open_since_now_leaves_the_floors_and_an_even_part_spent_exactly_goes_on() -> None:
+    now = 100.0
+    reopened = local(100)  # below the read floor
+    reopened.blocked_until = now
+    assert reopened.hold("read", "s", now) == 3500.0
+    even = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)  # behind its window, below half
+    even.spent.update({"a": 425, "b": 1})  # 850 for two sessions: 425 each
+    assert even.fair(now) == 425.0
+    assert even.hold("read", "a", now) is None
+    even.spent["a"] = 426
+    assert even.hold("read", "a", now) is not None
+    crowded = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)
+    crowded.shared = quota.Shared(1000, 300, 3600.0, 1000, {"read": 150, "background": 400}, False, 500.0)
+    assert crowded.fair(now) < 1  # a thousand sessions: less than a request each
+    assert crowded.hold("read", "new", now) is None  # a session that spent nothing is never over its part
+
+
+def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
+    alone = local(4000)
+    alone.spend("github.get_checks", "s", "read")
+    assert alone.fair() == LIMIT * 0.85
+    assert quota.Budget().fair() == 0.0  # nothing named: no part
+
+
+# -- the client ------------------------------------------------------------------------------------------------------
+
+
+def test_a_write_is_sent_once_while_the_gate_is_closed(github: GitHub) -> None:
+    """171.7 s of a Review 1 comment on 2026-12-12: the gate was this daemon's word, not GitHub's."""
+
+    async def body() -> None:
+        gate = RateGate()
+        gate.blocked_until = github.clock() + 165
+        client, sleeps = make(github, gate=gate)
+        token = quota.CALLER.set(("github.comment", "s"))
+        try:
+            async with client:
+                answer = await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={"body": "Fine."})
+                read = await client.request("GET", f"/repos/{REPO}")  # the comment type's read: the write lane
+        finally:
+            quota.CALLER.reset(token)
+        assert (answer.status, read.status) == (201, 200)
+        assert sleeps.calls == []
+        assert gate.budget("core").counted == {"write": 2}
+
+    run(body)
+
+
+def test_a_read_at_a_closed_gate_is_held_and_counted(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.blocked_until = github.clock() + 165
+        client, _ = make(github, gate=gate)
+        token = quota.CALLER.set(("github.get_pull_request", "s"))
+        try:
+            async with client:
+                with pytest.raises(GitHubError) as held:
+                    await client.request("GET", f"/repos/{REPO}")
+        finally:
+            quota.CALLER.reset(token)
+        assert held.value.kind == "rate_limited"
+        assert gate.budget("core").held == {"read": 1}
+        assert gate.budget("core").longest["read"] == pytest.approx(165, abs=1)
+        assert github.journal() == []
+
+    run(body)
+
+
+def test_a_read_waits_out_a_gate_closed_for_at_most_the_longest_wait(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.blocked_until = github.clock() + RATE_WAIT_MAX_S
+        client, sleeps = make(github, gate=gate)
+        token = quota.CALLER.set(("github.get_pull_request", "s"))
+        try:
+            async with client:
+                answer = await client.request("GET", f"/repos/{REPO}")
+        finally:
+            quota.CALLER.reset(token)
+        assert answer.status == 200
+        assert sleeps.calls == [pytest.approx(RATE_WAIT_MAX_S)]
+        assert gate.budget("core").held == {}
+
+    run(body)
+
+
+@pytest.mark.parametrize(("closed", "slept"), [(0.0, []), (0.5, [0.5])])
+def test_a_gate_that_opens_this_moment_holds_nothing_one_closed_for_a_moment_is_waited_out(
+    github: GitHub, closed: float, slept: list[float]
+) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.blocked_until = github.clock() + closed
+        client, sleeps = make(github, gate=gate)
+        token = quota.CALLER.set(("github.get_pull_request", "s"))
+        try:
+            async with client:
+                answer = await client.request("GET", f"/repos/{REPO}")
+        finally:
+            quota.CALLER.reset(token)
+        assert answer.status == 200
+        assert sleeps.calls == [pytest.approx(seconds) for seconds in slept]
+
+    run(body)
+
+
+def test_a_scheduler_hold_and_github_s_own_refusal_are_counted_per_lane(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.budgets["core"] = quota.Budget(limit=LIMIT, remaining=10, reset=github.clock() + 600)
+        client, _ = make(github, gate=gate)
+        token = quota.CALLER.set(("keeper", None))
+        try:
+            async with client:
+                with pytest.raises(GitHubError):
+                    await client.request("GET", f"/repos/{REPO}")
+                with pytest.raises(GitHubError):
+                    await client.download(f"/repos/{REPO}/tarball/main", lambda _chunk: None, max_bytes=1)
+        finally:
+            quota.CALLER.reset(token)
+        assert gate.budget("core").held == {"background": 2}
+
+    run(body)
+
+
+def test_github_s_own_zero_holds_the_lane_that_met_it(github: GitHub) -> None:
+    github.faults(
+        {
+            "route": "POST /repos/{owner}/{repo}/issues/{number}/comments",
+            "kind": "primary_rate_limit",
+            "reset_in": 600,
+            "times": 1,
+        }
+    )
+    github.faults(
+        {"route": "GET /repos/{owner}/{repo}/tarball/{ref}", "kind": "primary_rate_limit", "reset_in": 600, "times": 1}
+    )
+
+    async def body() -> None:
+        gate = RateGate()
+        client, _ = make(github, gate=gate)
+        token = quota.CALLER.set(("github.comment", "s"))
+        try:
+            async with client:
+                with pytest.raises(GitHubError) as refused:
+                    await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={"body": "Fine."})
+        finally:
+            quota.CALLER.reset(token)
+        assert refused.value.kind == "rate_limited"
+        assert gate.budget("core").held == {"write": 1}
+        reader = RateGate()
+        again, _ = make(github, gate=reader)
+        token = quota.CALLER.set(("github.checkout", "s"))
+        try:
+            async with again:
+                with pytest.raises(GitHubError):
+                    await again.download(f"/repos/{REPO}/tarball/main", lambda _chunk: None, max_bytes=1 << 20)
+        finally:
+            quota.CALLER.reset(token)
+        assert reader.budget("core").held == {"read": 1}
+
+    run(body)
+
+
+def test_github_s_word_names_the_time_it_was_seen(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        client, _ = make(github, gate=gate)
+        async with client:
+            await client.request("GET", f"/repos/{REPO}")
+        assert gate.budget("core").seen == github.clock()
+
+    run(body)

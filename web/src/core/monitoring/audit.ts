@@ -250,6 +250,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.platform.enrollments',
   'read.platform.fleet',
   'read.platform.github_hooks',
+  'read.platform.github_budgets',
   'read.platform.invites',
   'read.platform.key',
   'read.platform.log',

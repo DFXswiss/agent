@@ -4,6 +4,9 @@ Status: Accepted (2026-12-08); addendum 1 (2026-12-08): section 6, events instea
 Amended by [ADR-809](809-github-quota-installation-cache-inline-merges-graphql-rounds.md) (2026-12-08): follow-ups 3,
 4 and 5 are carried out - an App's kept answers by installation, repository and permission set (§4, §7), inline texts
 for the keeper's merge commit and `github.rebase` (§2), GraphQL batch reads of the keeper's and the watch's rounds.
+Amended by [ADR-1051](1051-github-budget-shared-across-the-executors.md) (2026-12-12): §3's scheduler goes by one view
+across the central executors with floors the hub decides (writes never wait and are sent once at a closed gate; every
+request of a writing type is a write; the executor's own floors are 40 % and 15 % while it holds no view).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

@@ -164,6 +164,10 @@
     "agent_runner.enroll.platform": {
       "TIMEOUT_S": "transport"
     },
+    "agent_runner.github.budgets": {
+      "APPS_S": "transport",
+      "PERIOD_S": "transport"
+    },
     "agent_runner.github.client": {
       "TIMEOUT_S": "transport",
       "UPLOAD_PACK_TIMEOUT_S": "transport"

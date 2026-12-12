@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-budgets.response.json",
+  "title": "POST /v1/device/github-budgets response",
+  "description": "The hub's view of each budget of the report across every central executor (03-api.md section 6.1, ADR-1051): the highest limit, the lowest remaining and the earliest reset (Unix seconds) the executors reported for the current window, the sessions of all of them in it, the remaining below which a read and background work wait (`floors`; a write never waits), the floors of the window that follows the reset (`following`) and the low alarm (`low`); how long the executor goes by the view (`valid_for`, seconds) and when it reports next (`next`, seconds). A budget without a view (only words of ended windows) is left out.",
+  "type": "object",
+  "properties": {
+    "budgets": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+          },
+          "resource": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,32}$"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "floors": {
+            "$ref": "#/$defs/floors"
+          },
+          "following": {
+            "$ref": "#/$defs/floors"
+          },
+          "low": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identity",
+          "resource",
+          "limit",
+          "remaining",
+          "reset",
+          "sessions",
+          "floors",
+          "following",
+          "low"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "apps": {
+      "description": "Of each App of the report: the wanted webhook events it does not send (empty: none missing).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/app"
+      }
+    },
+    "owners": {
+      "description": "Of each owner of the report with an active hook and open pull requests: the seconds since its hooks' last delivery and whether that is more than 30 minutes (`silent`).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "silent_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "silent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "owner",
+          "silent_s",
+          "silent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "valid_for": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "next": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "budgets",
+    "apps",
+    "owners",
+    "valid_for",
+    "next"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "app": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          }
+        }
+      },
+      "required": [
+        "slug",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "floors": {
+      "type": "object",
+      "properties": {
+        "read": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "background": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "read",
+        "background"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

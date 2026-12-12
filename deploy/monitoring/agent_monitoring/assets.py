@@ -59,6 +59,10 @@ RULE_UIDS = (
     "agent-runner-task-wipe-failed",
     "agent-runner-hub-unreachable",
     "agent-hub-device-start-failing",
+    "agent-hub-github-budget-low",
+    "agent-hub-github-budget-person-held",
+    "agent-hub-github-app-events-missing",
+    "agent-hub-github-hook-silent",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")

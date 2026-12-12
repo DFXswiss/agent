@@ -21,7 +21,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   section 5); a row of its own would add nothing but a trace of the sender;
 * it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
   `hub.github_delivery` (its own record, append-only) and counts it; GitHub sends one for every job of every CI run
-  (ADR-798 A1), so an audit row each would only repeat that table.
+  (ADR-798 A1), so an audit row each would only repeat that table;
+* it is a central executor's report of its GitHub budgets: `POST /v1/device/github-budgets` stores the report in
+  `hub.github_budget_word`, `hub.github_budget_count` and `hub.github_budget_window` (its own record) and answers the
+  shared view; every executor reports every ten seconds (ADR-1051), so an audit row each would only repeat them.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -44,6 +47,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/telemetry/ui"),
         ("POST", "/v1/github/webhooks"),
+        ("POST", "/v1/device/github-budgets"),
         ("POST", "/v1/me/host/poll"),
     }
 )

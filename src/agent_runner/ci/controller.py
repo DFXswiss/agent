@@ -1001,6 +1001,9 @@ class Controller:
     """The publisher of each registry host, made once (it keeps its bearer tokens in memory)."""
     commands: Callable[[Repository], Awaitable[Commands]] | None = None
     """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
+    budgets: Any = None
+    """Reports the App's GitHub budgets to the hub's shared view every tick (`ci.budgets.Budgets`, ADR-1051); None:
+    not reported."""
     seen: dict[int, None] = field(default_factory=dict)
     """The comments of manual commands already handled (at most `ORDERS_SEEN_MAX`); those of `handled` also after a
     restart."""
@@ -2554,6 +2557,11 @@ async def serve(
             await controller.advance()
         except Exception as error:  # the service stays; the log names the class only
             controller.log(f"ci.tick_failed error={type(error).__name__}")
+        if controller.budgets is not None:  # ADR-1051: the shared GitHub budget, every tick
+            try:
+                await controller.budgets.report()
+            except Exception as error:
+                controller.log(f"ci.budgets_failed error={type(error).__name__}")
         if textfile_dir is not None:
             text = controller.metrics.render(
                 list(controller.heads.values()), controller.clock(), controller.build_rules
@@ -2717,6 +2725,7 @@ def main(  # noqa: PLR0911 - one return per command
     `registry set --host <host> --username <name>`: the registry token of the build rules, from standard input
     (`install.registry_set`, ADR-865).
     `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
+    from agent_runner.ci.budgets import Budgets  # noqa: PLC0415 - the service only
     from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
     from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
@@ -2757,6 +2766,7 @@ def main(  # noqa: PLR0911 - one return per command
         commands=github.orders,
     )
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
+    controller.budgets = Budgets(github, controller.link, line)
 
     async def service() -> None:
         stopping = asyncio.Event()

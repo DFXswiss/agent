@@ -514,6 +514,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_budget_word": (
+            "cursor",
+            "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"
+            " each minute's lowest remaining (20261212160512_github_budgets)",
+        ),
+        "github_budget_count": (
+            "additive",
+            "an update only adds counts and holds and takes the longer hold or the lower remaining"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_app_word": (
+            "cursor",
+            "each executor's newest word on a GitHub App's webhook events, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_owner_word": (
+            "cursor",
+            "each executor's newest count of a hooked owner's open pull requests, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
         "child_prompt": (
             "kept",
             "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"

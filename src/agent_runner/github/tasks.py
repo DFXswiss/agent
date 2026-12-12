@@ -1,6 +1,7 @@
 """Daemon tasks of the GitHub area (ADR-027 section 4 `<area>/tasks.py:TASKS`): the audit of the operator's approved
 users at each start (`github.operator_audit`, KOR-47; it ends after one run), the feed of GitHub's webhooks
-(`github.events`, ADR-798 A1) and the branch keeper (`github.keeper`,
+(`github.events`, ADR-798 A1), the reports of the GitHub budgets to the hub (`github.budgets`, ADR-1051) and the
+branch keeper (`github.keeper`,
 HOT-43): each tick waits `keeper.TICK_S` after the previous tick ended (the first after the start; once a `push` or
 `pull_request` event asks for a round, `events.KEEPER_MIN_S` after the event instead), then runs the round
 of the central conflict watch (`github.watch`, ADR-608; its failure is logged and ends only that round), one round over
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import approval_gate, events, keeper, moved_target, watch
+from agent_runner.github import approval_gate, budgets, events, keeper, moved_target, watch
 from agent_runner.github.operator_audit import audit
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.registry import TaskSpec
@@ -46,5 +47,6 @@ TASKS = [
     TaskSpec("github_operator_users", audit),
     TaskSpec("github_branch_keeper", run_keeper),
     TaskSpec("github_events", events.run),
+    TaskSpec("github_budgets", budgets.run),  # ADR-1051: the budgets to the hub, its shared view back
     TaskSpec("github_approval_gate", approval_gate.run),  # ADR-871: off unless the policy's switch is on here
 ]

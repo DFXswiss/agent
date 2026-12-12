@@ -42,6 +42,7 @@ from agent_runner.ci.area import REPORT_KIND, Area, Owner, bearer
 from agent_runner.ci.link import serve
 from agent_runner.ci.links import HubPulls
 from agent_runner.ci.repos import repo_name
+from agent_runner.github import budgets as github_budgets
 from agent_runner.registry import TaskSpec
 from agent_runner.sessions.events import session_event
 from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
@@ -181,6 +182,7 @@ async def run_ci(context: Any) -> None:
         env=env,
         pulls=pulls_for(context, env),
         emit=emit,
+        budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
     # the reconcile step `handover` gives the area its handover and runs the checks handed to this device (ADR-631)
