@@ -23,6 +23,7 @@ from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.notifications import signals as notification_signals
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
@@ -250,6 +251,62 @@ def test_the_job_audits_each_untold_link_once_per_reason(
     assert report(checkpoints, item(key=NEWER, reason="waiting"))[0] == 200
     later(checkpoints, hub_watch.BOUND_S)
     assert jobs.pr_watch_untold(context) == 1
+
+
+def test_an_untold_link_is_the_tasks_attention_and_its_owner_is_notified(checkpoints: Checkpoints) -> None:
+    """Goal 2 of the amendment: why a conflict cannot be told is shown to the task and its owner. An idle task with a
+    link past the bound is `blocked/conflict_untold` (the record the web shows on the task) once the job ran, and the
+    existing `task.attention` notification reaches its owner - once for the occasion; told, the record leaves it. A
+    working task keeps its record (its session takes the notice at its next step). The involvement read that `pr
+    show` reads carries `untold` like the other link reads."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    online(checkpoints)
+    task, session = scene(checkpoints)
+
+    def record() -> tuple[Any, ...]:
+        [found] = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+        return found
+
+    def notified() -> list[tuple[Any, ...]]:
+        notification_signals.wait()  # the notification subscribers' worker wrote what the signals asked for
+        return desk.rows(
+            "SELECT kind, ref, recipient_id::text FROM hub.notification WHERE task_id = %s ORDER BY created_at", task
+        )
+
+    notification_signals.bind(hub.app.state.hub)  # the existing notification path, as the running hub binds it
+    try:
+        _untold_task(checkpoints, context, (task, session), record, notified)
+    finally:
+        notification_signals.bind(None)
+
+
+def _untold_task(checkpoints: Checkpoints, context: Any, scene_: tuple[str, str], record: Any, notified: Any) -> None:
+    desk = checkpoints.outbox.desk
+    task, session = scene_
+    assert report(checkpoints, item(reason="in_turn"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    jobs.pr_watch_untold(context)
+    assert record()[0] == "working"  # in a turn: its session takes the notice at its next step
+    assert notified() == []
+    involvement = f"/v1/workgroups/{desk.wg}/pr-involvement/1/{TAG}"
+    assert error(checkpoints.scene.reader.browser.get(involvement))[1]["link"]["untold"] == untold(checkpoints)
+    desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+    state(checkpoints, session, "idle")
+    assert report(checkpoints, item(reason="keeper"))[0] == 200
+    later(checkpoints, 60)
+    jobs.pr_watch_untold(context)
+    assert record() == ("blocked", "conflict_untold")
+    [(kind, ref, recipient)] = notified()
+    assert (kind, ref.split(":")[:2]) == ("task.attention", ["blocked", "conflict_untold"])
+    assert desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task) == [(recipient,)]  # the owner
+    later(checkpoints, 60)
+    jobs.pr_watch_untold(context)  # the same occasion: no second notification
+    assert len(notified()) == 1
+    assert report(checkpoints, item(told_session_id=session))[0] == 200
+    jobs.pr_watch_untold(context)
+    assert record() != ("blocked", "conflict_untold")
+    assert error(checkpoints.scene.reader.browser.get(involvement))[1]["link"]["untold"] is None
 
 
 def involve(checkpoints: Checkpoints, task: str, session: str, role: str) -> str:

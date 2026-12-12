@@ -854,6 +854,15 @@ def untold(
     return found
 
 
+def task_untold(connection: Connection, task_id: UUID | str, *, now: datetime) -> bool:
+    """Whether a link the task watches (its own or one it adopted) is past the bound (`_untold`): the input of its
+    attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6). Whether a device is online
+    decides only the reason, not this."""
+    scope = f"l.wg_id = (SELECT wg_id FROM hub.task WHERE id = %(task)s) AND {_TASK} = %(task)s"
+    rows = connection.execute(_UNTOLD.format(scope=scope), {"task": task_id, "online": now}).fetchall()
+    return any(_untold(row, now) is not None for row in rows)
+
+
 UNTOLD_EVENT = "untold"
 """The `pr.conflict` event of a link past the bound (`untold_pass`), with its `reason`."""
 _AUDITED = (
@@ -862,13 +871,21 @@ _AUDITED = (
 )
 
 
-def untold_pass(connection: Connection, *, now: datetime, online_seconds: int) -> int:
-    """One pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an open task; the
-    number audited. A link past the bound is audited `pr.conflict {epoch, event: untold, reason}` on its watching task
-    (actor the hub, target the link) once per reason since the time it counts from (`_since`), so its task and owner
-    see why no session was told, and since when. The hub tells no session itself: it cannot read the notice."""
+def untold_pass(connection: Connection, *, now: datetime, online_seconds: int) -> tuple[int, list[UUID]]:
+    """One pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an open task: the
+    number audited and the tasks whose attention record to derive again - those audited now and those whose record is
+    `blocked/conflict_untold` (it may have ended). A link past the bound is audited `pr.conflict {epoch, event: untold,
+    reason}` on its watching task (actor the hub, target the link) once per reason since the time it counts from
+    (`_since`), so its task and owner see why no session was told, and since when. The hub tells no session itself: it
+    cannot read the notice."""
     rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": load.online_after(now, online_seconds)})
     audited = 0
+    tasks = [
+        cast(UUID, row[0])
+        for row in connection.execute(
+            "SELECT task_id FROM hub.task_attention WHERE category = 'blocked' AND reason = 'conflict_untold'"
+        ).fetchall()
+    ]
     for row in rows.fetchall():
         shown = _untold(row, now)
         if shown is None:
@@ -894,4 +911,5 @@ def untold_pass(connection: Connection, *, now: datetime, online_seconds: int) -
             ),
         )
         audited += 1
-    return audited
+        tasks.append(task_id)
+    return audited, list(dict.fromkeys(tasks))

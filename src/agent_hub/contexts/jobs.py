@@ -4,17 +4,20 @@ restore never sees such an object (only complete checkpoints are read), so remov
 
 `contexts.pr_watch_untold` (ADR-608, "Bound") audits, every `UNTOLD_INTERVAL_SECONDS`, each link of an open task whose
 current conflict no session of the task was told of, or that no report read, for longer than `watch.BOUND_S`, with
-its reason, once per reason (`watch.untold_pass`): also when no device reports any more, which no report could show."""
+its reason, once per reason (`watch.untold_pass`): also when no device reports any more, which no report could show;
+and it derives the attention record of those tasks again (`blocked/conflict_untold`, which notifies the owner)."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any
 
+from agent_hub.attention import store as attention
 from agent_hub.contexts import watch
 from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.contexts")
 EXPIRE_INTERVAL_SECONDS = 600.0
@@ -31,11 +34,19 @@ def expire(context: Any) -> int:
 
 
 def pr_watch_untold(context: Any) -> int:
-    """One pass of `watch.untold_pass`; the number of links audited (logged when there were some)."""
+    """One pass of `watch.untold_pass`; the number of links audited (logged when there were some). Then the attention
+    record of every task it names is derived again, each in its own transaction (`attention.store.refresh` takes the
+    audit lock): an idle task with a link past the bound becomes `blocked/conflict_untold`, whose signal
+    `task.attention` notifies its owner (`agent_hub.notifications.rules.attention_rule`), and a record whose link was
+    told or settled meanwhile leaves it."""
+    now = context.clock()
     with transaction(context.pool) as connection:
-        audited = watch.untold_pass(
-            connection, now=context.clock(), online_seconds=context.config.device_online_seconds
-        )
+        audited, tasks = watch.untold_pass(connection, now=now, online_seconds=context.config.device_online_seconds)
+    for task_id in tasks:
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            attention.refresh(connection, task_id, now, effects)
+        effects.flush()
     if audited:
         LOG.info("contexts.pr_watch_untold audited=%d", audited)
     return audited

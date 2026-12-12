@@ -6803,6 +6803,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "outcome": {
                   "type": "null",
                   "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -6862,6 +6865,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 }
@@ -6897,6 +6903,9 @@
                 },
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
                 },
                 "outcome": {
                   "type": "null",

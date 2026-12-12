@@ -676,6 +676,37 @@ def mark_frame(connection: Connection, effects: Effects | None, task_id: UUID) -
     effects.org_frame(row["org_id"], "task", row)
 
 
+def new_link(
+    connection: Connection,
+    session: SessionRow,
+    device: UUID,
+    *,
+    epoch: int,
+    tag: str,
+    sealed: str | None,
+    now: datetime,
+    effects: Effects | None,
+) -> bool:
+    """Store a device's link of the session's task for a tag nothing links yet (`link_pr`, and the involvement of a
+    task that works on a pull request without any link, `involvement.register`, ADR-608 amendment 2026-12-12); False
+    when the tag is linked already, which this leaves as it is. A new link is audited `session.pr_linked {epoch}` and
+    refreshes the task's attention record and its "no PR" mark (`effects`: their frames, sent by the caller)."""
+    stored = connection.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, sealed, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO NOTHING RETURNING task_id",
+        (session.wg_id, epoch, tag, session.task_id, session.session_id, sealed, now),
+    ).fetchone()
+    if stored is None:
+        return False
+    _device_audit(connection, session, device, now=now, action=PR_LINKED, tag=tag, epoch=epoch)
+    # an open pull request is an input of the attention record ("waiting for the merge", HOT-53)
+    from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+    attention.refresh(connection, session.task_id, now, effects or Effects())
+    mark_frame(connection, effects, session.task_id)
+    return True
+
+
 def link_pr(
     connection: Connection,
     view: DeviceView,
@@ -697,18 +728,7 @@ def link_pr(
     ).fetchone()
     if known is None:
         raise _invalid("/epoch")
-    stored = connection.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, sealed, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO NOTHING RETURNING task_id",
-        (session.wg_id, epoch, tag, session.task_id, session.session_id, sealed, now),
-    ).fetchone()
-    if stored is not None:
-        _device_audit(connection, session, device, now=now, action=PR_LINKED, tag=tag, epoch=epoch)
-        # an open pull request is an input of the attention record ("waiting for the merge", HOT-53)
-        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
-
-        attention.refresh(connection, session.task_id, now, effects or Effects())
-        mark_frame(connection, effects, session.task_id)
+    if new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects):
         return False
     found = cast(tuple[Any, ...], _find(connection, session.wg_id, epoch, tag, lock=True))
     if found[5] is not None:

@@ -585,7 +585,7 @@ async def delete_pr_link(
 
 @router.post("/v1/device/pr-involvement", auth="device", right="device:session")
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
-    now = context.clock()
+    now, effects = context.clock(), Effects()
     replayed = await _device_work(
         context,
         principal,
@@ -600,15 +600,19 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             role=body.role,
             sealed=body.sealed,
             now=now,
+            effects=effects,
         ),
     )
+    effects.flush()  # the frames of a link the row made (`store.new_link`)
     return {"replayed": replayed}
 
 
 def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return involvement.read(connection, wg, epoch, tag, now=context.clock())
+        return involvement.read(
+            connection, wg, epoch, tag, now=context.clock(), online_seconds=context.config.device_online_seconds
+        )
 
 
 @router.get(
@@ -674,7 +678,9 @@ def _places(at: list[str] | None) -> list[who.Place]:
 
 def _who(context: HubContext, user: UUID, places: list[who.Place]) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return who.lookup(connection, user, places, now=context.clock())
+        return who.lookup(
+            connection, user, places, now=context.clock(), online_seconds=context.config.device_online_seconds
+        )
 
 
 @router.get("/v1/me/pr-involvement", auth="browser", right="user", read_resource="me.pr_involvement")

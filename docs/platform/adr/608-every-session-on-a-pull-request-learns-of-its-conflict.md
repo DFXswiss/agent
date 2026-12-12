@@ -322,10 +322,23 @@ The decision is now:
    failure a person must change, HOT-51 gave up, or the restart for a notice was used). Then comes the device's reason,
    else `unreported`, `untold` or `unread`. The job `contexts.pr_watch_untold` (every 60 seconds) audits such a link on
    the watching task as `pr.conflict {epoch, event: untold, reason}`, once per reason since the time it counts from.
-   This also holds where no device reports any more. The task's people and its owner read it with the task.
+   This also holds where no device reports any more. The involvement read of ADR-650, which `pr show` reads,
+   carries `untold` in its `link` as well.
+5. **The task and its owner see it.** After its audits, the job derives the attention record of each task it names
+   again (ADR-076). An idle task with a link past the bound is `blocked/conflict_untold` (ref: its main session), before
+   `needs_decision/merge`. A working task keeps its record, because its session takes the notice at its next step. The
+   record's existing signal `task.attention` notifies the task's owner once per occasion. The reasons themselves are
+   audited once each (point 4), and the record leaves `conflict_untold` with the job's next pass once the link is
+   told or settled.
+6. **A pull request without any link is linked (d).** A device's new `hub.pr_involvement` row of
+   `github.create_pull_request` (`created`, `adopted`) or `github.merge_base` (`resolved_conflicts`) for a tag that no
+   link names links the tag to the row's task with the row's sealed body, as the device's link would
+   (`session.pr_linked`). The watch then assigns it like any link. A tag already linked to any task stays as it is.
 
 The bound replaces the open end of "Worst-case delay". A conflict of a live session on an online device is told within
 about four minutes by the keeper, or within five to seven minutes by the watch on the hub's order. It is told in any
 case within 15 minutes, or it is `untold` with its reason and audited. A pull request from a fork is told like any other
-conflict: the session reports that it cannot write the fork. A pull request a task continues without any link, and that
-no task linked, is still watched only on the device (§1, `local_links`) and has no row at the hub.
+conflict: the session reports that it cannot write the fork. A pull request a task continues without a link of its
+own is a link of the hub once the task ran `github.merge_base` on it (point 6) or the task that opened it was closed
+(point 1). Only while another open task holds its link is it also watched on the continuing task's device
+(`local_links`); that other task's session is told through the hub.
