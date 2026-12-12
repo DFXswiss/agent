@@ -19,7 +19,7 @@ TOPIC = "0193a000-0000-7000-8000-000000000018"
 OTHER = "0193a000-0000-7000-8000-000000000019"
 TASK = "0193a000-0000-7000-8000-000000000041"
 ORG = "0193a000-0000-7000-8000-000000000001"
-NOT_A_TASK_OF_ITS_OWN: dict[tuple[str, str], str] = {
+NOT_A_TASK_OF_ITS_OWN: dict[str, str] = {
     "task capture id": "the ID a new task is given (a UUIDv7 chosen for it), no existing task",
     "task create id": "the ID a new task is given (a UUIDv7 chosen for it), no existing task",
     "wg settings fixed_task": "a pair owner/name=<task_id> of a repository and its fixed task, not a task alone",
@@ -66,7 +66,12 @@ def test_every_option_that_names_a_task_takes_a_key() -> None:
 
 def test_accept_resolves_every_option_that_names_a_task(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[tuple[str, Any]] = []
-    monkeypatch.setattr(taskkeys, "resolve", lambda _account, text, org: asked.append((text, org)) or TASK)
+
+    def resolve(_account: Any, text: str, org: Any) -> str:
+        asked.append((text, org))
+        return TASK
+
+    monkeypatch.setattr(taskkeys, "resolve", resolve)
     args = argparse.Namespace(
         command="task", task_command="link", task="SEC-1", to="SEC-012", parent=None, org=ORG, kind="blocks"
     )
@@ -138,7 +143,12 @@ def test_the_owners_and_the_key_text_of_a_row() -> None:
 
 def test_the_key_beside_the_handle_reads_the_prefixes_once(monkeypatch: pytest.MonkeyPatch) -> None:
     reads: list[str] = []
-    monkeypatch.setattr(taskkeys, "prefixes", lambda _account, org: reads.append(org) or {TOPIC: "SEC"})
+
+    def prefixes(_account: Any, org: str) -> dict[str, str]:
+        reads.append(org)
+        return {TOPIC: "SEC"}
+
+    monkeypatch.setattr(taskkeys, "prefixes", prefixes)
     keys = taskkeys.Keys(object())  # type: ignore[arg-type]
     row = {"key": {"topic_id": TOPIC, "number": 2}}
     assert keys.of(ORG, {"task_id": TASK}) == {}  # a hub without work management: the object as before
