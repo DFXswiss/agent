@@ -25,7 +25,10 @@ reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11),
   `api/org-costs-person.response.json`.
 - The orders are the hub's (`<key>_desc|asc`; fixtures `valid/sorted.json`, `invalid/people-sort-by-number.json`,
   `invalid/tasks-sort-by-name.json`, `invalid/sort-by-tasks.json`, `valid/models-sorted.json`,
-  `invalid/models-sort-by-number.json`). There is no search parameter: the hub reads no
+  `invalid/models-sort-by-number.json`).
+- `models` holds at most 1000 models; both answers name a longer list with the optional `models_truncated: true`
+  (fixtures `org-costs.response/valid/empty-truncated.json`, `org-costs-person.response/valid/models-truncated.json`,
+  `invalid/models-truncated-false.json`). There is no search parameter: the hub reads no
   name and no title, so a client searches the rows it holds (`#q=`, D-796-4).
 - Errors are existing codes: `400 request_invalid` with the pointer of the parameter, `404 not_found` for a caller who
   is no active member, an unknown or a malformed organization.

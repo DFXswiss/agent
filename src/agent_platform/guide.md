@@ -1462,7 +1462,8 @@ are paused until credit is added, then paused tasks continue; own devices with o
 (`computed_micro_usd`: the USD equivalent at market prices of `tokens`, `vcpu`, `memory`, `disk`, `mac`, `egress` -
 a comparison value, never money spent) side by side; never add them. `labels` names both kinds and `headline` shows
 both totals as USD text (display only); every amount is the hub's, in micro-USD. The overview has `totals` (with
-`without_task`: charges no task is known for, which belong to no person), `by_type`, `models`, `by_person` (each with
+`without_task`: charges no task is known for, which belong to no person), `by_type`, `models` (up to 1000;
+`models_truncated: true` when the period has more), `by_person` (each with
 the `name` of the member list; top 10, `--all-people` every person), `series` (the course per `bucket`, stacked by
 type), `top_tasks` (`--all-tasks`: up to 1000) and `rates`. `costs person` lists one person's tasks (the assignee's,
 else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot

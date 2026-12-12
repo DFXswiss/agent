@@ -1194,7 +1194,9 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
                   unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
     real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
                                                      # both list only the types with a quantity or an amount
-  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # most computed first, null last
+  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
+                                                    # at most 1000 (MODELS_MAX)
+  models_truncated?,                                # true when the span has more models; absent otherwise
   by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,
                  computed: { tokens, vcpu, memory, disk, mac, egress },   # micro-USD each
                  real: { tokens, runtime } } ],                           # at most 10 (PEOPLE_OVERVIEW)
@@ -1222,7 +1224,7 @@ costs in the span answers zeros, not `404`):
 ```text
 { org_id, user_id, currency: "USD", at, period, from, to, bucket, time_zone, recorded_since, egress_through,
   totals: { …as above, without people and without_task; tasks: the person's tasks with any cost… },
-  by_type: { …as above… }, models: [ …as above… ], series: { …as above… },
+  by_type: { …as above… }, models: [ …as above… ], models_truncated?, series: { …as above… },
   tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
              computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
              held_ms, tokens } ],              # ordered by `sort` (as top_tasks), at most 50 per page
@@ -1235,7 +1237,8 @@ after it in that order. A task of a workgroup the caller does not read has `read
 no further fields than its ID, number, workgroup and figures (no `state`, no `status`). Errors: `400 request_invalid`
 (pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/people_sort`,
 `/tasks_sort`, `/models_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
-unknown order or a malformed cursor; `404 not_found` for a caller who is no active member, an unknown or malformed
+unknown order or a malformed cursor - checked first, for anyone, since the form of a request tells nothing of the
+organization; then `404 not_found` for a caller who is no active member, an unknown or malformed
 organization or a malformed user ID, and for both paths while the feature is off. CLI: `agent-platform costs overview
 --org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort] [--models-sort]`,
 `agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--before]`; `--from`/`--to`

@@ -166,6 +166,11 @@
     "models": {
       "$ref": "#/$defs/models"
     },
+    "models_truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "the span has more than the 1000 models listed (MODELS_MAX); absent otherwise"
+    },
     "series": {
       "$ref": "#/$defs/series"
     },

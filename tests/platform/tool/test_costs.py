@@ -224,6 +224,22 @@ def test_overview_passes_every_period_option_and_the_full_lists(tool: Tool, on: 
     assert route.queries[-1] == {}
 
 
+def test_a_cut_list_of_models_is_named(tool: Tool, on: HubFake, account: User) -> None:
+    """The hub's `models_truncated` reaches the reader of both commands unchanged; without it, nothing is added."""
+    org, user = private_org(on, account), account.id
+    answer = {**overview_answer(org, [user], uuid7()), "models_truncated": True}
+    Served(on, f"/v1/orgs/{org}/costs", (200, answer))
+    Served(
+        on,
+        f"/v1/orgs/{org}/costs/people/{user}",
+        (200, {**person_answer(org, user, [uuid7()], None), "models_truncated": True}),
+    )
+    assert tool.run("costs", "overview", "--org", org)[1]["models_truncated"] is True
+    assert tool.run("costs", "person", "--org", org, "--user", user)[1]["models_truncated"] is True
+    Served(on, f"/v1/orgs/{org}/costs", (200, overview_answer(org, [user], uuid7())))
+    assert "models_truncated" not in tool.run("costs", "overview", "--org", org)[1]
+
+
 def test_overview_of_an_empty_period(tool: Tool, on: HubFake, account: User) -> None:
     org = private_org(on, account)
     empty = {

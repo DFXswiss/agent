@@ -521,6 +521,87 @@ def test_the_hub_orders_the_models(costs: Costs) -> None:
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/models_sort"]})
 
 
+def test_ties_across_a_page_border_and_lists_exactly_at_their_cap(
+    costs: Costs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1, defect 4: one task per page, so every cursor lies on a tie of the sort value. computed_desc with equal
+    computed amounts goes on by the real amount; real_desc with equal real amounts by the computed amount; top_tasks
+    with equal computed amounts by the real amount; a list exactly as long as its cap is not cut."""
+    scene = costs.scene
+    writer, admin = scene.writer.id, scene.admin.id
+    tied_computed: list[str] = []  # writer: computed 100 each, real 30, 20, 10
+    for real in (30, 20, 10):
+        task, session = costs.session()
+        costs.usage(session, **_delta(10, 100))
+        costs.charge(session, real)
+        tied_computed.append(task)
+    tied_real: list[str] = []  # admin: real 0 each, computed 90, 60, 30 (below the writer's)
+    for value in (90, 60, 30):
+        task, session = costs.session()
+        costs.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", admin, task)
+        costs.usage(session, **_delta(10, value))
+        tied_real.append(task)
+    costs.hub.clock.advance(1)
+    monkeypatch.setattr(read, "PAGE_MAX", 1)
+
+    def pages(user: str, sort: str) -> list[str]:
+        seen: list[str] = []
+        before: str | None = None
+        while True:
+            params = {"sort": sort} | ({} if before is None else {"before": before})
+            body = costs.person(user, **params)
+            seen += [row["task_id"] for row in body["tasks"]]
+            before = body["next"]
+            if before is None:
+                return seen
+
+    assert pages(writer, "computed_desc") == tied_computed
+    assert pages(writer, "computed_asc") == tied_computed
+    assert pages(admin, "real_desc") == tied_real
+    assert pages(admin, "real_asc") == tied_real
+    # top_tasks: the writer's tasks tie on the computed amount, the real amount orders them
+    every = costs.overview(tasks="all", people="all")
+    assert [row["task_id"] for row in every["top_tasks"]][:3] == tied_computed
+    # exactly at the cap: the whole list, nothing more and nothing cut
+    monkeypatch.setattr(read, "TASKS_MAX", 6)
+    monkeypatch.setattr(read, "PEOPLE_MAX", 2)
+    full = costs.overview(tasks="all", people="all")
+    assert (len(full["top_tasks"]), full["tasks_more"], len(full["by_person"]), full["people_more"]) == (6, 0, 2, 0)
+    assert not {"tasks_truncated", "people_truncated"} & set(full)
+
+
+def test_the_form_of_a_cursor_is_checked_before_the_membership(costs: Costs) -> None:
+    """03-api.md section 4.11b: a malformed parameter is `400` for anyone (its form tells nothing of the
+    organization); a well-formed request of a caller who is no member is `404`."""
+    stranger, writer = costs.scene.stranger, costs.scene.writer.id
+    malformed = costs.get_person(writer, stranger, contract=False, params={"before": "x"})
+    assert (malformed.status_code, malformed.json()["detail"]) == (400, {"pointers": ["/before"]})
+    formed = costs.get_person(writer, stranger, params={"before": "1_1_1_0193000d-0000-7000-8000-00000000000d"})
+    assert (formed.status_code, formed.json()) == (404, {"error": "not_found"})
+
+
+def test_the_models_at_and_above_their_cap(costs: Costs, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`models_truncated` (review 1, defect 5): exactly `MODELS_MAX` models are the whole list; one more is cut and
+    named, in the overview and in a person's answer."""
+    monkeypatch.setattr(read, "MODELS_MAX", 2)
+    _task, session = costs.session()
+    hour = datetime(2026, 11, 21, 11, tzinfo=UTC)
+
+    def add(model: str, value: int) -> None:
+        with costs.hub.pool.connection() as connection, connection.transaction():
+            record.add(connection, session, hour, "tokens", 1, model=model, value=value)
+
+    add("alpha/a", 30)
+    add("beta/b", 20)
+    for body in (costs.overview(period="7d"), costs.person(costs.scene.writer.id, period="7d")):
+        assert [row["model_id"] for row in body["models"]] == ["alpha/a", "beta/b"]
+        assert "models_truncated" not in body
+    add("gamma/c", 10)
+    for body in (costs.overview(period="7d"), costs.person(costs.scene.writer.id, period="7d")):
+        assert [row["model_id"] for row in body["models"]] == ["alpha/a", "beta/b"]
+        assert body["models_truncated"] is True
+
+
 def test_a_price_replaced_at_the_start_of_the_span_is_not_listed(costs: Costs) -> None:
     """`rates.market_prices` (review 1, defect 3): a price whose successor is valid from exactly the span's start was
     never in force in the span."""

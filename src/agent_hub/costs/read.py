@@ -305,20 +305,25 @@ def _models(
     params: Mapping[str, Any],
     tokens_total: int,
     sort: tuple[str, str] = DEFAULT_SORT,
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
+    """`models` of an answer, at most `MODELS_MAX`, and `models_truncated: true` when the span has more."""
     statement = _MODELS.format(key=MODEL_SORTS[sort[0]], direction=DIRECTIONS[sort[1]])
-    return [
-        {
-            "model_id": model,
-            "tokens": int(tokens),
-            "computed_micro_usd": int(computed),
-            "share": share(int(computed), tokens_total),
-            "real_micro_usd": int(real),
-        }
-        for model, tokens, computed, real in connection.execute(
-            base + statement, {**params, "models": MODELS_MAX}
-        ).fetchall()
-    ]
+    rows = connection.execute(base + statement, {**params, "models": MODELS_MAX + 1}).fetchall()
+    found: dict[str, Any] = {
+        "models": [
+            {
+                "model_id": model,
+                "tokens": int(tokens),
+                "computed_micro_usd": int(computed),
+                "share": share(int(computed), tokens_total),
+                "real_micro_usd": int(real),
+            }
+            for model, tokens, computed, real in rows[:MODELS_MAX]
+        ]
+    }
+    if len(rows) > MODELS_MAX:
+        found["models_truncated"] = True
+    return found
 
 
 def _split(values: Sequence[Any]) -> tuple[dict[str, int], dict[str, int]]:
@@ -395,7 +400,7 @@ def overview(
         **_head(connection, span, now),
         "totals": totals,
         "by_type": figures.by_type(),
-        "models": _models(connection, base, params, figures.amount("tokens"), models_sort),
+        **_models(connection, base, params, figures.amount("tokens"), models_sort),
         "by_person": by_person,
         "people_more": figures.people - len(by_person),
         "series": _series(connection, base, params, span),
@@ -445,12 +450,12 @@ def person(
     user: UUID,
     span: Span,
     now: datetime,
-    before: str | None = None,
+    after: tuple[int, int, int, UUID] | None = None,
     sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/costs/people/{user}` (module docstring): the person's figures and one page of
-    their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`)."""
-    after = None if before is None else parse_cursor(before)
+    their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`), after the cursor `after` (`parse_cursor`,
+    which the route applies to `before` before the membership is checked)."""
     base, params = _base(True), _params(org, span, user)
     figures = Figures(connection, base, params)
     key, direction = sort
@@ -505,7 +510,7 @@ def person(
         **_head(connection, span, now),
         "totals": figures.totals(),
         "by_type": figures.by_type(),
-        "models": _models(connection, base, params, figures.amount("tokens")),
+        **_models(connection, base, params, figures.amount("tokens")),
         "series": _series(connection, base, params, span),
         "tasks": tasks,
         "next": following,
