@@ -73,7 +73,6 @@ from agent_hub.scheduler import load
 from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.recovery import STALLED
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
@@ -138,23 +137,25 @@ OUTDATED_STARTS = (
     " ORDER BY s.created_at, s.id FOR UPDATE OF s"
 )
 """The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet."""
-TAKEN_BACK = STALLED
-"""The end reason of such a session: the hub's own reason of an ended start (`agent_hub.failover.watchdog`); a closed
-code of `session-failure-reasons.json` the runner and the guest already know."""
+TAKEN_BACK = "model_outdated"
+"""The end reason of such a session (`contracts/enums/session-failure-reasons.json`), the hub's own: no start failure of
+the device (not in `agent_hub.scheduler.health.START_CAUSES`) and no failure the platform answers with an automatic
+attempt (not in `agent_hub.sessions.recovery.CAUSES`) - its successor follows here at once."""
 WAS = "requested"
 
 
 def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, effects: Effects) -> None:
     """The task's model was just chosen (module docstring): a main session placed on a device without `task.model`
-    whose start the hub has not seen begin (`requested`) is ended by the hub - `failed` with `TAKEN_BACK`, as the
-    watchdog ends a start that does not end - and its device gets the hint `reconcile`, so it no longer finds the
-    session in its desired state. Its successor (`agent_hub.sessions.failover.successor`, a new session ID carrying the
-    undelivered prompts) is placed by the scheduler for the task's model (`load.decide` with `model`): on a device that
-    runs it, else it waits `device_outdated`. The session ID never goes to a second device. The device may already have
-    begun the start it was sent (`session.start`) before the hub sees it leave `requested`: that start may still run
-    there briefly on the access default until the device reconciles; its later reports are refused (the session ended).
-    A session that started keeps running on the model it is bound to (ADR-791); the model serves the task's next
-    session, which the placement sends to a device that runs it. The caller holds the task row (`lock_task`)."""
+    whose start the hub has not seen begin (`requested`) is ended by the hub - `failed` with its own reason
+    `TAKEN_BACK` (`model_outdated`), which is no start failure of the device - and its device gets the hint
+    `reconcile`, so it no longer finds the session in its desired state. Its successor
+    (`agent_hub.sessions.failover.successor`, a new session ID carrying the undelivered prompts) is placed by the
+    scheduler for the task's model (`load.decide` with `model`): on a device that runs it, else it waits
+    `device_outdated`. The session ID never goes to a second device. The device may already have begun the start it
+    was sent (`session.start`) before the hub sees it leave `requested`: that start may still run there briefly on the
+    access default until the device reconciles; its later reports are refused (the session ended). A session that
+    started keeps running on the model it is bound to (ADR-791); the model serves the task's next session, which the
+    placement sends to a device that runs it. The caller holds the task row (`lock_task`)."""
     for session_id, device in connection.execute(OUTDATED_STARTS, (task.id, TASK_MODEL)).fetchall():
         row = transitions.SessionRow(session_id, task.id, device, WAS)
         # the task is derived once, with the successor (as the watchdog does when an attempt follows)

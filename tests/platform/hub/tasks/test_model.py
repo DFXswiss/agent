@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.capacity import room
 from agent_hub.failover import sweep
-from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler import health, jobs, load
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.taskstate import TaskRow
@@ -312,10 +312,11 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     published.clear()
     assert _put(writer, task, OPUS_48).status_code == 200
     ended = desk.session(session)
-    assert (ended["device_id"], ended["state"], ended["state_reason"]) == (old.id, "failed", "stalled")
+    assert (ended["device_id"], ended["state"], ended["state_reason"]) == (old.id, "failed", "model_outdated")
     successor, device = _newest_main(desk, task)
     assert (successor != session, device) == (True, current.id)
-    assert desk.rows("SELECT failover_of::text FROM hub.session WHERE id = %s", successor) == [(session,)]
+    shown = desk.session(successor)  # the row names why it continues: no device failure
+    assert (shown["failover_of"], shown["model_outdated"], shown["cut"]) == (session, True, False)
     assert desk.task(task)["state"] == "starting"
     assert reconciles(old) == 1
     assert [hint["session_id"] for hint in hints(published, current, "session.start")] == [successor]
@@ -363,6 +364,27 @@ def test_with_no_device_that_runs_the_model_the_ended_start_is_followed_by_a_wai
     plain, kept = desk.started()
     assert _put(writer, plain, None).status_code == 200
     assert desk.session(kept)["device_id"] == old.id
+
+
+def test_taken_back_starts_are_no_start_failures_of_the_device(desk: Desk) -> None:
+    """`model_outdated` is the hub's own reason: three starts ended on the outdated device leave its start-failure
+    count at 0 (`agent_hub.scheduler.health`), so it is no `failing` device and a task without a model still goes to
+    it; and no automatic attempt of the platform follows (`agent_hub.sessions.recovery`), only the successor."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    for _round in range(3):
+        task, session = desk.started()
+        assert desk.session(session)["device_id"] == old.id
+        assert _put(writer, task, OPUS_48).status_code == 200
+        assert desk.session(session)["state_reason"] == "model_outdated"
+        assert _newest_main(desk, task)[1] == current.id
+    with desk.hub.pool.connection() as connection:
+        assert health.failures(connection, desk.hub.clock(), [old.id, current.id]) == {}
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE recovery_of IS NOT NULL") == [(0,)]
+    _plain, session = desk.started()
+    assert desk.session(session)["device_id"] == old.id
 
 
 def test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows(desk: Desk) -> None:

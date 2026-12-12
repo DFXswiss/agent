@@ -6,7 +6,8 @@ device of the organization has not announced the device feature `task.model`. On
 of a model for the whole organization. Instead the hub places a task whose model is chosen - its new main session, a
 follow-up, a resume after a failure, a move off a failed or full device and a child placed elsewhere - only on a
 device that announced `task.model` (`agent_hub.scheduler.load.with_model`). No vector changes and no device feature
-changes; the runner is unchanged.
+changes; the runner's behaviour is unchanged (its copy of the closed list of session failure reasons gains the new
+code, which it never meets: the hub sets it and lists no ended session in a device state).
 
 ## Added
 
@@ -14,15 +15,25 @@ changes; the runner is unchanged.
   is chosen and no device of the workgroup announced `task.model`, so none runs it. The task starts by itself once a
   device announces it (its next connection after the update), or once its model is cleared.
 - `common.json#/$defs/task_waiting_reason`: the value `device_outdated`.
+- `enums/session-failure-reasons.json` and `common.json#/$defs/session_failure_reason`: `model_outdated` - the hub
+  ended a main session that still waited to start (`requested`) on a device without `task.model` when the task's model
+  was chosen (`agent_hub.models.choice.replace_outdated`); a successor with a new session ID continues the task on a
+  device that runs the model. It is no start failure of the device (`agent_hub.scheduler.health` does not count it)
+  and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). The guest's contracts
+  reference the list, so the guest gets a contract change file (`src/agent_guest/contract_changes/MODEL-OUTDATED.json`);
+  the guest never writes the reason.
+- `api/objects.json#/$defs/session_row`: the optional boolean `model_outdated` - with `failover_of`, the session named
+  there ended `model_outdated`, so this one continues it on a device that runs the model, not after a device failure
+  (like `cut` for a move). Absent from older hubs; only the value true counts.
 
 ## Changed
 
 - `api/task-model-put.request.json` (description): a chosen model is no longer behind the device feature `task.model`
   (`409 peer_outdated` is no longer answered for it); the task's sessions go only to a device that announced it, and a
   main session placed on a device without it whose start the hub has not seen begin (`requested`) is ended `failed`
-  with the existing hub reason `stalled` (the device gets the existing hint `reconcile`) and continued by a successor
-  with a new session ID placed for the model. A start the device already began may still run there briefly on the
-  access default until the device reconciles; its later reports are refused. No message and no closed code changes.
+  with `model_outdated` (the device gets the existing hint `reconcile`) and continued by a successor with a new session
+  ID placed for the model. A start the device already began may still run there briefly on the access default until
+  the device reconciles; its later reports are refused.
 
 ## Old data
 

@@ -114,6 +114,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "model_not_allowed",
         "access_order_missing",
         "context_overflow",
+        "model_outdated",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""

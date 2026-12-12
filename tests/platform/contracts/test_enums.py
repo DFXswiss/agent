@@ -122,6 +122,9 @@ SPEC_SESSION_FAILURES = (
     " access_order_missing"
     # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
     " context_overflow"
+    # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md): a start queued on a device without
+    # `task.model` ended by the hub when the task's model was chosen
+    " model_outdated"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (

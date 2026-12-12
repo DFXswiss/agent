@@ -1043,6 +1043,18 @@
       "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
     }
   },
+  "model_outdated": {
+    "en": {
+      "title": "Moved for the chosen model",
+      "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there; a new session continues the task on a device that runs the model.",
+      "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
+    },
+    "de": {
+      "title": "Für das gewählte Modell verschoben",
+      "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet; eine neue Session setzt die Aufgabe auf einem Gerät fort, das das Modell ausführt.",
+      "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+    }
+  },
   "access_order_missing": {
     "en": {
       "title": "No model access assigned",

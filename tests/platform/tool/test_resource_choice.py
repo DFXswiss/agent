@@ -415,6 +415,13 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
     assert show(failover_of=lost, cut=False)["device_failure"]["text"] == (
         f"continued after a device failure (from session {lost})"
     )
+    # ADR-641 section 2 as amended: a start ended on a device without the chosen model is no device failure either
+    assert show(failover_of=lost, model_outdated=True)["device_failure"]["text"] == (
+        f"continued on a device that runs the task's chosen model (from session {lost})"
+    )
+    assert show(failover_of=lost, model_outdated="yes")["device_failure"]["text"] == (
+        f"continued after a device failure (from session {lost})"
+    )
 
 
 def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: HubFake, account: User) -> None:

@@ -327,7 +327,8 @@
         "skills_unavailable",
         "model_not_allowed",
         "access_order_missing",
-        "context_overflow"
+        "context_overflow",
+        "model_outdated"
       ],
       "description": "enums/session-failure-reasons.json"
     },

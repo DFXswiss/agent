@@ -153,10 +153,13 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
 - When a model is chosen for a task (`PUT /v1/tasks/{task}/model`), a main session of the task that is placed on a
   device without `task.model` and whose start the hub has not seen begin (`requested`) is ended by the hub - `failed`
-  with the hub's reason `stalled`, as the watchdog ends a start that does not end - and its device gets the hint
-  `reconcile`. Its successor (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts)
-  is placed for the model - on a device that runs it, else it waits `device_outdated`
-  (`agent_hub.models.choice.replace_outdated`). The session ID never goes to a second device. The device may already
+  with the hub's own reason `model_outdated` - and its device gets the hint `reconcile`. The reason is no start failure
+  of the device (not counted by `agent_hub.scheduler.health`, so the device stays a candidate for tasks without a
+  model) and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). Its successor
+  (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
+  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); its session row
+  names `failover_of` with `model_outdated: true`, so the task page and `task show` say it continues on a device that
+  runs the model, not after a device failure. The session ID never goes to a second device. The device may already
   have begun the start it was sent before the hub sees it leave `requested`: that start may still run there briefly
   on the access default until the device reconciles, and its later reports are refused (the session ended). This is
   the case the gate protected against: an older runner would start it on the access default. A session that started

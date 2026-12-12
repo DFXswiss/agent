@@ -464,6 +464,11 @@
     "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
     "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
   },
+  "model_outdated": {
+    "title": "Moved for the chosen model",
+    "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there; a new session continues the task on a device that runs the model.",
+    "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
+  },
   "model_quota_exhausted": {
     "title": "Model quota used up",
     "body": "Every model access this session may use is used up for now.",

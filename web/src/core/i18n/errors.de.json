@@ -464,6 +464,11 @@
     "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
     "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
   },
+  "model_outdated": {
+    "title": "Für das gewählte Modell verschoben",
+    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet; eine neue Session setzt die Aufgabe auf einem Gerät fort, das das Modell ausführt.",
+    "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+  },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",
     "body": "Alle Modellzugänge, die diese Session nutzen darf, sind gerade erschöpft.",
