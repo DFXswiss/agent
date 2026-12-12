@@ -208,8 +208,10 @@ describe('layout', () => {
     expect(harness.router.state.location.search).toBe('?next=%2Fsettings');
     expect(screen.getByTestId('shell.layout')).toHaveClass(
       'grid-rows-[4rem_auto_auto_minmax(0,1fr)]',
+      // from `md` the navigation is a column at the left: the icon rail, from `lg` the full sidebar (12.1)
+      'md:grid-cols-[4.5rem_minmax(0,1fr)]',
+      'md:grid-rows-[4rem_auto_minmax(0,1fr)]',
       'lg:grid-cols-[15rem_minmax(0,1fr)]',
-      'lg:grid-rows-[4rem_auto_minmax(0,1fr)]',
     );
     expect(screen.getByTestId('shell.signin')).toBeInTheDocument();
     const brand = screen.getByTestId('shell.brand');
@@ -385,7 +387,7 @@ describe('layout', () => {
       'grid-cols-[4rem_minmax(0,1fr)]',
       'sm:grid-cols-[10rem_minmax(0,1fr)]',
     );
-    expect(own.getByTestId('shell.header.notices')).toHaveClass('row-start-2', 'lg:col-start-2');
+    expect(own.getByTestId('shell.header.notices')).toHaveClass('row-start-2', 'md:col-start-2');
     expect(own.getByTestId('shell.settings')).toHaveAccessibleName('Account and settings');
     expect(own.getByTestId('shell.settings')).toHaveClass('h-11', 'w-11');
     expect(within(own.getByTestId('shell.settings')).getByTestId('shell.icon.account')).toHaveClass('h-6', 'w-6');
