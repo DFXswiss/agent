@@ -234,6 +234,11 @@
     "body": "The check that clears every step of the session before it runs could not be reached. The session was ended so that nothing runs unchecked.",
     "action": "Start the task again."
   },
+  "host_offline": {
+    "title": "Laptop bridge not connected",
+    "body": "The owner's laptop bridge is switched off or has not reached the platform recently, so the command or file operation did not run.",
+    "action": "Run agent-platform host on on the laptop, then try again."
+  },
   "hpke_short": {
     "title": "Damaged data",
     "body": "Protected data is damaged.",
