@@ -1,5 +1,5 @@
-# Platform static gate of the release pull requests, of every push to develop, staging and main, and of every pull
-# request whose Review 1 comment names its head:
+# Platform static gate of every push to develop, staging and main (develop and staging are the heads of the release
+# pull requests) and of every pull request whose Review 1 comment names its head:
 # ruff (lint and format) and mypy over the platform paths and the migration series without a database
 # (scripts/check_migrations.py), `make platform-lint platform-types`
 # (docs/platform/spec/07-testing.md section 8). It is the required A38 job
@@ -11,13 +11,13 @@
 # CONTRIBUTING.md): an ordinary pull request never starts it by an event of its own. The gate ci-after-review-1.yml
 # dispatches it once a Review 1 comment names the pull request's current head (a draft also needs the label `ci`, and
 # the gate dispatches it only when the change touches the platform paths its script lists); a dispatch whose head is no
-# longer the branch's tip fails in its first step, without checkout. Every push to develop, staging and main runs it,
-# and so does every commit of the release pull request develop -> staging or staging -> main from this repository's
-# own branch (no review comments by the repository's rule; no paths filter, so its newer commit starts a newer run in
-# the same group, which cancels the older one, unless the newer commit leaves the pull request with a merge conflict:
-# then GitHub starts no pull_request run and the older run goes on). A newer commit on a branch cancels a dispatched
-# run at once (ci-cancel-platform-static.yml, the same group). No label starts it; the heavy suites run only on an
-# explicit manual start. staging and main are the branches of the STG and production environments (ADR-758).
+# longer the branch's tip fails in its first step, without checkout. Every push to develop, staging and main runs it
+# (no paths filter, so a newer commit of the branch starts a newer run in the same group, which cancels the older one).
+# The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
+# develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
+# pull request shows. A newer commit on a branch cancels a dispatched run at once (the job `platform-static` of
+# ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start. staging
+# and main are the branches of the STG and production environments (ADR-758).
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
 # or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run
@@ -37,62 +37,43 @@ on:
         required: true
         type: string
   push:
+    # no paths filter: a newer commit that drops every matching change would start no run, so the older run would go on
     branches: [develop, staging, main]
-  pull_request:
-    # only the release pull requests: the job's condition checks their branches and repository. No paths filter: a
-    # newer commit of a release pull request that drops every matching change would start no run, and no canceller
-    # fires for it, so the older run would go on (ADR-902: a newer commit cancels everything of the older one; only a
-    # merge conflict, for which GitHub starts no pull_request run at all, leaves the older run going)
-    branches: [staging, main]
-    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per branch (a dispatched run and the canceller of a push share it) or release pull request: a newer
-  # commit cancels the run of the older one at once.
+  # One group per branch (a dispatched run and the canceller of a push share it): a newer commit cancels the run of the
+  # older one at once.
   group: platform-static-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   static:
-    # No CI before Review 1 (ADR-902): a push to develop, staging or main; the release pull request; or the dispatch of
-    # the gate (or a person). A dispatch whose head is no longer the branch's tip runs and fails in its first step
-    # (fail closed: a skipped job would count as passed); that costs seconds of a runner, only in that race.
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main, or the dispatch of the gate (or a person). A
+    # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
+    # would count as passed); that costs seconds of a runner, only in that race.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
-      (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
       - name: The event, branch and head are the ones this job may run for
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         env:
           EVENT: ${{ github.event_name }}
           HEAD_INPUT: ${{ inputs.head }}
           BRANCH_TIP: ${{ github.sha }}
           REF: ${{ github.ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
         run: |
           # GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case
           case "$EVENT" in
             workflow_dispatch)
               if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
                 echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
-                exit 1
-              fi
-              ;;
-            pull_request)
-              if [ "$HEAD_REPO" != "$REPO" ] || { [ "$HEAD_REF:$BASE_REF" != "develop:staging" ] && [ "$HEAD_REF:$BASE_REF" != "staging:main" ]; }; then
-                echo "::error title=ci after review 1::${HEAD_REPO}:${HEAD_REF} -> ${BASE_REF} is no release pull request (names compare with case)"
                 exit 1
               fi
               ;;

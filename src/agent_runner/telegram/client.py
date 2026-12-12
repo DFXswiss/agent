@@ -454,17 +454,21 @@ class TelegramClient:
         if result is not True:
             raise TelegramError("invalid")
 
-    async def send_message(self, chat_id: int, text: str, *, html: bool = False) -> int:
+    async def send_message(self, chat_id: int, text: str, *, html: bool = False, reply_to: int = 0) -> int:
         """Send `text` (`sendMessage`): as plain text, or with `html` as Telegram HTML (`parse_mode` `HTML`, the
         mirror's `telegram.markup`); the message's ID. A text that is empty or longer than `TEXT_MAX_UNITS` UTF-16 code
         units is refused before any request (`split_text` and `markup.parts` cut it). No link preview: Telegram would
-        fetch every address of the text (turning it on is an open decision of the owner, ADR-706 section 11)."""
+        fetch every address of the text (turning it on is an open decision of the owner, ADR-706 section 11). With
+        `reply_to` (a message ID of the chat) the text replies to that message (`reply_parameters`), and is sent all the
+        same when that message is gone (`allow_sending_without_reply`)."""
         if not text or units(text) > TEXT_MAX_UNITS:
             raise ValueError(f"a message text has 1 to {TEXT_MAX_UNITS} UTF-16 code units")
         # `link_preview_options` replaces the deprecated `disable_web_page_preview` (Bot API 7.0)
         params: dict[str, object] = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
         if html:
             params["parse_mode"] = "HTML"
+        if reply_to > 0:
+            params["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         result = await self._call("sendMessage", params, self._options.timeout)
         message_id = integer(result.get("message_id")) if isinstance(result, dict) else None
         if message_id is None:

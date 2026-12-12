@@ -88,7 +88,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
       </header>
       <div
         ref={setNoticeSlot}
-        className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-col gap-2 empty:hidden lg:col-span-1 lg:col-start-2"
+        className="col-span-2 col-start-1 row-start-2 flex min-w-0 flex-col gap-2 empty:hidden md:col-span-1 md:col-start-2"
         data-testid="shell.header.notices"
       />
     </>

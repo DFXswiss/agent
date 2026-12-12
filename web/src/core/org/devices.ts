@@ -11,6 +11,10 @@
 // (`pages.ts`); while older pages are not read the rows end with the last device they name (`listedRows`). Labels come from the newest verified
 // `device.profile` event of each device (org scope, `ref` = device, written by an admin).
 //
+// A device a platform operator retired (ADR-1006) carries the mark `retired` in the hub's row: it leaves the list, its
+// counts and its choices (`deviceRows`), and the admins see each retired org device that is still a member as the
+// removal they owe (`retiredOrgDevices`). Display only: the key recipients still come from the verified log.
+//
 // Changes (admin only: `device_assign`, `device_unassign` and `remove` are admin entries of the log, 04-crypto.md
 // section 4.7; in a private org the single member is the admin):
 // - assign a device to a workgroup: one batch `device_assign` (platform devices with `platform_seq`, only with platform
@@ -65,6 +69,7 @@ import {
 import { workgroupOrder } from './members';
 import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
+import { type DeviceRetirement, isDeviceRetirement } from './retirement';
 
 export const DEVICE_PROFILE = 'device.profile';
 /** Device labels are 1–100 characters after trimming (`contracts/events/objects.json`, `body_device_profile`). */
@@ -132,6 +137,8 @@ export interface HubDevice extends CapacityFigures {
   readonly name_hint?: string;
   /** Platform devices (ADR-471, E-50): whom the device serves and how much runs on it (counts only). */
   readonly serves?: DeviceServes;
+  /** The retirement mark (ADR-1006 C6): null or absent (an older hub) for a device that is not retired. */
+  readonly retired?: DeviceRetirement | null;
 }
 
 /** `serves` of a platform device: organizations served, joined this one by itself, sessions and VMs on it. */
@@ -170,7 +177,8 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
-  (value.serves === undefined || isDeviceServes(value.serves));
+  (value.serves === undefined || isDeviceServes(value.serves)) &&
+  (value.retired === undefined || value.retired === null || isDeviceRetirement(value.retired));
 
 /**
  * One page of `GET /v1/orgs/{org}/devices` below `before` (null: the newest enrolments; `pages.ts`), pages of
@@ -185,6 +193,30 @@ export async function loadOrgDevices(
   const page = await readHubPage(context.client, path, 'devices', before, LIMIT_MAX);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
   return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
+}
+
+/** Pages of the hub's device list `retiredDeviceIds` reads at most: the hub's cap of the list (10 000) in pages of
+ *  `LIMIT_MAX`. */
+export const RETIRED_MAX_PAGES = 10_000 / LIMIT_MAX;
+
+/**
+ * The IDs of the org's devices whose hub row carries a retirement mark (ADR-1006 C6), read page by page until the list
+ * ends or `RETIRED_MAX_PAGES` were read: the screens that build device choices or counts from the verified log (the
+ * workgroups) leave them out. Display only: the key recipients still come from the log.
+ */
+export async function retiredDeviceIds(
+  context: Pick<TasksContext, 'client'>,
+  org: string,
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+  let before: string | null = null;
+  for (let pages = 0; pages < RETIRED_MAX_PAGES; pages += 1) {
+    const page = await loadOrgDevices(context, org, before);
+    for (const row of page.rows) if ((row.retired ?? null) !== null) found.add(row.device_id);
+    if (page.nextBefore === null) break;
+    before = page.nextBefore;
+  }
+  return found;
 }
 
 /** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner
@@ -250,8 +282,48 @@ export function listedRows(rows: readonly DeviceRow[], more: boolean): readonly 
   return more ? rows.filter((row) => row.hub !== null) : rows;
 }
 
-/** Active devices of the org, newest member first (then by ID), with the hub's presence and capacity. */
+/** The retirement mark the hub's row of a device carries (ADR-1006), null for a device that is not retired. */
+const retirementOf = (row: DeviceRow): DeviceRetirement | null => row.hub?.retired ?? null;
+
+/**
+ * Active devices of the org, newest member first (then by ID), with the hub's presence and capacity. A device whose hub
+ * row carries a retirement mark is left out (ADR-1006 C6): it is in no list, no count and no choice built from these
+ * rows; the key recipients still come from the verified log.
+ */
 export function deviceRows(
+  state: OrgState,
+  platform: PlatformState | null,
+  hub: readonly HubDevice[],
+  labels: ReadonlyMap<string, string>,
+): DeviceRow[] {
+  return memberRows(state, platform, hub, labels).filter((row) => retirementOf(row) === null);
+}
+
+/** A retired org device that is still a member of the org: the removal its admins owe (ADR-1006 section 4). */
+export interface RetiredDevice {
+  readonly row: DeviceRow;
+  readonly retired: DeviceRetirement;
+}
+
+/**
+ * The org devices of the verified log whose hub row carries a retirement mark, in the order of `deviceRows`: an admin
+ * of the org must still remove each one ("Remove from the organization", the unpair batch). A retired platform device
+ * is not among them: the root's decertification takes it out of the log, and the rotation job unassigns it.
+ */
+export function retiredOrgDevices(
+  state: OrgState,
+  platform: PlatformState | null,
+  hub: readonly HubDevice[],
+  labels: ReadonlyMap<string, string>,
+): RetiredDevice[] {
+  return memberRows(state, platform, hub, labels).flatMap((row) => {
+    const retired = retirementOf(row);
+    return retired === null || row.kind !== 'org' ? [] : [{ row, retired }];
+  });
+}
+
+/** Every active device member of the org as a row, retired or not. */
+function memberRows(
   state: OrgState,
   platform: PlatformState | null,
   hub: readonly HubDevice[],

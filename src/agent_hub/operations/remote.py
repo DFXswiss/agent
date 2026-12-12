@@ -27,7 +27,8 @@ parent's and the child's device locally before:
   run ended, E-66; section 5: such a job runs on after the child's turn and a move would end it). It answers
   `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672), which returns
   `remote.busy(connection, task_id) is not None` for `marks.busy` and `marks.cut_prompt`, the release decision and the
-  cut pre-filter; nothing acts on it while the switch `AGENT_HUB_CAPACITY_MOVE` is off. One case stays open: `busy`
+  cut pre-filter; while the switch `AGENT_HUB_CAPACITY_MOVE` is off only the queue rule of ADR-953
+  (`agent_hub.capacity.stuck`) acts on it. One case stays open: `busy`
   counts a child on another device than its parent (`ELSEWHERE`), while #672 compares with the device of the task's
   main session. A grandchild
   on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but

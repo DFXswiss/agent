@@ -210,10 +210,36 @@ def test_a_changed_checksum_row_is_a_checksum_mismatch(migrated_db: HubDatabase)
 def test_bad_files_fail_step_files(hub_db: HubDatabase, tmp_path: Path) -> None:
     directory = _copy_migrations(tmp_path / "m")
     (directory / _name(1, "latin")).write_bytes(b"-- caf\xe9\n")
-    assert run_migrate(hub_db.migrate_env(), directory=directory) == ("failed files", 1)
+    expected = f"failed files: encoding: {_name(1, 'latin')}"
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (expected, 1)
     (directory / _name(1, "latin")).unlink()
     (directory / _name(3, "gap")).write_text("SELECT 1;")
-    assert run_migrate(hub_db.migrate_env(), directory=directory) == ("failed files", 1)
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"failed files: gap: {_name(3, 'gap')}", 1)
+    assert not _schema_exists(hub_db)
+
+
+def test_two_migrations_with_one_number_name_both_files(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """The hub release of 2026-12-10: two migrations numbered 0106 (`0106_central_executor`, `0106_production_logs`)
+    stopped the release with only `failed files`. The line names the rule and both files; nothing is applied."""
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / _name(1, "production_logs")).write_text("SELECT 1;\n")
+    (directory / _name(1, "central_executor")).write_text("SELECT 2;\n")
+    line = f"failed files: duplicate: {_name(1, 'central_executor')} {_name(1, 'production_logs')}"
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (line, 1)
+    assert run_plan(hub_db.migrate_env(), directory=directory) == ([line], 1)
+    assert not _schema_exists(hub_db)
+
+
+def test_an_undecodable_file_list_fails_step_files_without_names(
+    hub_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory whose listing cannot be decoded names no file: the line stays `failed files`."""
+
+    def undecodable(directory: object = None) -> list[Migration]:
+        raise UnicodeDecodeError("utf-8", b"\xe9", 0, 1, "invalid continuation byte")
+
+    monkeypatch.setattr(migrate, "load_migrations", undecodable)
+    assert run_migrate(hub_db.migrate_env()) == ("failed files", 1)
     assert not _schema_exists(hub_db)
 
 
@@ -290,7 +316,7 @@ def test_an_unmet_requirement_fails_step_files(hub_db: HubDatabase, tmp_path: Pa
     directory = _copy_migrations(tmp_path / "m")
     (directory / f"{ID}_needs.sql").write_text(f"-- requires: {ID + 1}_later\nSELECT 1;\n")
     (directory / f"{ID + 1}_later.sql").write_text("SELECT 1;\n")
-    assert run_migrate(hub_db.migrate_env(), directory=directory) == ("failed files", 1)
+    assert run_migrate(hub_db.migrate_env(), directory=directory) == (f"failed files: requires: {ID}_needs.sql", 1)
     assert not _schema_exists(hub_db)
 
 
@@ -473,7 +499,7 @@ def test_the_plan_names_applied_pending_and_late_migrations(hub_db: HubDatabase,
     (directory / f"{ID + 10}_later.sql").unlink()
     assert run_plan(env, directory=directory) == (["failed checksum"], 1)
     (directory / "bad.sql").write_text("x", encoding="utf-8")
-    assert run_plan(env, directory=directory) == (["failed files"], 1)
+    assert run_plan(env, directory=directory) == (["failed files: name: bad.sql"], 1)
     writer = {**env, OWNER_VARIABLE: env[WRITER_VARIABLE], WRITER_VARIABLE: env[OWNER_VARIABLE]}
     assert run_plan(writer) == (["failed owner"], 1)
     assert run_plan({}) == (["failed config"], 1)

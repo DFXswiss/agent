@@ -306,7 +306,6 @@
           "device_id": "01930070-0000-7000-8000-000000000070",
           "vm_id": null
         },
-        "waiting_action": "automatic",
         "pr_links": 0,
         "pr_open": 0
       },
@@ -325,7 +324,7 @@
         "since_kind": "blocked",
         "overview": "no_agent",
         "situation": "stuck",
-        "next_action": "automatic",
+        "next_action": null,
         "waits_for": "0193000a-0000-7000-8000-00000000000a"
       }
     },

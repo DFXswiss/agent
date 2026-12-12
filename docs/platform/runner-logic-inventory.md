@@ -802,6 +802,7 @@ covers that.
 | `src/agent_guest/apisock.py` | none - local socket transport |
 | `src/agent_guest/attach.py` | none - ssh/tmux mechanics |
 | `src/agent_guest/authguard.py` | GU-08 |
+| `src/agent_guest/bootkey.py` | none - draws the guest's boot key and opens items sealed to it (crypto, ADR-538 section 3) |
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
@@ -1155,6 +1156,9 @@ covers that.
 | `src/agent_runner/handover/runs.py` | EA-01, EA-02, SE-45 |
 | `src/agent_runner/hardware.py` | none - reports name proposal |
 | `src/agent_runner/host.py` | none - host injection seams |
+| `src/agent_runner/hostbridge/__init__.py` | none - package docstring only |
+| `src/agent_runner/hostbridge/answer.py` | none - verifies and opens the laptop bridge's sealed answer (crypto, format: the header names this operation, the author is the task owner or the owner's agent in the verified log, the signature and the workgroup key) and checks the result against the type's contract (format); the hub decided the use (ADR-904 stage S4a, rule E-76) |
+| `src/agent_runner/hostbridge/executors.py` | none - carries out `host.exec` and `host.file`: relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound) |
 | `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound) |
 | `src/agent_runner/identity.py` | CR-54 |
 | `src/agent_runner/inbox/__init__.py` | none - empty file |
@@ -1424,6 +1428,7 @@ covers that.
 | `src/agent_runner/session_api/journal.py` | AS-03 |
 | `src/agent_runner/sessions/__init__.py` | none - empty |
 | `src/agent_runner/sessions/agent_name.py` | none - formatting rule only |
+| `src/agent_runner/sessions/bootkey.py` | none - reads the public boot key of a session start answer (format, ADR-538 section 3) |
 | `src/agent_runner/sessions/clip.py` | SE-22 |
 | `src/agent_runner/sessions/consume.py` | SE-24 |
 | `src/agent_runner/sessions/consumers.py` | none - verified event storage |

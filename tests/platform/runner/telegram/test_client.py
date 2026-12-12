@@ -258,6 +258,20 @@ def test_send_message_with_html_names_the_html_parse_mode_without_a_link_preview
     }
 
 
+def test_send_message_replies_to_a_message_only_when_it_names_one() -> None:
+    """`reply_to` adds `reply_parameters` (sent all the same when that message is gone); 0, the default, adds none."""
+    telegram = Telegram(ok({"message_id": 8}), ok({"message_id": 9}))
+    assert call(telegram, lambda client: client.send_message(42, "late", reply_to=5)) == 8
+    assert telegram.body() == {
+        "chat_id": 42,
+        "text": "late",
+        "link_preview_options": {"is_disabled": True},
+        "reply_parameters": {"message_id": 5, "allow_sending_without_reply": True},
+    }
+    assert call(telegram, lambda client: client.send_message(42, "late", reply_to=0)) == 9
+    assert "reply_parameters" not in telegram.body(1)
+
+
 def test_set_message_reaction_puts_and_takes_off_a_reaction() -> None:
     telegram = Telegram(ok(True), ok(True))
     assert call(telegram, lambda client: client.set_message_reaction(42, 7, "👀")) is None

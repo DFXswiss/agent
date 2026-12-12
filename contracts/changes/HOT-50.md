@@ -4,7 +4,7 @@ ADR-027 section 3: no schema changes and no new or changed vectors. Every messag
 changes is what a current runner (ADR-364) puts into the existing counters of `common.json#/$defs/capacity`
 (heartbeat, enrollment body):
 
-- `vm_memory_used_mib`: the memory the host really uses (`vm_stat`: active + wired + compressor), no longer the sum of
+- `vm_memory_used_mib`: the memory the host really uses (`vm_stat`: active + wired + compressor; since ADR-953 anonymous less purgeable + wired + compressor), no longer the sum of
   what the VMs were given. A runner that cannot read it reports the promise as before.
 - `vm_slots_total`, `vm_slots_free`: no count of their own any more. They say how many VMs of the runner's default size
   (`VM_MEMORY_MIB`) the RAM above the host reserve holds, and how many fit into the memory that is really free now
