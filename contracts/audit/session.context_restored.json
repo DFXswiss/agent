@@ -21,7 +21,7 @@
       ]
     },
     "unsaved": {
-      "oneOf": [
+      "anyOf": [
         {
           "$ref": "../common.json#/$defs/count"
         },

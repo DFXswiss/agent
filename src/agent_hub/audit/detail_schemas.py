@@ -2403,9 +2403,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "object_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
-            "workspace": [{"type": "string", "enum": ["full", "partial", "omitted", "empty"]}],
+            "workspace": [{"type": "string", "enum": ["full", "partial", "omitted", "empty", "git", "git_unsaved"]}],
             "stale": [{"type": "boolean"}],
             "moved": [{"type": "string", "enum": ["golden"]}],
+            "unsaved": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
         },
         "required": ["object_id", "workspace", "stale"],
     },

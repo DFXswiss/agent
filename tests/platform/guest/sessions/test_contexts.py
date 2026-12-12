@@ -389,7 +389,11 @@ def test_a_workspace_over_the_entry_limit_is_not_counted(
     ``git_unsaved``), the transcript is still exported."""
     base = build_session(manager, context)
     trees = with_repo(base)
-    monkeypatch.setattr(files, "MAX_ENTRIES", 3)
+
+    def count(self: files._Export, more: int = 1) -> None:
+        raise FilesError("size_exceeded")  # the workspace walk is over its entry limit (`files.MAX_ENTRIES`)
+
+    monkeypatch.setattr(contexts._UnsavedWalk, "count", count)
     raw = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees}).body
     head = json.loads(members(raw)["context.json"])
     assert head["workspace"] == "none"
@@ -403,12 +407,29 @@ def test_the_export_request_refuses_malformed_trees(
     build_session(manager, context)
     for trees in (
         [{"dir": "../x", "files": {}}],
+        [{"dir": "d", "files": {"../up": "1" * 40}}],
         [{"dir": "d", "files": {"a": "nosha"}}],
         [{"dir": "d", "files": {}, "format": "md5"}],
         [{"dir": "d", "files": {}, "extra": 1}],
     ):
         reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
         assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_companion_file_over_the_limit_and_missing_todos(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """The transcript limit counts every exported file, the companion directory's too (``size_exceeded``); a session
+    without ``todos`` exports its conversation all the same."""
+    base = build_session(manager, context)
+    project = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work"))
+    (project / CID / "tool-results" / "big.txt").write_bytes(b"x" * 4096)
+    reply = export(control_client, transcript_max_bytes=1024)
+    assert (reply.status, reply.json()["error"]) == (413, "size_exceeded")
+    (project / CID / "tool-results" / "big.txt").unlink()
+    shutil.rmtree(base / "home" / ".claude" / "todos")
+    head = json.loads(members(export(control_client).body)["context.json"])
+    assert not [name for name in head["transcript_files"] if name.startswith("todos/")]
 
 
 def test_the_unsaved_walk_counts_what_changes_while_it_is_read(
@@ -479,6 +500,11 @@ def test_the_rules_of_unsaved() -> None:
     assert contexts.Unsaved([other]).result()["deleted"] == 0  # `s` is not in the workspace
     assert contexts.trees_of([{"dir": "d", "files": {}, "format": "sha256"}]) == [contexts.Tree("d", {}, "sha256")]
     assert contexts.trees_of([{"dir": "d", "files": {}}])[0].algorithm == "sha1"
+    tracked = contexts.trees_of([{"dir": "d", "files": {"AGENTS.md": blob(b"a"), "a.txt": blob(b"b")}}])
+    assert tracked[0].files == {"a.txt": blob(b"b")}  # a protected name is never read: not in the tree
+    for bad in ({"dir": ".git", "files": {}}, {"dir": "d", "files": {"x/../y": blob(b"c")}}):
+        with pytest.raises(FilesError):
+            contexts.trees_of([bad])
 
 
 def test_a_failing_workspace_walk_fails_the_export(
@@ -702,12 +728,41 @@ def test_a_stream_part_shorter_than_its_length_ends_early(tmp_path: Path) -> Non
 # -- staging ---------------------------------------------------------------------------------------------------------
 
 
+def with_older_workspace(raw: bytes) -> bytes:
+    """The export ``raw`` with the workspace a checkpoint sealed before 2026-12-12 still holds (``work/``: files with
+    their execute bit, directories, links inside it): the stage and the restore take such a checkpoint as before."""
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(raw)) as source,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as target,
+    ):
+        for member in source.getmembers():
+            target.addfile(member, source.extractfile(member) if member.isfile() else None)
+        for name in ("work", "work/src", "work/empty"):
+            folder = tarfile.TarInfo(name)
+            folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+            target.addfile(folder)
+        for name, data, mode in (
+            ("work/a.txt", b"alpha\n", 0o644),
+            ("work/src/b.py", b"x = 1\n", 0o644),
+            ("work/run.sh", b"#!/bin/sh\n", 0o755),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), mode
+            target.addfile(info, io.BytesIO(data))
+        for name, linked in (("work/inside", "a.txt"), ("work/abs", "src/b.py"), ("work/srclink", "src")):
+            link = tarfile.TarInfo(name)
+            link.type, link.linkname = tarfile.SYMTYPE, linked
+            target.addfile(link)
+    return out.getvalue()
+
+
 def exported_archive(manager: sessions.SessionManager, context: ControlContext, client: ControlClient) -> bytes:
+    """An export of today with the workspace of a checkpoint sealed before 2026-12-12 (``with_older_workspace``)."""
     build_session(manager, context)
     reply = export(client)
     assert reply.status == 200
-    body: bytes = reply.body
-    return body
+    return with_older_workspace(reply.body)
 
 
 def test_stage_takes_an_exported_archive(
@@ -914,7 +969,7 @@ def staged_from_export(
     manager: sessions.SessionManager, context: ControlContext, client: ControlClient
 ) -> tuple[Path, Path]:
     old = build_session(manager, context)
-    reply = stage_raw(client, export(client).body)
+    reply = stage_raw(client, with_older_workspace(export(client).body))
     assert reply.status == 200, reply.body
     return old, Path(manager.paths.sessions_root, SESSION)
 

@@ -335,7 +335,7 @@ def parse_references(raw: bytes) -> tuple[Reference, ...]:
         if not isinstance(repo, dict) or set(repo) != {"dir", "repo", "branch", "commit", "head"}:
             raise ValueError("git.json")
         directory, name, branch, commit, head = (repo[key] for key in ("dir", "repo", "branch", "commit", "head"))
-        if not isinstance(directory, str) or tarsafe.safe_path(directory) != directory:
+        if not isinstance(directory, str) or not _paths([directory]):
             raise ValueError("git.json")
         if not isinstance(name, str) or not 0 < len(name) <= 256:
             raise ValueError("git.json")
@@ -424,7 +424,8 @@ class UnsavedCount:
         return _owner(f"{WORK}/{path}", self.trees)
 
     def present(self, directory: str) -> None:
-        self.found.add(directory)
+        if directory in self.trees:
+            self.found.add(directory)
 
     def file(self, path: str, blob: str | None) -> None:
         if bundle_dir(f"{WORK}/{path}") is not None:
@@ -626,7 +627,13 @@ class Expanded:
 
 
 def _paths(found: Any) -> bool:
-    return isinstance(found, list) and all(isinstance(path, str) and tarsafe.safe_path(path) == path for path in found)
+    """A list of plain relative paths (`tarsafe.safe_path`; a path it refuses is no plain path either)."""
+    if not isinstance(found, list) or not all(isinstance(path, str) for path in found):
+        return False
+    try:
+        return all(tarsafe.safe_path(path) == path for path in found)
+    except tarsafe.UnsafeArchive:
+        return False
 
 
 def parse_git(raw: bytes) -> list[dict[str, Any]]:

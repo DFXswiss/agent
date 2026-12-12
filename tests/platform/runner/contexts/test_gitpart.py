@@ -296,6 +296,10 @@ def test_the_unsaved_count() -> None:
 
 
 def test_unsaved_of_reads_only_workspace_files(tmp_path: Path) -> None:
+    folder = (f"work/{REPO}", None)  # the repository directory as a member: present, every path of it deleted
+    alone = context_archive(work={}, extra=[folder])
+    found, files, _size = gitpart.unsaved_of(io.BytesIO(alone), tree(), {REPO: gitobj.SHA1}, LIMITS)
+    assert (files, found.deleted) == (0, len(COMMITTED))
     data = context_archive(work={f"{REPO}/README.md": COMMITTED["README.md"], "a": b"x"})
     found, files, size = gitpart.unsaved_of(io.BytesIO(data), tree(), {REPO: gitobj.SHA1}, LIMITS)
     assert (files, size) == (2, len(COMMITTED["README.md"]) + 1)
@@ -437,6 +441,28 @@ def test_a_checkpoint_sealed_before_expands_to_its_workspace(tmp_path: Path) -> 
     # an archive without git.json is complete as it is
     plain = write(tmp_path, "plain.tar", workspace())
     assert gitpart.expand(plain, tmp_path / "none.tar", store, LIMITS) is None
+
+
+def test_a_link_of_a_checkpoint_sealed_before_comes_back_as_a_link(tmp_path: Path) -> None:
+    store = blobs(tmp_path)
+    sealed = legacy(tmp_path, store, workspace())
+    link = tarfile.TarInfo(f"work/{REPO}/latest")
+    link.type, link.linkname = tarfile.SYMTYPE, "README.md"
+    data = sealed.read_bytes()
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(data)) as original,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
+    ):
+        for member in original.getmembers():
+            written.addfile(member, original.extractfile(member) if member.isfile() else None)
+        written.addfile(link)
+    sealed.write_bytes(out.getvalue())
+    full = tmp_path / "expanded.tar"
+    assert gitpart.expand(sealed, full, store, LIMITS) is not None
+    with tarfile.open(full) as written:
+        found = written.getmember(f"work/{REPO}/latest")
+    assert (found.issym(), found.linkname) == (True, "README.md")
 
 
 def test_a_directory_entry_after_its_files_is_written_once(tmp_path: Path) -> None:

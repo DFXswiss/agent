@@ -540,11 +540,18 @@ class Unsaved:
 
 
 def trees_of(request: list[dict[str, Any]]) -> list[Tree]:
-    """The request's ``trees`` (checked by the route's contract)."""
-    return [
-        Tree(str(item["dir"]), dict(item["files"]), "sha256" if item.get("format") == "sha256" else "sha1")
-        for item in request
-    ]
+    """The request's ``trees`` (checked by the route's contract): a directory or path that breaks the segment rules
+    (``files.path_ok``: ``..``, ``.git``, ...) is ``request_invalid``; a protected name a repository tracks
+    (``AGENTS.md``, ``CLAUDE.md``) is left out of its tree - the walk never reads it, so it is neither changed nor
+    deleted."""
+    found: list[Tree] = []
+    for item in request:
+        directory, paths = str(item["dir"]), dict(item["files"])
+        if not files.path_ok(directory) or any(".." in path.split("/") for path in paths):
+            raise FilesError("request_invalid")
+        kept = {path: blob for path, blob in paths.items() if files.path_ok(f"{directory}/{path}")}
+        found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1"))
+    return found
 
 
 def unsaved(session: Session, stage: str, trees: list[Tree]) -> tuple[dict[str, Any] | None, int, int]:
