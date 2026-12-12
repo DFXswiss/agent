@@ -63,6 +63,14 @@
       ],
       "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
     },
+    "mine": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1"
+      ],
+      "description": "1: count only the tasks the caller created or is assigned to, as in GET /v1/workgroups/{wg}/tasks (contracts/changes/MY-TASKS.md)"
+    },
     "query": {
       "type": "string",
       "minLength": 2,

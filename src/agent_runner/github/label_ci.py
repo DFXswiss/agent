@@ -1,0 +1,182 @@
+"""The facts of the label `ci` the runner reads for the hub (ADR-983, the owner's decision of 2026-12-11).
+
+The label `ci` (any case, with surrounding whitespace: `label_names.is_ci`) is added to a pull request only once a
+defect-free Review 1 comment names its **current** head, and never to an issue by the platform; removing it, and keeping
+a `ci` the target already carries, is always allowed. The **hub** decides (`agent_hub.operations.labels`, check H3a of
+the registration): it never sees the parameters of an operation and does not read GitHub, so the runner reads the
+facts in the pre-check and names them in plaintext in the registration (`label_ci`). The runner refuses nothing by a
+rule of its own (KONZEPT E-76, E-78): a fact it cannot read it names as unknown (`None`), and the hub refuses (fail
+closed).
+
+- `Facts`: `requested` - the labels the operation leaves contain `ci` (for a `web.request`: the request would put `ci`
+  on an issue or pull request); `present` - the target carries `ci` now; `review1` - a defect-free Review 1 comment
+  names the pull request's current head; `None` where nothing was read or a read failed.
+- `review1_head(comment)` reads a Review 1 comment exactly as the gate `.github/workflows/ci-after-review-1.yml` does:
+  its job condition (the marker `<!-- A38-REVIEW:v1 -->`, a first-review title, the compact `"defects":0` in the
+  text, a person with an accepted author association or the platform App), then its script - the guard's
+  `a38_review.parse_review_block`, the title in the visible text before the block, `defects` the integer 0 and a full
+  SHA as `head`. `tests/platform/runner/github/test_label_ci.py` holds it equal to the gate's script on its cases.
+- `read_facts(client, repo, number, kind)` reads the facts of an update whose labels name `ci`: the pull request (`GET
+  /repos/{r}/pulls/{n}`: its labels and head) or the issue (`GET /repos/{r}/issues/{n}`: its labels), then the comments
+  of the pull request (at most `COMMENT_PAGES` pages) and, for a person's comment, the poster's permission (`write`,
+  `maintain` or `admin`, as the gate's `may_write`; the runner's existing read `automerge.may_write`, where a
+  permission that does not read counts as none). A read of the target or the comments that fails leaves the facts it
+  would give unknown.
+- `web_facts(params)`: the facts of a `web.request` (`label_names.adds_ci_text`); it never carries a Review 1.
+- `hub_takes_facts(desired)`: the hub takes `label_ci` (`limits.api` 2); an older hub refuses the unknown field.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from agent_cli.a38_review import REVIEW_BEGIN, parse_review_block
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github.label_names import adds_ci_text, has_ci
+
+LABEL_TYPES = ("github.create_issue", "github.update_issue", "github.update_pull_request")
+"""Every `github.*` operation type that sets labels (a test compares them with the contracts)."""
+WEB = "web.request"
+"""A request with a vault item may reach a GitHub API as well (`web_facts`)."""
+HUB_TYPES = (*LABEL_TYPES, WEB)
+"""Every type whose registration names `label_ci` (the hub's `agent_hub.operations.labels.LABEL_TYPES`)."""
+DATA = "label_ci"
+"""The key of the facts in the pre-check data and in the registration."""
+COMMENT_PAGES = 10
+"""At most 1000 comments of a pull request are read for its Review 1 comment (as the CI controller)."""
+HUB_API = 2
+"""`limits.api` of a hub that takes `label_ci` in a registration."""
+
+TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"})
+PLATFORM_APPS = frozenset({"dfx-agent[bot]"})
+TITLES = ("First review with ", "Erster Review mit ")
+COMPACT = '"defects":0'
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `label_ci` in a registration (`limits.api` `HUB_API` or more)."""
+    found = None if desired is None else desired.get("limits")
+    value = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the device read (module docstring)."""
+
+    requested: bool
+    present: bool | None = None
+    review1: bool | None = None
+
+    def registration(self) -> dict[str, bool | None]:
+        """`label_ci` of the registration (`contracts/api/device-operations.request.json`)."""
+        return {"requested": self.requested, "present": self.present, "review1": self.review1}
+
+
+# -- Review 1, as the gate reads it ------------------------------------------------------------------------------
+
+
+def platform_app(comment: Mapping[str, Any]) -> bool:
+    """The comment was posted by the platform App (`user.type` Bot and an allowlisted login)."""
+    user = comment.get("user") or {}
+    return isinstance(user, Mapping) and user.get("type") == "Bot" and user.get("login") in PLATFORM_APPS
+
+
+def trusted_person(comment: Mapping[str, Any]) -> bool:
+    """A person's comment (`user.type` not Bot) with an accepted author association."""
+    user = comment.get("user") or {}
+    return isinstance(user, Mapping) and user.get("type") != "Bot" and comment.get("author_association") in TRUSTED
+
+
+def _condition(body: str) -> bool:
+    """The gate's job condition on the text (the poster is checked by `review1_head`)."""
+    return REVIEW_BEGIN in body and any(title in body for title in TITLES) and COMPACT in body
+
+
+def _block(body: str) -> dict[str, Any] | None:
+    """The review block as the guard's `parse_review_block` reads it, else None - also for a block nested too deep or
+    with an integer too long to parse (`ValueError`, as the gate's `block` catches it; `ReviewError` is one), so such a
+    comment does not count and never stops the reading of the others."""
+    try:
+        return parse_review_block(body)
+    except (ValueError, RecursionError):
+        return None
+
+
+def review1_head(comment: object) -> str | None:
+    """The head a defect-free Review 1 comment of a trusted poster names, else None (module docstring)."""
+    if not isinstance(comment, Mapping):
+        return None
+    body = comment.get("body")
+    if not isinstance(body, str) or not _condition(body) or not (trusted_person(comment) or platform_app(comment)):
+        return None
+    data = _block(body)
+    visible = body[: body.find(REVIEW_BEGIN)].splitlines()
+    if data is None or not any(line.strip().startswith(TITLES) for line in visible):
+        return None
+    defects, head = data.get("defects"), data.get("head")
+    clean = isinstance(defects, int) and not isinstance(defects, bool) and defects == 0
+    return head if clean and isinstance(head, str) and SHA.fullmatch(head) else None
+
+
+async def _may_write(client: GitHubClient, repo: str, comment: Mapping[str, Any]) -> bool:
+    """The poster has write, maintain or admin permission (`automerge.may_write`, the same read the gate's `may_write`
+    makes; a permission that does not read counts as none); the platform App stands for itself."""
+    from agent_runner.github.automerge import may_write  # noqa: PLC0415 - automerge imports the executors' modules
+
+    if platform_app(comment):
+        return True
+    user = comment.get("user") or {}
+    login = user.get("login") if isinstance(user, Mapping) else None
+    return isinstance(login, str) and bool(login) and await may_write(client, repo, login)
+
+
+async def _review1(client: GitHubClient, repo: str, number: int, head: str) -> bool | None:
+    """A defect-free Review 1 comment of a trusted poster with write access names `head`; None when the comments do not
+    read."""
+    try:
+        comments = await client.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
+    except GitHubError:
+        return None
+    for comment in comments:
+        if review1_head(comment) == head and await _may_write(client, repo, comment):
+            return True
+    return False
+
+
+async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) -> Facts:
+    """The facts of an update (`kind`: `github.update_pull_request` or `github.update_issue`) whose labels name `ci`
+    (module docstring); what does not read stays unknown."""
+    pull = kind == "github.update_pull_request"
+    path = f"/repos/{repo}/pulls/{number}" if pull else f"/repos/{repo}/issues/{number}"
+    try:
+        data = (await client.request("GET", path)).data
+    except GitHubError:
+        return Facts(requested=True)
+    if not isinstance(data, Mapping):
+        return Facts(requested=True)
+    if has_ci(data.get("labels")):
+        return Facts(requested=True, present=True)
+    if not pull:
+        return Facts(requested=True, present=False, review1=False)  # an issue has no head and no Review 1
+    found = data.get("head")
+    head = found.get("sha") if isinstance(found, Mapping) else None
+    if not isinstance(head, str) or SHA.fullmatch(head) is None:
+        return Facts(requested=True, present=False)
+    return Facts(requested=True, present=False, review1=await _review1(client, repo, number, head))
+
+
+def web_facts(params: Mapping[str, Any]) -> Facts:
+    """The facts of a `web.request`: `requested` when its method, path and body would put `ci` on an issue or pull
+    request (`label_names.adds_ci_text`, any host); a web request never carries a Review 1, so `review1` is `False`
+    and nothing is read."""
+    from agent_runner.vaultuse.web import target  # noqa: PLC0415 - keeps this module free of the vault's imports
+
+    found = target(params.get("url"))
+    path, _mark, query = ("", "", "") if found is None else found.path.partition("?")
+    requested = adds_ci_text(str(params.get("method", "GET")), path, str(params.get("body", "")), query)
+    return Facts(requested=requested, present=None, review1=False)

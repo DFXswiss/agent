@@ -365,7 +365,7 @@ describe('the landing page of the tasks', () => {
     expect(t.client.calls.some((call) => call.target.includes('/attention'))).toBe(false);
   });
 
-  it('opens the full list for an address that names a saved view or the grouping by person', async () => {
+  it('opens the full list for an address that names a saved view, the grouping by person or "My tasks"', async () => {
     const t = await world(1);
     const view = mount(t, '?view=0190f000-0000-7000-8000-0000000000d7&filters=1');
     await waitFor(() => expect(view.state.location.pathname).toBe(`/o/${t.org}/tasks/all`));
@@ -375,5 +375,9 @@ describe('the landing page of the tasks', () => {
     const grouped = mount(t, '?group=person');
     await waitFor(() => expect(grouped.state.location.pathname).toBe(`/o/${t.org}/tasks/all`));
     expect(grouped.state.location.search).toBe('?group=person');
+    // "My tasks" of a link of before the full list had its own address
+    const mine = mount(t, '?mine=1');
+    await waitFor(() => expect(mine.state.location.pathname).toBe(`/o/${t.org}/tasks/all`));
+    expect(mine.state.location.search).toBe('?mine=1');
   });
 });

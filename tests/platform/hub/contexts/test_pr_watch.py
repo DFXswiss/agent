@@ -15,6 +15,8 @@ import pytest
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.sessions import prompts, recovery
+from agent_hub.stream import publish
+from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
@@ -190,6 +192,49 @@ def test_the_state_is_kept_and_shown_with_the_link(checkpoints: Checkpoints) -> 
     shown = row["watch"]
     assert (shown["state"], shown["conflict_since"], shown["told_at"]) == ("merged", None, None)
     assert shown["current"] is True  # merged never changes: current at any age
+
+
+def test_a_changed_state_goes_live_to_the_readers_of_the_workgroup(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """PR-LIST-OPEN: a report that changes what a reader is shown of a link sends `pr_watch` `{wg_id, epoch, tag,
+    watch}` after the commit, restricted to the link's workgroup and equal to the list's `watch`, so an open "Pull
+    requests" view updates the row as the device's read arrives; a report that changes nothing shown sends none."""
+    scene(checkpoints)
+    wg = checkpoints_wg[0]
+
+    def frames() -> list[dict[str, Any]]:
+        found = [item for item in published.items() if item.frame == hub_watch.FRAME]
+        published.clear()
+        for item in found:
+            assert (item.audience.kind, str(item.audience.id), str(item.wg_id)) == ("org", checkpoints.scene.org, wg)
+            contracts_registry().validate("ws/sse/pr_watch.json", item.data)
+        return [dict(item.data) for item in found]
+
+    published.clear()
+    assert report(checkpoints, item("checking"))[0] == 200  # the first report
+    [first] = frames()
+    assert (first["wg_id"], first["epoch"], first["tag"], first["watch"]["state"]) == (wg, 1, TAG, "checking")
+    assert first["watch"] == links(checkpoints)[0]["watch"]
+    assert report(checkpoints, item("checking"))[0] == 200  # a stored state not read again: nothing shown changes
+    assert frames() == []
+    assert report(checkpoints, item())[0] == 200  # a conflict
+    [conflict] = frames()
+    assert conflict["watch"] == links(checkpoints)[0]["watch"]
+    assert (conflict["watch"]["state"], conflict["watch"]["current"]) == ("conflict", True)
+    assert report(checkpoints, item())[0] == 200  # the same conflict, still current: nothing
+    assert frames() == []
+    assert report(checkpoints, item(key=NEWER))[0] == 200  # another conflict
+    assert [frame["watch"]["state"] for frame in frames()] == ["conflict"]
+    checkpoints.outbox.hub.clock.advance(hub_watch.CURRENT_S + 1)  # no longer current, then read again
+    assert report(checkpoints, item(key=NEWER))[0] == 200
+    [again] = frames()
+    assert again["watch"]["current"] is True
+    assert report(checkpoints, item("clean"))[0] == 200
+    assert [frame["watch"]["state"] for frame in frames()] == ["clean"]
+    # a report the hub does not take sends nothing
+    assert report(checkpoints, item("merged"), device=checkpoints.scene.other_device)[0] == 200
+    assert frames() == []
 
 
 def test_a_notice_for_a_live_session_waits_for_it_once_per_conflict(checkpoints: Checkpoints) -> None:

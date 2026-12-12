@@ -20,8 +20,10 @@
   asked), captured tasks and agent tasks in one list, merged in the chosen order (latest activity, creation or
   urgency), with verified title, owner (the signed author of the task's first `task.meta` of a person or an agent
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
-  at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
-  repository here because they are sealed. `counts` are the hub's counters per status and urgency
+  at the hub, and so does `--mine` ("My tasks" of the web: the tasks the user created or is assigned to, the hub's
+  query `mine=1`, which the hub resolves for the caller and counts as well - contracts/changes/MY-TASKS.md);
+  `--search`, GitHub organisation and repository here because they are sealed. `counts` are the hub's counters per
+  status and urgency
   (`GET /v1/orgs/{org}/tasks/counts` of one organization; over several `GET /v1/me/tasks/counts`, counted by the
   hub, HOME-TOTALS; without an organization none; a saved view's counters over its organizations and workgroups,
   `view_counts`, as the web client asks them). ADR-455: `--label`
@@ -292,8 +294,8 @@ def metas(account: Account, org: str, wg: str) -> dict[str, tuple[str | None, st
 @dataclass(frozen=True)
 class Dashboard:
     """What `task overview` asks for (ADR-108 section 4): the place (every organization of the user, one org or
-    one workgroup), the task state, "only mine" (the signed owner), the title search, the ticket filters of ADR-107
-    and the order."""
+    one workgroup), the task state, "My tasks" (`mine`: the tasks the user created or is assigned to, filtered and
+    counted by the hub), the title search, the ticket filters of ADR-107 and the order."""
 
     org: str | None = None
     wg: str | None = None
@@ -323,7 +325,7 @@ def _org_rows(
     account: Account, org: str, wgs: list[str], query: Dashboard, reading: Reading | None = None
 ) -> list[dict[str, Any]]:
     """The rows of one organization's workgroups for the query (before the filters applied here)."""
-    hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
+    hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&"))) | MINE_QUERY[query.mine]
     sealed = query.filters is not None and query.filters.sealed()
     names = account.names(org).workgroups
     # over several organizations a label or field another one lacks matches nothing here; for the one organization
@@ -379,6 +381,9 @@ def _org_rows(
     return rows
 
 
+MINE_QUERY: dict[bool, dict[str, str]] = {False: {}, True: {"mine": "1"}}
+"""The hub's query of "My tasks" (`Dashboard.mine`): `mine=1` for the task lists and their counters, nothing without.
+The hub decides which tasks are the caller's; the tool never works that out from a row (KONZEPT E-58)."""
 EXCLUDED_MAX = 100
 """The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, the hub's bound)."""
 WG_MAX = 100
@@ -417,6 +422,7 @@ def _counts(
     params = parse_qsl(tickets.list_query(account, orgs[0], query.filters).lstrip("&"))
     state = None if query.state == OPEN else query.state  # the counters cover every task state but closed alike
     params += [("state", state)] if state else []
+    params += list(MINE_QUERY[query.mine].items())
     params += [("exclude_org", org) for org in left] + [("wg", wg) for wg in wgs]
     path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 and len(wgs) <= 1 else "/v1/me/tasks/counts"
     # no bare "?" without parameters: the signed target must be the path alone then
@@ -470,18 +476,8 @@ def task_overview(account: Account, query: Dashboard) -> dict[str, Any]:
     merged = [row for org, wgs in places for row in _org_rows(account, org, wgs, query, reading)]
     merged.sort(key=tickets.sort_key(query.order), reverse=True)
     wanted = search_text(query.search)
-
-    def is_mine(row: dict[str, Any]) -> bool:
-        # the owner, or the person whose agent account wrote the task (as the web's "only mine")
-        owner = row["owner_id"]
-        return owner is not None and account.org_log(row["org_id"]).state.acting(owner) == account.user_id
-
-    rows = [
-        row
-        for row in merged
-        if (not query.mine or is_mine(row))
-        and (not wanted or (row["title"] is not None and wanted in search_text(row["title"])))
-    ]
+    # "My tasks" is the hub's filter of every list read above (`MINE_QUERY`): nothing of it is decided here
+    rows = [row for row in merged if not wanted or (row["title"] is not None and wanted in search_text(row["title"]))]
     return {
         "org_id": query.org,
         "organizations": [org for org, _wgs in places],
@@ -602,7 +598,7 @@ def register(tree: Tree) -> None:
     place.add_argument("--org", help="only this organization (default every organization of the user)")
     place.add_argument("--wg", help="only this workgroup")
     sub.add_argument("--state", choices=[*TASK_STATES, OPEN], help="a task state, or open (every state but closed)")
-    sub.add_argument("--mine", action="store_true", help="only tasks the user created")
+    sub.add_argument("--mine", action="store_true", help="only tasks the user created or is assigned to")
     sub.add_argument("--search", default="", help="part of the title")
     sub.add_argument("--status", choices=tickets.STATUSES, help="only tasks with this status")
     sub.add_argument("--urgency", choices=tickets.URGENCIES, help="only tasks with this urgency (prio)")

@@ -3,7 +3,8 @@
 // organizations under the hub filters of the list (`core/tasks/counts.ts`; over several shown organizations counted by
 // the hub, HOME-TOTALS). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
-// or changes its state, status or urgency (a live row frame), when an attention record changes (a task's situation),
+// or changes its state, status, urgency or person (a live row frame), when an attention record changes (a task's
+// situation),
 // and after a reconnect (KOR-11). A failed read shows the failure, never the figures of an earlier read.
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';

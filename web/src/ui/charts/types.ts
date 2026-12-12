@@ -23,6 +23,15 @@ export interface ChartProps {
   readonly formatAxis?: ((value: number) => string) | undefined;
   /** The time axis of another chart this one stands below (`ChartAxis`); absent, the axis of its own points. */
   readonly axis?: ChartAxis | undefined;
+  /** The hub's total of every point (stacked bars of a workspace, ADR-896 section 8): the tooltip and the data table
+   *  name it after the series under `label`. The chart sums nothing itself; absent, no total. */
+  readonly totals?: ChartTotals | undefined;
+}
+
+/** The total of every point as the hub sums it, in the order of `ChartData.x`. */
+export interface ChartTotals {
+  readonly label: string;
+  readonly values: readonly number[];
 }
 
 /** The time axis a chart shares with the one above it (the token use per hour with the course of "net free", "My

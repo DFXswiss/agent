@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-workflow-put.request.json",
+  "title": "PUT /v1/orgs/{org}/topics/{topic}/workflow request",
+  "description": "Body of PUT /v1/orgs/{org}/topics/{topic}/workflow (03-api.md section 4.6.7, ADR-906 section 1): the workflow the topic uses from now on and which status takes over the tasks of each status that goes.",
+  "type": "object",
+  "properties": {
+    "workflow_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "a live workflow of the organization; null: the built-in default workflow"
+    },
+    "mapping": {
+      "type": "object",
+      "description": "status of the old workflow -> the live status of the same category of the new workflow that takes over its tasks; a status it does not name is taken over by the default status of its category",
+      "propertyNames": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "additionalProperties": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "maxProperties": 100
+    }
+  },
+  "required": [
+    "workflow_id"
+  ],
+  "additionalProperties": false
+}

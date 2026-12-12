@@ -89,6 +89,14 @@ describe('isLinkRow', () => {
     expect(isLinkRow({ ...base, session_id: null, linked_by: TASK, sealed: 's' })).toBe(true);
     expect(isLinkRow({ ...base, outcome: 'merged', outcome_at: ENDED })).toBe(true);
     expect(isLinkRow({ ...base, outcome: 'closed', outcome_at: ENDED })).toBe(true);
+    // the kept state (`watch`, ADR-608): absent, null or a `pr_watch` (PR-LIST-OPEN)
+    const kept = { state: 'conflict', checked_at: AT, conflict_since: AT, told_at: null, current: false };
+    expect(isLinkRow({ ...base, watch: null })).toBe(true);
+    expect(isLinkRow({ ...base, watch: kept })).toBe(true);
+    for (const watch of [5, { ...kept, state: 'dirty' }, { ...kept, state: 1 }, { ...kept, checked_at: 1 }]) {
+      expect(isLinkRow({ ...base, watch })).toBe(false);
+    }
+    expect(isLinkRow({ ...base, watch: { ...kept, current: 'yes' } })).toBe(false);
     for (const bad of [
       null,
       { task_id: TASK, session_id: SESSION, linked_by: null, sealed: null, created_at: AT },
@@ -183,9 +191,10 @@ describe('loadLinks', () => {
     const list = linkList(t.store.getState().pulls, key);
     expect(list.ids).toHaveLength(2);
     expect(list.nextCursor).toBeNull();
+    // the workgroup's list asks the hub for the open links alone (PR-LIST-OPEN)
     expect(targets).toEqual([
-      `/v1/workgroups/${t.wg}/pr-links?limit=100`,
-      `/v1/workgroups/${t.wg}/pr-links?cursor=c1&limit=100`,
+      `/v1/workgroups/${t.wg}/pr-links?state=open&limit=100`,
+      `/v1/workgroups/${t.wg}/pr-links?state=open&cursor=c1&limit=100`,
     ]);
     // no further page, and never a second load of a list that is loading
     await loadLinks(t.context, t.org, t.wg, null, true);

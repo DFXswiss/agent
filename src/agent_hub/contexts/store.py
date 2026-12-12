@@ -134,6 +134,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.events.read import stored_json
 from agent_hub.handover import runs
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -790,15 +791,34 @@ def decode_cursor(text: str) -> tuple[datetime, int, str]:
     return found
 
 
+OPEN_FILTER = (
+    " AND outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
+    " AND w.epoch = pr_link.epoch AND w.tag = pr_link.tag AND w.state IN ('merged', 'closed'))"
+)
+"""The links the hub keeps as open (`list_links` with `open_only`): no outcome and no kept state `merged` or `closed`
+(ADR-608); the partial index `pr_link_open` (migration `20261212090638_pr_link_open`) serves them newest first."""
+
+
 def list_links(
-    connection: Connection, wg_id: UUID, *, task_id: UUID | None, cursor: str | None, limit: int, now: datetime
+    connection: Connection,
+    wg_id: UUID,
+    *,
+    task_id: UUID | None,
+    cursor: str | None,
+    limit: int,
+    now: datetime,
+    open_only: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
-    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`)."""
+    `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`).
+    `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`), so a client
+    that lists the open pull requests reads one page instead of every link the workgroup ever had."""
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
         where, params = where + " AND task_id = %s", [*params, task_id]
+    if open_only:
+        where += OPEN_FILTER
     if cursor is not None:
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
@@ -815,7 +835,26 @@ def list_links(
             for row in rows[:limit]
         ],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
+        "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in rows[:limit]))),
     }
+
+
+_TITLES = (
+    "SELECT t.id, e.scope_seq, e.received_at, e.header_text, e.ct, e.sig FROM hub.task t"
+    " LEFT JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
+    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq DESC LIMIT 1) e ON true"
+    " WHERE t.id = ANY(%s) AND t.wg_id = %s"
+)
+
+
+def titles(connection: Connection, wg_id: UUID, tasks: list[UUID]) -> dict[str, Any]:
+    """`titles` of the list (PR-LIST-OPEN): per task of the page its newest `task.meta` event exactly as stored, null
+    without one - a client names the listed tasks from these instead of reading every title event of the workgroup.
+    One indexed query (`event (task_id, scope_seq)`); the hub never reads the title."""
+    if not tasks:
+        return {}
+    rows = connection.execute(_TITLES, (tasks, wg_id)).fetchall()
+    return {str(row[0]): None if row[1] is None else stored_json(row[1:6]) for row in rows}
 
 
 def _user_audit(

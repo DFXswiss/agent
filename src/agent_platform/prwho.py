@@ -24,6 +24,15 @@ The answer:
   `response_invalid` or `unreachable`, with `login` null);
 - `answer`: the same in one plain sentence;
 - `unread`, `unverified`, `truncated` as `involvement.read` gives them.
+
+`pr responsible <pull request>` (PR-LIST-OPEN) answers from the same one read - never a device, never GitHub - who is
+responsible: `task` the task whose session created (or adopted) the pull request, else the task of a device's link,
+else of a person's link, with its number, handle, title and `url` (its page in the web client); `person` the task's
+assignee, else the person who opened it (the signed author of its first `task.meta` by a person or an agent account,
+an agent resolved to its person through the verified log, `involvement.responsible`) with `rule` and `via` - or null
+with `person_error` (`involvement.RESPONSIBLE_ERRORS`), never an unknown person; `others` every other task that took
+part, with its person; `linked` false with an explicit `answer` when no task of a readable workgroup is linked. Tasks of
+workgroups the user does not read are never named (the hub answers only readable ones; `unread` lists the others).
 """
 
 from __future__ import annotations
@@ -177,8 +186,96 @@ def pr_who(account: Account, ref: str, environ: Mapping[str, str]) -> dict[str, 
     }
 
 
+NO_TASK = "No task of the workgroups you read is linked to this pull request"
+
+
+def _responsible_task(found: dict[str, Any]) -> str | None:
+    """The task responsible for the pull request: the one whose session created (or adopted) it first, else the task of
+    a device's link, else of a person's link - among several links the oldest; None when no task is linked (others may
+    only have touched it)."""
+    made = _creation(found["entries"])
+    if made is not None:
+        return str(made["task_id"])
+    # one link per workgroup and epoch: among several, a device's before a person's, then the oldest - the order of the
+    # web client (`core/pulls/responsible.ts`), so both name the same task
+    links = sorted(found["links"], key=lambda link: (link["origin"] != "device", str(link["created_at"])))
+    return str(links[0]["task_id"]) if links else None
+
+
+def _linked_task(account: Account, task: dict[str, Any]) -> dict[str, Any]:
+    # the web client is served by the hub itself (`agent_hub.static_routes`): the task's page at the hub's origin
+    url = f"{account.origin.rstrip('/')}/o/{task['org_id']}/t/{task['task_id']}"
+    return {**_task(task), "url": url}
+
+
+def _person_text(person: dict[str, Any] | None, error: str | None) -> str:
+    if person is None:
+        return f"NOT RESOLVED ({error}) - please report this"
+    name = person["name"] or f"user {person['user_id']}"
+    you = " (you)" if person["you"] else ""
+    rule = "assignee" if person["rule"] == "assignee" else "opened the task"
+    return f"{name}{you} ({rule})"
+
+
+def pr_responsible(account: Account, ref: str) -> dict[str, Any]:
+    """The task and person responsible for a pull request, from the hub's index in one read (PR-LIST-OPEN): never a
+    device or GitHub read. `task` the responsible task (`_responsible_task`) with number, title and link, `person`
+    its assignee or the person who opened it (`involvement.responsible`) - or null with `person_error` naming why,
+    never an unknown person -, `others` every other task that took part (with their person), `linked` false and an
+    explicit answer when no task is linked."""
+    repo, number = pulls.parse_ref(ref)
+    rows: dict[str, dict[str, Any]] = {}
+    found = involvement.read(
+        account, pulls.readable_places(account), (repo, number), ref, pulls.open_row, commits=False, rows_out=rows
+    )
+    names: dict[str, dict[str, str]] = {}
+
+    def person(task: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+        place = (str(task["org_id"]), str(task["wg_id"]))
+        return involvement.responsible(account, place, str(task["task_id"]), rows.get(str(task["task_id"])), names)
+
+    chosen = _responsible_task(found)
+    by_id = {str(task["task_id"]): task for task in found["tasks"]}
+    lead = by_id.get(chosen) if chosen is not None else None
+    task = None if lead is None else _linked_task(account, lead)
+    responsible_person, error = (None, None) if lead is None else person(lead)
+    others = []
+    for other in found["tasks"]:
+        if str(other["task_id"]) == chosen:
+            continue
+        named, failure = person(other)
+        others.append(
+            {**_linked_task(account, other), "roles": other["roles"], "person": named, "person_error": failure}
+        )
+    if task is None:
+        answer = f"{NO_TASK}."
+    else:
+        title = f' "{task["title"]}"' if task["title"] else ""
+        answer = (
+            f"Task {task['handle'] or task['task_id']}{title} ({task['url']}); responsible:"
+            f" {_person_text(responsible_person, error)}."
+        )
+    return {
+        "repo": repo,
+        "number": number,
+        "linked": task is not None,
+        "answer": answer,
+        "task": task,
+        "person": responsible_person,
+        "person_error": error,
+        "others": others,
+        "unread": found["unread"],
+        "unverified": found["unverified"],
+        "truncated": found["truncated"],
+    }
+
+
 def _run(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return pr_who(account, args.pull, context.environ)
+
+
+def _responsible(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return pr_responsible(account, args.pull)
 
 
 def register(tree: Tree) -> None:
@@ -194,6 +291,19 @@ def register(tree: Tree) -> None:
         example="agent-platform pr who https://github.com/<owner>/<name>/pull/<n>",
         words="wer hat gemacht erstellt autor urheber besitzer person aufgabe pullrequest who made author creator"
         " owner person task session opened",
+        then="agent-platform pr show <owner>/<name>#<n>",
+    )
+    sub.add_argument("pull", help=pulls.PULL_HELP)
+    sub = tree.command(
+        group,
+        "responsible",
+        _responsible,
+        "the task responsible for a pull request (the one that created it, else the linked one) with its number,"
+        " title and link, and the responsible person (the task's assignee, else who opened it), from the platform's"
+        " index in one read; every other task that took part below it",
+        example="agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>",
+        words="zuständig verantwortlich wer ist zuständig aufgabe person pullrequest responsible owner assignee"
+        " accountable task person lookup",
         then="agent-platform pr show <owner>/<name>#<n>",
     )
     sub.add_argument("pull", help=pulls.PULL_HELP)

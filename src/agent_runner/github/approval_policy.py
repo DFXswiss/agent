@@ -6,8 +6,9 @@
 which reviews it needs (`a38`: the A38 guard's Review 1 and Review 2 rule; `none`: a release pull request, whose commits
 were reviewed in their own pull requests) and who merges (`agent` or `human`); the checks every head needs besides the
 ruleset's (`required_checks`, `{base}` stands for the base branch); the release of held CI runs and the owner's Review 2
-waiver line. It also holds the feature switch per environment (`environments`: `dev`, `stg`, `prd`, ADR-758); an
-environment whose switch is off runs no gate at all.
+waiver line; the App whose check run `check_name` is the verdict (`check_app_id`, the rulesets' `integration_id`, read
+by the auto-merge facts of a repository whose guard is removed). It also holds the feature switch per environment
+(`environments`: `dev`, `stg`, `prd`, ADR-758); an environment whose switch is off runs no gate at all.
 
 A repository may only **narrow** its rule in its trusted default branch's `.github/agent-approval.json` (`override`):
 fewer bases, fewer heads, reviews where none were asked, a person's merge where the agent merged, more required checks,
@@ -34,7 +35,7 @@ PATH = Path(__file__).with_name("approval-policy.json")
 OVERRIDE_PATH = ".github/agent-approval.json"
 ENVIRONMENTS = ("dev", "stg", "prd")
 RULE_KEYS = frozenset({"bases", "required_checks", "release_held_runs", "review2_waiver"})
-TOP_KEYS = frozenset({"schema", "check_name", "environments", "repositories", "a38"}) | RULE_KEYS
+TOP_KEYS = frozenset({"schema", "check_name", "check_app_id", "environments", "repositories", "a38"}) | RULE_KEYS
 A38_KEYS = frozenset({"inline", "guard_removed", "accounts"})
 LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
 GUARD_CHECK = "A38 / report ({base})"
@@ -113,6 +114,9 @@ class Policy:
     a38_accounts: frozenset[str] = frozenset()
     """The accounts whose commit statuses count for `required_checks` (the guards' posters: `github-actions[bot]`, a
     repository's guard App); a status of that name from anybody else counts for nothing."""
+    check_app_id: int = 0
+    """The ID of the GitHub App whose check run `check_name` is the gate's verdict (`check_app_id`, the rulesets'
+    `integration_id`, ADR-871 section 2): a check run of that name from any other App counts for nothing."""
 
     def a38_for(self, repo: str) -> tuple[bool, bool]:
         """`(inline, guard_removed)` of `owner/name`."""
@@ -213,6 +217,9 @@ def parse(data: Any) -> Policy:
     check = entry["check_name"]
     if not isinstance(check, str) or not CHECK_RE.fullmatch(check) or BASE_TOKEN in check:
         raise PolicyInvalid("check_name is out of form")
+    app_id = entry["check_app_id"]
+    if type(app_id) is not int or app_id <= 0:
+        raise PolicyInvalid("check_app_id must be a positive GitHub App ID")
     switches = _object(entry["environments"], frozenset(ENVIRONMENTS), "environments")
     environments = {name: _bool(switches[name], f"environments.{name}") for name in ENVIRONMENTS}
     repositories = _strings(entry["repositories"], PATTERN_RE, "repositories", empty=True)
@@ -222,7 +229,7 @@ def parse(data: Any) -> Policy:
     if not set(removed) <= set(inline):
         raise PolicyInvalid("a38.guard_removed names a repository a38.inline does not: it would be left unjudged")
     accounts = _strings(a38["accounts"], LOGIN_RE, "a38.accounts", empty=False)
-    return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts))
+    return Policy(check, environments, repositories, _rule(entry), inline, removed, frozenset(accounts), app_id)
 
 
 def load(path: Path = PATH) -> Policy:

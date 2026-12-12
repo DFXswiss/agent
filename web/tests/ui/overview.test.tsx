@@ -1,6 +1,7 @@
 // U-WEB-ui-tasks (overview, KOR-32): the task overview of an organization in jsdom against the core test world – the
 // readable workgroups only (an unreadable one is never requested nor offered), the merged rows with their workgroup,
-// the filters (state, workgroup, only mine, title search), the empty states, errors with retry, "Load more", and the
+// the filters (state, workgroup, title search), "All tasks | My tasks" (the hub's filter `mine=1`, its status counters
+// and order in view, the address `?mine=1`), the empty states, errors with retry, "Load more", and the
 // fallback when the chosen workgroup is no longer readable. The Playwright spec runs the same screen against the hub.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
@@ -9,6 +10,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { setLog } from '../../src/core/store/slices/orgs';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -94,13 +96,20 @@ async function world() {
     [research]: [taskRow(t, { task_id: 'r1', wg_id: research, last_activity_at: at(3) })],
     [old]: [],
   };
+  // the hub's "My tasks" (`mine=1`): the tasks it chooses for the reader - here `d1`, and `r1`, which Ada created and
+  // assigned to Bob (the hub knows that; no row of the list says whose task it is)
+  const own = new Set(['d1', 'r1']);
   for (const [wg, rows] of Object.entries(pages)) {
-    t.client.on(`GET /v1/workgroups/${wg}/tasks`, () => ({ tasks: rows, next_before: null }));
+    t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+      const asked = new URLSearchParams(target.split('?')[1]);
+      const kept = rows.filter((row) => asked.get('mine') !== '1' || own.has((row as { task_id: string }).task_id));
+      return { tasks: kept, next_before: null };
+    });
   }
   for (const scope of [t.org, t.wg, research, old]) {
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   }
-  return { t, research, secret, old, before };
+  return { t, research, secret, old, before, own, pages };
 }
 
 /** A select of the calm filter bar: the situation or "My tasks". */
@@ -463,20 +472,23 @@ describe('task overview', () => {
     ]);
   });
 
-  it('filters by workgroup, owner, title and state, and clears the filters', async () => {
+  it('filters by workgroup, "My tasks", title and state, and clears the filters', async () => {
     const { t, research } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'REPORT' } });
     expect(titles()).toEqual(['Weekly report', 'Market report']);
+    // "My tasks" is the hub's filter (`mine=1`): the tasks the reader created or is assigned to, two of the three
     fireEvent.change(barSelect('mine')!, { target: { value: '1' } });
-    expect(titles()).toEqual(['Weekly report']);
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
-    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
+    await waitFor(() => expect(titles()).toEqual(['Market report']));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'invoice' } });
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
     // the one line of chips names "My tasks" and the workgroup; the one "Reset" clears every filter of the list
     expect(screen.getAllByTestId('calm.filter.chip').map((node) => node.textContent)).toEqual([
-      'My tasks: Only my tasks',
+      'Whose tasks: My tasks',
       'Workgroup: Research',
     ]);
     expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(2 active\)$/);
@@ -575,7 +587,7 @@ describe('task overview', () => {
     expect(screen.queryByTestId('tasks.more')).toBeNull();
   });
 
-  it('loads older pages on its own (bounded) while the title search or "only mine" finds too few rows', async () => {
+  it('loads older pages on its own (bounded) while the title search finds too few rows', async () => {
     const t = await taskWorld();
     const pages: string[] = [];
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
@@ -809,5 +821,221 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     await act(async () => answer({ tasks: [], next_before: null }));
     await waitFor(() => expect(screen.queryByTestId('tasks.list-loading')).toBeNull());
+  });
+});
+
+describe('"My tasks" of the task overview', () => {
+  /** The world with the hub's counters: of every task, and of the reader's own (`mine=1`). */
+  async function ownWorld() {
+    const found = await world();
+    const counted: string[] = [];
+    found.t.client.on(`GET /v1/orgs/${found.t.org}/tasks/counts`, (_body, target) => {
+      counted.push(target.split('?')[1] ?? '');
+      const mine = new URLSearchParams(target.split('?')[1]).get('mine') === '1';
+      return {
+        by_status: mine ? { todo: 1, inProgress: 1, completed: 0 } : { todo: 2, inProgress: 1, completed: 4 },
+        by_urgency: { low: 0, normal: mine ? 2 : 7, high: 0, urgent: 0 },
+        by_situation: {
+          answer: 0,
+          person: 0,
+          merge: 0,
+          decision: 0,
+          stuck: 0,
+          paused: 0,
+          result: 0,
+          todo: 1,
+          working: 1,
+        },
+        total: mine ? 2 : 7,
+      };
+    });
+    return { ...found, counted };
+  }
+  const lists = (t: TaskWorld, wg: string) =>
+    t.client.calls
+      .filter((call) => call.target.startsWith(`/v1/workgroups/${wg}/tasks`))
+      .map((call) => {
+        // the filters and the order of the request, sorted by name (the page size left out)
+        const asked = new URLSearchParams(call.target.split('?')[1]);
+        asked.delete('limit');
+        asked.sort();
+        return asked.toString();
+      });
+
+  const chipKeys = () => screen.queryAllByTestId('calm.filter.chip').map((node) => node.dataset.key);
+  const choose = (value: '' | '1') => fireEvent.change(barSelect('mine')!, { target: { value } });
+
+  it('is a filter of the bar, the first one behind "More filters", in place of the checkbox, and opens calm', async () => {
+    const { t } = await ownWorld();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const sheet = screen.getByTestId('calm.filter.sheet');
+    const mine = barSelect('mine')!;
+    expect(within(sheet).getAllByTestId('calm.filter.select')[0]).toBe(mine);
+    expect(screen.getByLabelText('Whose tasks')).toBe(mine);
+    expect([...mine.options].map((option) => option.textContent)).toEqual(['All', 'My tasks']);
+    expect(mine).toHaveValue('');
+    // at least 44 px high, a native control (keyboard operable by itself)
+    expect(mine).toHaveClass('min-h-11');
+    // the checkbox is gone and there is one "My tasks" on the page: no switch and no row of figures of its own
+    for (const gone of ['tasks.filter.mine', 'tasks.whose', 'tasks.mine', 'dashboard.counts.own', 'tasks.order']) {
+      expect(screen.queryByTestId(gone)).toBeNull();
+    }
+    // the counters per status stand once, behind "More filters", where the filter is; the order is the shell's
+    expect(screen.getAllByTestId('dashboard.counts.status')).toHaveLength(1);
+    expect(within(sheet).getByTestId('dashboard.counts.status')).toBeInTheDocument();
+    expect(screen.getAllByTestId('tasks.overview.sort')).toHaveLength(1);
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+  });
+
+  it('asks the hub for the tasks of the reader, complete, and counts the same set', async () => {
+    const { t, research, old, counted } = await ownWorld();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(counted.at(-1)).toBe(''));
+    choose('1');
+    // the hub lists them: the task Bob created and the one Ada assigned to him - no row says that, no scan finds it
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    for (const wg of [t.wg, research, old]) expect(lists(t, wg).at(-1)).toBe('mine=1&order=activity');
+    // the request names no person
+    expect(t.client.calls.some((call) => call.target.includes(t.me.id))).toBe(false);
+    // nothing is searched in the browser: no bounded scan and no "Search further"
+    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    // the filter is a chip of the bar, counted by "More filters", and "Reset" is offered
+    expect(screen.getAllByTestId('calm.filter.chip').map((node) => node.textContent)).toEqual([
+      'Whose tasks: My tasks',
+    ]);
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(1 active\)$/);
+    expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument();
+    // the counters count the same set: the ones behind "More filters", beside the filter
+    await waitFor(() => expect(counted.at(-1)).toBe('mine=1'));
+    const sheet = screen.getByTestId('calm.filter.sheet');
+    const own = within(sheet).getByTestId('dashboard.counts');
+    await waitFor(() =>
+      expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveAttribute('data-count', '1'),
+    );
+    expect(within(own).getByTestId('dashboard.count.status.inProgress')).toHaveTextContent('Begun1');
+    expect(within(own).getByTestId('dashboard.count.status.completed')).toHaveAttribute('data-count', '0');
+    expect(within(own).getByRole('group', { name: 'Tasks by status' })).toBeInTheDocument();
+    // every counter stands once on the page, and no second row of figures appeared with the filter
+    expect(screen.getAllByTestId('dashboard.counts')).toHaveLength(1);
+    expect(screen.getAllByTestId('dashboard.counts.status')).toHaveLength(1);
+    expect(screen.queryByTestId('tasks.mine')).toBeNull();
+    expect(within(own).getByTestId('dashboard.counts.urgency')).toBeInTheDocument();
+    expect(within(own).getByTestId('dashboard.counts.overview')).toBeInTheDocument();
+    expect(within(own).getByTestId('dashboard.counts.total')).toHaveAttribute('data-count', '2');
+    expect(within(sheet).getByTestId('tickets.filter.assignee')).toBeInTheDocument();
+    // one click on a status filters by it at the hub, a second one clears it; the order goes to the hub as well
+    fireEvent.click(within(own).getByTestId('dashboard.count.status.todo'));
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=activity&status=todo'));
+    expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(counted.at(-1)).toBe('status=todo&mine=1'));
+    fireEvent.click(within(own).getByTestId('dashboard.count.status.todo'));
+    fireEvent.change(screen.getByTestId('tasks.overview.sort'), { target: { value: 'urgency' } });
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=urgency'));
+    // back to everyone's tasks
+    choose('');
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(chipKeys()).toEqual([]);
+    expect(screen.getByTestId('tasks.overview.sort')).toHaveValue('urgency');
+    await waitFor(() => expect(counted.at(-1)).toBe(''));
+  });
+
+  it('is the same filter in the list, the table and the board', async () => {
+    const { t } = await ownWorld();
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    choose('1');
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    for (const mode of ['board', 'table', 'list'] as const) {
+      fireEvent.click(screen.getByTestId(`tasks.mode.${mode}`));
+      await waitFor(() => expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', mode));
+      expect(document.querySelectorAll('[data-testid="calm.filter.select"][data-key="mine"]')).toHaveLength(1);
+      expect(barSelect('mine')).toHaveValue('1');
+      expect(chipKeys()).toContain('mine');
+      expect(screen.getAllByTestId('dashboard.counts.status')).toHaveLength(1);
+      // while the table's title column is the search, the filter stands beside the situation instead of in the sheet
+      expect(screen.getByTestId('calm.filter.sheet').contains(barSelect('mine'))).toBe(mode !== 'table');
+      // every list the mode loads is the hub's "My tasks"
+      await waitFor(() => expect(lists(t, t.wg).at(-1)).toContain('mine=1'));
+    }
+    expect(lists(t, t.wg).filter((query) => !query.includes('mine=1'))).toHaveLength(1);
+  });
+
+  it('takes no row of a live frame into "My tasks" and asks the hub again, in the list and in the table', async () => {
+    const { t, own, pages } = await ownWorld();
+    mount(t, 'en', '?mine=1');
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    const asked = lists(t, t.wg).length;
+    // Ada assigns her task to Bob: the frame names the person, whose task it is only the hub says
+    const assigned = { ...taskRow(t, { task_id: 'd2', last_activity_at: at(8) }), assignee_id: t.me.id } as TaskRow;
+    pages[t.wg] = [assigned, pages[t.wg]![0]];
+    own.add('d2');
+    act(() => putTasks(t.store, [assigned]));
+    await waitFor(() => expect(titles()).toEqual(['Invoice check', 'Weekly report', 'Market report']));
+    expect(lists(t, t.wg).length).toBeGreaterThan(asked);
+    expect(lists(t, t.wg).at(-1)).toBe('mine=1&order=activity');
+    // the table follows the same way: the person is taken away again, and the hub's list no longer holds the task
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(3));
+    const released = { ...assigned, assignee_id: null, last_activity_at: at(9) } as TaskRow;
+    pages[t.wg] = [released, pages[t.wg]![1]];
+    own.delete('d2');
+    act(() => putTasks(t.store, [released]));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('table.row').map((row) => row.dataset.task)).not.toContain('d2');
+  });
+
+  it('keeps the choice in the address, so a reload and a shared link show it', async () => {
+    const { t } = await ownWorld();
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    choose('1');
+    await waitFor(() => expect(router.state.location.search).toBe('?filters=1&mine=1'));
+    // the filter replaces the entry: "Back" leaves the page instead of undoing a filter
+    expect(router.state.historyAction).toBe('REPLACE');
+    choose('');
+    await waitFor(() => expect(router.state.location.search).toBe('?filters=1'));
+  });
+
+  it('opens with "My tasks" from the address, in German too', async () => {
+    const first = await ownWorld();
+    mount(first.t, 'de', '?mine=1&filters=1');
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report']));
+    expect(screen.getByLabelText('Wessen Tasks')).toBe(barSelect('mine'));
+    expect(barSelect('mine')).toHaveValue('1');
+    expect([...barSelect('mine')!.options].map((option) => option.textContent)).toEqual(['Alle', 'Meine Tasks']);
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Wessen Tasks: Meine Tasks');
+    expect(new Set(lists(first.t, first.t.wg))).toEqual(new Set(['mine=1&order=activity']));
+    expect(screen.queryByTestId('dashboard.counts.own')).toBeNull();
+  });
+
+  it('takes a value of the address that is not the choice as no filter, and out of the address', async () => {
+    const { t } = await ownWorld();
+    // a person named in the address is never a filter: the hub resolves the reader itself
+    const named = mount(t, 'en', `?mine=${t.ada.id}&filters=1`);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(named.state.location.search).toBe('?filters=1'));
+    expect(barSelect('mine')).toHaveValue('');
+    expect(chipKeys()).toEqual([]);
+    expect(new Set(lists(t, t.wg))).toEqual(new Set(['order=activity']));
+    cleanup();
+    // `mine=0` of an address of before the full list had its own ("My tasks" off): everyone's tasks
+    const off = mount(t, 'en', '?mine=0&state=idle');
+    await waitFor(() => expect(off.state.location.search).toBe('?state=idle'));
+    expect(chipKeys()).toEqual(['state']);
+    expect(off.state.historyAction).toBe('REPLACE');
+  });
+
+  it('says once that the counters could not be loaded, behind "More filters" beside the status', async () => {
+    const { t } = await world();
+    mount(t, 'en', '?mine=1&filters=1');
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    const own = within(screen.getByTestId('calm.filter.sheet')).getByTestId('dashboard.counts');
+    expect(await within(own).findByTestId('dashboard.counts.error')).toHaveTextContent(
+      'The counts could not be loaded.',
+    );
+    expect(screen.getAllByTestId('dashboard.counts.error')).toHaveLength(1);
+    expect(within(own).getByTestId('dashboard.count.status.todo')).toHaveTextContent('To do–');
   });
 });

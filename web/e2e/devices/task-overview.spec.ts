@@ -1,6 +1,6 @@
 // Task overview of an organization (KOR-32) against the real hub: the "Tasks" entry directly below Home (sidebar on
 // the desktop, bottom bar on the phones), all tasks of the workgroups the user can read newest activity first with
-// their workgroup, the filters (workgroup, only mine, title search), a click opens the task, and the empty state says
+// their workgroup, the filters (workgroup, "My tasks" by the hub, title search), a click opens the task, and the empty state says
 // how a task is created. Two workgroups with different rights: a member reads "Research" but has no access to
 // "Secret" – Secret's tasks never appear, it is not offered as a filter and the browser never requests it.
 import { expect, type Page } from '@playwright/test';
@@ -133,7 +133,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   });
   const secret = await adaUser.createWorkgroup(ada.org, 'Secret', 'write', { assignDevices: true });
   await adaUser.createTasks(ada.org, secret, ['Salary list of the secret team']);
-  await adaUser.createTasks(ada.org, research, ['Market report for Switzerland']);
+  const [market] = await adaUser.createTasks(ada.org, research, ['Market report for Switzerland']);
 
   const requested: string[] = [];
   page.on('request', (request) => requested.push(new URL(request.url()).pathname));
@@ -165,16 +165,85 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   expect(requested).toContain(`/v1/workgroups/${research}/tasks`);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 
-  // only mine, the title search and the workgroup filter
+  // "My tasks": the first filter behind "More filters" narrows the dashboard to the tasks Bob created or is assigned
+  // to - the hub's list and the hub's counters of the same set, beside the filter; then the title search and the
+  // workgroup filter
   const mine = page.locator('[data-testid="calm.filter.select"][data-key="mine"]');
-  await mine.selectOption('1');
+  const mineChip = page.locator('[data-testid="calm.filter.chip"][data-key="mine"]');
+  await expect(page.getByTestId('tasks.filter.mine')).toHaveCount(0);
+  await expect(page.getByTestId('calm.filter.sheet').getByTestId('calm.filter.select').first()).toHaveAttribute(
+    'data-key',
+    'mine',
+  );
+  await expect(mine).toHaveValue('');
+  expect((await mine.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const listed: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (/\/v1\/workgroups\/[0-9a-f-]{36}\/tasks$/.test(url.pathname)) listed.push(url.search);
+  });
+  await mine.selectOption({ label: 'My tasks' });
+  await expect(mine).toHaveValue('1');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report for the team']);
-  await mine.selectOption('');
+  await expect(page).toHaveURL(/\/tasks\/all\?filters=1&mine=1$/);
+  expect(listed.length).toBeGreaterThan(0);
+  expect(listed.every((query) => new URLSearchParams(query).get('mine') === '1')).toBe(true);
+  // the request names no person: the hub knows the reader from the signed request
+  expect(listed.some((query) => query.includes(bobUser.userId))).toBe(false);
+  // the counters per status of the reader's tasks are the ones behind "More filters", where the filter stands: the
+  // page has no second row of figures
+  await expect(page.getByTestId('dashboard.counts')).toHaveCount(1);
+  await expect(page.getByTestId('dashboard.counts.own')).toHaveCount(0);
+  const own = page.getByTestId('calm.filter.sheet').getByTestId('dashboard.counts');
+  await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '1');
+  await expect(own.getByTestId('dashboard.count.status.todo')).toHaveAttribute('data-count', '0');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // a task Ada created and assigns to Bob is his as well - in a workgroup he only reads; the list asks the hub again
+  // on the task's frame (the change is its latest activity, so it comes first)
+  await adaUser.request('PUT', `/v1/tasks/${market}/fields`, { assignee_id: bobUser.userId });
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText([
+    'Market report for Switzerland',
+    'Weekly report for the team',
+  ]);
+  await expect(own.getByTestId('dashboard.count.status.inProgress')).toHaveAttribute('data-count', '2');
+  // one click on a status filters by it; a second one clears it
+  await own.getByTestId('dashboard.count.status.todo').click();
+  await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
+  await own.getByTestId('dashboard.count.status.todo').click();
+  await expect(rows).toHaveCount(2);
+  // the filter is a chip of the bar, and "More filters" counts it
   await closeMoreFilters(page);
+  await expect(mineChip).toContainText('My tasks');
+  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters (1 active)');
+  await expect(page).toHaveURL(/\/tasks\/all\?mine=1$/);
+  // a reload of the address keeps the choice
+  await page.goto(`/o/${ada.org}/tasks/all?mine=1`);
+  await page.getByTestId('login.submit').click();
+  await expect(mineChip).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  // a link of before the full list had its own address leads there
+  await page.goto(`/o/${ada.org}/tasks?mine=1`);
+  await page.getByTestId('login.submit').click();
+  await expect(page).toHaveURL(/\/tasks\/all\?mine=1$/);
+  await expect(mineChip).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  // the same filter in the board and the table
+  for (const mode of ['board', 'table', 'list'] as const) {
+    await page.getByTestId(`tasks.mode.${mode}`).click();
+    await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', mode);
+    await expect(mineChip).toHaveCount(1);
+    await expect(page.getByTestId('dashboard.counts.own')).toHaveCount(0);
+  }
+  await expect(rows).toHaveCount(2);
+  // its chip removes it
+  await mineChip.click();
+  await expect(page).toHaveURL(/\/tasks\/all$/);
+  await expect(mineChip).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
   await page.getByTestId('calm.filter.search').fill('report');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([
-    'Weekly report for the team',
     'Market report for Switzerland',
+    'Weekly report for the team',
   ]);
   await openMoreFilters(page);
   await page.getByTestId('tasks.filter.wg').selectOption(research);

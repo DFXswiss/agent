@@ -46,8 +46,9 @@ import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
 const SITUATION = 'situation';
-/** What the address of the full list carries: a saved view and the grouping by responsible person. */
-const FULL_LIST_KEYS = ['view', 'group'] as const;
+/** What the address of the full list carries: a saved view, the grouping by responsible person and "My tasks" (a
+ *  link of before the full list had its own address). */
+const FULL_LIST_KEYS = ['view', 'group', 'mine'] as const;
 const FIGURE_LINK =
   '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';

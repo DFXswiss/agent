@@ -3,12 +3,16 @@
 // the user can read (from the verified membership logs; the others are never requested) – captured tasks without an
 // agent and agent tasks in the List | Table | Board view; the board's four columns are the attention overview groups
 // waiting, working, no agent and closed. Filters: organization, workgroup (only those lists are loaded), state, the
-// hub's nine situations (HOT-53), status, urgency (the priority), person and topic (hub side), "only mine", the title
+// hub's nine situations (HOT-53), status, urgency (the priority), person and topic and "My tasks" (hub side), the title
 // search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
 // latest activity, newest, or most urgent first. Every filter is in the one filter bar of the sub-page shell
 // (`ui/calm/FilterBar.tsx`, ADR-796 C5): the title search and the situation are visible, "More filters" holds the
 // others with their own controls and the counters per situation, status and urgency (`TaskCounters.tsx`; a click on
-// one filters), each set filter is a chip of the bar, and its one "Reset" clears them all. "Capture task"
+// one filters), each set filter is a chip of the bar, and its one "Reset" clears them all. "My tasks" (`?mine=1`, the
+// first filter behind "More filters"; beside the situation while the table's title column is the search) narrows the
+// dashboard to the tasks the reader created or is assigned to: the hub lists and counts them for the reader of the
+// request (`core/tasks/filters.ts`), in every mode, so the counters behind "More filters" count the same set and a
+// shared link shows each reader their own tasks. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
 // While the hub has work management on, the list and the table group also by responsible person (06-web.md section
 // 5.1a: the person, else the signed opener; each header with the hub's open tasks of the person and those active now,
@@ -216,6 +220,13 @@ export function OverviewScreen() {
     if (adopting !== null) write(adopting, 'effect');
   }, [adopting, write]);
   const address = useMemo(() => (adopting === null ? stored : { ...stored, ...adopting }), [stored, adopting]);
+  // a value of `mine` that is not the choice is no filter - a person named there (the hub resolves the reader itself),
+  // or `mine=0` of an address of before the full list had its own ("My tasks" off): it leaves the address, so the bar
+  // names no filter that is none
+  const strayMine = stored[MINE] !== '' && stored[MINE] !== YES;
+  useEffect(() => {
+    if (strayMine) write({ [MINE]: null }, 'effect');
+  }, [strayMine, write]);
   const asked = address[SITUATION];
   const situation = isSituation(asked) ? asked : null;
   const chosenOrgs = useMemo(() => idsOf(address[ORG]!), [address]);
@@ -298,7 +309,7 @@ export function OverviewScreen() {
   // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
   const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
   const openOnly = open && personOn;
-  const key = withOpen(hubKey(filter, activeTickets, listOrder), openOnly);
+  const key = withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
   // shows them with a button to clear each (`ActiveFilters`)
@@ -335,11 +346,11 @@ export function OverviewScreen() {
     wgs,
     scope.excluded,
   );
-  // a filter of the browser ("Only my tasks", the search, GitHub, labels, the table's filters, "Only not unique")
-  // narrows the rows but not the hub's figures: no group by person without rows then, and the page says so
+  // a filter of the browser (the search, GitHub, labels, the table's filters, "Only not unique") narrows the rows but
+  // not the hub's figures: no group by person without rows then, and the page says so. "My tasks" is none of them: it
+  // is in the hub's list key, so the figures per person count under it as well
   const narrowed =
     clientFiltered({
-      mine: mine ? userId : null,
       search,
       githubOrg: tickets.githubOrg,
       githubRepo: tickets.githubRepo,
@@ -404,9 +415,9 @@ export function OverviewScreen() {
         label: t('tasks.filter.situation'),
         options: SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
       },
-      // "My tasks" (the tasks the reader owns, filtered over the loaded rows): a filter of the bar behind "More
-      // filters", visible beside the situation while the table's title column is the search
-      { key: MINE, label: t('tasks.filter.mine.label'), options: [{ value: YES, label: t('tasks.filter.mine') }] },
+      // "My tasks" (the tasks the reader created or is assigned to, the hub's filter `mine=1`): a filter of the bar,
+      // the first one behind "More filters", visible beside the situation while the table's title column is the search
+      { key: MINE, label: t('tasks.whose.label'), options: [{ value: YES, label: t('tasks.whose.mine') }] },
     ],
     [t],
   );
@@ -864,7 +875,6 @@ export function OverviewScreen() {
               listId="tasks.overview"
               wgs={wgs}
               state={key}
-              mine={mine ? userId : null}
               search={search}
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
@@ -881,7 +891,6 @@ export function OverviewScreen() {
               orgs={listOrgs}
               wgs={wgs}
               listKey={key}
-              mine={mine ? userId : null}
               search={search}
               onSearch={setSearch}
               workgroupFilter={viewWgs}

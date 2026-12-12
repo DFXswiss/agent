@@ -6,6 +6,7 @@
       "lines": [
         {
           "category": "workspace",
+          "held": [],
           "milestones": [
             {
               "at": null,
@@ -29,6 +30,7 @@
         },
         {
           "category": "view",
+          "held": [],
           "milestones": [
             {
               "at": "2026-11-21T12:00:02.223Z",
@@ -155,6 +157,7 @@
       "lines": [
         {
           "category": "workspace",
+          "held": [],
           "milestones": [
             {
               "at": "2026-11-21T14:00:00.123Z",
@@ -180,6 +183,7 @@
         },
         {
           "category": "view",
+          "held": [],
           "milestones": [
             {
               "at": "2026-11-21T12:00:02.223Z",
@@ -603,6 +607,7 @@
       "lines": [
         {
           "category": "workspace",
+          "held": [],
           "milestones": [
             {
               "at": null,
@@ -626,6 +631,7 @@
         },
         {
           "category": "view",
+          "held": [],
           "milestones": [
             {
               "at": "2026-11-21T12:00:02.223Z",
@@ -752,6 +758,7 @@
       "lines": [
         {
           "category": "workspace",
+          "held": [],
           "milestones": [
             {
               "at": "2026-11-21T14:00:00.123Z",
@@ -777,6 +784,7 @@
         },
         {
           "category": "view",
+          "held": [],
           "milestones": [
             {
               "at": "2026-11-21T12:00:02.223Z",

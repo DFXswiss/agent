@@ -117,6 +117,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the tasks of one pull request, one row each (at most 100, the bound of the hub, ADR-650), only on request',
   },
+  'src/ui/pulls/Responsible.tsx': {
+    count: 1,
+    reason:
+      'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
+      'counted line), only on request',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
@@ -307,8 +313,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/claude-items/parts/File.tsx': {
     count: 2,
     reason:
-      'the two parts of a change summary (added, removed) and the rows of one diff: DIFF_ROWS (50) or WRITE_ROWS ' +
-      '(10) until opened, a patch of at most 64 KiB (agent_guest/scanner.py PATCH_LIMIT)',
+      'the two parts of a change summary (added, removed) and the rows of one diff of an event stored with its patch ' +
+      'before 2026-12-12: DIFF_ROWS (50) or WRITE_ROWS (10) until opened, a patch of at most 64 KiB as stored then',
   },
   'src/ui/claude-items/parts/Hook.tsx': {
     count: 1,
@@ -353,6 +359,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/charts/RangeSwitch.tsx': {
     count: 1,
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
+  },
+  'src/ui/subscriptions/WorkspaceHoursChart.tsx': {
+    count: 1,
+    reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
     count: 3,

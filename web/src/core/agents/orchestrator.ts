@@ -131,7 +131,9 @@ export interface Waiting {
 
 /**
  * The view once the session's open pairing is there: read every `POLL_MS` from `view`; `orchestrator_unavailable`
- * when the session can no longer become the orchestrator, `unavailable` after `WAIT_MS` without keys.
+ * when the session can no longer become the orchestrator, `unavailable` with `detail.stop` `keys` after `WAIT_MS`
+ * without keys (the hub answered, the session's VM did not register any yet), a plain `unavailable` once the page gave
+ * up waiting.
  */
 export async function waitForPairing(
   client: Client,
@@ -142,7 +144,8 @@ export async function waitForPairing(
   let current = view;
   while (current.pairing?.state !== 'open') {
     if (!current.available) throw new HubError('orchestrator_unavailable', 409, { reason: current.reason });
-    if (waiting.now() >= until || waiting.live?.() === false) throw new HubError('unavailable', 0);
+    if (waiting.live?.() === false) throw new HubError('unavailable', 0);
+    if (waiting.now() >= until) throw new HubError('unavailable', 0, { stop: 'keys' });
     await waiting.sleep(POLL_MS);
     current = await loadOrchestrator(client, view.sessionId);
   }
