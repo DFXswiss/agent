@@ -87,6 +87,12 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/directmessages/vectors.py",
+      "sha256": "341f5fad66e30f99593ae25b6b9daf6b7de4654fb505fe03a9db8b2b007860ec",
+      "source": "src/agent_hub/directmessages/vectors.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
       "sha256": "3374ac751950eced4117ce91caf68d93d0de6b843df3e14f1456765931114e1c",
       "source": "src/agent_hub/crypto/encoding.py"

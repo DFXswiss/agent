@@ -1013,6 +1013,9 @@ covers that.
 | `src/agent_runner/crypto/contexts/vectors.py` | none - test vectors only |
 | `src/agent_runner/crypto/credential.py` | none - format (`KINDS` list) |
 | `src/agent_runner/crypto/dedupe.py` | CR-58 |
+| `src/agent_runner/crypto/directmessage.py` | none - copy of the hub's direct message format (crypto, format) |
+| `src/agent_runner/crypto/directmessages/__init__.py` | none - docstring only |
+| `src/agent_runner/crypto/directmessages/vectors.py` | none - test vectors only |
 | `src/agent_runner/crypto/encoding.py` | none - encodings only |
 | `src/agent_runner/crypto/enroll.py` | none - signed text only |
 | `src/agent_runner/crypto/errors.py` | none - error codes |
@@ -1046,6 +1049,7 @@ covers that.
 | `src/agent_runner/crypto/runlog.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/signed.py` | none - sealed object shape |
 | `src/agent_runner/crypto/storage.py` | none - local sealing only |
+| `src/agent_runner/crypto/text.py` | none - copy of the hub's text rule of a message body (crypto, format) |
 | `src/agent_runner/crypto/vault.py` | none - copy of the hub's vault item record format (crypto, format) |
 | `src/agent_runner/crypto/vectors.py` | none - test vectors only |
 | `src/agent_runner/crypto/wrap.py` | none - wrap format only |
