@@ -1,5 +1,7 @@
 {
   "choice.label": "Wie wird der Task bearbeitet?",
+  "choice.load-failed": "Die Vorauswahl der Organisation konnte nicht geladen werden: {reason}. Ohne Wahl gilt die Einstellung der Organisation.",
+  "choice.retry": "Erneut versuchen",
   "value.todo": "Nur To-do",
   "value.session": "Eine Session",
   "value.orchestrator": "Orchestrator-Session",

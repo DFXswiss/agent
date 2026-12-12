@@ -1,5 +1,7 @@
 {
   "choice.label": "How is the task handled?",
+  "choice.load-failed": "The organization's preselection could not be loaded: {reason}. Without a choice, the organization's setting applies.",
+  "choice.retry": "Try again",
   "value.todo": "To-do only",
   "value.session": "One session",
   "value.orchestrator": "Orchestrator session",

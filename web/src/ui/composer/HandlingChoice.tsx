@@ -2,10 +2,13 @@
 // session", "Orchestrator session" – each with its one sentence, for the form "New task" (the composer) and the capture
 // form of the task overview, and for the change on the task page. Only while the hub has the feature `task_handling`
 // on (`useHandling`: off, the forms show nothing of it and send no `handling`). Preselected with the organization's
-// `default_handling` (`GET /v1/orgs/{org}/task-handling`, read with every form, never kept); before it is read, or when
-// it cannot be read, "One session". A choice of the person wins over the preselection.
-import { useEffect, useId, useState } from 'react';
-import { FIRST_CHOICE, type Handling, HANDLINGS, loadOrgHandling, taskHandlingOn } from '../../core/tasks/handling';
+// `default_handling` (`GET /v1/orgs/{org}/task-handling`, read with every form, never kept). Before it is read, and
+// when it cannot be read, no option is chosen and the form sends no `handling`: the hub applies the organization's
+// preselection to a task that names none. A read that failed is said with "Try again", which reads it again. A choice
+// of the person wins over the preselection and is always sent.
+import { useCallback, useEffect, useId, useState } from 'react';
+import { requestErrorCode } from '../../core/requests/client';
+import { type Handling, HANDLINGS, loadOrgHandling, taskHandlingOn } from '../../core/tasks/handling';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -14,31 +17,51 @@ import '../../core/i18n/lazy/handling';
 export interface HandlingState {
   /** Whether the hub has the feature on (else nothing of it is shown or sent). */
   readonly on: boolean;
-  /** The person's choice, else the organization's preselection, else "One session". */
-  readonly value: Handling;
+  /** The person's choice, else the organization's preselection once read; null before (nothing is sent then). */
+  readonly value: Handling | null;
+  /** Whether the person chose (their choice is sent; the preselection is the hub's to apply). */
+  readonly picked: boolean;
+  /** The code of the failed read of the preselection, null while it is read or once it is read. */
+  readonly failed: string | null;
+  /** Reads the preselection again. */
+  readonly retry: () => void;
   readonly choose: (value: Handling) => void;
 }
+
+type Outcome = { readonly kind: 'read'; readonly value: Handling } | { readonly kind: 'failed'; readonly code: string };
 
 /** The choice of a form of `org` (module comment). */
 export function useHandling(org: string): HandlingState {
   const { app } = useAppEnv();
   const on = useStore(taskHandlingOn, app.store);
-  const [preselected, setPreselected] = useState<{ readonly org: string; readonly value: Handling } | null>(null);
+  const [round, setRound] = useState(0);
+  const [read, setRead] = useState<{ readonly org: string; readonly round: number; readonly outcome: Outcome } | null>(
+    null,
+  );
   const [chosen, setChosen] = useState<Handling | null>(null);
   useEffect(() => {
     if (!on) return;
     let live = true;
     loadOrgHandling(app.tasks, org).then(
-      (read) => live && setPreselected({ org, value: read.settings.defaultHandling }),
-      // not readable: the dialog keeps "One session" (the hub applies its own preselection to a task without one)
-      () => undefined,
+      (answer) => live && setRead({ org, round, outcome: { kind: 'read', value: answer.settings.defaultHandling } }),
+      (error: unknown) => live && setRead({ org, round, outcome: { kind: 'failed', code: requestErrorCode(error) } }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, on]);
-  const value = chosen ?? (preselected?.org === org ? preselected.value : FIRST_CHOICE);
-  return { on, value, choose: setChosen };
+  }, [app, org, on, round]);
+  const retry = useCallback(() => setRound((n) => n + 1), []);
+  // only the answer of this organization's current read counts (a retry shows nothing chosen until it is answered)
+  const outcome = read?.org === org && read.round === round ? read.outcome : null;
+  const preselected = outcome?.kind === 'read' ? outcome.value : null;
+  return {
+    on,
+    value: chosen ?? preselected,
+    picked: chosen !== null,
+    failed: outcome?.kind === 'failed' ? outcome.code : null,
+    retry,
+    choose: setChosen,
+  };
 }
 
 export function HandlingChoice({
@@ -47,18 +70,24 @@ export function HandlingChoice({
   disabled = false,
   label,
   testId,
+  failed = null,
+  onRetry,
 }: {
-  readonly value: Handling;
+  /** The chosen option; null: none is shown as chosen. */
+  readonly value: Handling | null;
   readonly onChange: (value: Handling) => void;
   readonly disabled?: boolean;
   /** The name of the group (default: "How is the task handled?"). */
   readonly label?: string;
   readonly testId: string;
+  /** The code of a failed read of the preselection: said below the options, with "Try again" (`onRetry`). */
+  readonly failed?: string | null;
+  readonly onRetry?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const name = useId();
   return (
-    <fieldset className="flex min-w-0 flex-col gap-2" data-testid={testId} data-value={value}>
+    <fieldset className="flex min-w-0 flex-col gap-2" data-testid={testId} data-value={value ?? undefined}>
       <legend className="mb-1 text-sm font-medium">{label ?? t('handling.choice.label')}</legend>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {HANDLINGS.map((option) => (
@@ -90,6 +119,21 @@ export function HandlingChoice({
           </label>
         ))}
       </div>
+      {failed !== null && (
+        <div className="flex flex-wrap items-center gap-2" data-testid={`${testId}.failed`} data-code={failed}>
+          <p className="text-sm text-red-800" role="alert">
+            {t('handling.choice.load-failed', { reason: error(failed).title })}
+          </p>
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-300 px-4 text-sm"
+            onClick={onRetry}
+            data-testid={`${testId}.retry`}
+          >
+            {t('handling.choice.retry')}
+          </button>
+        </div>
+      )}
     </fieldset>
   );
 }

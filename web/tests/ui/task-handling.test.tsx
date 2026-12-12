@@ -1,9 +1,10 @@
 // How a task is handled in the web client (ADR-1012, 06-web.md section 8.6) in jsdom against the core task world: the
-// three options of the form "New task" and of "Capture task" (preselected with the organization's choice, "One session"
-// before it is read; "To-do only" captures, the others send `handling`), the line and its change on the tab "Details"
+// three options of the form "New task" and of "Capture task" (preselected with the organization's choice; before it is
+// read, or when it cannot be read, none is chosen and no `handling` is sent, a failed read is said with "Try again";
+// "To-do only" captures, the others send `handling`), the line and its change on the tab "Details"
 // with the hub's refusals, the overview's filter and column (never in a saved view), and the page "Task handling" for
 // an admin and for a member – each only while the hub has the feature `task_handling` on.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
@@ -15,6 +16,7 @@ import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { navEntries } from '../../src/ui/nav';
 import { PROVIDER_FUTURE, ROUTER_FUTURE, screenRoutes } from '../../src/ui/router';
 import { Composer } from '../../src/ui/composer/Composer';
+import { useHandling } from '../../src/ui/composer/HandlingChoice';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskHandlingScreen } from '../../src/ui/screens/task-handling/TaskHandlingScreen';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
@@ -99,8 +101,12 @@ describe('the form "New task"', () => {
   it("offers the three options above the prompt, preselected with the organization's choice", async () => {
     let release: (value: unknown) => void = () => undefined;
     const { t } = await composer({ handling: () => new Promise((resolve) => (release = resolve)) });
-    // before the setting is read: "One session"
-    expect(choice()).toHaveAttribute('data-value', 'session');
+    // before the setting is read: no option is chosen
+    expect(choice()).not.toHaveAttribute('data-value');
+    for (const option of ['todo', 'session', 'orchestrator']) {
+      expect(screen.getByTestId(`composer.handling.${option}`)).not.toBeChecked();
+    }
+    expect(screen.queryByTestId('composer.handling.failed')).toBeNull();
     expect(screen.getByRole('group', { name: 'How is the task handled?' })).toBe(choice());
     expect(
       screen.getAllByTestId('composer.handling.option').map((node) => [node.dataset.option, node.textContent]),
@@ -129,14 +135,86 @@ describe('the form "New task"', () => {
     await screen.findByTestId('task.page');
   });
 
-  it('keeps "One session" when the setting cannot be read, and a choice of the person wins', async () => {
+  it('sends the task without handling before the setting is read: the hub applies the preselection', async () => {
+    const { t } = await composer({ handling: () => new Promise(() => undefined) });
+    prompt('Build it');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('task.page');
+    const [body] = posted(t);
+    // a task with its prompt (an agent's start), never a captured one
+    expect(body!.events).toHaveLength(2);
+    expect(body).not.toHaveProperty('handling');
+  });
+
+  it('says a setting that cannot be read, reads it again with "Try again", and sends no handling meanwhile', async () => {
+    let answer: () => unknown = () => {
+      throw new HubError('unavailable', 503);
+    };
+    const { t } = await composer({ handling: () => answer() });
+    const failed = await screen.findByTestId('composer.handling.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(within(failed).getByRole('alert').textContent).toMatch(
+      /^The organization's preselection could not be loaded: .+\. Without a choice, the organization's setting applies\.$/,
+    );
+    expect(choice()).not.toHaveAttribute('data-value');
+    // the notice belongs to the group
+    expect(choice()).toContainElement(failed);
+    // "Try again" reads it again; while it is read, the notice is gone and nothing is chosen
+    let release: (value: unknown) => void = () => undefined;
+    answer = () => new Promise((resolve) => (release = resolve));
+    fireEvent.click(screen.getByTestId('composer.handling.retry'));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/task-handling`)).toHaveLength(2));
+    expect(screen.queryByTestId('composer.handling.failed')).toBeNull();
+    expect(choice()).not.toHaveAttribute('data-value');
+    // it fails again: said again; a send goes without handling
+    await act(async () => release(Promise.reject(new HubError('forbidden', 403))));
+    expect(await screen.findByTestId('composer.handling.failed')).toHaveAttribute('data-code', 'forbidden');
+    prompt('Build it');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('task.page');
+    expect(posted(t)[0]).not.toHaveProperty('handling');
+    expect(posted(t)[0]!.events).toHaveLength(2);
+  });
+
+  it('reads the preselection with "Try again" and sends it', async () => {
+    let fail = true;
+    const { t } = await composer({
+      handling: () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return setting({}, { default_handling: 'orchestrator' });
+      },
+    });
+    await screen.findByTestId('composer.handling.failed');
+    fail = false;
+    fireEvent.click(screen.getByTestId('composer.handling.retry'));
+    await waitFor(() => expect(choice()).toHaveAttribute('data-value', 'orchestrator'));
+    expect(screen.queryByTestId('composer.handling.failed')).toBeNull();
+    prompt('Coordinate it');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(posted(t)).toHaveLength(1));
+    expect(posted(t)[0]).toMatchObject({ handling: 'orchestrator' });
+  });
+
+  it('sends a choice of the person when the setting cannot be read: "To-do only" only once chosen', async () => {
     const { t } = await composer({
       handling: () => {
         throw new HubError('unavailable', 503);
       },
     });
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/task-handling`)).toHaveLength(1));
-    await act(async () => undefined);
+    await screen.findByTestId('composer.handling.failed');
+    fireEvent.click(screen.getByTestId('composer.handling.todo'));
+    expect(choice()).toHaveAttribute('data-value', 'todo');
+    prompt('Review the invoices');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('task.page');
+    expect(posted(t)[0]!.events).toHaveLength(1);
+    expect(posted(t)[0]).toMatchObject({ handling: 'todo' });
+  });
+
+  it('lets a choice of the person win over the preselection', async () => {
+    const { t } = await composer({ handling: () => setting({}, { default_handling: 'orchestrator' }) });
+    await waitFor(() => expect(choice()).toHaveAttribute('data-value', 'orchestrator'));
+    fireEvent.click(screen.getByTestId('composer.handling.session'));
     expect(choice()).toHaveAttribute('data-value', 'session');
     prompt('Build it');
     fireEvent.click(screen.getByTestId('composer.send'));
@@ -144,8 +222,38 @@ describe('the form "New task"', () => {
     expect(posted(t)[0]).toMatchObject({ handling: 'session' });
   });
 
+  it('repeats a request sent without handling once the preselection is read, and prepares it anew on a choice', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const { t } = await composer({ handling: () => new Promise((resolve) => (release = resolve)) });
+    let fail = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return created(t, body);
+    });
+    prompt('Build it');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await screen.findByTestId('composer.error');
+    // the preselection arrives: the lost request is repeated as it was (the hub applied the preselection to it)
+    await act(async () => release(setting()));
+    await waitFor(() => expect(choice()).toHaveAttribute('data-value', 'session'));
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(posted(t)).toHaveLength(2));
+    await screen.findByTestId('composer.error');
+    // a choice of the person: a new request with it
+    fireEvent.click(screen.getByTestId('composer.handling.orchestrator'));
+    fail = false;
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(posted(t)).toHaveLength(3));
+    const [first, second, third] = posted(t);
+    expect(first).not.toHaveProperty('handling');
+    expect(second).toEqual(first);
+    expect(third).toMatchObject({ handling: 'orchestrator' });
+    expect(third!.task_id).not.toBe(first!.task_id);
+  });
+
   it('prepares the task anew when the handling changed after a failed send', async () => {
     const { t } = await composer();
+    await waitFor(() => expect(choice()).toHaveAttribute('data-value', 'session'));
     let fail = true;
     t.client.on('POST /v1/tasks', (body) => {
       if (fail) throw new HubError('unavailable', 503);
@@ -248,11 +356,12 @@ describe('the form "New task"', () => {
 });
 
 describe('"Capture task"', () => {
-  async function capture(options: { config?: PlatformConfig; default?: string } = {}) {
+  async function capture(options: { config?: PlatformConfig; default?: string; read?: () => unknown } = {}) {
     const t = await taskWorld();
     setConfig(t.store, options.config ?? ON);
-    t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () =>
-      setting({}, { default_handling: options.default ?? 'todo' }),
+    t.client.on(
+      `GET /v1/orgs/${t.org}/task-handling`,
+      options.read ?? (() => setting({}, { default_handling: options.default ?? 'todo' })),
     );
     t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
@@ -276,6 +385,73 @@ describe('"Capture task"', () => {
     await screen.findByTestId('tickets.capture.done');
     expect(posted(t)[0]!.events).toHaveLength(1);
     expect(posted(t)[0]).not.toHaveProperty('handling');
+  });
+
+  const group = () => screen.getByTestId('tickets.capture.handling');
+
+  it('sends the task with its first prompt and without handling before the setting is read', async () => {
+    const t = await capture({ read: () => new Promise(() => undefined) });
+    expect(group()).not.toHaveAttribute('data-value');
+    expect(screen.getByTestId('tickets.capture.handling.todo')).not.toBeChecked();
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.done');
+    const [body] = posted(t);
+    expect(body!.events).toHaveLength(2);
+    expect(body).not.toHaveProperty('handling');
+  });
+
+  it('says a setting that cannot be read with "Try again"; a choice of the person is sent', async () => {
+    let fail = true;
+    const t = await capture({
+      read: () => {
+        if (fail) throw new HubError('unavailable', 503);
+        return setting({}, { default_handling: 'orchestrator' });
+      },
+    });
+    const failed = await screen.findByTestId('tickets.capture.handling.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(group()).not.toHaveAttribute('data-value');
+    // read again: the preselection is shown
+    fail = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.retry'));
+    await waitFor(() => expect(group()).toHaveAttribute('data-value', 'orchestrator'));
+    expect(screen.queryByTestId('tickets.capture.handling.failed')).toBeNull();
+    // the person's choice wins: "To-do only" captures
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.todo'));
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.done');
+    expect(posted(t)[0]!.events).toHaveLength(1);
+    expect(posted(t)[0]).toMatchObject({ handling: 'todo' });
+  });
+
+  it('repeats a request sent without handling once the preselection is read', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const t = await capture({ read: () => new Promise((resolve) => (release = resolve)) });
+    let fail = true;
+    t.client.on('POST /v1/tasks', (body) => {
+      if (fail) throw new HubError('unavailable', 503);
+      return created(t, body);
+    });
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.error');
+    await act(async () => release(setting({}, { default_handling: 'session' })));
+    await waitFor(() => expect(group()).toHaveAttribute('data-value', 'session'));
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await waitFor(() => expect(posted(t)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.submit')).toBeEnabled());
+    // a choice of the person: a new request with it
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.orchestrator'));
+    fail = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.done');
+    const [first, second, third] = posted(t);
+    expect(first).not.toHaveProperty('handling');
+    expect(second).toEqual(first);
+    expect(third).toMatchObject({ handling: 'orchestrator' });
+    expect(third!.task_id).not.toBe(first!.task_id);
   });
 
   it('captures "To-do only" with the handling todo, preselected by the organization', async () => {
@@ -330,6 +506,42 @@ describe('"Capture task"', () => {
     expect(third!.events).toHaveLength(1);
     expect(third).toMatchObject({ handling: 'todo' });
     expect(third!.task_id).not.toBe(first!.task_id);
+  });
+});
+
+describe('useHandling', () => {
+  it("takes only the answer of the current organization's current read", async () => {
+    const t = await taskWorld();
+    setConfig(t.store, ON);
+    const OTHER = '0190f000-0000-7000-8000-0000000000f2';
+    const pending: Record<string, (value: unknown) => void> = {};
+    for (const org of [t.org, OTHER]) {
+      t.client.on(`GET /v1/orgs/${org}/task-handling`, () => new Promise((resolve) => (pending[org] = resolve)));
+    }
+    const app = { store: t.store, tasks: t.context } as never;
+    const { result, rerender, unmount } = renderHook(({ org }: { org: string }) => useHandling(org), {
+      initialProps: { org: t.org },
+      wrapper: ({ children }) => (
+        <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+          {children}
+        </AppEnvProvider>
+      ),
+    });
+    expect(result.current).toMatchObject({ on: true, value: null, picked: false, failed: null });
+    // another organization before the first answer: the late answer of the first is not taken
+    rerender({ org: OTHER });
+    await waitFor(() => expect(pending[OTHER]).toBeDefined());
+    await act(async () => pending[t.org]!(setting({}, { default_handling: 'todo' })));
+    expect(result.current.value).toBeNull();
+    await act(async () => pending[OTHER]!(setting({}, { default_handling: 'orchestrator' })));
+    expect(result.current.value).toBe('orchestrator');
+    // back to the first organization: its answer read for the other one does not count, it is read again
+    rerender({ org: t.org });
+    expect(result.current.value).toBeNull();
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/task-handling`)).toHaveLength(2));
+    // an answer after the form is gone changes nothing
+    unmount();
+    await act(async () => pending[t.org]!(setting()));
   });
 });
 
