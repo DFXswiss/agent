@@ -6432,6 +6432,54 @@
         0,
         1
       ]
+    },
+    {
+      "text": "task IN childrenOf(#3)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "in",
+        "list": {
+          "fn": "childrenOf",
+          "args": [
+            {
+              "number": 3
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        5
+      ]
+    },
+    {
+      "text": "task NOT IN childrenOf(#6)",
+      "tz": "UTC",
+      "where": {
+        "field": "task",
+        "op": "not_in",
+        "list": {
+          "fn": "childrenOf",
+          "args": [
+            {
+              "number": 6
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        7
+      ]
     }
   ],
   "orders": [

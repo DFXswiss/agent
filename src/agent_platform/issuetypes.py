@@ -36,6 +36,7 @@ from urllib.parse import urlencode
 
 from agent_platform import taskkeys, work
 from agent_platform.account import Account, unverified
+from agent_platform.agentnames import handle
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
@@ -335,6 +336,18 @@ def _task_row(account: Account, task: str) -> dict[str, Any]:
     return answer
 
 
+def _named(keys: taskkeys.Keys, org: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    """How every task object of these commands names its task: the ID, the number with its handle `#<number>`
+    (`agent_platform.agentnames.handle`) and the key beside it (`taskkeys.Keys.of`)."""
+    number = row.get("number")
+    return {
+        "task_id": row.get("task_id"),
+        "number": number if handle(number) is not None else None,
+        "handle": handle(number),
+        **keys.of(org, row),
+    }
+
+
 def task_hierarchy(
     account: Account, task: str, *, kind: str | None, parent: str | None, color: str | None
 ) -> dict[str, Any]:
@@ -355,7 +368,7 @@ def task_hierarchy(
         raise invalid("nothing_to_change")
     answer = _call(account, "PUT", f"/v1/tasks/{segment(uuid_argument(task))}/fields", body)
     found = _object(answer.get("task"))
-    return {"task": {**found, **taskkeys.Keys(account).of(org, found)}}
+    return {"task": {**found, **_named(taskkeys.Keys(account), org, found)}}
 
 
 def task_children(account: Account, task: str) -> dict[str, Any]:
@@ -373,28 +386,23 @@ def task_children(account: Account, task: str) -> dict[str, Any]:
         for child in page.get("tasks") or []:
             if isinstance(child, dict):
                 children.append(
-                    {
-                        "task_id": child.get("task_id"),
-                        "number": child.get("number"),
-                        "handle": f"#{child['number']}" if isinstance(child.get("number"), int) else None,
-                        **keys.of(org, child),
-                        "issue_type": child.get("issue_type"),
-                        "status": child.get("status"),
-                    }
+                    {**_named(keys, org, child), "issue_type": child.get("issue_type"), "status": child.get("status")}
                 )
         before = page.get("next_before")
         if not isinstance(before, str):
             break
     reader = answer.get("reader")
     progress = reader.get("children") if isinstance(reader, dict) else None
-    return {"task_id": row["task_id"], **keys.of(org, row), "children": children, "progress": progress}
+    return {"task": _named(keys, org, row), "children": children, "progress": progress}
 
 
 def task_key(account: Account, key: str, org: str | None = None) -> dict[str, Any]:
-    """`task key` (module docstring)."""
+    """`task key` (module docstring): the task with its handle and its current key (`key`; a former key it is named
+    by answers the current one) and the key as it was asked (`asked`)."""
     task = taskkeys.resolve(account, key, org)
     row = _object(_task_row(account, task).get("task"))
-    return {"key": key, "task_id": task, "wg_id": row.get("wg_id"), "org_id": row.get("org_id")}
+    named = _named(taskkeys.Keys(account), str(row.get("org_id")), row)
+    return {"asked": key, "task": {**named, "wg_id": row.get("wg_id"), "org_id": row.get("org_id")}}
 
 
 # --- the commands ---
@@ -498,7 +506,7 @@ def register(tree: Tree) -> None:
         lambda account, args, _context: topic_keys_start(account, args.org, args.topic, args.adopt, args.apply),
         "start the keys of a topic, adopting an existing number list (admins)",
         writes=True,
-        example="agent-platform topic keys-start --org <org_id> --topic <topic_id> --adopt Key",
+        example="agent-platform topic keys-start --org <org_id> --topic <topic_id>",
         words="schlüssel starten nummern übernehmen keys start adopt numbers",
         then="agent-platform topic key --org <org_id> --topic <topic_id>",
     )

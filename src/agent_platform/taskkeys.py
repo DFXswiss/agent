@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from agent_platform import work
 from agent_platform.account import Account
@@ -36,15 +36,23 @@ from agent_runner.crypto.log.state import ORG
 
 KIND = "topic.key"
 PREFIX_RE = re.compile(r"[A-Z][A-Z0-9]{0,9}")
-KEY_RE = re.compile(r"([A-Z][A-Z0-9]{0,9})-([1-9][0-9]{0,15})")
+KEY_RE = re.compile(r"([A-Z][A-Z0-9]{0,9})-([0-9]{1,16})")
+"""A key as the grammar of the query language writes it (ADR-906 section 6: `upper {upper | digit} "-" digit
+{digit}`): leading zeros are taken (`SEC-012` names the number 12, as an adopted number list writes them); the number
+is 1 to 2^53 - 1 (`is_key`)."""
 FORMER_MAX = 10
 TASK_OPTIONS = ("task", "parent")
-"""The options of the commands that name one task (`--task`, `--parent`): each takes a key as well as an ID."""
+"""The options that name a task wherever a command has them (`--task`, `--parent`): each takes a key as well as an
+ID, also as a repeated option (a list of values)."""
+COMMAND_TASK_OPTIONS: Mapping[tuple[str, str], tuple[str, ...]] = {("task", "link"): ("to",)}
+"""Options that name a task in one command only (`task link --to`); `--to` of `task move` names a status. A test walks
+every option of the tool and fails for one that names a task and is in neither table."""
 NUMBER_MAX = 2**53 - 1
 
 
 def is_key(text: object) -> bool:
-    return isinstance(text, str) and KEY_RE.fullmatch(text) is not None and int(text.split("-")[1]) <= NUMBER_MAX
+    match = KEY_RE.fullmatch(text) if isinstance(text, str) else None
+    return match is not None and 1 <= int(match.group(2)) <= NUMBER_MAX
 
 
 def fits(body: object) -> bool:
@@ -126,10 +134,10 @@ class Keys:
 def resolve(account: Account, text: str, org: str | None = None) -> str:
     """The task a key names (module docstring); `not_found` when no organization of the caller has its prefix or the
     hub knows no task of the caller for it."""
-    match = KEY_RE.fullmatch(text)
-    if match is None:
+    if not is_key(text):
         raise PlatformError("invalid_argument", reason="key_invalid")
     work.require(account)
+    match = cast(re.Match[str], KEY_RE.fullmatch(text))  # `is_key` matched it
     prefix, number = match.group(1), int(match.group(2))
     orgs = [org] if org is not None else [str(item["org_id"]) for item in account.me().get("orgs", [])]
     for candidate in orgs:
@@ -147,9 +155,21 @@ def resolve(account: Account, text: str, org: str | None = None) -> str:
     raise PlatformError("not_found", reason="key_unknown")
 
 
+def task_options(args: Any) -> tuple[str, ...]:
+    """The options of the parsed command that name a task: `TASK_OPTIONS` and those of `COMMAND_TASK_OPTIONS` for the
+    command (its group and name, as the parser keeps them in `command` and `<group>_command`)."""
+    group = getattr(args, "command", None)
+    name = getattr(args, f"{group}_command", None) if isinstance(group, str) else None
+    return (*TASK_OPTIONS, *COMMAND_TASK_OPTIONS.get((str(group), str(name)), ()))
+
+
 def accept(account: Account, args: Any) -> None:
-    """Every option of `TASK_OPTIONS` the command has whose value is a key holds the task's ID afterwards."""
-    for option in TASK_OPTIONS:
+    """Every option that names a task (`task_options`) whose value is a key - or holds keys, for a repeated option -
+    holds the task's ID afterwards."""
+    org = getattr(args, "org", None)
+    for option in task_options(args):
         value = getattr(args, option, None)
-        if is_key(value):
-            setattr(args, option, resolve(account, str(value), getattr(args, "org", None)))
+        if isinstance(value, list):
+            setattr(args, option, [resolve(account, item, org) if is_key(item) else item for item in value])
+        elif is_key(value):
+            setattr(args, option, resolve(account, str(value), org))

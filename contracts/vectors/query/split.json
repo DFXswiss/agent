@@ -2289,6 +2289,53 @@
         "code": "function_args",
         "name": "watchedBy"
       }
+    },
+    {
+      "text": "task IN childrenOf(#12) AND title ~ x",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "childrenOf",
+                "args": [
+                  {
+                    "number": 12
+                  }
+                ]
+              }
+            },
+            {
+              "field": "title",
+              "op": "~",
+              "value": "x"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "childrenOf",
+            "args": [
+              {
+                "number": 12
+              }
+            ]
+          }
+        }
+      },
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "x"
+      },
+      "client_order": []
     }
   ],
   "values": [

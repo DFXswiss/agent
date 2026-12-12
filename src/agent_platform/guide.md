@@ -497,7 +497,7 @@ agent-platform type list --org <org_id>                               # built-in
 agent-platform type save --org <org_id> --level standard --icon feature --name Feature   # admins; --type <id> changes one
 agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
 agent-platform type unarchive --org <org_id> --type <type_id>
-agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,Feature,-task   # admins; - hides one
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
 agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
 agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
 agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
