@@ -583,8 +583,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
   and the hour of the change and the one after it name the zone's offset in their label. The chart of §9.1 in its bar
   form: short numbers on the value axis ("2B"), the tooltip with the hour (its start with the date, and its
-  end) and the exact value of each line under the mouse, and on the keyboard – the chart takes the focus, the arrow
-  keys, Page Up and Page Down (a day), Home and End choose a bar, its tooltip shows and is read out (a live region) –, a
+  end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
+  the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
+  end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
   sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
   first (at most 360 rows, §9.1: for 30 and
   90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the

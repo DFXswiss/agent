@@ -14,14 +14,14 @@
 // the room of its label (`tickSpace`), so labels never overlap; the value axis is as wide as its widest label
 // (`yAxisSize`), so no label is cut. A bar chart (`ChartProps.bars`, `bars.ts`) draws filled
 // bars from each point on up to the end of the last one, several series stacked (`stacked`; the tooltip names
-// each series' own value), its tooltip names the bar the cursor is in, its time axis may be the one of the chart above it
-// (`ChartProps.axis`), and it takes the
-// focus: the arrow keys, Page Up and Page Down (a day), Home and End choose a bar, whose tooltip shows and is read out
+// each series' own value), its tooltip names the bar the cursor is in (none beside the bars), its time axis may be the
+// one of the chart above it (`ChartProps.axis`), and it takes the focus: the arrow keys, Page Up and Page Down (a day),
+// Home and End choose a bar on the time axis (`shownBars`), whose tooltip shows and is read out
 // (a live region); a click that focuses it leaves the cursor to the mouse.
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
-import { barIndex, barKey, barRange, stacked } from './bars';
+import { barAt, barIndex, barKey, barRange, shownBars, stacked } from './bars';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
 import { type ChartAxis, colorOf, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from './types';
 
@@ -48,8 +48,16 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
           return;
         }
         // in the preview the step the cursor is in (a value holds until the next point), in a bar chart the bar it is
-        // in, else the nearest point
-        const index = pointIndex(plot.data[0], plot.posToVal(plot.cursor.left!, 'x'), props, closest);
+        // in (none beside the bars, on an axis shared with the chart above), else the nearest point
+        const at = plot.posToVal(plot.cursor.left!, 'x');
+        const index =
+          props.bars === undefined
+            ? stepIndex(plot.data[0], at, props.preview, closest)
+            : barAt(plot.data[0], at, props.bars);
+        if (index === null) {
+          tooltip.hidden = true;
+          return;
+        }
         const seconds = plot.data[0][index]!;
         const lines = [pointTime(seconds, props.preview, props.formatTime(seconds))];
         props.data.series.forEach((series, position) => {
@@ -126,7 +134,10 @@ const legendPlugin: uPlot.Plugin = {
       });
     },
     setSeries: (plot, index, { show }) => {
-      if (index !== null && index % 2 === 1 && show !== undefined) plot.setSeries(index + 1, { show });
+      if (index === null || show === undefined) return;
+      if (index % 2 === 1) plot.setSeries(index + 1, { show });
+      // a foreseen part set on its own (uPlot's isolation sets every series in turn) follows its series again
+      else if (index > 0 && plot.series[index - 1]!.show !== show) plot.setSeries(index, { show: !show });
     },
   },
 };
@@ -379,21 +390,34 @@ export default function UPlotChart(props: ChartProps) {
   // a bar chart: the chart takes the focus, the arrow keys (Home, End) choose a bar, and its tooltip – its time and
   // value – shows as it does under the mouse and is read out (the live region; a bar under the mouse is not read
   // out); leaving the chart hides it
+  // the bars on the time axis (`shownBars`): on an axis shared with the chart above the first and the last can be
+  // cut or lie beside it; the keys choose among the shown ones, the cursor stands in the middle of the shown part
+  const axisOf = (x: ArrayLike<number>): [number, number] =>
+    xRange(latest.current.preview, x[0]!, x[x.length - 1]!, bars, latest.current.axis);
+  // without points the axis has no bars and none is shown
+  const shown = (): [number, number] | null => {
+    const x = built.current!.data[0];
+    return shownBars(x, ...axisOf(x), bars);
+  };
   const show = (index: number) => {
     const plot = built.current!;
     const x = plot.data[0];
+    const [min, max] = axisOf(x);
     chosen.current = index;
     plot.setCursor({
-      left: plot.valToPos(x[index]! + bars / 2, 'x'),
+      left: plot.valToPos((Math.max(x[index]!, min) + Math.min(x[index]! + bars, max)) / 2, 'x'),
       top: plot.bbox.height / uPlot.pxRatio / 2,
     });
     live.current!.textContent = plot.over.querySelector('[role="tooltip"]')!.textContent;
   };
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
-    const next = barKey(event.key, chosen.current, built.current!.data[0].length);
+    const range = shown();
+    if (range === null) return;
+    const [first, last] = range;
+    const next = barKey(event.key, chosen.current === null ? null : chosen.current - first, last - first + 1);
     if (next === null) return;
     event.preventDefault();
-    show(next);
+    show(first + next);
   };
   return (
     <div
@@ -409,7 +433,8 @@ export default function UPlotChart(props: ChartProps) {
         pointer.current = true;
       }}
       onFocus={() => {
-        if (!pointer.current) show(built.current!.data[0].length - 1);
+        const range = shown();
+        if (!pointer.current && range !== null) show(range[1]);
         pointer.current = false;
       }}
       onBlur={() => {

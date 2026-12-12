@@ -400,14 +400,21 @@ describe('what the chart draws and names', () => {
     hooks(2).ready!({ root });
     expect([...root.querySelectorAll('.u-series')].map((entry) => entry.textContent)).toEqual(['a', 'b']);
     const set: unknown[] = [];
-    const plot = { setSeries: (index: number, options: unknown) => set.push([index, options]) };
+    // the shown state of each series after the change (uPlot sets it before it calls the hook)
+    const series = [{}, { show: false }, { show: false }, { show: true }, { show: true }];
+    const plot = { series, setSeries: (index: number, options: unknown) => set.push([index, options]) };
     const changed = hooks(2).setSeries as unknown as (plot: unknown, index: number | null, options: object) => void;
     changed(plot, 1, { show: false });
-    // the foreseen part itself, a focus and no series change nothing further
+    // the foreseen part set as its series is, a focus and no series change nothing further
     changed(plot, 2, { show: false });
     changed(plot, 3, { focus: true });
     changed(plot, null, { show: true });
     expect(set).toEqual([[2, { show: false }]]);
+    // uPlot's isolation (Ctrl or Cmd and a click) sets every series in turn: a foreseen part set apart from its series
+    // follows it again, so the isolated line keeps its preview
+    set.length = 0;
+    changed(plot, 4, { show: false });
+    expect(set).toEqual([[4, { show: true }]]);
     // without a preview every entry is a series of its own
     view.rerender(<UPlotChart {...props(data([0, 60]))} />);
     const plain = plots.at(-1)!.options as unknown as Options;

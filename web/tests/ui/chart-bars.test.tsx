@@ -6,7 +6,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChartData } from '../../src/core/monitoring/series';
-import { BAR_PAGE, barIndex, barKey, barRange, sparkBars, stacked } from '../../src/ui/charts/bars';
+import { BAR_PAGE, barAt, barIndex, barKey, barRange, shownBars, sparkBars, stacked } from '../../src/ui/charts/bars';
 import { Sparkline } from '../../src/ui/charts/Sparkline';
 import type { ChartProps } from '../../src/ui/charts/types';
 import UPlotChart, { aligned, pointIndex, xRange } from '../../src/ui/charts/UPlotChart';
@@ -98,6 +98,14 @@ describe('the parts of a bar chart', () => {
     expect(xRange(undefined, 0, 7200, 3600, { span: [5, 6] })).toEqual([5, 6]);
     // in the right half of a bar the nearest point is the next bar's: the bar it is in counts
     expect(barIndex(DATA.x, 3000, 1)).toBe(0);
+    // where no bar is, none: before the first and after the end of the last
+    expect(barAt(DATA.x, 3000, 3600)).toBe(0);
+    expect(barAt(DATA.x, -1, 3600)).toBeNull();
+    expect(barAt(DATA.x, 10_800, 3600)).toBeNull();
+    // the bars on an axis: a bar cut by an end counts, one beside the axis does not
+    expect(shownBars(DATA.x, 1800, 9000, 3600)).toEqual([0, 2]);
+    expect(shownBars(DATA.x, 3600, 7200, 3600)).toEqual([1, 1]);
+    expect(shownBars(DATA.x, 20_000, 30_000, 3600)).toBeNull();
     expect(barIndex(DATA.x, 3600, 0)).toBe(1);
     expect(barIndex(DATA.x, 99_999, 0)).toBe(2);
     expect(barIndex(DATA.x, -5, 0)).toBe(0);
@@ -203,6 +211,40 @@ describe('the bars of several series', () => {
 });
 
 describe('the uPlot chart as bars', () => {
+  it('on a time axis shared with the chart above: no tooltip beside the bars, the keys choose a shown bar', () => {
+    plots.length = 0;
+    render(<UPlotChart {...props({ axis: { span: [4000, 9000] } })} />);
+    const [record] = plots as [(typeof plots)[number]];
+    const tooltip = record.over.querySelector('[role="tooltip"]') as HTMLDivElement;
+    const setCursor = (left: number) =>
+      act(() => (record.plot as { setCursor: (cursor: object) => void }).setCursor({ left, top: 50 }));
+    // the mouse right of the last bar's end: no bar, no tooltip
+    setCursor(1100);
+    expect(tooltip.hidden).toBe(true);
+    setCursor(800);
+    expect(tooltip.textContent).toBe('hour 7200\nTokens: 37 tokens');
+    // the first bar lies before the axis: the newest is cut by its end, Home chooses the second; each in the middle of
+    // its shown part
+    const chart = screen.getByRole('group', { name: 'Token use per hour' });
+    act(() => chart.focus());
+    expect(record.cursors.at(-1)).toEqual({ left: (7200 + 9000) / 2 / 10, top: 75 });
+    fireEvent.keyDown(chart, { key: 'Home' });
+    expect(record.cursors.at(-1)).toEqual({ left: (4000 + 7200) / 2 / 10, top: 75 });
+    expect(screen.getByTestId('monitoring.chart.live')).toHaveTextContent('hour 3600 Tokens: 0 tokens');
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+    expect(record.cursors.at(-1)).toEqual({ left: (4000 + 7200) / 2 / 10, top: 75 });
+  });
+
+  it('on an axis beside every bar: the keys choose nothing', () => {
+    plots.length = 0;
+    render(<UPlotChart {...props({ axis: { span: [20_000, 30_000] } })} />);
+    const [record] = plots as [(typeof plots)[number]];
+    const chart = screen.getByRole('group', { name: 'Token use per hour' });
+    act(() => chart.focus());
+    expect(fireEvent.keyDown(chart, { key: 'Home' })).toBe(true);
+    expect(record.cursors).toEqual([]);
+  });
+
   it('draws filled bars, its tooltip names the bar under the cursor', () => {
     plots.length = 0;
     render(<UPlotChart {...props()} />);
