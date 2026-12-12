@@ -15,7 +15,7 @@ import { historyRange } from '../../src/core/subscriptions/summary';
 import { workspaceHoursTarget } from '../../src/core/subscriptions/workspace-hours';
 import { WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
-import { PEOPLE_PAGE, TokenUseChart } from '../../src/ui/subscriptions/WorkspaceHoursChart';
+import { PEOPLE_PAGE, TokenUseChart, useTokenUse } from '../../src/ui/subscriptions/WorkspaceHoursChart';
 import { CONFIG } from '../core/account/hub';
 import { credWorld, type CredWorld } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
@@ -334,5 +334,23 @@ describe('the token use per hour of the workspace', () => {
       expect(t.client.of(ROUTE(t.org))).toEqual([]);
       cleanup();
     }
+  });
+
+  it("shows the hours its page read with the list (useTokenUse): the workspace's, never also the subscriptions'", async () => {
+    const t = await world(true);
+    t.client.on(ROUTE(t.org), () => answer(t.me.id));
+    const range = historyRange('24h');
+    function Page() {
+      const use = useTokenUse(range);
+      return <TokenUseChart range={range} onRange={() => undefined} hours={use.hours} workspace={use.workspace} />;
+    }
+    mount(t, [{ path: '/subscriptions', element: <Page /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(section).toHaveAttribute('data-scope', 'workspace');
+    expect(await within(section).findByTestId('subscriptions.hours.total')).toHaveTextContent('1.3K');
+    // one read of the page, none of the chart itself and none of the listed subscriptions' hours
+    expect(t.client.of(ROUTE(t.org))).toHaveLength(1);
+    expect(t.client.of('GET /v1/me/subscriptions/usage/hours')).toEqual([]);
+    cleanup();
   });
 });
