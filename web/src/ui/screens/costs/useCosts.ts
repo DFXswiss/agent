@@ -6,7 +6,12 @@
 // becomes visible again and after the live channel reconnects. An answer is held only by the page that shows it and
 // only for the request it was read for: one that arrives after the period changed or the page was left is dropped;
 // nothing is kept between two visits (CONTRIBUTING.md "The frontend shows what the database holds").
-import { useEffect, useRef, useState } from 'react';
+//
+// The order of the answers is safe by construction (`reduce`): every read of a page - its first page, an automatic
+// re-read, "Reload", a further page - takes the next number of one counter of the page; a change of the request or
+// "Reload" starts a new generation (the number of its first read). An answer or a failure is applied only when it is
+// the newest of its kind in the current generation; a further page only while it is the one on its way.
+import { useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../../core/calm/query';
 import {
@@ -126,14 +131,116 @@ const failed = (failure: Failure | null): Pick<CostRead<unknown>, 'error' | 'ref
   refused: failure?.refused ?? null,
 });
 
-/** A value of the request `key` (an answer, or the code of a failed read). */
-interface Keyed<T> {
-  readonly key: string;
-  readonly value: T;
+/** What a page holds of its reads: one generation, the reads of one request since its start or its last "Reload". */
+interface Reads<T> {
+  /** The request of the generation, null while none is asked. */
+  readonly target: string | null;
+  /** The number of the generation's first read. */
+  readonly generation: number;
+  /** The number of the newest first-page read applied in the generation (0: none yet). */
+  readonly applied: number;
+  /** The number of the newest further page asked for in the generation (0: none). */
+  readonly asked: number;
+  /** The number of the further page on its way, null while none is. */
+  readonly busy: number | null;
+  /** Whether the page holds further pages the viewer asked for. */
+  readonly paged: boolean;
+  readonly value: T | null;
+  readonly error: Failure | null;
 }
 
-const ofKey = <T>(found: Keyed<T> | null, key: string | null): T | null =>
-  found !== null && found.key === key ? found.value : null;
+/** An answer of the hub, or the failure of its read. */
+type Result<T> = { readonly value: T } | { readonly failure: Failure };
+
+type Action<T> =
+  /** A new generation for `target`; `keep`: the value of the same request stays shown until the new one is read. */
+  | { readonly kind: 'start'; readonly generation: number; readonly target: string | null; readonly keep: boolean }
+  /** The first page read `n` of `generation` (the first read of it, an automatic re-read). */
+  | { readonly kind: 'first'; readonly generation: number; readonly n: number; readonly result: Result<T> }
+  /** "Load more": the further page `n` is asked for. */
+  | { readonly kind: 'ask'; readonly n: number }
+  /** The further page `n`, as the change of the pages it brings. */
+  | { readonly kind: 'more'; readonly n: number; readonly result: Result<(pages: T) => T> };
+
+const NOTHING: Reads<never> = {
+  target: null,
+  generation: 0,
+  applied: 0,
+  asked: 0,
+  busy: null,
+  paged: false,
+  value: null,
+  error: null,
+};
+
+/** The one place where an answer meets the page (module comment). */
+function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
+  switch (action.kind) {
+    case 'start':
+      return {
+        ...NOTHING,
+        target: action.target,
+        generation: action.generation,
+        value: action.keep && action.target === state.target ? state.value : null,
+      };
+    case 'first':
+      // only the newest read of the current generation that is newer than the viewer's last "Load more" (an older one
+      // would replace the list the viewer asked to extend)
+      if (action.generation !== state.generation || action.n <= state.applied || action.n <= state.asked) return state;
+      return 'value' in action.result
+        ? { ...state, applied: action.n, value: action.result.value, error: null }
+        : { ...state, applied: action.n, error: action.result.failure };
+    case 'ask':
+      return { ...state, asked: action.n, busy: action.n };
+    case 'more':
+      // only the further page on its way: a new generation ends it, and while it is on its way the list does not change
+      // (no first page is applied or read), so it continues the cursor it was asked for
+      if (action.n !== state.busy) return state;
+      return 'value' in action.result
+        ? // "Load more" is offered only once the first page was read
+          { ...state, busy: null, paged: true, value: action.result.value(state.value!) }
+        : { ...state, busy: null, error: action.result.failure };
+  }
+}
+
+type Context = Parameters<typeof readPerson>[0];
+
+/** The reads of one page (module comment): their state, and the first page read on every start of a generation (a
+ *  visit, a change of the request, "Reload" - a new `round`), then again on each call of the answered `again` while the
+ *  page shows that request. The generation starts before the page is painted: no figure of the former request is
+ *  shown with the new one. `keep`: the value of the same request stays shown until the new one is read. */
+function useReads<T>(
+  context: Context,
+  target: string | null,
+  round: number,
+  keep: boolean,
+  read: (context: Context, target: string) => Promise<T>,
+) {
+  const [state, dispatch] = useReducer(reduce<T>, NOTHING);
+  // the one counter of the page's reads
+  const counter = useRef(0);
+  const again = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    const generation = (counter.current += 1);
+    dispatch({ kind: 'start', generation, target, keep });
+    if (target === null) return;
+    const first = (n: number) =>
+      void read(context, target).then(
+        (value) => dispatch({ kind: 'first', generation, n, result: { value } }),
+        (failure: unknown) => dispatch({ kind: 'first', generation, n, result: { failure: failureOf(failure) } }),
+      );
+    first(generation);
+    again.current = () => first((counter.current += 1));
+    return () => {
+      again.current = null;
+    };
+  }, [context, target, round, keep, read]);
+  return { state, dispatch, number: () => (counter.current += 1), again: () => again.current?.() };
+}
+
+/** The first page of a person (`useCostPerson`). */
+const readFirstPage = (context: Context, target: string): Promise<Pages> =>
+  readPerson(context, target).then((first) => ({ first, tasks: first.tasks, next: first.next }));
 
 /** The overview of `org` for `query` (`scope`: the first rows of each list, every person or every task). */
 export function useCostOverview(
@@ -145,36 +252,11 @@ export function useCostOverview(
   const { app } = useAppEnv();
   // the request is the key of everything read for it (the period and the hub's order of the list)
   const target = query === null ? null : overviewTarget(org, query, scope, sort);
-  const [found, setFound] = useState<Keyed<CostOverview> | null>(null);
-  const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [round, setRound] = useState(0);
-  // the read of the current request, for `useFreshReload`; none while no request is asked or after the page was left
-  const again = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    if (target === null) return;
-    let live = true;
-    const read = () =>
-      void readOverview(app.tasks, target).then(
-        (value) => {
-          if (!live) return;
-          setFound({ key: target, value });
-          setError(null);
-        },
-        (failure: unknown) => live && setError({ key: target, value: failureOf(failure) }),
-      );
-    read();
-    again.current = read;
-    return () => {
-      live = false;
-      again.current = null;
-    };
-  }, [app, target, round]);
-  useFreshReload(app.store, () => again.current?.(), CREDIT_REFRESH_MS);
-  const reload = () => {
-    setError(null);
-    setRound(round + 1);
-  };
-  return { answer: ofKey(found, target), ...failed(ofKey(error, target)), reload };
+  // "Reload" keeps the figures of the same request shown until the new ones are read
+  const { state, again } = useReads(app.tasks, target, round, true, readOverview);
+  useFreshReload(app.store, again, CREDIT_REFRESH_MS);
+  return { answer: state.value, ...failed(state.error), reload: () => setRound((old) => old + 1) };
 }
 
 export interface PersonRead extends CostRead<PersonView> {
@@ -192,28 +274,11 @@ interface Pages {
   readonly next: string | null;
 }
 
-/** Reads the first page of a person at `target` into `setPages` (its failure into `setError`) while `live`. */
-function readFirst(
-  context: Parameters<typeof readPerson>[0],
-  target: string,
-  live: () => boolean,
-  setPages: (pages: Keyed<Pages>) => void,
-  setError: (error: Keyed<Failure> | null) => void,
-): void {
-  void readPerson(context, target).then(
-    (value) => {
-      if (!live()) return;
-      setPages({ key: target, value: { first: value, tasks: value.tasks, next: value.next } });
-      setError(null);
-    },
-    (failure: unknown) => live() && setError({ key: target, value: failureOf(failure) }),
-  );
-}
-
 /** One person's figures and tasks for `query`: the first page read as the overview is, further pages on request
- *  ("Load more" with the hub's cursor). While more than the first page is shown the page is not read again by itself
- *  (that would drop the pages the viewer asked for); a change of the period or "Reload" starts at the first page.
- *  `modelsSort`: the hub's order of the person's models (the full list of the person's models). */
+ *  ("Load more" with the hub's cursor). While a further page is on its way or more than the first page is shown the
+ *  page is not read again by itself (that would drop the pages the viewer asked for); a change of the period or
+ *  "Reload" starts at the first page. `modelsSort`: the hub's order of the person's models (the full list of the
+ *  person's models). */
 export function useCostPerson(
   org: string,
   user: string,
@@ -223,85 +288,38 @@ export function useCostPerson(
 ): PersonRead {
   const { app } = useAppEnv();
   const target = query === null ? null : personTarget(org, user, query, null, sort, modelsSort);
-  const [pages, setPages] = useState<Keyed<Pages> | null>(null);
-  const [error, setError] = useState<Keyed<Failure> | null>(null);
-  // the further page on its way: its request and the round of the first page it was asked for (`epoch`)
-  const [busy, setBusy] = useState<Keyed<object> | null>(null);
   const [round, setRound] = useState(0);
-  // a request and its "Reload": what a further page and its busy state belong to
-  const epoch = target === null ? null : `${round} ${target}`;
-  const current = ofKey(pages, target);
-  const paged = current !== null && current.tasks.length > current.first.tasks.length;
-  // the read of the first page of the current request, for `useFreshReload`; none after the page was left
-  const again = useRef<(() => void) | null>(null);
-  // whether the first page's read of `epoch` is still the current one (false after a change of the period, "Reload"
-  // or leaving the page), for a further page that answers late
-  const alive = useRef<(() => boolean) | null>(null);
-  // the first page: on every visit, change of the period and "Reload", then as `useFreshReload` says while it is the
-  // only one
-  useEffect(() => {
-    if (target === null) return;
-    let live = true;
-    const read = () => readFirst(app.tasks, target, () => live, setPages, setError);
-    read();
-    again.current = read;
-    alive.current = () => live;
-    return () => {
-      live = false;
-      again.current = null;
-    };
-  }, [app, target, round]);
+  // "Reload" starts again at the first page
+  const { state, dispatch, number, again } = useReads(app.tasks, target, round, false, readFirstPage);
   useFreshReload(
     app.store,
     () => {
-      // more than the first page shown: reading the first page again would drop the pages the viewer asked for
-      if (!paged) again.current?.();
+      // a further page on its way or shown: reading the first page again would drop the pages the viewer asked for
+      if (state.busy === null && !state.paged) again();
     },
     CREDIT_REFRESH_MS,
   );
-  const before = current?.next ?? null;
-  // the next page in the same order: a cursor belongs to the order it was read in
-  const more = query === null || before === null ? null : personTarget(org, user, query, before, sort, modelsSort);
-  // "Load more" is offered only while the hub names a further page of the period read (`hasMore`): `more` and the
-  // period's `target` are set then
+  const before = state.value?.next ?? null;
+  // "Load more" is offered only while the hub names a further page of the period read (`hasMore`): `query` and the
+  // cursor are set then; the next page in the same order (a cursor belongs to the order it was read in)
   const loadMore = () => {
-    const key = target!;
-    // "Load more" is offered only once the first page was read: its read set `alive`
-    const live = alive.current!;
-    const request = {};
-    setBusy({ key: epoch!, value: request });
-    // the busy state ends with its own request only: a later "Load more" keeps its own
-    const done = () => setBusy((old) => (old?.value === request ? null : old));
-    void readPerson(app.tasks, more!).then(
-      (value) => {
-        // a page of another period, or one whose place was already filled, is dropped
-        setPages((old) =>
-          old === null || old.key !== key || old.value.next !== before
-            ? old
-            : { key, value: { ...old.value, tasks: [...old.value.tasks, ...value.tasks], next: value.next } },
-        );
-        done();
+    const n = number();
+    dispatch({ kind: 'ask', n });
+    void readPerson(app.tasks, personTarget(org, user, query!, before, sort, modelsSort)).then(
+      (page) => {
+        const append = (old: Pages): Pages => ({ ...old, tasks: [...old.tasks, ...page.tasks], next: page.next });
+        dispatch({ kind: 'more', n, result: { value: append } });
       },
-      (failure: unknown) => {
-        // a failure after a change of the period or "Reload" neither shows over the new first page nor replaces the
-        // failure of the current request
-        if (live()) setError({ key, value: failureOf(failure) });
-        done();
-      },
+      (failure: unknown) => dispatch({ kind: 'more', n, result: { failure: failureOf(failure) } }),
     );
   };
-  const reload = () => {
-    setError(null);
-    setPages(null);
-    setRound(round + 1);
-  };
   return {
-    answer: current?.first ?? null,
-    tasks: current?.tasks ?? [],
+    answer: state.value?.first ?? null,
+    tasks: state.value?.tasks ?? [],
     hasMore: before !== null,
-    loadingMore: ofKey(busy, epoch) !== null,
+    loadingMore: state.busy !== null,
     loadMore,
-    ...failed(ofKey(error, target)),
-    reload,
+    ...failed(state.error),
+    reload: () => setRound((old) => old + 1),
   };
 }

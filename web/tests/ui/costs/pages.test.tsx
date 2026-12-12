@@ -244,22 +244,28 @@ describe("one person's page", () => {
     expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
   });
 
-  it('drops a further page whose first page was read again meanwhile', async () => {
+  it('reads the first page not again by itself while a further page is on its way, and again once it failed', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    let releaseMore: (value: unknown) => void = () => undefined;
-    let firsts = 0;
-    open(`${COSTS}/people/${BOB}`, (target) => {
-      if (paramsOf(target).before === 'c2') return new Promise((resolve) => (releaseMore = resolve));
-      firsts += 1;
-      // the second read of the first page names another cursor
-      return personAnswer(BOB, [personTask(task(1), firsts, true)], firsts === 1 ? 'c2' : 'c3');
+    let failMore: (failure: unknown) => void = () => undefined;
+    let calls = 0;
+    const { targets, store } = open(`${COSTS}/people/${BOB}`, (target) => {
+      calls += 1;
+      if (paramsOf(target).before === 'c2') return new Promise((_, reject) => (failMore = reject));
+      return personAnswer(BOB, [personTask(task(1), calls, true)], 'c2');
     });
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    // its first page stays as the viewer asked to extend it: not on the interval, not when visible, not on a reconnect
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
-    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #2'));
-    await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 9, true)], null)));
-    expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
+    act(() => showPage('visible'));
+    act(() => reconnect(store));
+    expect(targets()).toHaveLength(2);
+    await act(async () => failMore(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'unavailable');
+    // nothing on its way and only the first page shown: read again as before, the failure gone with the new answer
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #3'));
+    expect(screen.queryByTestId('costs.failed')).toBeNull();
   });
 
   it('drops a further page that arrives after "Reload"', async () => {
