@@ -75,8 +75,9 @@ the operations, the runs and the wakes) in pull request #949
 - **Contract of a run** (`contracts/monitor/run.json`):
   - **Input**, as a JSON object on stdin: `{run_id, task_id, started_at, last_ok_at|null, state}`, where `state` is the
     `state` the previous successful run returned, else `null`.
-  - **Door to the platform**: a Unix socket whose path is in `AGENT_MONITOR_SOCKET`, speaking one JSON request per
-    line, `{"type": "dfx.debug" | "loki.query", "params": {…}}`. The answer is `{"ok": true, "result": …}` or
+  - **Door to the platform**: a Unix socket whose path is in `AGENT_MONITOR_SOCKET` (the only socket the check
+    reaches: its unit has no network and an empty `/run` but for its own run directory, §3), speaking one JSON request
+    per line, `{"type": "dfx.debug" | "loki.query", "params": {…}}`. The answer is `{"ok": true, "result": …}` or
     `{"ok": false, "code", "message"}`, exactly as a session gets them. A small helper `agent_monitor.py` in the golden
     wraps it.
   - **Output**, as one JSON object on stdout:
@@ -115,10 +116,19 @@ the operations, the runs and the wakes) in pull request #949
   (§5). The guest runs the check in a transient unit as a user of its own per run (systemd's `DynamicUser`, so no
   two runs in a VM share a UID, and `ProtectProc=invisible` hides every other run's processes, environment and
   root): no network, no workspace, its private `/tmp` as the only writable place, the run directory below
-  `/run/agent-monitor` with its script and its socket read-only and no other run's directory (an empty read-only file
-  system over `/run/agent-monitor` with only its own directory bound in; the parent is root's alone), the cgroup bounds
+  `/run/agent-monitor` with its script and its socket read-only and no other run's directory, the cgroup bounds
   of a work VM command, and the time limit of the order. So one run can neither see nor connect to another run's
-  socket nor read its script. Each request on the socket
+  socket nor read its script. The unit reuses the session unit's decision on `/run` instead of a rule of its own
+  (`sandbox/unit.py`, `EMPTY_RUN` and `HIDDEN_RUN_SOCKETS`, shared by both units): an empty read-only `/run` (ATS-03 /
+  [ADR-045](045-final-attack-gate-hardening.md)) with only the run's own directory bound in, and the system bus,
+  systemd's private socket and the transient unit files hidden (SBX-02 no. 24). A check therefore reads no transient
+  unit file - whose environment carries other sessions' tokens -, reaches neither the system bus nor the journal, and
+  cannot resolve a name through the resolver's socket past its private network. It also gets the session unit's kernel
+  and system-call hardening (`ProcSubset=pid`, `ProtectKernelLogs`, `ProtectClock`, `ProtectHostname`,
+  `RestrictNamespaces`, `PrivateIPC`, the session's `SystemCallFilter` with `bind` and `listen` refused), only Unix
+  sockets in a network namespace of its own (no abstract socket of the guest), and a `/dev/shm` of its own (without
+  it `PrivateDevices` leaves the guest's in the unit). A Linux test runs such a check under the real systemd and finds
+  none of it while its own door answers. Each request on the socket
   becomes an operation of the task's main session (acting user: the person who chose the mode, for the audit only,
   ADR-636) and goes through the ordinary pipeline: the guest's control process journals it like the session's own
   `request_operation` with the one field `origin: "monitor"` (which the session's tools cannot set: `pending.create`

@@ -20,11 +20,14 @@ are those of the contract ``contracts/monitor/run.json`` (ADR-820 section 3: a f
      ``timeout``. Every request that became an operation counts (``operations`` of the report).
   3. **The check** runs in a transient unit (``Sandbox``) as a user of its own: a dynamic user of systemd
      (``DynamicUser``, named per run by ``user_name``), so two runs in the VM never share a UID - with
-     ``ProtectProc=invisible`` no run sees another run's processes, their environment or their root. ``RUN_ROOT`` is
-     an empty read-only file system in the unit with only the run's own directory bound into it (read-only: the
-     script and the door), so no run sees another run's directory or socket. No network (``PrivateNetwork``), no
-     workspace (the sessions' directories and the guest's sockets are inaccessible), its private ``/tmp`` as its only
-     writable place (also its ``HOME``), the cgroup bounds of a session command (``sandbox.unit.RESOURCES``) and the
+     ``ProtectProc=invisible`` no run sees another run's processes, their environment or their root. ``/run`` (and so
+     ``RUN_ROOT``) is an empty read-only file system in the unit with only the run's own directory bound into it
+     (read-only: the script and the door), the decision of the session unit (``sandbox.unit.EMPTY_RUN``, ATS-03 /
+     ADR-045, with ``sandbox.unit.HIDDEN_RUN_SOCKETS``): no run sees another run's directory or socket, the transient
+     unit files with the sessions' tokens, the system bus, the resolver or the journal. No network
+     (``PrivateNetwork``), no workspace (the sessions' directories and the guest's sockets are inaccessible), its
+     private ``/tmp`` as its only writable place (also its ``HOME``), the session's kernel and system-call hardening,
+     the cgroup bounds of a session command (``sandbox.unit.RESOURCES``) and the
      run's time limit (``RuntimeMaxSec``). Its input on stdin is ``{run_id, task_id, started_at, last_ok_at, state}``.
   4. **Its output** (``checked``; stdout read in bytes and never held beyond ``OUTPUT_MAX + 1`` bytes - more stops
      the unit, ``bounds`` - and decoded as strict UTF-8; stderr is discarded; the unit is stopped after every run):
@@ -66,6 +69,9 @@ from agent_guest.state import Session
 USER_PREFIX = "mon"
 """The dynamic user of a run is ``mon`` and 28 hex digits of the run ID's SHA-256 (31 characters, a valid name)."""
 RUN_ROOT = "/run/agent-monitor"
+SHM = "TemporaryFileSystem=/dev/shm:rw,nosuid,nodev,noexec,mode=1777,size=64M"
+"""The check's own ``/dev/shm``: without it ``PrivateDevices`` leaves the guest's ``/dev/shm`` (and every file any
+account wrote there) visible in the unit."""
 SCRIPT_MAX = 262_144
 MAX_HITS = 50
 KEY_MAX = 200
@@ -419,27 +425,54 @@ class Sandbox:
         return dict(SYSTEM_ENV)
 
     def command(self, run_id: str, directory: str, interpreter: str, script: str, timeout_s: int) -> list[str]:
+        """The ``systemd-run`` command line of a run's unit (module docstring, step 3). Its file system and kernel
+        hardening is the session unit's wherever it applies (``sandbox.unit.properties``): the empty read-only ``/run``
+        of ATS-03 / ADR-045 (``unit.EMPTY_RUN``) with only the run's own directory bound in - no transient unit file
+        with another session's token, no system bus, no resolver, no journal - and the hidden sockets of SBX-02 no. 24
+        (``unit.HIDDEN_RUN_SOCKETS``), the session's system-call filter, and in addition no network at all."""
         program, _name = INTERPRETERS[interpreter]
         properties = [
             "DynamicUser=yes",
             f"User={user_name(run_id)}",
             f"WorkingDirectory={directory}",
             "UMask=0077",
+            # Filesystem
             "NoNewPrivileges=yes",
-            "PrivateNetwork=yes",
             "PrivateDevices=yes",
+            # PrivateDevices binds the guest's own /dev/shm into the private /dev (measured on systemd 255): a check
+            # gets one of its own instead, in RAM counted to its cgroup, as the transcription unit does (ADR-835).
+            SHM,
             "PrivateTmp=yes",
             "ProtectSystem=strict",
             "ProtectHome=yes",
+            unit.EMPTY_RUN,
             f"TemporaryFileSystem={self.root}:ro",
             f"BindReadOnlyPaths={directory}",
             f"InaccessiblePaths={unit.SESSIONS_ROOT} -/etc/agent-guest -/var/lib/agent-guest -/run/agent-guest",
+            unit.HIDDEN_RUN_SOCKETS,
+            # Kernel and processes
             "ProtectProc=invisible",
+            "ProcSubset=pid",
             "ProtectKernelTunables=yes",
             "ProtectKernelModules=yes",
+            "ProtectKernelLogs=yes",
             "ProtectControlGroups=yes",
+            "ProtectClock=yes",
+            "ProtectHostname=yes",
+            "RestrictNamespaces=yes",
             "RestrictSUIDSGID=yes",
+            "LockPersonality=yes",
+            "RestrictRealtime=yes",
+            "PrivateIPC=yes",
+            "KeyringMode=private",
             "CapabilityBoundingSet=",
+            "SystemCallArchitectures=native",
+            # System calls
+            "SystemCallFilter=@system-service",
+            f"SystemCallFilter=~{unit.DENIED_SYSCALL_SETS}",
+            f"SystemCallFilter=~{unit.REFUSED_SYSCALLS}",
+            # Network: none (its own network namespace), Unix sockets only for the door
+            "PrivateNetwork=yes",
             "RestrictAddressFamilies=AF_UNIX",
             *unit.RESOURCES,
             f"RuntimeMaxSec={timeout_s}",

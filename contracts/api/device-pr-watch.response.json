@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch.response.json",
   "title": "GET /v1/device/pr-watch response",
-  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; the least recently reported first, never reported before all), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (those of links read with their last report first, then oldest first). contracts/changes/ADR-695.md: an item of a candidate link for auto-merge carries auto_merge (absent otherwise).",
+  "description": "Body of a successful response to GET /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the links of open tasks whose newest main session is on the calling device, in the workgroups it serves (any origin, with a sealed body and no final outcome; the least recently reported first, never reported before all), with that session, the stored state and the conflict its session was told of; and the conflict notices that wait for a live newest main session on the device (those of links read with their last report first, then oldest first). contracts/changes/ADR-695.md: an item of a candidate link for auto-merge, and of a link whose auto-merge outcome is pending, carries auto_merge (absent otherwise).",
   "type": "object",
   "properties": {
     "items": {

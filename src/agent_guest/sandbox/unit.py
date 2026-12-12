@@ -85,6 +85,17 @@ DENIED_SYSCALL_SETS = "@privileged @mount @debug @module @reboot @swap @obsolete
 # program that probes for these calls goes on.
 REFUSED_SYSCALLS = "bind:EPERM listen:EPERM io_uring_setup:EPERM io_uring_enter:EPERM io_uring_register:EPERM"
 
+EMPTY_RUN = f"TemporaryFileSystem={RUN_DIR}:ro,nosuid,nodev,noexec,mode=0755"
+"""Beyond 05 section 4.3 (ATS-03, ADR-045): an empty, read-only ``/run`` instead of a tmpfs on one directory only; every
+unix socket below ``/run`` (the resolver's varlink API - DNS past the egress rules or a private network -, socket
+activation of root services, journald) is gone, and what a unit needs of ``/run`` is bound in by name. Shared with the
+unit of a monitor's check (``agent_guest.monitor``, ADR-940 section 3): one decision for every unit that runs code a
+session wrote."""
+HIDDEN_RUN_SOCKETS = "InaccessiblePaths=-/run/dbus/system_bus_socket -/run/systemd/private -/run/systemd/transient"
+"""Beyond the table of 05 section 4.3 (decision SBX-02 no. 24): the system bus, systemd's private socket and the
+transient unit files expose every unit's environment (other sessions' tokens); Landlock cannot refuse a UNIX connect.
+Kept next to ``EMPTY_RUN`` should a bind ever bring part of ``/run`` back; shared with the monitor's unit like it."""
+
 # Values end up in space-separated systemd lists or are parsed by systemd: plain absolute paths only.
 _PATH_RE = re.compile(r"/[A-Za-z0-9._+@/-]*")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{16,256}")
@@ -198,17 +209,13 @@ def properties(spec: SessionSpec) -> list[str]:
         "TemporaryFileSystem=/tmp:rw,noexec,nosuid,nodev,mode=1777,size=512M",
         f"TemporaryFileSystem={SESSIONS_ROOT}",
         f"BindPaths={base}",
-        # Beyond 05 section 4.3 (ATS-03, ADR-045): an empty, read-only /run instead of a tmpfs on the harness directory
-        # only; every unix socket below /run (the resolver's varlink API - DNS past the egress rules -, socket
-        # activation of root services, journald) is gone, only the own harness file is bound in.
-        f"TemporaryFileSystem={RUN_DIR}:ro,nosuid,nodev,noexec,mode=0755",
+        # Beyond 05 section 4.3 (ATS-03, ADR-045, EMPTY_RUN): only the own harness file is bound into the empty /run.
+        EMPTY_RUN,
         f"BindReadOnlyPaths={harness_file(spec.session_id)}",
         "InaccessiblePaths=/etc/agent-guest -/var/lib/agent-guest -/run/agent-guest/control.sock "
         "-/run/agent-guest/api.sock",
-        # Beyond the table of 05 section 4.3 (decision SBX-02 no. 24): the system bus, systemd's private socket and
-        # the transient unit files expose every unit's environment (other sessions' tokens); Landlock cannot refuse a
-        # UNIX connect.
-        "InaccessiblePaths=-/run/dbus/system_bus_socket -/run/systemd/private -/run/systemd/transient",
+        # Beyond the table of 05 section 4.3 (decision SBX-02 no. 24, HIDDEN_RUN_SOCKETS).
+        HIDDEN_RUN_SOCKETS,
         # Kernel and processes
         "ProtectProc=invisible",
         "ProcSubset=pid",

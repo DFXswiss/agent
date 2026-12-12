@@ -23,6 +23,7 @@ from agent_guest.control import ControlContext
 from agent_guest.control_routes import monitor as routes
 from agent_guest.control_routes import pending
 from agent_guest.monitorkit import agent_monitor
+from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
 from tests.platform.guest.conftest import ControlClient
 
@@ -481,9 +482,34 @@ def test_the_unit_runs_as_a_user_of_its_own_without_network(short_tmp: Path) -> 
     for needed in (
         "DynamicUser=yes",
         f"User={monitor.user_name(RUN)}",
-        f"TemporaryFileSystem={root}:ro",  # no other run's directory
+        # the session unit's empty read-only /run (ATS-03 / ADR-045): no transient unit file with a session's token,
+        # no system bus, no resolver, no journal - the very constants of the session unit, and their values
+        unit.EMPTY_RUN,
+        "TemporaryFileSystem=/run:ro,nosuid,nodev,noexec,mode=0755",
+        unit.HIDDEN_RUN_SOCKETS,  # SBX-02 no. 24
+        "InaccessiblePaths=-/run/dbus/system_bus_socket -/run/systemd/private -/run/systemd/transient",
+        f"TemporaryFileSystem={root}:ro",  # no other run's directory, also for a root outside /run
         f"BindReadOnlyPaths={directory}",  # only its own, read-only
         "ProtectProc=invisible",  # no other run's processes, environment or root
+        "ProcSubset=pid",
+        "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes",
+        "ProtectKernelLogs=yes",
+        "ProtectControlGroups=yes",
+        "ProtectClock=yes",
+        "ProtectHostname=yes",
+        "RestrictNamespaces=yes",
+        "RestrictSUIDSGID=yes",
+        "LockPersonality=yes",
+        "RestrictRealtime=yes",
+        "PrivateIPC=yes",
+        "KeyringMode=private",
+        "SystemCallArchitectures=native",
+        "SystemCallFilter=@system-service",
+        f"SystemCallFilter=~{unit.DENIED_SYSCALL_SETS}",
+        f"SystemCallFilter=~{unit.REFUSED_SYSCALLS}",
+        "PrivateDevices=yes",
+        "TemporaryFileSystem=/dev/shm:rw,nosuid,nodev,noexec,mode=1777,size=64M",  # not the guest's /dev/shm
         "PrivateTmp=yes",
         "PrivateNetwork=yes",
         "RestrictAddressFamilies=AF_UNIX",
@@ -495,6 +521,40 @@ def test_the_unit_runs_as_a_user_of_its_own_without_network(short_tmp: Path) -> 
         "ProtectHome=yes",
     ):
         assert needed in properties
+    # every file system and kernel property of the session unit is the monitor's too, except what a check does not
+    # need or must not have: the session's own paths, its writable /tmp, its network and its exec allow-list
+    session_spec = unit.SessionSpec(
+        session_id="0190a6c4-5b7e-7c3d-9f1a-2b3c4d5e6f70",
+        token="A" * 43,
+        python="/usr/bin/python3",
+        lib_dynload="/usr/lib/python3/lib-dynload",
+        exec_paths=(),
+    )
+    session_args = unit.properties(session_spec)
+    session = {session_args[i + 1] for i, item in enumerate(session_args) if item == "-p"}
+    not_for_a_check = (
+        "User=",
+        "Group=",
+        "WorkingDirectory=",
+        "PrivateTmp=no",  # a check has its private /tmp instead
+        "TemporaryFileSystem=/tmp:",
+        "TemporaryFileSystem=/srv/sessions",  # a check sees no session directory at all (InaccessiblePaths)
+        "BindPaths=",
+        "BindReadOnlyPaths=",  # the session's harness file; a check binds its own directory
+        "InaccessiblePaths=/etc/agent-guest",  # the check's own line hides these and the whole /run/agent-guest
+        "SystemCallFilter=@system-service landlock",  # no Landlock launcher in a check's unit
+        "RestrictAddressFamilies=",  # a check has AF_UNIX only
+        "IPAddressDeny=",  # no network at all (PrivateNetwork)
+        "IPAddressAllow=",
+        "NoExecPaths=",
+        "ExecPaths=",
+        "IOAccounting=",
+        "RuntimeMaxSec=",
+    )
+    missing = sorted(item for item in session - set(properties) if not item.startswith(not_for_a_check))
+    assert missing == []
+    # the empty /run comes before the binds into it, as in the session unit
+    assert properties.index(unit.EMPTY_RUN) < properties.index(f"BindReadOnlyPaths={directory}")
     assert not any(item.startswith(("ReadWritePaths=", "Group=")) for item in properties)
     assert any(item.startswith("InaccessiblePaths=/srv/sessions") for item in properties)
     assert "--setenv=HOME=/tmp" in argv
