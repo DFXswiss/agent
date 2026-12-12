@@ -14,6 +14,10 @@ device only runs the CI VMs the hub orders, like any other VM. A table of P4 tha
 reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own; §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
 Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine is not named yet (sections 1, 8 and 9). The two further questions of the former D-538-2 stay open as D-538-4 and D-538-5 (section 9).
+Amended 2026-12-12 (pull request #1030, step P3 part 2): section 3a fixes the relay protocol - the boot key reported to
+the hub, the session grant issued by the central executor and sealed to the guest's boot key, the relay form of the
+gateway's provisioning, the relay's checks and reports - and the interface of provider families and wires through
+which ADR-1027 adds further families without changing the relay.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -165,6 +169,104 @@ sentence names devices of an organization itself, that sentence holds.
   relay. That is open decision D-538-1 (section 9); until it is taken they keep today's model provisioning, as part of
   the recorded exception of section 6, and the central relay opens no credential of an organization only because one
   of its own devices runs a session.
+
+### 3a. The relay protocol (P3, pull request #1030)
+
+Added 2026-12-12 (pull request #1030, the owner's order of 2026-12-12 that the remaining work of this decision is one
+task). This section fixes the wire between the guest's gateway, the runner, the hub and the central model relay, and
+the interface through which further provider families plug in (ADR-1027 adds `openai` and `google` on it without
+changing the relay). Nothing in it decides an access: the hub's access order of
+[ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §5 names it, the relay executes it.
+
+**Parties and path of one session.**
+
+1. *Boot key.* The guest names the public boot key of its control process in every session start answer (04-crypto.md
+   §4.15b). The runner keeps it (`runner.session.boot_key`) and reports every new value to the hub as the outbox item
+   `relay_key {session_id, boot_key, at}`; the hub keeps the newest per session (`hub.relay_key`).
+2. *Grant order.* The hub lists to every valid central executor that announced the feature `central.relay` the live
+   sessions it serves: `central.relay.sessions[]` of `GET /v1/device/state` =
+   `{session_id, device_id, org_id, owner_id, boot_key, family, access, grant_id}` - only sessions on platform devices
+   whose runner announced `model.relay` and that have a reported boot key; `access` is the session's current access
+   order (ADR-818 §5, the same object as `sessions[].access`), `family` its binding (ADR-791), `grant_id` the newest
+   grant the hub holds for it (null: none for this boot key). Devices of an organization are never listed (D-538-1).
+3. *Issue.* For a listed session without a grant for its current boot key the central executor draws a grant
+   (`grant_id` a UUIDv7, `token` 32 random bytes), keeps only `SHA-256(token)` with the session, the boot key and the
+   time in its store (`runner.relay_grant`), seals the grant document to the boot key (04-crypto.md §4.15c) and posts
+   it: `POST /v1/device/relay-grants {items: [{session_id, grant_id, boot_key, sealed}]}`. The hub stores an item only
+   from a valid central executor that announced `central.relay` and only while `boot_key` is the session's current
+   one (`hub.relay_grant`, appended, never changed; the newest per session counts).
+4. *Carry.* The runner gets `sessions[].relay {grant_id, boot_key, sealed}` and provisions the guest with the relay
+   form of `PUT /v1/sessions/{id}/credential`: `{relay: {grant_id, sealed}, access, models_allowed,
+   provider_allowlist?, budget?}` - no `upstream_base_url`, no `auth_value`, no secret. It provisions only a grant
+   whose `boot_key` is the one its guest reported last. The runner holds the ciphertext and cannot open it.
+5. *Open.* The guest's control process opens `sealed` with its boot key, checks that the document names this session,
+   and hands the API process a credential whose upstream is `<relay>/<wire>` and whose header is
+   `Authorization: Bearer <token>`. The gateway keeps every check of 05-runner.md §10.2 (session token, turn gate,
+   allow-list, budget, usage journal) and adds no provider header: the injection is the relay's. A sealed grant the
+   boot key cannot open answers `409 grant_stale {boot_key}` with the key of the current start, which the runner
+   reports as in step 1 (the renewal after a restart of the control process: a new boot key, a new grant).
+6. *Relay.* The relay at the central executor (`CENTRAL_EXECUTOR=on`, listening on `RELAY_LISTEN`, reached at
+   `RELAY_URL` through the host's TLS front) takes `POST <relay>/<wire>/<path>`, finds the grant by the hash of the
+   bearer token, checks that the grant is the hub's newest for a session the hub still lists, that the wire is its
+   family's and the path one of the wire's routes, resolves the provider credential of the session's **current
+   order** (section "Access kinds" below), injects it, forwards to the family's upstream, streams the answer back
+   unchanged and reads usage, refusals and the windows of the answer on the way.
+7. *Report.* The relay reports to the hub as the central executor: `access_observation {session_id, seq, status, at,
+   model?, retry_after?}` (ADR-818 §6, unchanged in form; accepted from a valid central executor for sessions on
+   platform devices) for every `401`, `403`, `429`, `402` and refused model, and the windows an answer carries
+   (the rate-limit headers of a subscription) as `quota` readings of the access it served, at most one per access per
+   60 s, as the measuring device (P2). So quota measurement sees every request; the polls stay for windows no answer
+   carries. The usage of a request for billing stays the guest's `usage` record (05-runner.md §10.4): the relay
+   books nothing twice.
+8. *End.* A grant ends when the hub no longer lists its session, lists a newer grant for it, or the session's boot key
+   changed; a request with an ended grant is `401` with the wire's error shape. A grant that leaks gives model access
+   for one session until then, metered to that session.
+
+**Grant document** (04-crypto.md §4.15c): body JSON
+`{v: 1, grant_id, session_id, device_id, executor, family, wire, relay, token, issued_at}` (04-crypto.md §4.15c) - `relay` the base URL of the
+relay (`https://…/relay/v1`), `wire` the wire name, `token` b64u of 32 bytes. Sealed with the single-shot HPKE of
+04-crypto.md §1 to the boot key, `info = P‖"relay-grant\0"‖session_id`, empty AAD. Not authenticated (§4.15b): a
+runner host that names a key of its own can seal a grant of its own; it gains nothing it did not hold, because the
+relay accepts only tokens it issued.
+
+**Access kinds and credentials** (the hub's order, ADR-818 §5): `subscription`/`own` - the owner's `claude_subscription`
+record, opened by the central executor through the platform key (ADR-470 §3); `api_key`/`own` - the owner's
+`anthropic_api_key`; `subscription`/`shared` - the further subscription `subscription_id`, opened and checked against its
+sealed use for the session's organization (ADR-090 §3, the check of ADR-818 §5 executed at the relay); `subscription`/
+`file` - an operator subscription imported as a further subscription with `use: pool` (section 5; no token file is read
+at the relay); `platform` - the platform key record `platform_model_key` (section 2), with the organization's daily
+budget of the guest gateway unchanged. A check that fails is reported as `access_refused {session_id, seq, reason}`
+by the central executor (the reasons of 05-runner.md §10.1) and the request is refused; the relay takes no other
+access. An order without an access or with a wait refuses every request until the next order.
+
+**The interface for further families.** A *family* is the unit of ADR-791 (a session is bound to one); a *wire* is the
+HTTP protocol between the agent program and the provider. The relay holds a registry of families
+(`agent_runner.central.relay.families.FAMILIES`), each with exactly one wire and, per access kind, an *injection*:
+the credential kind it opens, the upstream setting it forwards to and the headers it sets from the opened record. A
+wire (`agent_runner.central.relay.wires`) defines its routes, where the model of a request is (body or path), its
+usage meter (JSON and server-sent events), its refusals (`model_not_in_plan`, context overflow), its window headers
+and its error shape. The relay's grant check, order, credential resolution, streaming and reporting are the same for
+every family; adding a family is a registry entry plus, for a new wire, one wire module and the guest gateway's routes
+for it - never a change of the relay's design, of the grant or of the protocol above.
+
+| Family | Wire | Routes (`<relay>/<wire>` + path) | Access kind → credential kind → injection | Upstream setting |
+|---|---|---|---|---|
+| `claude` | `anthropic-messages` | `POST /v1/messages`, `POST /v1/messages/count_tokens`; model in the body | `subscription` → `claude_subscription` → `Authorization: Bearer <token>` and `oauth-2025-04-20` appended to `anthropic-beta`; `api_key` → `anthropic_api_key` → `x-api-key: <key>` | `MODEL_UPSTREAM_ANTHROPIC` |
+| `openrouter` | `anthropic-messages` | as `claude` | `platform` → `platform_model_key` → `Authorization: Bearer <key>` | `MODEL_UPSTREAM_OPENROUTER` |
+| `openai` (ADR-1027) | `openai-responses` | `POST /v1/responses` (JSON and server-sent events; usage in `response.completed`); model in the body | `api_key` → `openai_api_key` → `Authorization: Bearer <key>`; `subscription` → `openai_subscription` → `Authorization: Bearer <access token>` and the account header the record names | per injection: `MODEL_UPSTREAM_OPENAI`, `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` |
+| `google` (ADR-1027) | `gemini` | `POST /v1beta/models/{model}:generateContent`, `:streamGenerateContent` (`alt=sse`), `:countTokens`; model in the path | `api_key` → `google_api_key` → `x-goog-api-key: <key>`; `subscription` → `google_subscription` → `Authorization: Bearer <access token>`, the project the record names | per injection: `MODEL_UPSTREAM_GOOGLE`, `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION` |
+
+The rows `openai` and `google` are the interface ADR-1027 builds against; this decision builds `claude` and
+`openrouter`. A wire's usage record in the guest keeps the fields of `usage` (05-runner.md §10.4) whatever the
+provider calls them; the renewal of a short-lived subscription token of any family is the central executor's
+(ADR-090, P2), never the relay request's.
+
+**Rollout.** The hub names `relay` in `central.functions` while a valid central executor announced `central.relay`;
+only then, and only for a guest that reported a boot key, a runner that announced `model.relay` provisions the relay
+form - for new sessions and at the next renewal of a running session's provisioning (05-runner.md §10.2), so none loses
+model access. A guest without a boot key keeps the old provisioning until its VM is replaced (section 4); the runner's
+minimum guest stand is raised to the guest of this step (`ADR-538-P3-relay`). Without a central executor that
+announced `central.relay` nothing changes.
 
 ### 4. Operations and device requests with credentials
 

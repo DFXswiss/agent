@@ -115,7 +115,7 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 `agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
-`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**;
+`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15c)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**. With ADR-563 the agent labels `agent-account\0` and
@@ -697,6 +697,31 @@ do not stop at an unknown entry type (`agent_hub.crypto.central`):
   certificate (03-api.md §4.16a); from step P5 the central platform key is wrapped only for them (the note of §4.15).
   A runner device is never named in one; the operator signs it with `agent-hub platform central --device ID` at the
   head of the platform log it verified itself.
+
+### 4.15c Session grant of the central model relay **(new, ADR-538 §3a, step P3 part 2, rule E-62)**
+
+The token with which the gateway of one session reaches the central model relay; issued by the central executor,
+sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner, which cannot open it
+(`agent_runner.central.relay.grants`, `agent_guest.relay_grant`):
+
+- **Document.** Body JSON (§1) `{"device_id", "executor", "family", "grant_id", "issued_at", "relay", "session_id",
+  "token", "v": 1, "wire"}`: `grant_id`, `session_id`, `device_id` (the session's runner device) and `executor` (the issuing
+  central executor) UUIDv7; `family` and `wire` the session's provider family and its wire (ADR-538 §3a); `relay` the
+  relay's base URL (`https`, or `http` to a loopback double in tests); `token` b64u of 32 random bytes; `issued_at` a
+  time of §1. Any other key, version or form is `grant_invalid` at the guest.
+- **Sealing.** The single-shot HPKE seal of §1 to the boot key named in the grant order, `enc(32) ‖ ct`, empty AAD,
+  `info = P‖"relay-grant\0"‖session_id` (the ASCII of the UUID), so a grant sealed for one session does not open as
+  another session's. The guest answers a failed open as §4.15b (`hpke_short`, `decrypt_failed`) and a document that
+  names another session as `grant_invalid`.
+- **At the relay.** The central executor keeps `SHA-256(token)` only, with the session, the boot key and the times
+  (`runner.relay_grant`); a request carries `Authorization: Bearer <b64u(token)>` and is matched by the hash in
+  constant time. The token is never logged, journaled or written by the guest (memory of the API process only, as a
+  credential, 05-runner.md §10.2).
+- **Not authenticated**, as §4.15b says for every item sealed to the boot key: what a grant authorizes is decided by
+  the relay, which accepts only a token it issued for a session the hub lists, never by the fact that it opens.
+- **Vectors.** `contracts/vectors/relay-grant.json`: a boot key, a sealed grant and its document (open only; HPKE
+  sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
+  error.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 

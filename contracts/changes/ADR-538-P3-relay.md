@@ -1,0 +1,51 @@
+# ADR-538 step P3, part 2 – contract changes (the central model relay)
+
+ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-538 section 3 and section 3a,
+rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on step P3 part 1 (the guest's boot key,
+`contracts/changes/ADR-538-P3-boot-key.md`) and step P2 (the central executor).
+
+## Runner -> hub
+
+- Outbox item `relay_key {session_id, boot_key, at}` (`outbox/relay_key.json`): the boot key the session's guest
+  reported in its newest start or resume answer, or in a `409 grant_stale` answer. Sent by a runner that announces
+  `model.relay`. The hub keeps the newest per session (`hub.relay_key`).
+- Runner feature `model.relay` (header `Agent-Features`).
+
+## Hub -> central executor (`GET /v1/device/state`)
+
+- `central.functions` gains `relay` (feature `central.relay` of a valid central executor).
+- `central.relay` (optional; only for a valid central executor that announced `central.relay`):
+  `{sessions: [{session_id, device_id, org_id, owner_id, boot_key, family, access, grant_id}]}` - the live sessions
+  on platform devices whose runner announced `model.relay` and reported a boot key; `access` the object of
+  `sessions[].access`; `grant_id` the newest grant the hub holds for the session's current boot key, or null.
+
+## Central executor -> hub
+
+- `POST /v1/device/relay-grants` (`api/device-relay-grants-post.{request,response}.json`):
+  `{items: [{session_id, grant_id, boot_key, sealed}]}` -> `{stored: [grant_id], refused: [{grant_id, reason}]}`;
+  `reason` `not_central` (no valid central certificate or no feature `central.relay`), `not_listed` (the session is
+  not one the hub lists to central executors), `stale_key` (another boot key is the session's current one). Stored
+  in `hub.relay_grant`, appended, never changed.
+- `access_observation` and `access_refused` (ADR-818) are accepted from a valid central executor that announced
+  `central.relay` for sessions on platform devices, in the form they have.
+
+## Hub -> runner (`GET /v1/device/state`)
+
+- `sessions[].relay` (optional): `{grant_id, boot_key, sealed}` - the newest grant of the session, sealed to its
+  boot key (04-crypto.md section 4.15c). Only for a runner that announced `model.relay`.
+
+## Runner -> guest (`PUT /v1/sessions/{id}/credential`, 03-api.md section 7.1)
+
+- `guest/session-credential.request.json` gains the relay form: `{relay: {grant_id, sealed}, access, models_allowed,
+  provider_allowlist?, budget?}` (`oneOf` with the former form). The guest opens `sealed` with its boot key;
+  `409 grant_stale {boot_key}` when it does not open (another boot key), `400 request_invalid` with the pointer
+  `/relay/sealed` for a document that names another session or has another form. Guest change file
+  `src/agent_guest/contract_changes/ADR-538-P3-relay.json`; the runner sends the relay form only to a guest with that
+  change and a boot key.
+
+## Compatibility
+
+Hub first. An older runner never announces `model.relay` and keeps its provisioning; an older central executor
+never announces `central.relay`, and the hub then names no `relay` function and lists no grant, so nothing changes. A
+guest without the change keeps the former provisioning until its VM is replaced (the minimum guest stand, 05-runner.md
+section 3.9).

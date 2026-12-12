@@ -2444,6 +2444,28 @@ What stays on the runner is execution, its own check, measurement and reporting:
   (provider is only known after the response starts).
 - Egress only from the `platform` UID (nftables §4.3).
 
+### 10.2a The central model relay (ADR-538 §3 and §3a, step P3 part 2)
+
+On a platform device whose hub names `relay` in `central.functions` (a valid central executor announced
+`central.relay`) and whose runner announces `model.relay`, the gateway's upstream is the central model relay:
+
+- **Runner** (`agent_runner.model.relay`): reports the boot key of every start and resume answer of a session
+  (`relay_key`), provisions a session whose guest reported a boot key with the relay form of `PUT .../credential` from
+  `sessions[].relay` (the sealed grant whose `boot_key` is the guest's current one) and builds no body with a secret
+  for it; a `409 grant_stale` answer reports the guest's new key and waits for the grant the hub lists next. A
+  session without a grant for its current key gets no provisioning yet: its start waits as for an order
+  (`ordered.resolve`, at most 90 s, then `model_access_unavailable`); a running session keeps what its gateway holds.
+  A guest without a boot key and every device of an organization keep the provisioning of §10.1 and §10.2 (ADR-538 §4,
+  D-538-1).
+- **Guest** (`agent_guest.relay_grant`, control process): opens the grant with its boot key and hands the API process
+  a credential with the upstream `<relay>/<wire>` and `Authorization: Bearer <token>`; the gateway keeps every check of
+  §10.2 and injects no provider header for it.
+- **Central executor** (`agent_runner.central.relay`, `CENTRAL_EXECUTOR=on`, settings `RELAY_LISTEN`, `RELAY_URL`):
+  issues the grants the hub lists (`POST /v1/device/relay-grants`), checks the grant of every request, resolves the
+  credential of the session's current access order, injects it per family, streams the answer unchanged, and reports
+  `access_observation`, `access_refused` and the windows of the answers (`quota`) to the hub. The settings
+  `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central executor's.
+
 ### 10.3 Session environment (allow-list; nothing inherited)
 
 `ANTHROPIC_BASE_URL=http://127.0.0.1:7700/model`, `ANTHROPIC_AUTH_TOKEN=<session token>`, `ANTHROPIC_API_KEY=`
