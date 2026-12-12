@@ -61,6 +61,9 @@ Its rules, exactly:
   It reads every tracked Markdown file, the exempt ones included, exactly like `markdown-it-py` (CommonMark preset with tables): the kind of every line, the list items that open on each line and the text of every prose line behind its container markers; the front matter of six skill files, which `markdown-it-py` does not know without a plugin, is compared as blank lines.
 - `table-prose`: a cell of a table has more than 120 characters or holds a sentence boundary.
 - `data-table`: an entry of the list of kept tables (below) names a table the file no longer has.
+- `html-in-paragraph`: a line right after a line of a paragraph starts with the start tag of a block-level HTML element (`<pre>`, `<script>`, `<style>`, `<textarea>` and the block tags of CommonMark such as `<h2>`, `<div>`, `<dir>`).
+  CommonMark ends the paragraph there and reads the lines up to the next blank line as raw HTML, so they are neither rendered as Markdown nor checked; a hard-wrapped code span such as `` `--dir <dir>` `` broke that way.
+  A closing tag (`</details>`), a comment and an HTML block after a blank line are no finding.
 
 The heuristic finds the boundaries that matter and almost no false ones; the bound is the backstop for what it misses.
 It misses, exactly:
@@ -108,7 +111,9 @@ The conversion was verified file by file, with the results in the pull request:
 the text with every run of whitespace as one space is identical before and after (for a converted table: identical after the table's own conversion), and the converter is idempotent;
 independently of the converter, the token sequence of every line behind its block quote markers is identical for every file without a converted table, and for a file with one every token of the old file is in the new one;
 the HTML of `markdown-it-py` (CommonMark with tables) is identical modulo whitespace for every file but the seven whose tables held the 99 rows with a pipe inside a code span, which now show the text GitHub dropped.
-Every later reflow of the pull request (the lines the corrected check found, the indentation of point 4) was verified the same way: the text of every changed file is identical modulo whitespace, and so is its HTML, apart from the table of run objects in `docs/local-ci-v1.md`, which became a list because a cell held two sentences.
+Every later reflow of the pull request (the lines the corrected check found, the indentation of point 4) was verified the same way: the text of every changed file is identical modulo whitespace, and so is its HTML, with two deliberate exceptions.
+The table of run objects in `docs/local-ci-v1.md` became a list because a cell held two sentences.
+In the three paragraphs `html-in-paragraph` found (ADR-702, `spec/16-ci-runners.md`, `images/harness/RULES.md`) a code span wrapped before `<h2>` or `<dir>` had made the rest of the paragraph raw HTML; rewrapped, it renders as Markdown.
 
 ### 4. Branches older than the conversion
 
