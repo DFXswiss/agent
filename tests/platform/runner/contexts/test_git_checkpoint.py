@@ -1,32 +1,38 @@
-"""U-RUN-contexts (git, end to end): a checkpoint of a session whose repository is checked out and pushed carries the
-transcript and the git reference only; no content of a committed file reaches the hub; the restore on this device
-gives the session its whole workspace back; the measurement before and after (HOT-37, ADR-111 section 1)."""
+"""U-RUN-contexts (git, end to end): a checkpoint holds no workspace - the hub stores no copies of code (rule E-67,
+ADR-072 addendum 2026-12-12). What reaches the hub is the conversation, the reference of the repositories (repository,
+branch, pushed commit, an unpushed one) and the paths and counts of what git does not hold; the restore names the
+checkout to make and what is lost, and the restored session keeps the reference. A checkpoint sealed before (`git.json`
+v1) is still restored from the device's copies, its changes waiting aside when a copy is missing (HOT-37)."""
 
 from __future__ import annotations
 
 import io
 import json
 import zlib
+from pathlib import Path
 from typing import Any
 
-from agent_runner.contexts import gitpart, gittree
-from agent_runner.contexts.checkpoint import Checkpointer
+from agent_runner.contexts import gitpart, gittree, store
+from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.github import gitobj, tarsafe
+from agent_runner.sessions import records
+from agent_runner.subagents import guest_features
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import WG, session_id
-from .kit import archive, ckit
-from .test_checkpoint import due_now, objects
+from .kit import CONVERSATION, TURN, archive, ckit, context_json, tar_bytes
+from .test_checkpoint import due_now, guest_changes, objects
 from .test_restore import forget_cache, name_context, start
 
 REPO_DIR = "repos/example-org/example-repo"
 FIRST, SECOND = "1" * 40, "2" * 40
 COMMITTED = {f"src/module_{n}.py": f"def f{n}():\n    return {n}\n".encode() * 40 for n in range(30)}
 COMMITTED["README.md"] = b"# example\n" * 100
+API_2 = {"api": 2, "max_object_bytes": 1 << 30, "log_max_object_bytes": 1 << 30}
 
 
 def base(commit: str = FIRST, files: dict[str, bytes] | None = None) -> Base:
@@ -45,9 +51,12 @@ def uploaded(ck: Any, object_id: str) -> bytes:
     return zlib.decompress(data, 31)
 
 
-def names(data: bytes) -> list[str]:
+def entries(data: bytes) -> dict[str, bytes | None]:
     limits = tarsafe.Limits(max_bytes=1 << 30, max_entries=100_000)
-    return [entry.path for entry in tarsafe.entries(io.BytesIO(data), limits=limits, links="symlinks")]
+    return {
+        entry.path: None if entry.reader is None else gitpart._read(entry.reader, entry.size)
+        for entry in tarsafe.entries(io.BytesIO(data), limits=limits, links="symlinks")
+    }
 
 
 async def checkpoint(ck: Any, sid: str) -> str:
@@ -56,54 +65,189 @@ async def checkpoint(ck: Any, sid: str) -> str:
     return max(obj.object_id for obj in await objects(ck) if obj.session_id == sid)
 
 
-def test_a_clean_pushed_workspace_is_stored_as_transcript_and_reference(rig: Rig) -> None:
+async def checkpoint_state(ck: Any, sid: str) -> str | None:
+    async with ck.pk.env.pool.connection() as conn:
+        cur = await conn.execute("SELECT checkpoint_state FROM runner.context_session WHERE session_id = %s", (sid,))
+        row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+def test_a_checkpoint_holds_no_workspace_only_the_reference_and_what_is_unsaved(rig: Rig) -> None:
+    """An older guest exports its whole workspace; the hub gets none of it - no member below `work/`, no byte of a
+    file -, the reference of the checked-out repository and the paths of what git does not hold. The restore names
+    the checkout and the lost files, the restored session keeps the reference (its next checkpoint names it again)."""
+
     async def body(env: Any) -> None:
         ck = await ckit(env)
         sid = await ck.pk.add_session(state="idle")
         work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
-        full = archive(work=work, workspace_files=len(work), workspace_bytes=sum(map(len, work.values())))
-        ck.guest.archives[sid] = full
+        work[f"{REPO_DIR}/src/module_0.py"] = b"def changed():\n    return 0\n"
+        work[f"{REPO_DIR}/node_modules/pkg/index.js"] = b"rebuildable\n"
+        work["notes.md"] = b"notes kz-notes\n"
+        ck.guest.archives[sid] = archive(work=work, workspace_files=len(work))
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, base())
         object_id = await checkpoint(ck, sid)
+        assert ck.guest.trees[sid] is None  # an older guest gets the former request
         stored = uploaded(ck, object_id)
-        # only the transcript and the reference: no file of the repository
-        assert [name for name in names(stored) if name.startswith(f"work/{REPO_DIR}/")] == []
-        assert "git.json" in names(stored)
-        for data in COMMITTED.values():
+        found = entries(stored)
+        assert not [name for name in found if name == "work" or name.startswith("work/")]
+        for data in work.values():
             assert data not in stored
-        # the measurement of the checkpoint (HOT-37: before and after)
+        assert json.loads(found["git.json"] or b"") == {
+            "v": 2,
+            "repos": [
+                {"dir": REPO_DIR, "repo": "example-org/example-repo", "branch": "main", "commit": FIRST, "head": None}
+            ],
+        }
+        head = json.loads(found["context.json"] or b"")
+        assert head["workspace"] == "none"
+        assert head["unsaved"] == {
+            "changed": 1,
+            "deleted": 0,
+            "outside": 1,
+            "paths": ["notes.md", f"{REPO_DIR}/src/module_0.py"],
+        }
+        assert await checkpoint_state(ck, sid) == "git_unsaved"
         [line] = [item for item in ck.lines if "checkpoint_taken" in item]
-        workspace_bytes = sum(map(len, COMMITTED.values()))
-        assert f"workspace_bytes={workspace_bytes} stored_bytes=0 git_files={len(COMMITTED)}" in line
-        assert len(stored) < len(full) / 2
-        # the restore on this device gives the whole workspace back, from the device's own copies
+        assert "workspace=git_unsaved" in line
+        assert f"workspace_files={len(work)}" in line
+        assert "stored_workspace_bytes=0" in line
+        assert "repos=1" in line
+        assert "unsaved=2" in line
+        # the restore: the conversation, no workspace, the note names the checkout and what is lost
         await forget_cache(ck)
         name_context(ck, 2, object_id)
+        senv = ck.pk.kit.session_env
+        senv.desired = {**(senv.desired or {}), "contexts": API_2}
         request = await start(ck)
-        assert "were not restored" not in request["restore"]["note"]
-        assert ck.guest.staged[session_id(2)] != full
-        restored = {
-            entry.path: gitpart._read(entry.reader, entry.size)
-            for entry in tarsafe.entries(
-                io.BytesIO(ck.guest.staged[session_id(2)]),
-                limits=tarsafe.Limits(max_bytes=1 << 30, max_entries=100_000),
-                links="symlinks",
-            )
-            if entry.reader is not None and entry.path.startswith("work/")
-        }
-        assert restored == {f"work/{path}": data for path, data in work.items()}
-        # the restored session knows its base: its own checkpoint leaves the repository out again
+        note = request["restore"]["note"]
+        assert "your workspace starts empty, because the platform stores no copies of code" in note
+        assert (
+            f"{REPO_DIR}: github.checkout of example-org/example-repo ref main (it held {FIRST} at the checkpoint)"
+            in note
+        )
+        assert (
+            "Lost because git did not hold them (never committed and pushed): 1 changed or new file in repositories,"
+            f" 1 file outside repositories - notes.md, {REPO_DIR}/src/module_0.py; redo what you still need."
+        ) in note
+        staged = entries(ck.guest.staged[session_id(2)])
+        assert not [name for name in staged if name.startswith("work")]
         async with ck.pk.env.pool.connection() as conn:
             [adopted] = await gittree.bases(conn, session_id(2))
-        assert (adopted.dir, adopted.commit, dict(adopted.files)) == (REPO_DIR, FIRST, dict(base().files))
+            tips = await gittree.tips(conn, session_id(2))
+        assert (adopted.dir, adopted.repo, adopted.branch, adopted.commit, dict(adopted.files)) == (
+            REPO_DIR,
+            "example-org/example-repo",
+            "main",
+            FIRST,
+            {},
+        )
+        assert [tip.head for tip in tips] == [None]
 
     run(rig, body)
 
 
-def test_a_checkpoint_without_a_base_leaves_out_the_file_history(rig: Rig) -> None:
-    """ADR-072 addendum 2026-12-08: the archive of an older guest with Claude Code's file history and no known commit
-    is reduced too - the hub gets the conversation and the workspace, not the file history."""
+def test_a_guest_without_workspace_gets_the_trees_and_its_count_is_kept(rig: Rig) -> None:
+    """A guest with `CONTEXT-NO-WORKSPACE` gets the trees of the session's repositories with the export and counts
+    what git does not hold itself; nothing unsaved: the checkpoint is complete (`git`), and a hub with `contexts.api`
+    2 hears `workspace: git` with `unsaved: 0`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+        unsaved = {"changed": 0, "deleted": 0, "outside": 0, "paths": []}
+        head_json = json.dumps(context_json(workspace="none", workspace_files=31, unsaved=unsaved)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])  # no `work` member
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+        object_id = await checkpoint(ck, sid)
+        assert ck.guest.trees[sid] == [{"dir": REPO_DIR, "files": dict(base().files), "format": "sha1"}]
+        head = json.loads(entries(uploaded(ck, object_id))["context.json"] or b"")
+        assert (head["workspace"], head["workspace_files"], head["unsaved"]) == ("none", 31, unsaved)
+        assert await checkpoint_state(ck, sid) == "git"
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        senv = ck.pk.kit.session_env
+        senv.desired = {**(senv.desired or {}), "contexts": API_2}
+        request = await start(ck)
+        assert "Git held all of your work at the checkpoint." in request["restore"]["note"]
+        async with ck.pk.env.pool.connection() as conn:
+            [restored] = [row for row in await store.cache_rows(conn) if row.object_id == object_id]
+        assert restored.state == "committed"
+
+    run(rig, body)
+
+
+def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> None:
+    """A commit made with `github.commit` and not pushed: the workspace equals its tree (nothing unsaved), the
+    reference names it as `head` with the branch it was made for, and the note says to push it before the
+    checkout. Once it is pushed it is the base."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        changed = b"def changed():\n    return 'committed'\n" * 20
+        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
+        work[f"{REPO_DIR}/src/module_0.py"] = changed
+        ck.guest.archives[sid] = archive(work=work)
+        commit_entries = [
+            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(changed)},
+            {"path": "vendor/sub", "mode": "160000", "type": "commit", "sha": "c" * 40},  # a submodule: no file
+        ]
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+            assert await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=FIRST,
+                commit=SECOND, entries=commit_entries,
+            )  # fmt: skip
+            assert not await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="r/r", branch="b", parent="9" * 40, commit="8" * 40, entries=[]
+            )
+        object_id = await checkpoint(ck, sid)
+        found = entries(uploaded(ck, object_id))
+        assert changed not in uploaded(ck, object_id)
+        [repo] = json.loads(found["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == ("feature", FIRST, SECOND)
+        assert json.loads(found["context.json"] or b"")["unsaved"]["changed"] == 0
+        assert await checkpoint_state(ck, sid) == "git"
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert (
+            f"{REPO_DIR}: first github.push of {SECOND} to feature - you made that commit with github.commit but never"
+            f" pushed it, GitHub keeps it only for a while -, then github.checkout of example-org/example-repo ref"
+            f" feature (the last pushed commit was {FIRST})"
+        ) in note
+        async with ck.pk.env.pool.connection() as conn:
+            [tip] = await gittree.tips(conn, session_id(2))
+            assert (tip.base.commit, tip.head is not None and tip.head.commit) == (FIRST, SECOND)
+            # pushed: the commit is the base, no head any more
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+            [current] = await gittree.tips(conn, sid)
+        assert (current.base.commit, current.base.branch, current.head) == (SECOND, "feature", None)
+        assert "vendor/sub" not in current.base.files
+        # a deleted file in a commit is gone from the tree; a new checkout replaces the directory's trees
+        async with ck.pk.env.pool.connection() as conn:
+            gone = [{"path": "README.md", "mode": "100644", "type": "blob", "sha": None}]
+            assert await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=SECOND,
+                commit="3" * 40, entries=gone,
+            )  # fmt: skip
+            await gittree.record_push(conn, sid, "feature", "3" * 40)
+            [latest] = await gittree.bases(conn, sid)
+            assert "README.md" not in latest.files
+            await gittree.record_checkout(conn, sid, base(FIRST))
+            assert [item.commit for item in await gittree.bases(conn, sid)] == [FIRST]
+            assert await gittree.prune(conn) == 0
+
+    run(rig, body)
+
+
+def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history(rig: Rig) -> None:
+    """ADR-072 addenda 2026-12-08 and 2026-12-12: the archive of an older guest with Claude Code's file history and no
+    known repository - the hub gets the conversation only, no `git.json`."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -116,132 +260,115 @@ def test_a_checkpoint_without_a_base_leaves_out_the_file_history(rig: Rig) -> No
         ]
         ck.guest.archives[sid] = archive(work={"notes.txt": b"hello"}, extra=extra)
         stored = uploaded(ck, await checkpoint(ck, sid))
-        assert not any(name.startswith(gitpart.HISTORY) for name in names(stored))
+        names = list(entries(stored))
+        assert not any(name.startswith(gitpart.HISTORY) for name in names)
         assert history not in stored
-        assert "work/notes.txt" in names(stored)
-        assert "git.json" not in names(stored)
+        assert not any(name.startswith("work") for name in names)
+        assert "git.json" not in names
         [line] = [item for item in ck.lines if "checkpoint_taken" in item]
-        assert f"repos=0 history_files=1 history_bytes={len(history)}" in line
-        assert "workspace_bytes=5 stored_bytes=5" in line
+        assert f"history_files=1 history_bytes={len(history)} repos=0 unsaved=1" in line
+        assert "workspace_files=1 workspace_bytes=5 stored_workspace_bytes=0" in line
 
     run(rig, body)
 
 
-def test_a_commit_counts_once_it_is_pushed(rig: Rig) -> None:
-    async def body(env: Any) -> None:
-        ck = await ckit(env)
-        sid = await ck.pk.add_session(state="idle")
-        changed = b"def changed():\n    return 'committed'\n" * 20
-        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
-        work[f"{REPO_DIR}/src/module_0.py"] = changed
-        ck.guest.archives[sid] = archive(work=work)
-        entries = [
-            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(changed)},
-            {"path": "vendor/sub", "mode": "160000", "type": "commit", "sha": "c" * 40},  # a submodule: no file
+async def sealed_before(ck: Any, sid: str, path: Path) -> str:
+    """A checkpoint of `path` sealed and uploaded as a runner before 2026-12-12 did (the archive as `gitpart.reduce`
+    wrote it): the restore of today must still take it."""
+    async with ck.pk.env.pool.connection() as conn:
+        key = await current_key(conn, ck.contexts.sessions.storage_key, WG)
+        session = await records.get(conn, sid)
+    assert key is not None
+    assert session is not None
+    stored = Checkpointer(ck.contexts)._seal(session, key, path)
+    async with ck.pk.env.pool.connection() as conn:
+        await store.insert_object(
+            conn, manifest=stored.manifest, sig=stored.sig, source="local", state="sealed", size=stored.bytes,
+            at=ck.contexts.now(),
+        )  # fmt: skip
+    assert await Checkpointer(ck.contexts).upload_round() == 1
+    return stored.object_id
+
+
+def legacy_archive(tmp: Path, work: dict[str, bytes], dropped: list[str]) -> Path:
+    """`git.json` v1 and the workspace files git did not hold, as the runner sealed them before 2026-12-12."""
+    found = base()
+    inside = {path[len(REPO_DIR) + 1 :] for path in work if path.startswith(f"{REPO_DIR}/")}
+    repo = {
+        "dir": REPO_DIR,
+        "repo": found.repo,
+        "commit": FIRST,
+        "branch": "main",
+        "files": dict(sorted(found.files.items())),
+        "deleted": sorted(set(found.files) - inside),
+        "dropped": dropped,
+    }
+    kept = {
+        path: data
+        for path, data in work.items()
+        if found.files.get(path[len(REPO_DIR) + 1 :]) != gitobj.blob_sha(data) and "node_modules" not in path
+    }
+    data = tar_bytes(
+        [
+            ("context.json", json.dumps(context_json()).encode()),
+            ("git.json", json.dumps({"v": 1, "repos": [repo]}).encode()),
+            *_transcript(),
+            *((f"work/{path}", content) for path, content in kept.items()),
         ]
-        async with ck.pk.env.pool.connection() as conn:
-            await gittree.record_checkout(conn, sid, base())
-            assert await gittree.record_commit(
-                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=FIRST,
-                commit=SECOND, entries=entries,
-            )  # fmt: skip
-            assert not await gittree.record_commit(
-                conn, sid, directory=REPO_DIR, repo="r/r", branch="b", parent="9" * 40, commit="8" * 40, entries=[]
-            )
-        # committed, not pushed: its content is carried like a bundle of the commit
-        first = uploaded(ck, await checkpoint(ck, sid))
-        assert changed in first
-        async with ck.pk.env.pool.connection() as conn:
-            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
-            [current] = await gittree.bases(conn, sid)
-        assert (current.commit, current.branch) == (SECOND, "feature")
-        assert "vendor/sub" not in current.files
-        # pushed: GitHub's branch holds it, the checkpoint does not
-        ck.guest.archives[sid] = archive(work={**work, "other.txt": b"later\n"})  # a later export (not identical)
-        second = uploaded(ck, await checkpoint(ck, sid))
-        assert changed not in second
-        reference = json.loads(next(e for e in _members(second) if e[0] == "git.json")[1])
-        assert reference["repos"][0]["commit"] == SECOND
-        # a deleted file in the commit is gone from the tree
-        async with ck.pk.env.pool.connection() as conn:
-            gone = [{"path": "README.md", "mode": "100644", "type": "blob", "sha": None}]
-            assert await gittree.record_commit(
-                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent=SECOND,
-                commit="3" * 40, entries=gone,
-            )  # fmt: skip
-            await gittree.record_push(conn, sid, "feature", "3" * 40)
-            [latest] = await gittree.bases(conn, sid)
-        assert "README.md" not in latest.files
-        # a new checkout replaces the directory's trees
-        async with ck.pk.env.pool.connection() as conn:
-            await gittree.record_checkout(conn, sid, base(FIRST))
-            assert [item.commit for item in await gittree.bases(conn, sid)] == [FIRST]
-            assert await gittree.prune(conn) == 0
-
-    run(rig, body)
+    )
+    path = tmp / "sealed-before.tar"
+    path.write_bytes(data)
+    return path
 
 
-def _members(data: bytes) -> list[tuple[str, bytes]]:
-    limits = tarsafe.Limits(max_bytes=1 << 30, max_entries=100_000)
-    return [
-        (entry.path, gitpart._read(entry.reader, entry.size))
-        for entry in tarsafe.entries(io.BytesIO(data), limits=limits, links="symlinks")
-        if entry.reader is not None
-    ]
+def _transcript() -> list[tuple[str, bytes | None]]:
+    return [("transcript", None), (CONVERSATION, TURN)]
 
 
-def test_on_another_device_the_changes_wait_and_the_note_names_the_commit(rig: Rig) -> None:
-    async def body(env: Any) -> None:
-        ck = await ckit(env)
-        sid = await ck.pk.add_session(state="idle")
-        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
-        work[f"{REPO_DIR}/new.txt"] = b"uncommitted\n"
-        ck.guest.archives[sid] = archive(work=work)
-        async with ck.pk.env.pool.connection() as conn:
-            await gittree.record_checkout(conn, sid, base())
-        object_id = await checkpoint(ck, sid)
-        await forget_cache(ck)
-        for path in list(ck.contexts.blobs.root.rglob("*")):  # nothing of the repository on this device
-            if path.is_file():
-                path.unlink()
-        name_context(ck, 2, object_id)
-        request = await start(ck)
-        note = request["restore"]["note"]
-        assert f"github.checkout of example-org/example-repo at {FIRST} (branch main)" in note
-        staged = dict(_members(ck.guest.staged[session_id(2)]))
-        assert staged[f"work/{gitpart.PENDING}/{REPO_DIR}/new.txt"] == b"uncommitted\n"
-        async with ck.pk.env.pool.connection() as conn:
-            assert await gittree.bases(conn, session_id(2)) == []
-
-    run(rig, body)
-
-
-def test_a_damaged_copy_on_this_device_keeps_the_restore_and_its_changes(rig: Rig) -> None:
-    """Review HOT-37 no. 1 and 2: one damaged blob leaves its repository pending - the transcript and the changes
-    are restored, never the emergency path; an ignored file stays, a rebuildable directory is named in the note."""
-
+def test_a_checkpoint_sealed_before_waits_aside_on_another_device(rig: Rig, tmp_path: Path) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         sid = await ck.pk.add_session(state="idle")
         work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
         work[f"{REPO_DIR}/new.txt"] = b"uncommitted\n"
         work[f"{REPO_DIR}/.env"] = b"ignored but kept\n"
-        work[f"{REPO_DIR}/node_modules/pkg/index.js"] = b"rebuildable\n"
-        ck.guest.archives[sid] = archive(work=work)
-        async with ck.pk.env.pool.connection() as conn:
-            await gittree.record_checkout(conn, sid, base())
-        object_id = await checkpoint(ck, sid)
-        await forget_cache(ck)
-        damaged = ck.contexts.blobs.path(gitobj.blob_sha(COMMITTED["README.md"]))
-        damaged.write_bytes(b"\0" * len(damaged.read_bytes()))
+        object_id = await sealed_before(ck, sid, legacy_archive(tmp_path, work, ["node_modules"]))
+        await forget_cache(ck)  # another device: neither the checkpoint nor a copy of a blob is here
         name_context(ck, 2, object_id)
         request = await start(ck)
         note = request["restore"]["note"]
         assert f"github.checkout of example-org/example-repo at {FIRST} (branch main)" in note
         assert f"must be installed or built again: {REPO_DIR}/node_modules." in note
-        staged = dict(_members(ck.guest.staged[session_id(2)]))
+        staged = entries(ck.guest.staged[session_id(2)])
         assert staged[f"work/{gitpart.PENDING}/{REPO_DIR}/new.txt"] == b"uncommitted\n"
         assert staged[f"work/{gitpart.PENDING}/{REPO_DIR}/.env"] == b"ignored but kept\n"
         assert not any("node_modules" in path for path in staged)
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.bases(conn, session_id(2)) == []
+
+    run(rig, body)
+
+
+def test_a_checkpoint_sealed_before_restores_from_the_copies_on_this_device(rig: Rig, tmp_path: Path) -> None:
+    """The device still holds the blobs that checkpoint left out (its store only ages out): the whole workspace comes
+    back and the restored session knows the base."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        for data in COMMITTED.values():
+            ck.contexts.blobs.put(gitobj.blob_sha(data), io.BytesIO(data), len(data))
+        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
+        object_id = await sealed_before(ck, sid, legacy_archive(tmp_path, work, []))
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        request = await start(ck)
+        assert "were not restored" not in request["restore"]["note"]
+        staged = entries(ck.guest.staged[session_id(2)])
+        restored = {path: data for path, data in staged.items() if data is not None and path.startswith("work/")}
+        assert restored == {f"work/{path}": data for path, data in work.items()}
+        async with ck.pk.env.pool.connection() as conn:
+            [adopted] = await gittree.bases(conn, session_id(2))
+        assert (adopted.dir, adopted.commit, dict(adopted.files)) == (REPO_DIR, FIRST, dict(base().files))
 
     run(rig, body)

@@ -1,15 +1,18 @@
-// E2E-69 golden switch (KOR-70; ADR-093; concept ideas 39, 40): a workgroup VM on an older golden moves to the
-// device's current golden by itself once every session on it is paused with a complete checkpoint, and the paused
-// sessions move with it. Two tasks of one workgroup each write a file on the same VM; the VM is marked as cloned from
-// an older golden (`POST /runners/runner-1/vm-outdated`) while both sessions are still idle: the VM waits and the
+// E2E-69 golden switch (KOR-70; ADR-093; concept ideas 39, 40; ADR-072 addendum 2026-12-12): a workgroup VM on an
+// older golden moves to the device's current golden by itself once every session on it is paused with a complete
+// checkpoint, and the paused sessions move with it. A checkpoint holds no workspace (the hub stores no copies of code):
+// it is complete when git holds the whole workspace (`checkpoint_state` `git`; one with work git does not hold,
+// `git_unsaved`, holds the switch like a partial workspace did - covered by the runner's unit tests). Two tasks of one
+// workgroup each answer one turn on the same VM, with nothing git does not hold; the VM is marked as cloned from an
+// older golden (`POST /runners/runner-1/vm-outdated`) while both sessions are still idle: the VM waits and the
 // workgroup screen says which session holds it since when. Once both are paused the runner makes a VM of the current
 // golden ready, then deletes the old one (`replaced_by` at the hub). A follow-up of each task resumes the SAME session
-// and conversation on the new VM: the earlier turn is in the model's request, the file is read in the new sandbox,
-// the hub row says `golden_switch` and the task shows the one line "Continued on the new version …". The hub side
-// holds none of the texts (plaintext scan). Runs on T1. Hooks: orchestrator/routes/golden_switch.py.
+// and conversation on the new VM: the earlier turn is in the model's request, the hub row says `workspace_from_git`
+// (the audit `moved: golden`) and the task shows the one line "… the code comes back from git …". The hub side holds
+// none of the texts (plaintext scan). Runs on T1. Hooks: orchestrator/routes/golden_switch.py.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
-import { auditRows, expectNoPlaintext, osRead, runnerStore, sessionState, setIdle } from '../fixtures/guest.ts';
+import { auditRows, expectNoPlaintext, runnerStore, sessionState, setIdle } from '../fixtures/guest.ts';
 import { navigate } from '../fixtures/identity.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
@@ -33,36 +36,36 @@ const NAME = 'Ada kz69-name-v7q2';
 const IDLE_SECONDS = 240;
 const SWITCH_TIMEOUT = 360_000;
 const OUTDATED = 'e2e-outdated';
-const GOLDEN_LINE = 'Continued on the new version of the workgroup VM – files carried over.';
+const GIT_LINE =
+  'Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).';
 
 interface Turn {
   readonly prompt: string;
   readonly again: string;
-  readonly file: string;
   readonly canary: string;
   readonly answer: string;
   readonly continued: string;
 }
 
 const ALPHA: Turn = {
-  prompt: 'KZ69-ALPHA-WORK kz69-prompt-alpha-d3s8: start alpha.md',
-  again: 'KZ69-ALPHA-AGAIN kz69-again-alpha-j6f1: what does alpha.md hold?',
-  file: 'alpha.md',
+  prompt: 'KZ69-ALPHA-WORK kz69-prompt-alpha-d3s8: note alpha',
+  again: 'KZ69-ALPHA-AGAIN kz69-again-alpha-j6f1: what does alpha hold?',
   canary: 'kz69-file-alpha-r4t8',
-  answer: 'Alpha is written kz69-answer-alpha-p2m6.',
+  answer: 'Alpha is noted kz69-answer-alpha-p2m6, kz69-file-alpha-r4t8 kept in this conversation.',
   continued: 'Continued: alpha still holds kz69-file-alpha-r4t8.',
 };
 const BETA: Turn = {
-  prompt: 'KZ69-BETA-WORK kz69-prompt-beta-x5k3: start beta.md',
-  again: 'KZ69-BETA-AGAIN kz69-again-beta-q8w2: what does beta.md hold?',
-  file: 'beta.md',
+  prompt: 'KZ69-BETA-WORK kz69-prompt-beta-x5k3: note beta',
+  again: 'KZ69-BETA-AGAIN kz69-again-beta-q8w2: what does beta hold?',
   canary: 'kz69-file-beta-w3n9',
-  answer: 'Beta is written kz69-answer-beta-h5c1.',
+  answer: 'Beta is noted kz69-answer-beta-h5c1, kz69-file-beta-w3n9 kept in this conversation.',
   continued: 'Continued: beta still holds kz69-file-beta-w3n9.',
 };
 const CANARIES = [
   'kz69-name-v7q2',
-  ...[ALPHA, BETA].flatMap((turn) => [turn.canary, turn.answer.split(' ').at(-1)!.replace(/\.$/, '')]),
+  ...[ALPHA, BETA].map((turn) => turn.canary),
+  'kz69-answer-alpha-p2m6',
+  'kz69-answer-beta-h5c1',
   'kz69-prompt-alpha-d3s8',
   'kz69-prompt-beta-x5k3',
 ];
@@ -111,11 +114,11 @@ async function hubVm(
   return rows[0] ?? null;
 }
 
-/** Whether the runner holds a complete checkpoint of the session (nothing due, the whole workspace). */
+/** Whether the runner holds a complete checkpoint of the session (nothing due, git holds the whole workspace). */
 async function complete(orchestrator: Orchestrator, session: string): Promise<boolean> {
   const rows = await runnerStore<{ ok: boolean }>(
     orchestrator,
-    `SELECT due_at IS NULL AND checkpoint_state = 'full' AS ok FROM runner.context_session
+    `SELECT due_at IS NULL AND checkpoint_state = 'git' AS ok FROM runner.context_session
       WHERE session_id = '${uuid(session)}'`,
   );
   return rows[0]?.ok ?? false;
@@ -128,7 +131,7 @@ async function start(page: import('@playwright/test').Page, orchestrator: Orches
   return { turn, task, session: main!.id };
 }
 
-test('@E2E-69 @R-6.3 @needs-vm a workgroup VM on an older golden moves to the current one by itself and two paused sessions continue there with their files', async ({
+test('@E2E-69 @R-6.3 @needs-vm a workgroup VM on an older golden moves to the current one by itself and two paused sessions continue there', async ({
   page,
   orchestrator,
   authenticator,
@@ -191,7 +194,7 @@ test('@E2E-69 @R-6.3 @needs-vm a workgroup VM on an older golden moves to the cu
       .poll(async () => (await hubVm(orchestrator, vm))?.replaced_by, { timeout: 60_000 })
       .toBe(switched!.new_vm_id);
 
-    // A follow-up of each task resumes the same session and conversation on the new VM, with its file.
+    // A follow-up of each task resumes the same session and conversation on the new VM; the code would come from git.
     for (const { turn, task, session } of [alpha, beta]) {
       await navigate(page, `/o/${org}/t/${task}`);
       await openChat(page); // the chat is the third tab (ADR-105)
@@ -200,19 +203,16 @@ test('@E2E-69 @R-6.3 @needs-vm a workgroup VM on an older golden moves to the cu
       await expectAnswerInChat(page, turn.continued);
       expect((await mainSessions(orchestrator, task)).map((found) => found.id)).toEqual([session]);
       expect(await runnerVm(orchestrator, session)).toBe(switched!.new_vm_id);
-      const read = await osRead(orchestrator, session, `/srv/sessions/${session}/work/${turn.file}`);
-      expect(read.in_sandbox).toMatchObject({ ok: true });
-      expect(read.in_sandbox.data).toContain(turn.canary);
       const [stored] = await orchestrator.hubQuery<{ context_restore: string | null; context_reason: string | null }>(
         `SELECT context_restore, context_reason FROM hub.session WHERE id = '${uuid(session)}'`,
       );
-      expect(stored).toEqual({ context_restore: 'restored', context_reason: 'golden_switch' });
+      expect(stored).toEqual({ context_restore: 'restored', context_reason: 'workspace_from_git' });
       const audits = (await auditRows(orchestrator, task, 'session.context_restored')).filter(
         (audit) => audit.session_id === session,
       );
-      expect(audits.at(-1)!.detail).toMatchObject({ workspace: 'full', stale: false, moved: 'golden' });
+      expect(audits.at(-1)!.detail).toMatchObject({ workspace: 'git', stale: false, moved: 'golden', unsaved: 0 });
       expect(await auditRows(orchestrator, task, 'session.context_fallback')).toEqual([]);
-      await expect(page.getByTestId('task.context.restored')).toHaveText(GOLDEN_LINE, { timeout: 30_000 });
+      await expect(page.getByTestId('task.context.restored')).toHaveText(GIT_LINE, { timeout: 30_000 });
     }
     // The model saw each earlier turn in the resumed conversation, not a summary.
     await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);

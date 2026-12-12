@@ -53,14 +53,20 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    refused one as well, that is newer than it: that one is restored.
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
-5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
-   (`gitpart.expand`): the committed files of each named repository come from the device's encrypted copies; a
-   repository with a copy the device does not hold or cannot read is left `pending` - the archive's changes go to
-   `restore-pending/<dir>/`, the note names the commit to check out, and the workspace counts as `partial`; it never
-   fails the restore. The note also names the rebuildable directories the checkpoint left out, and the bundles of
-   `github.bundle` it left out (`archive.Context.bundles`), each to fetch again with `github.bundle`. The restored
-   session gets the complete repositories as its git bases (`gittree.adopt`), so its own checkpoints leave them out
-   again.
+5. **The code comes back from git** (ADR-072 addendum 2026-12-12: the hub stores no copies of code): a checkpoint
+   holds no workspace, so the restored workspace starts empty. The note names, for every repository of `git.json` v2
+   (`archive.Context.references`), the `github.checkout` to make - its branch (the commit it held at the checkpoint
+   for comparison), else its commit -, an unpushed commit to `github.push` first, and what git did not hold and is
+   lost (`unsaved_text`: counts and paths, or that it could not be counted). The session makes the checkout itself,
+   through the platform's operation: the runner holds no credential (rule E-62, ADR-538), and `github.checkout`
+   resolves the task's GitHub identity, checks the rights and records the result like every checkout. The restored
+   session gets the references as its own (`gittree.adopt_references`), so its next checkpoint names them again. A
+   checkpoint sealed before (`git.json` v1) is expanded as before (`gitpart.expand`): the committed files of each named
+   repository come from the device's encrypted copies; a repository with a copy the device does not hold or cannot
+   read is left `pending` - the archive's changes go to `restore-pending/<dir>/`, the note names the commit to check
+   out, and the workspace counts as `partial`; it never fails the restore. The note also names the rebuildable
+   directories such a checkpoint left out, and the bundles of `github.bundle` it left out (`archive.Context.bundles`).
+   Such a restored session gets the complete repositories as its git bases (`gittree.adopt`).
 6. `POST /v1/contexts/{session}/stage` to the session's VM (its own timeout: the guest does the heavy rewriting there,
    not in the create, review no. 9), then the request gets `restore {claude_session_id, object_id, note}`: `note` is the
    one sentence about what changed (`restored_line`: same VM, another VM of this device, the new version of a VM
@@ -71,8 +77,10 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    context: Claude Code keeps the system prompt of a conversation in its transcript and ignores
    `--append-system-prompt-file` on `--resume`, so a resumed model never reads the harness file. The guest attaches the
    note with the current session facts once to the first hook answer of the resumed conversation
-   (`agent_guest.hook_addons.notice`). The audit `session.context_restored {object_id, workspace, stale, moved?}`
-   (`workspace` = `full`, `partial`, `omitted` or `empty`; `moved: "golden"` after a switch of the session's VM to a
+   (`agent_guest.hook_addons.notice`). The audit `session.context_restored {object_id, workspace, stale, moved?,
+   unsaved?}` (`workspace` = `git` or `git_unsaved` with `unsaved`, the number of files git did not hold, for a hub
+   with `contexts.api` 2 - an older hub gets `full` or `partial` -, and `full`, `partial`, `omitted` or `empty` for a
+   checkpoint sealed before; `moved: "golden"` after a switch of the session's VM to a
    newer golden, ADR-093 section 4) is only recorded here and sent by the state observer once the guest reports
    `agent_starting` (review no. 16). A fetched checkpoint stays in the cache (`fetched`).
 
@@ -166,6 +174,17 @@ MODEL_FAMILY_LINE = (
 )
 """The harness line of the emergency path `model_family_changed`, after `RESTART_LINE`."""
 OMITTED_KINDS = "protected names such as .git or AGENTS.md, links leaving the workspace, special or unreadable files"
+GIT_TEXT = (
+    "your workspace starts empty, because the platform stores no copies of code - git holds it (bundles of"
+    " github.bundle must be requested again too)"
+)
+"""`workspace_text` of a checkpoint without workspace (ADR-072 addendum 2026-12-12); `references_text` follows."""
+GIT_STATES_FOR_OLDER_HUB = {"git": "full", "git_unsaved": "partial"}
+"""The audit `workspace` an older hub knows (without `contexts.api` 2) for the states of a checkpoint without
+workspace: `full` - git holds all of it -, `partial` - work git did not hold is lost."""
+GIT_API = 2
+"""The `contexts.api` of the desired state from which a hub knows `git`, `git_unsaved` and `unsaved` in the audit
+`session.context_restored` (`agent_hub.contexts.device_state`)."""
 STALE_TEXT = (
     " The final checkpoint of the session before was not available in time: its last steps may be missing from this"
     " conversation and from the workspace."
@@ -214,9 +233,63 @@ class Restored:
         return "partial" if self.pending else self.context.workspace_state
 
 
+def references_text(context: archive.Context) -> str:
+    """For a checkpoint without workspace (ADR-072 addendum 2026-12-12): each repository to check out from git - its
+    branch, else its commit -, an unpushed commit to push first, and what git did not hold (`gitpart.Unsaved`)."""
+    if context.workspace != gitpart.WORKSPACE_NONE:
+        return ""
+    if context.references:
+        named = "; ".join(_reference_text(item) for item in context.references)
+        text = f" Check out your code from git before you continue: {named}."
+    else:
+        text = " The session had checked out no repository through the platform."
+    return text + unsaved_text(context.unsaved)
+
+
+def _reference_text(item: gitpart.Reference) -> str:
+    """One repository of the note: the checkout to make, after the push of an unpushed commit."""
+    if item.head is not None:
+        branch = item.branch or "its branch"
+        return (
+            f"{item.dir}: first github.push of {item.head} to {branch} - you made that commit with github.commit but"
+            f" never pushed it, GitHub keeps it only for a while -, then github.checkout of {item.repo} ref {branch}"
+            f" (the last pushed commit was {item.commit})"
+        )
+    if item.branch is None:
+        return f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
+    return f"{item.dir}: github.checkout of {item.repo} ref {item.branch} (it held {item.commit} at the checkpoint)"
+
+
+def unsaved_text(unsaved: gitpart.Unsaved | None) -> str:
+    """What of the workspace git did not hold and is lost with the old workspace (empty: git held all of it)."""
+    if unsaved is None:
+        return (
+            " Whether your workspace had changes git did not hold could not be counted; anything you had not committed"
+            " and pushed is lost."
+        )
+    if unsaved.files == 0:
+        return " Git held all of your work at the checkpoint."
+    counts = [
+        f"{number} {label}{'' if number == 1 else 's'}{where}"
+        for number, label, where in (
+            (unsaved.changed, "changed or new file", " in repositories"),
+            (unsaved.deleted, "deleted file", " in repositories"),
+            (unsaved.outside, "file", " outside repositories"),
+        )
+        if number
+    ]
+    more = unsaved.files - len(unsaved.paths)
+    names = ", ".join(unsaved.paths)
+    listed_paths = "" if not names else f" - {names}" + (f" and {more} more" if more > 0 else "")
+    return (
+        f" Lost because git did not hold them (never committed and pushed): {', '.join(counts)}{listed_paths}; redo"
+        " what you still need."
+    )
+
+
 def pending_text(restored: Restored) -> str:
     """What the session must fetch from git or build again itself (empty when nothing)."""
-    text = ""
+    text = references_text(restored.context)
     if restored.pending:
         named = "; ".join(
             f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
@@ -251,14 +324,51 @@ def fit_note(line: str, restored: Restored, max_length: int = NOTE_MAX) -> str:
     note = line + pending_text(restored)
     if len(note) <= max_length:
         return note
+    unsaved = restored.context.unsaved
+    if unsaved is not None and unsaved.paths:
+        # fewer unsaved paths first (their counts stay): the repositories to check out must stay readable
+        for keep in (10, 0):
+            fewer = replace(restored.context, unsaved=replace(unsaved, paths=unsaved.paths[:keep]))
+            note = line + pending_text(replace(restored, context=fewer))
+            if len(note) <= max_length:
+                return note
+        restored = replace(restored, context=fewer)
     count = len(restored.dropped)
     note = line + pending_text(replace(restored, dropped=()))
     if count:
         note += f" {count} dependency and cache directories were not kept and must be installed or built again."
     if len(note) <= max_length:
         return note
-    tail = f" ... (cut; see {gitpart.PENDING}/ for every repository that was not restored)."
+    if restored.pending:
+        tail = f" ... (cut; see {gitpart.PENDING}/ for every repository that was not restored)."
+    else:
+        tail = " ... (cut; the task's pull requests name the branches to check out)."
     return note[: max(0, max_length - len(tail))].rstrip() + tail
+
+
+def knows_git_states(desired: Mapping[str, Any] | None) -> bool:
+    """Whether the hub names `contexts.api` of at least `GIT_API` in its desired state (module docstring)."""
+    found = None if desired is None else desired.get("contexts")
+    api = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(api, int) and not isinstance(api, bool) and api >= GIT_API
+
+
+def audit_detail(
+    restored: Restored, *, object_id: str, stale: bool, desired: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The detail of `session.context_restored`: `workspace` (for a hub without `GIT_API` a checkpoint without
+    workspace is named `full` or `partial`, `GIT_STATES_FOR_OLDER_HUB`) and, for a hub with it, `unsaved` - the number
+    of files git did not hold, None when it could not be counted."""
+    state = restored.workspace_state
+    detail: dict[str, Any] = {"object_id": object_id, "workspace": state, "stale": stale}
+    if state not in archive.GIT_STATES:
+        return detail
+    if not knows_git_states(desired):
+        detail["workspace"] = GIT_STATES_FOR_OLDER_HUB[state]
+        return detail
+    unsaved = restored.context.unsaved
+    detail["unsaved"] = None if unsaved is None else unsaved.files
+    return detail
 
 
 @dataclass(frozen=True)
@@ -336,6 +446,8 @@ def workspace_text(context: archive.Context) -> str:
         "full": "your workspace was restored as it was",
         "omitted": "your workspace was too large to be saved and starts empty",
         "empty": "your workspace was empty",
+        "git": GIT_TEXT,
+        "git_unsaved": GIT_TEXT,
     }[state]
 
 
@@ -380,10 +492,11 @@ def restored_line(restored: Restored, *, where: str, stale: bool, failover: Fail
     if where == "golden":
         # the VM was replaced by one of the newest golden while the session was paused (ADR-093 section 4); its work
         # VMs are separate and still there
+        carried = "" if restored.context.workspace_state in archive.GIT_STATES else " your files were carried over:"
         return (
             "This is your own earlier conversation of this task, continued from its checkpoint of"
             f" {restored.manifest['ts']} on the new version of the workgroup VM (it was updated while the session was"
-            f" paused); your files were carried over: {workspace_text(restored.context)}.{STALE_TEXT if stale else ''}"
+            f" paused);{carried} {workspace_text(restored.context)}.{STALE_TEXT if stale else ''}"
         )
     place = {
         "same_vm": "in a new sandbox on the same VM",
@@ -478,7 +591,7 @@ class Restorer:
             "object_id": object_id,
             "note": fit_note(restored_line(restored, where=where, stale=stale, failover=failover), restored),
         }
-        detail: dict[str, Any] = {"object_id": object_id, "workspace": restored.workspace_state, "stale": stale}
+        detail = audit_detail(restored, object_id=object_id, stale=stale, desired=env.sessions.desired)
         if where == "golden" and failover is None and "vm_switch" in (env.sessions.desired or {}):
             detail["moved"] = "golden"  # only to a hub that knows the field (it names `vm_switch`, ADR-093 section 4)
         async with env.sessions.transaction() as conn:
@@ -493,7 +606,8 @@ class Restorer:
             )
         env.line(
             f"context_restored session_id={session.id} object_id={object_id}"
-            f" workspace={detail['workspace']} stale={str(stale).lower()} failover={str(failover is not None).lower()}"
+            f" workspace={restored.workspace_state} stale={str(stale).lower()}"
+            f" failover={str(failover is not None).lower()} repos={len(restored.context.references)}"
         )
         return "restored"
 
@@ -679,6 +793,13 @@ class Restorer:
             if expanded is not None:
                 async with env.sessions.transaction() as conn:
                     await gittree.adopt(conn, session.id, expanded.bases)
+            if context.references:  # the next checkpoint names them again until the session checks them out
+                async with env.sessions.transaction() as conn:
+                    await gittree.adopt_references(
+                        conn,
+                        session.id,
+                        [(item.dir, item.repo, item.branch, item.commit, item.head) for item in context.references],
+                    )
             if fetched is not None:
                 async with env.sessions.transaction() as conn:
                     await store.insert_object(

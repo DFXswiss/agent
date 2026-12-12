@@ -4,10 +4,13 @@ The guest's export (`POST /v1/sessions/{id}/context/export`) is untrusted data o
 with the rules of `github.tarsafe` (normalised relative paths, sizes and counts checked; nothing is ever extracted on
 the host):
 
-- `inspect(path, limits)`: the first member is `context.json` (at most `CONTEXT_JSON_MAX` bytes, `parse_context`);
-  the second may be `git.json` (HOT-37: the archive leaves out what git holds, `agent_runner.contexts.gitpart`;
-  checked by `gitpart.parse_git`, part of `content_sha256`); every further member lies below `transcript/` or
-  `work/`, and no workspace path has a protected name (`tarsafe.protected`). Regular files and directories
+- `inspect(path, limits)`: the first member is `context.json` (at most `CONTEXT_JSON_MAX` bytes, `parse_context`;
+  its `unsaved` is part of `content_sha256`); the second may be `git.json` (`agent_runner.contexts.gitpart`: v2, the
+  reference of the repositories, `Context.references`; v1 in a checkpoint sealed before 2026-12-12, which left out
+  what git held, `Context.git`; checked by `gitpart.git_version`, part of `content_sha256`); every further member lies
+  below `transcript/` or `work/` - a workspace member only in the export of an older guest, which `gitpart.strip`
+  leaves out before anything is sealed (the hub stores no copies of code, ADR-072 addendum 2026-12-12), or in such an
+  older checkpoint -, and no workspace path has a protected name (`tarsafe.protected`). Regular files and directories
   everywhere; symbolic links only below `work/` and only with a relative target that stays inside the workspace
   (the guest keeps such links, review KOR-33 no. 5). Transcript lines are not checked one by one (review no. 13):
   the archive's integrity is the AEAD of its chunks, the digest and the signed manifest, and Claude Code tolerates
@@ -47,7 +50,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import IO, Any, BinaryIO
 
-from agent_runner.contexts.gitpart import BUNDLE_FILE, GIT_JSON, GIT_JSON_MAX, bundle_dir, parse_git
+from agent_runner.contexts.gitpart import (
+    BUNDLE_FILE,
+    GIT_JSON,
+    GIT_JSON_MAX,
+    GIT_VERSION,
+    WORKSPACE_NONE,
+    Reference,
+    Unsaved,
+    bundle_dir,
+    git_version,
+    parse_references,
+    parse_unsaved,
+)
 from agent_runner.crypto.context import CHUNK_BYTES
 from agent_runner.github import tarsafe
 
@@ -64,10 +79,21 @@ ENTRY_OVERHEAD_BYTES = 3 * BLOCK + 2 * 4096
 """Archive bytes one entry may need besides its content: its header, a PAX header with a path and a link target of
 up to 4096 bytes each, and the padding of its content."""
 AGENT_KIND = "claude-code"
-WORKSPACE_STATES = frozenset({"included", "omitted_too_large", "empty"})
-OPTIONAL_KEYS = frozenset({"workspace_omitted"})
+WORKSPACE_STATES = frozenset({"included", "omitted_too_large", "empty", WORKSPACE_NONE})
+"""`context.json` `workspace`: `none` since the hub stores no copies of code (ADR-072 addendum 2026-12-12); the others
+in an archive of an older guest and in a checkpoint sealed before."""
+OPTIONAL_KEYS = frozenset({"workspace_omitted", "unsaved"})
 """Keys a guest before review KOR-33 did not write (its export left out links, empty directories and protected
-names without counting them)."""
+names without counting them), and `unsaved` (ADR-072 addendum 2026-12-12: only with `workspace` `none`)."""
+GIT_STATES = frozenset({"git", "git_unsaved"})
+"""The workspace states of a checkpoint without workspace (`git_state`)."""
+
+
+def git_state(unsaved: Unsaved | None) -> str:
+    """`git` when git holds the whole workspace (nothing unsaved), else `git_unsaved` - also when it is unknown."""
+    return "git" if unsaved is not None and unsaved.files == 0 else "git_unsaved"
+
+
 CONTEXT_KEYS = frozenset(
     {
         "v",
@@ -121,19 +147,27 @@ class Context:
     content_sha256: str = ""
     """SHA-256 of the transcript and workspace members (`inspect`, see the module docstring)."""
     git: bool = False
-    """The archive leaves out what git holds and names it in `git.json` (`agent_runner.contexts.gitpart`)."""
+    """A checkpoint sealed before 2026-12-12 that left out what git held and named it in `git.json` v1
+    (`gitpart.expand` restores it)."""
     turn_ended: bool = False
     """The last record of the conversation file is a final answer of the agent (`inspect`): it waits for input."""
     conversation_sha256: str = ""
     """SHA-256 of the conversation file's content alone (`inspect`): unchanged while the agent writes nothing, whatever
     happens in the workspace."""
     bundles: tuple[str, ...] = ()
-    """The `bundles/<owner>/<name>` directories without their `git.bundle` (`inspect`): the checkpoint left the bundle
-    out (`gitpart.reduce`), so the restored session fetches it again with `github.bundle`."""
+    """The `bundles/<owner>/<name>` directories without their `git.bundle` (`inspect`) in a checkpoint sealed before
+    2026-12-12: it left the bundle out, so the restored session fetches it again with `github.bundle`."""
+    unsaved: Unsaved | None = None
+    """What of the workspace git did not hold (`context.json` `unsaved`, `gitpart.Unsaved`); None when not counted."""
+    references: tuple[Reference, ...] = ()
+    """The repositories of `git.json` v2 (`gitpart.Reference`, `inspect`): the code to check out from git."""
 
     @property
     def workspace_state(self) -> str:
-        """`full`, `partial`, `omitted` or `empty` (audit `session.context_restored`, the restored sentence)."""
+        """`git` or `git_unsaved` for an archive without workspace (`git_state`); for an older one `full`, `partial`,
+        `omitted` or `empty` (audit `session.context_restored`, the restored sentence)."""
+        if self.workspace == WORKSPACE_NONE:
+            return git_state(self.unsaved)
         if self.workspace == "omitted_too_large":
             return "omitted"
         if self.workspace_omitted:
@@ -182,6 +216,14 @@ def parse_context(raw: bytes) -> Context:
     workspace = data["workspace"]
     if workspace not in WORKSPACE_STATES:
         raise ArchiveInvalid("context_invalid")
+    unsaved = None
+    if "unsaved" in data:
+        if workspace != WORKSPACE_NONE:
+            raise ArchiveInvalid("context_invalid")
+        try:
+            unsaved = parse_unsaved(data["unsaved"])
+        except ValueError:
+            raise ArchiveInvalid("context_invalid") from None
     return Context(
         agent_kind=_text(data["agent_kind"], maximum=64),
         agent_version=_text(data["agent_version"], _VERSION_RE),
@@ -194,6 +236,7 @@ def parse_context(raw: bytes) -> Context:
         workspace_files=_count(data["workspace_files"]),
         workspace_bytes=_count(data["workspace_bytes"]),
         workspace_omitted=_count(data.get("workspace_omitted", 0)),
+        unsaved=unsaved,
     )
 
 
@@ -311,16 +354,16 @@ def _member_head(entry: tarsafe.Entry) -> bytes:
     return f"{entry.kind}\0{entry.path}\0{executable}\0{entry.size}\0{target}\0".encode("utf-8", "surrogateescape")
 
 
-def _git_reference(entry: tarsafe.Entry) -> bytes:
-    """The checked text of the `git.json` member (`gitpart.parse_git`); `context_invalid` otherwise."""
+def _git_reference(entry: tarsafe.Entry) -> tuple[bytes, int]:
+    """The checked text of the `git.json` member and its version (`gitpart.git_version`: v2, the reference, or v1 of a
+    checkpoint sealed before 2026-12-12); `context_invalid` otherwise."""
     if entry.kind != "file" or entry.size > GIT_JSON_MAX:
         raise ArchiveInvalid("context_invalid")
     raw = _read_exact(entry.reader, entry.size)
     try:
-        parse_git(raw)
-    except (ValueError, UnicodeDecodeError, RecursionError, tarsafe.UnsafeArchive):
+        return raw, git_version(raw)
+    except (ValueError, AttributeError, UnicodeDecodeError, RecursionError, tarsafe.UnsafeArchive):
         raise ArchiveInvalid("context_invalid") from None
-    return raw
 
 
 def _checked_place(entry: tarsafe.Entry) -> str:
@@ -335,6 +378,27 @@ def _checked_place(entry: tarsafe.Entry) -> str:
     return top
 
 
+def _context_member(entry: tarsafe.Entry, digest: Any) -> Context:
+    """The checked `context.json`, the first member; its `unsaved` goes into `digest` (what git does not hold is part
+    of what changed)."""
+    if entry.path != CONTEXT_JSON or entry.kind != "file" or entry.size > CONTEXT_JSON_MAX:
+        raise ArchiveInvalid("context_invalid")
+    found = parse_context(_read_exact(entry.reader, entry.size))
+    if found.unsaved is not None:
+        digest.update(b"unsaved\0" + json.dumps(found.unsaved.json(), sort_keys=True).encode())
+    return found
+
+
+def _git_member(entry: tarsafe.Entry, digest: Any) -> tuple[bool, tuple[Reference, ...]]:
+    """`(git, references)` of the `git.json` member (into `digest` as well): v1 of a checkpoint sealed before
+    2026-12-12 (`Context.git`), or the references of v2."""
+    raw, version = _git_reference(entry)
+    digest.update(b"git\0" + raw)
+    if version == GIT_VERSION:
+        return False, parse_references(raw)
+    return True, ()
+
+
 def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     """Check the whole archive (see the module docstring) and return its `context.json`."""
     found: Context | None = None
@@ -345,19 +409,17 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     kinds: set[str] = set()
     ended: list[bool] = []
     git = False
+    references: tuple[Reference, ...] = ()
     folders: set[str] = set()
     bundles: set[str] = set()
     try:
         for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
             if found is None:
-                if entry.path != CONTEXT_JSON or entry.kind != "file" or entry.size > CONTEXT_JSON_MAX:
-                    raise ArchiveInvalid("context_invalid")
-                found = parse_context(_read_exact(entry.reader, entry.size))
+                found = _context_member(entry, digest)
                 conversation = f"{TRANSCRIPT}/projects/{cwd_key(found.cwd)}/{found.claude_session_id}.jsonl"
                 continue
             if index == 1 and entry.path == GIT_JSON:
-                digest.update(b"git\0" + _git_reference(entry))
-                git = True
+                git, references = _git_member(entry, digest)
                 continue
             top = _checked_place(entry)
             digest.update(_member_head(entry))
@@ -391,6 +453,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         max_version=highest,
         content_sha256=digest.hexdigest(),
         git=git,
+        references=references,
         turn_ended=bool(ended and ended[0]),
         conversation_sha256=spoken.hexdigest(),
         bundles=tuple(sorted(folders - bundles)),

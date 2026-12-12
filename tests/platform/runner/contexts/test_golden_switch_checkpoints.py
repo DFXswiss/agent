@@ -59,19 +59,20 @@ def test_the_newest_checkpoint_says_whether_a_paused_session_may_move(rig: Rig) 
         pending = await due()
         assert await holds() == {sid: "checkpoint_due"}
         assert await worker.take(pending) == "taken"
-        assert (await state(), await holds()) == ("full", {sid: None})
+        assert (await state(), await holds()) == ("git", {sid: None})
         assert await worker.take(await due()) == "identical"  # nothing changed: still complete
-        assert (await state(), await holds()) == ("full", {sid: None})
-        # a checkpoint that left part of the workspace out
+        assert (await state(), await holds()) == ("git", {sid: None})
+        # a workspace with work git does not hold (ADR-072 addendum 2026-12-12): no checkpoint carries it, so it holds
+        # the switch like a partial workspace did
         ck.guest.archives[sid] = archive(workspace_omitted=2, work={"notes.txt": b"changed"})
         assert await worker.take(await due()) == "taken"
-        assert (await state(), await holds()) == ("partial", {sid: "workspace_incomplete"})
+        assert (await state(), await holds()) == ("git_unsaved", {sid: "workspace_incomplete"})
         # a request that can never be taken on this VM (HOT-24; `dropped` ones: the test above)
         ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "size_exceeded")
         assert await worker.take(await due()) == "dropped"
         assert (await state(), await holds()) == ("impossible", {sid: "checkpoint_impossible"})
         del ck.guest.fail["export_context"]
-        ck.guest.archives[sid] = archive(work={"notes.txt": b"complete again"})
+        ck.guest.archives[sid] = archive(work={}, workspace_files=0)  # complete again: nothing git does not hold
         await accept(env, sid)  # it worked again: due again
         assert await worker.take(await due()) == "taken"
         assert await holds() == {sid: None}
@@ -157,7 +158,7 @@ def test_a_session_that_can_never_be_checkpointed_is_remembered_and_not_made_due
         found = await context_row(env, sid)
         assert found is not None
         assert (found["checkpoint_state"], found["impossible_reason"], found["impossible_turns"]) == (
-            "full",
+            "git",
             None,
             None,
         )
@@ -316,7 +317,9 @@ def test_a_session_whose_vm_was_switched_hears_of_the_new_version(rig: Rig) -> N
         [create] = [value for name, value in ck.guest.calls if name == "create_session"]
         note = create["restore"]["note"]
         assert "on the new version of the workgroup VM" in note
-        assert "your files were carried over: your workspace was restored as it was." in note
+        assert "paused); your workspace starts empty, because the platform stores no copies of code" in note
+        assert "Git held all of your work at the checkpoint." in note
+        assert "carried over" not in note
         assert "work VM" not in note  # work VMs are separate and still there
         await observe(ck, sid, state="agent_starting", at=TS)
         [audit] = await ck.audits(RESTORED)

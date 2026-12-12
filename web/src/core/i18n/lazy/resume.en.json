@@ -12,6 +12,8 @@
   "restored.workspace_omitted": "Continued with the full conversation; the workspace was too large and was not restored.",
   "restored.workspace_partial": "Continued with the full conversation; the workspace was only partly restored.",
   "restored.golden_switch": "Continued on the new version of the workgroup VM – files carried over.",
+  "restored.workspace_from_git": "Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).",
+  "restored.workspace_unsaved": "Continued with the full conversation; the code comes back from git, but changes that were not committed and pushed are lost.",
   "interrupted": "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over.",
   "failover": "Continued after a device failure (from the last saved checkpoint)",
   "moved": "Moved to {to} because {from} had no room",

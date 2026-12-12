@@ -204,12 +204,13 @@ async def pending(conn: AsyncConnection[Any], session_id: str) -> bool:
 
 
 async def taken(
-    conn: AsyncConnection[Any], session_id: str, *, due_at: datetime, sha256: str, workspace: str, at: datetime
+    conn: AsyncConnection[Any], session_id: str, *, due_at: datetime, sha256: str, workspace: str | None, at: datetime
 ) -> None:
-    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace`; a request
-    that arrived meanwhile stays due."""
+    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace` (None: an
+    identical one whose state stays); a request that arrived meanwhile stays due."""
     await conn.execute(
-        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = %s, last_at = %s, attempts = 0,"
+        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = COALESCE(%s, checkpoint_state),"
+        " last_at = %s, attempts = 0,"
         " next_at = NULL, impossible_reason = NULL, impossible_turns = NULL, impossible_vm_id = NULL,"
         " due_at = CASE WHEN due_at <= %s THEN NULL ELSE due_at END WHERE session_id = %s",
         (sha256, workspace, at, due_at, session_id),
@@ -252,8 +253,10 @@ async def drop_due(
     )
 
 
-COMPLETE_STATES = frozenset({"full", "empty"})
-"""Checkpoint states whose workspace came along completely (ADR-093 section 1)."""
+COMPLETE_STATES = frozenset({"full", "empty", "git"})
+"""Checkpoint states whose workspace comes along completely (ADR-093 section 1): `git` - git holds all of it, the
+checkpoint carries none (ADR-072 addendum 2026-12-12); `full` and `empty` of a checkpoint sealed before. `git_unsaved`
+(work git does not hold) holds a switch to a new golden like a partial workspace did."""
 
 
 async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -> dict[str, str | None]:

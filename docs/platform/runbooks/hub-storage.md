@@ -13,7 +13,7 @@ below bound the **live** tables, what readers load. What leaves a live table mov
 
 | Data | Bound of the live table | Where | What is kept |
 |---|---|---|---|
-| Context checkpoints | the transcript (without Claude Code's `file-history`), a git reference and only what git does not hold; at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`) | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum | `context_object_removed`, `context_chunk_removed` |
+| Context checkpoints | the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each; `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`) | the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum | `context_object_removed`, `context_chunk_removed` |
 | Logs of test runs and work VM jobs | `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days | the commit; job `storage.context_retention` (hourly) | `context_object_removed`, `context_chunk_removed` |
 | Terminal recording (`session.terminal`) | none (rule E-46): the hub refuses the kind; every stored event goes | `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal` | nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66 |
 | Tool, file and run events | `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` output head and tail (8192), the whole output in its log | the runner before sealing | the events (append-only) |
@@ -23,6 +23,15 @@ below bound the **live** tables, what readers load. What leaves a live table mov
 
 A context checkpoint holds no bundle of `github.bundle`: the runner leaves them out (ADR-111 addendum of 2026-12-08,
 point C).
+
+**The hub stores no copies of code** ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](../adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
+since that runner release no checkpoint holds a workspace, whatever the guest of a VM exports - the runner leaves every
+`work/` member out before it seals anything. Check it on a device: every log line `checkpoint_taken` names
+`stored_workspace_bytes=0` beside the measured `workspace_bytes` and `unsaved=<files git does not hold>`; a new
+checkpoint is the size of its conversation. On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
+(39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB. The checkpoints
+sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1; nothing of
+this runbook deletes them.
 
 ## 2. Rollout
 

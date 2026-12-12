@@ -956,9 +956,11 @@ class RunnerAlert(Strict):
 
 class ContextRestored(Strict):
     object_id: Uuid7
-    workspace: Literal["full", "partial", "omitted", "empty"]
+    workspace: Literal["full", "partial", "omitted", "empty", "git", "git_unsaved"]
     stale: bool
     moved: Literal["golden"] | None = None
+    unsaved: Count | None = None
+    """The files git did not hold (`git`/`git_unsaved`, ADR-072 addendum 2026-12-12); null: not counted."""
 
     @model_validator(mode="after")
     def _optional(self) -> ContextRestored:

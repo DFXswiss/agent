@@ -2094,6 +2094,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)
+                "workspace_from_git",  # ADR-072 addendum 2026-12-12
+                "workspace_unsaved",
             ],
         ),
         ("context_object", "state", ["uploading", "complete"]),
@@ -2215,7 +2217,8 @@ def test_context_reasons_equal_the_contract(owner: psycopg.Connection[Any], repo
     definitions = json.loads((repo_root / "contracts/common.json").read_text())["$defs"]
     reasons = definitions["context_reason"]["enum"]
     fallback = definitions["context_fallback_reason"]["enum"]
-    assert reasons == [*fallback, "workspace_partial", "workspace_omitted", "golden_switch"]
+    restored = ["workspace_partial", "workspace_omitted", "golden_switch", "workspace_from_git", "workspace_unsaved"]
+    assert reasons == [*fallback, *restored]
     listed = re.findall(r"'([^']*)'::text", _check_values(owner, "session", "context_reason"))
     assert set(listed) == {*reasons, "fallback", "restored"}
 

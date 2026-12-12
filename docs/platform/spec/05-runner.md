@@ -1373,11 +1373,15 @@ exactly one session and serves only that session's data.
 Context checkpoints (ADR-072 §§2, 7; `agent_guest/contexts.py`; review KOR-33): the export reads only the
 conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, its companion directory,
 `todos/<id>*`; every `.jsonl` cut after its last line feed; never Claude Code's `file-history/<id>/`, ADR-072 addendum
-2026-12-08, which the runner also leaves out of an older guest's archive) and the workspace, as root with
-`O_NOFOLLOW` and only files of the session user; it never exports settings, `.claude.json`, commands, agents, skills
-or credentials. The workspace keeps execute bits (`0755`/`0644`), empty directories and links whose target stays
-inside it; protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), links leaving it, devices, foreign
-and unreadable files are left out and counted (`context.json` `workspace_omitted`). A staged context lives in
+2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
+of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
+workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12). With the request's `trees` (the
+blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
+file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
+`context.json` (`workspace: "none"`, `unsaved {changed, deleted, outside, paths}`, at most 50 paths); links, devices,
+foreign files and protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...) are not counted. A runner that
+sends no `trees` gets `workspace: "empty"`. The stage and the restore still take the `work/` of a checkpoint sealed
+before (execute bits, empty directories, links inside it). A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
 after 6 h unused); the stage accepts only the files of the conversation named in `context.json`, does not parse
 transcript lines (integrity comes from the runner's AEAD, digest and signed manifest), and already replaces the old
@@ -1889,14 +1893,20 @@ null only for such a session resolved before the label was stored. Deltas of dif
   golden). A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
   Export: guest `POST /v1/sessions/{id}/context/export` (workspace limit `CONTEXT_WORKSPACE_MIB`, transcript limit
-  `CONTEXT_TRANSCRIPT_MIB`, 4096 each) into the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links
-  only inside `work/`; transcript lines are not refused); an archive whose transcript and workspace members are
-  unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
+  `CONTEXT_TRANSCRIPT_MIB`, 4096 each; for a guest with `CONTEXT-NO-WORKSPACE` the `trees` of `gittree.tips`) into
+  the runner's `tmp/`; untrusted-archive checks (`github.tarsafe`; links only inside `work/`; transcript lines are not
+  refused); `gitpart.strip` writes the archive again without any `work/` member (an older guest still exports one;
+  its unsaved files are counted from it first) and without the file history, with `git.json` v2 - repository, branch,
+  pushed commit and an unpushed one per repository directory, no file content (ADR-072 addendum 2026-12-12); the
+  checkpoint's state is `git` or `git_unsaved` (`runner.context_session.checkpoint_state`; `git_unsaved` holds a golden
+  switch); a restore names in its note the `github.checkout` of each branch and what git did not hold, and the session
+  checks the code out itself; an archive whose transcript and `unsaved` are unchanged ends there (and for a `working` session whose conversation ends with a final answer and did not change
   since its export before, the guest is asked to end the turn, `end_turn`, §6.3); a refusal names the guest's cause in
   the log (`detail.cause`; `unknown` from an older guest or for an error it does not name); gzip level 6, 2 MiB pieces
   sealed with `k_ctx` under the workgroup's current epoch (`crypto.context`); signed manifest; local cache
   `<home>/contexts/` (`CONTEXT_CACHE_MIB`, 20480). No step blocks
-  the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
+  the daemon's event loop (HOT-49): the archive walks (check, strip, and the expansion of a checkpoint sealed before
+  2026-12-12) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
   scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step

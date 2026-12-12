@@ -3964,7 +3964,7 @@
     },
     "context_reason": {
       "type": "string",
-      "description": "why a main session's continuation is noteworthy (session row context_reason, ADR-072 section 7): with context_restore fallback one of the fallback reasons; with context_restore restored workspace_partial (the conversation is complete, parts of the workspace were left out) or workspace_omitted (the workspace was too large and was not restored); with context_restore restored also golden_switch (the session's VM was switched to a newer golden while it was paused and the whole workspace came along, ADR-093 section 4)",
+      "description": "why a main session's continuation is noteworthy (session row context_reason, ADR-072 section 7): with context_restore fallback one of the fallback reasons; with context_restore restored workspace_partial (the conversation is complete, parts of the workspace were left out) or workspace_omitted (the workspace was too large and was not restored); with context_restore restored also golden_switch (the session's VM was switched to a newer golden while it was paused and the whole workspace came along, ADR-093 section 4); with context_restore restored also workspace_from_git (the checkpoint holds no workspace, git held all of it and the session checks its repositories out again, ADR-072 addendum 2026-12-12) or workspace_unsaved (the same, but changes git did not hold are lost or could not be counted)",
       "enum": [
         "context_missing",
         "context_invalid",
@@ -3975,17 +3975,21 @@
         "context_overflow",
         "workspace_partial",
         "workspace_omitted",
-        "golden_switch"
+        "golden_switch",
+        "workspace_from_git",
+        "workspace_unsaved"
       ]
     },
     "context_workspace": {
       "type": "string",
-      "description": "what a restore brought back of the workspace (audit session.context_restored, ADR-072 section 7): full, partial (some entries were left out and counted), omitted (too large, not part of the checkpoint) or empty (there was nothing)",
+      "description": "what a restore brought back of the workspace (audit session.context_restored, ADR-072 section 7): git (the checkpoint holds no workspace - the hub stores no copies of code, ADR-072 addendum 2026-12-12 - and git held all of it: the session checks its repositories out again), git_unsaved (the same, but the workspace had changes git did not hold, or they could not be counted: they are lost); for a checkpoint sealed before: full, partial (some entries were left out and counted), omitted (too large, not part of the checkpoint) or empty (there was nothing)",
       "enum": [
         "full",
         "partial",
         "omitted",
-        "empty"
+        "empty",
+        "git",
+        "git_unsaved"
       ]
     },
     "context_manifest": {

@@ -27,7 +27,7 @@ from agent_runner.sync.http import HubRefusal
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import TASK, WG, session_id
-from .kit import TURN, CKit, accept, archive, ckit, transport_error
+from .kit import TURN, CKit, accept, archive, bulky, ckit, transport_error
 
 AT = "2026-11-21T12:00:02.000Z"
 
@@ -146,7 +146,7 @@ def test_only_main_sessions_in_ending_states_become_due(rig: Rig) -> None:
 def test_a_large_archive_is_split_into_many_chunks(rig: Rig) -> None:
     async def body(env: Any) -> None:
         noise = random.Random(5).randbytes(5 * crypto.CHUNK_BYTES)
-        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck, sid = await prepared(env, data=bulky(noise))
         assert await taken(ck, sid) == "taken"
         [obj] = await objects(ck)
         assert obj.manifest["chunks"] == 6
@@ -458,7 +458,7 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
 
     async def body(env: Any) -> None:
         noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
-        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck, sid = await prepared(env, data=bulky(noise))
         ck.store.refuse["put"] = (413, "quota_exceeded")
         ck.store.refuse_detail["put"] = {"quota": {"scope": "org", "limit": 1, "used": 0}}
         assert await taken(ck, sid) == "taken"
@@ -467,11 +467,11 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert ck.contexts.object_limits == {}  # the organisation's quota says nothing about one checkpoint
         limit = first.bytes - 1
         ck.store.refuse_detail["put"] = {"quota": {"scope": "object", "limit": limit, "used": 0}}
-        ck.guest.archives[sid] = archive(work={"blob.bin": noise[1:]}, workspace_bytes=len(noise) - 1)
+        ck.guest.archives[sid] = bulky(noise[1:])
         assert await taken(ck, sid) == "taken"
         assert ck.contexts.object_limits == {sid: limit}
         # the next checkpoint over the limit: no chunk is sent, the local copy stays
-        ck.guest.archives[sid] = archive(work={"blob.bin": noise[2:]}, workspace_bytes=len(noise) - 2)
+        ck.guest.archives[sid] = bulky(noise[2:])
         puts = len([t for m, t in ck.hub.targets if m == "PUT"])
         assert await taken(ck, sid) == "taken"
         newest = (await objects(ck))[0]
@@ -483,9 +483,7 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert any(skipped in line for line in ck.lines)
         # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
         other = await ck.pk.add_session(2, state="working")
-        ck.guest.archives[other] = archive(
-            work={"blob.bin": noise[3:]}, workspace_bytes=len(noise) - 3, session_id=session_id(2)
-        )
+        ck.guest.archives[other] = bulky(noise[3:], session_id=session_id(2))
         assert await taken(ck, other) == "taken"
         assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts + 1
         assert ck.contexts.object_limits == {sid: limit, other: limit}
@@ -537,7 +535,7 @@ def test_an_upload_the_hub_expired_starts_again_with_a_new_object(rig: Rig, wher
 
     async def body(env: Any) -> None:
         noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
-        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck, sid = await prepared(env, data=bulky(noise))
         if where == "chunk":
             _expire_after_first_chunk(ck)
         elif where == "commit":

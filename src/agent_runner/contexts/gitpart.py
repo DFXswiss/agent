@@ -1,43 +1,45 @@
-"""Only what git does not hold goes into a checkpoint (HOT-37, ADR-111 section 1).
+"""A checkpoint holds no workspace: the hub stores no copies of code (rule E-67, owner decision of 2026-12-12; ADR-072
+addendum 2026-12-12, ADR-111 section 1).
 
-A context archive (ADR-072 section 2) holds the whole workspace. For every repository directory whose commit the
-runner knows (`agent_runner.contexts.gittree.Base`: the newest pushed commit of the directory with the blob of every
-path) `reduce` writes the archive again without
+A context archive (ADR-072 section 2) carries the conversation - `context.json` and `transcript/...` - and, as its
+second member, `git.json`: the pure reference of the session's repositories, `{"v": 2, "repos": [{"dir", "repo",
+"branch", "commit", "head"}]}` (`Reference`). `commit` is the newest commit of the directory that reached a branch
+(`branch`, null when the directory was checked out at a commit), `head` the newest commit made from the directory with
+`github.commit` after it that no push has moved a branch to yet (null when there is none): GitHub holds that commit,
+but no branch names it. No file content, no blob list. The code comes back from git: the restored session checks out
+`branch` with `github.checkout` (`agent_runner.contexts.restore`).
 
-- every regular file whose content is that commit's blob of its path (and that is not executable: a checkout imports
-  files without the executable bit, so a changed mode is a change), and
-- every untracked directory of the fixed list `REBUILDABLE` (dependencies and caches that installing or running the
-  tools builds again: `node_modules`, `.venv`, `__pycache__`, ...) with everything below it - only when git tracks no
-  file below it.
+`strip` writes the archive the guest exported again, as it is sealed and uploaded (`checkpoint`):
 
-Whatever the bases, `reduce` also leaves out `HISTORY` (`transcript/file-history/`, everything below it): Claude
-Code's copies of the files its agent edited, for its own rewind (ADR-072 addendum 2026-12-08). The guest no longer
-exports them; an older guest still does, and its archives lose them here, so the saving does not wait for the guest of
-every VM to be replaced. It leaves out the bundles of `github.bundle` as well (`bundles/<owner>/<name>/git.bundle`,
-`bundle_dir`): GitHub holds their commits (rule E-67), and one bundle of a large repository is above the 32 MiB of a
-checkpoint on its own. Their directories stay, so a restore names each one to fetch again (`archive.Context.bundles`).
+- without any `work/` member: a guest with the change `CONTEXT-NO-WORKSPACE` exports none; an older guest still does,
+  and every one of its workspace members is left out here, so the rule holds at once for every VM, without a switch;
+- without `HISTORY` (`transcript/file-history/`, everything below it): Claude Code's copies of the files its agent
+  edited (ADR-072 addendum 2026-12-08), which an older guest still exports;
+- with `context.json` rewritten for such an older archive (`workspace` `none`, the measured `workspace_files` and
+  `workspace_bytes`, and `unsaved`), and with `git.json` v2 of the runner's references (`gittree.references`) in place
+  of whatever the guest sent at that position.
 
-Everything else stays, also what a `.gitignore` ignores (`.env`, notes, build output a session made on purpose): git
-does not hold it. `git.json` is the archive's second member: `{"v": 1, "repos": [{"dir", "repo", "commit", "branch",
-"files", "deleted", "dropped"}]}` - the reference (repository, branch, commit), the commit's `{path: blob}`, the paths
-of the commit the workspace no longer has and the rebuildable directories left out. What stays in the archive is
-exactly what git does not hold: the changed and the new files (the committed but unpushed files too - GitHub holds
-those commits, but no branch names them, so the archive carries their content like a bundle of them would), with the
-transcript.
+What a checkpoint does not hold is lost when the VM is lost, unless git holds it. `Unsaved` names it - paths and counts,
+never content (`unsaved` of `context.json`, at most `UNSAVED_PATHS` paths): `changed`, the files of a repository
+directory whose content is not the blob of their path in the directory's newest commit (`head`, else `commit`) or that
+git does not track (untracked rebuildable directories of `REBUILDABLE` - `node_modules`, `.venv`, ... - excepted);
+`deleted`, the paths of that commit the directory no longer has; `outside`, every file outside a repository directory
+(notes, build output, `.env`, ...; the bundles of `github.bundle` and rebuildable directories excepted: GitHub holds the
+bundles' commits and a restore names each to fetch again, `archive.Context.bundles`). A guest with the change computes
+it itself from the trees the runner sends with the export (`trees`); for an older guest `strip` computes it from the
+archive's workspace members before it leaves them out. A changed execute bit alone is not counted (a checkout keeps
+git's modes only on a guest with `FILE_MODES`).
 
-`expand` is the inverse on the restoring device: the archive's files, and for every repository the commit's files
-that the archive does not hold and the workspace had not deleted. Their content comes from `Blobs`: the files a
-checkpoint left out are kept on the device, encrypted with a key of the runner's storage key (the plaintext rule of
-ADR-072 section 3: no plaintext at rest), content-addressed by blob SHA and bounded like the checkpoint cache. Every
-blob a repository needs is read and checked before the copy, under the store's shared lock (`Blobs.in_use`; `evict`
-removes nothing while it is held). A repository with a blob the device does not hold or cannot read (a restore on
-another device, an evicted or damaged copy) is not guessed: its changes are put below `restore-pending/<dir>/` (and
-its deleted paths into `restore-pending/<dir>.deleted`), and the restore names the commit to check out
-(`Expanded.pending`). A missing blob never fails the whole restore. The rebuildable directories left out are named
-(`Expanded.dropped`).
+`expand` and `Blobs` serve only checkpoints sealed before 2026-12-12 (`git.json` v1, which carried the changed files of
+the workspace and named the committed ones by blob): nothing stored is changed or deleted (rule E-66), and such a
+checkpoint is restored as before. No new blob is written: the device's store only ages out (`Blobs.evict`). `expand`
+writes the archive's files and, for every repository, the commit's files that the archive does not hold and the
+workspace had not deleted, from the device's encrypted copies (`Blobs`). A repository with a blob the device does not
+hold or cannot read is not guessed: its changes are put below `restore-pending/<dir>/` (and its deleted paths into
+`restore-pending/<dir>.deleted`), and the restore names the commit to check out (`Expanded.pending`).
 
-Both functions are synchronous and read the archive more than once; the caller runs them in a worker thread.
-`Reduction` carries the measurement of a checkpoint: what the workspace held and what was stored.
+Both functions are synchronous and read the archive more than once; the caller runs them in a worker process.
+`Stripping` carries the measurement of a checkpoint: what the workspace held and what was left out.
 """
 
 from __future__ import annotations
@@ -262,44 +264,121 @@ def _read(reader: IO[bytes], size: int) -> bytes:
     return b"".join(parts)
 
 
-# --- reduce -----------------------------------------------------------------------------------------------------------
+# --- strip ------------------------------------------------------------------------------------------------------------
+
+GIT_VERSION = 2
+"""`git.json` v2: the pure reference (module docstring); v1 is the format of the checkpoints before 2026-12-12."""
+UNSAVED_PATHS = 50
+"""The most paths `unsaved` names (sorted); the counts are complete."""
+UNSAVED_KEYS = frozenset({"changed", "deleted", "outside", "paths"})
+WORKSPACE_NONE = "none"
+"""`context.json` `workspace` of an archive without workspace members."""
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A repository directory of the workspace by reference only (module docstring)."""
+
+    dir: str
+    repo: str
+    branch: str | None
+    commit: str
+    head: str | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {"dir": self.dir, "repo": self.repo, "branch": self.branch, "commit": self.commit, "head": self.head}
+
+
+@dataclass(frozen=True)
+class Unsaved:
+    """What of the workspace git does not hold (module docstring): counts and at most `UNSAVED_PATHS` paths."""
+
+    changed: int = 0
+    deleted: int = 0
+    outside: int = 0
+    paths: tuple[str, ...] = ()
+
+    @property
+    def files(self) -> int:
+        return self.changed + self.deleted + self.outside
+
+    def json(self) -> dict[str, Any]:
+        return {"changed": self.changed, "deleted": self.deleted, "outside": self.outside, "paths": list(self.paths)}
+
+
+def _count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 2**53 - 1:
+        raise ValueError("count")
+    return value
+
+
+def parse_unsaved(value: object) -> Unsaved:
+    """The checked `unsaved` of a `context.json`; `ValueError` otherwise."""
+    if not isinstance(value, dict) or set(value) != UNSAVED_KEYS:
+        raise ValueError("unsaved")
+    paths = value["paths"]
+    if not _paths(paths) or len(paths) > UNSAVED_PATHS:
+        raise ValueError("unsaved")
+    return Unsaved(_count(value["changed"]), _count(value["deleted"]), _count(value["outside"]), tuple(paths))
+
+
+def parse_references(raw: bytes) -> tuple[Reference, ...]:
+    """The repositories of a `git.json` v2 (exact keys, plain relative directories, commit IDs); `ValueError`
+    otherwise."""
+    data: Any = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict) or set(data) != {"v", "repos"} or data["v"] != GIT_VERSION:
+        raise ValueError("git.json")
+    if not isinstance(data["repos"], list):
+        raise ValueError("git.json")
+    found: list[Reference] = []
+    for repo in data["repos"]:
+        if not isinstance(repo, dict) or set(repo) != {"dir", "repo", "branch", "commit", "head"}:
+            raise ValueError("git.json")
+        directory, name, branch, commit, head = (repo[key] for key in ("dir", "repo", "branch", "commit", "head"))
+        if not isinstance(directory, str) or not _paths([directory]):
+            raise ValueError("git.json")
+        if not isinstance(name, str) or not 0 < len(name) <= 256:
+            raise ValueError("git.json")
+        if branch is not None and (not isinstance(branch, str) or not 0 < len(branch) <= 256):
+            raise ValueError("git.json")
+        if not isinstance(commit, str) or not _SHA_RE.fullmatch(commit):
+            raise ValueError("git.json")
+        if head is not None and (not isinstance(head, str) or not _SHA_RE.fullmatch(head)):
+            raise ValueError("git.json")
+        found.append(Reference(directory, name, branch, commit, head))
+    return tuple(found)
+
+
+def git_version(raw: bytes) -> int:
+    """The `v` of a `git.json` (1 or 2), checked with its version's rules; `ValueError` otherwise."""
+    data: Any = json.loads(raw.decode("utf-8"))
+    version = data.get("v") if isinstance(data, dict) else None
+    if version == GIT_VERSION:
+        parse_references(raw)
+        return GIT_VERSION
+    parse_git(raw)
+    return 1
 
 
 @dataclass
-class Reduction:
-    """What a checkpoint's workspace held and what the archive keeps of it (bytes of file content)."""
+class Stripping:
+    """What a checkpoint's workspace held (an older guest's `work/` members, file content bytes) and what `strip` left
+    out; the counts of `unsaved`."""
 
     workspace_files: int = 0
     workspace_bytes: int = 0
-    stored_files: int = 0
-    stored_bytes: int = 0
-    git_files: int = 0
-    git_bytes: int = 0
-    rebuildable_files: int = 0
-    rebuildable_bytes: int = 0
-    repos: int = 0
     history_files: int = 0
     history_bytes: int = 0
-    bundle_files: int = 0
-    bundle_bytes: int = 0
+    repos: int = 0
+    unsaved: Unsaved | None = None
 
     def line(self) -> str:
+        unsaved = "unknown" if self.unsaved is None else str(self.unsaved.files)
         return (
-            f"workspace_bytes={self.workspace_bytes} stored_bytes={self.stored_bytes} git_files={self.git_files}"
-            f" git_bytes={self.git_bytes} rebuildable_files={self.rebuildable_files}"
-            f" rebuildable_bytes={self.rebuildable_bytes} repos={self.repos}"
-            f" history_files={self.history_files} history_bytes={self.history_bytes}"
-            f" bundle_files={self.bundle_files} bundle_bytes={self.bundle_bytes}"
+            f"workspace_files={self.workspace_files} workspace_bytes={self.workspace_bytes} stored_workspace_bytes=0"
+            f" history_files={self.history_files} history_bytes={self.history_bytes} repos={self.repos}"
+            f" unsaved={unsaved}"
         )
-
-
-@dataclass
-class _Plan:
-    git: dict[str, str] = field(default_factory=dict)
-    """Archive path -> blob of the files git holds."""
-    drop: set[str] = field(default_factory=set)
-    """Archive paths in rebuildable directories (`REBUILDABLE`) and of the file history (`HISTORY`)."""
-    repos: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _owner(path: str, directories: Iterable[str]) -> tuple[str, str] | None:
@@ -313,57 +392,6 @@ def _owner(path: str, directories: Iterable[str]) -> tuple[str, str] | None:
     return None
 
 
-@dataclass
-class _Scan:
-    """What the first pass found in one repository directory."""
-
-    present: bool = False
-    seen: set[str] = field(default_factory=set)
-    untracked: list[tuple[str, str, bool, int]] = field(default_factory=list)
-    """`(archive path, path in the repository, is a directory, size)` of the entries git does not track."""
-
-
-def _scan(
-    entry: tarsafe.Entry, bases: Mapping[str, Base], scans: dict[str, _Scan], plan: _Plan, counts: Reduction
-) -> None:
-    """One member of the first pass."""
-    if entry.path.startswith(f"{WORK}/") and entry.kind == "file":
-        counts.workspace_files += 1
-        counts.workspace_bytes += entry.size
-    if entry.path == HISTORY or entry.path.startswith(f"{HISTORY}/"):
-        plan.drop.add(entry.path)
-        if entry.kind == "file":
-            counts.history_files += 1
-            counts.history_bytes += entry.size
-        return
-    if entry.kind == "file" and bundle_dir(entry.path) is not None:
-        plan.drop.add(entry.path)
-        counts.bundle_files += 1
-        counts.bundle_bytes += entry.size
-        return
-    owned = _owner(entry.path, bases)
-    if owned is None:
-        for directory, scan in scans.items():
-            scan.present = scan.present or entry.path == f"{WORK}/{directory}"
-        return
-    directory, rel = owned
-    base, scan = bases[directory], scans[directory]
-    scan.present = True
-    if entry.kind == "dir":
-        scan.untracked.append((entry.path, rel, True, 0))
-        return
-    if entry.kind == "file":
-        scan.seen.add(rel)
-        blob = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size, fmt=gitobj.object_format(base.commit))
-        if base.files.get(rel) == blob and not entry.mode & 0o111:
-            plan.git[entry.path] = blob
-            counts.git_files += 1
-            counts.git_bytes += entry.size
-            return
-    if rel not in base.files:
-        scan.untracked.append((entry.path, rel, False, entry.size))
-
-
 def _rebuildable(rel: str, is_dir: bool, tracked_dirs: set[str]) -> str | None:
     """The outermost directory of `REBUILDABLE` that holds `rel` (or is it) and below which git tracks nothing."""
     parts = rel.split("/")
@@ -374,38 +402,87 @@ def _rebuildable(rel: str, is_dir: bool, tracked_dirs: set[str]) -> str | None:
     return None
 
 
-def _decide(base: Base, scan: _Scan, plan: _Plan, counts: Reduction) -> dict[str, Any]:
-    """Leave out the rebuildable directories of one repository; its `git.json` entry."""
-    tracked_dirs = {"/".join(path.split("/")[:depth]) for path in base.files for depth in range(1, path.count("/") + 1)}
-    dropped: set[str] = set()
-    for path, rel, is_dir, size in scan.untracked:
-        folder = _rebuildable(rel, is_dir, tracked_dirs)
-        if folder is None:
-            continue
-        dropped.add(folder)
-        plan.drop.add(path)
-        if not is_dir:
-            counts.rebuildable_files += 1
-            counts.rebuildable_bytes += size
-    return {
-        "dir": base.dir,
-        "repo": base.repo,
-        "commit": base.commit,
-        "branch": base.branch,
-        "files": dict(sorted(base.files.items())),
-        "deleted": sorted(set(base.files) - scan.seen),
-        "dropped": sorted(dropped),
-    }
+def _tracked_dirs(files: Iterable[str]) -> set[str]:
+    return {"/".join(path.split("/")[:depth]) for path in files for depth in range(1, path.count("/") + 1)}
 
 
-def _plan(source: BinaryIO, bases: Mapping[str, Base], limits: tarsafe.Limits, counts: Reduction) -> _Plan:
-    plan = _Plan()
-    scans = {directory: _Scan() for directory in bases}
+class UnsavedCount:
+    """`Unsaved` of a workspace walk (module docstring): `file(path, blob)` for every regular file of the workspace -
+    `blob` its blob SHA in the format of the commit of the directory that holds it, None outside one -, `present(dir)`
+    for every repository directory the workspace has, then `result()`."""
+
+    def __init__(self, trees: Mapping[str, Mapping[str, str]]) -> None:
+        self.trees = trees
+        self.tracked = {directory: _tracked_dirs(files) for directory, files in trees.items()}
+        self.seen: dict[str, set[str]] = {directory: set() for directory in trees}
+        self.found: set[str] = set()
+        self.changed = self.outside = 0
+        self.paths: list[str] = []
+
+    def owner(self, path: str) -> tuple[str, str] | None:
+        """`(dir, rel)` of the repository directory of the workspace path `path`, None outside one."""
+        return _owner(f"{WORK}/{path}", self.trees)
+
+    def present(self, directory: str) -> None:
+        if directory in self.trees:
+            self.found.add(directory)
+
+    def file(self, path: str, blob: str | None) -> None:
+        if bundle_dir(f"{WORK}/{path}") is not None:
+            return
+        owned = self.owner(path)
+        if owned is None:
+            if any(part in REBUILDABLE for part in path.split("/")[:-1]):
+                return
+            self.outside += 1
+            self.paths.append(path)
+            return
+        directory, rel = owned
+        self.found.add(directory)
+        files = self.trees[directory]
+        self.seen[directory].add(rel)
+        if blob is not None and files.get(rel) == blob:
+            return
+        if rel not in files and _rebuildable(rel, False, self.tracked[directory]) is not None:
+            return
+        self.changed += 1
+        self.paths.append(path)
+
+    def result(self) -> Unsaved:
+        deleted = 0
+        for directory in sorted(self.found):
+            for rel in sorted(set(self.trees[directory]) - self.seen[directory]):
+                deleted += 1
+                self.paths.append(f"{directory}/{rel}")
+        return Unsaved(self.changed, deleted, self.outside, tuple(sorted(self.paths)[:UNSAVED_PATHS]))
+
+
+def unsaved_of(
+    source: BinaryIO, trees: Mapping[str, Mapping[str, str]], formats: Mapping[str, str], limits: tarsafe.Limits
+) -> tuple[Unsaved, int, int]:
+    """`Unsaved` of an older guest's archive (its `work/` members, module docstring), with the number and the content
+    bytes of its workspace files. `formats` names the object format of each directory's commit."""
+    count = UnsavedCount(trees)
+    files = size = 0
     for entry in tarsafe.entries(source, limits=limits, links="symlinks"):
-        _scan(entry, bases, scans, plan, counts)
-    plan.repos = [_decide(bases[directory], scan, plan, counts) for directory, scan in scans.items() if scan.present]
-    counts.repos = len(plan.repos)
-    return plan
+        if not entry.path.startswith(f"{WORK}/"):
+            continue
+        path = entry.path[len(WORK) + 1 :]
+        if entry.kind == "dir":
+            if path in trees:
+                count.present(path)
+            continue
+        if entry.kind != "file":
+            continue
+        files += 1
+        size += entry.size
+        owned = count.owner(path)
+        blob = None
+        if owned is not None:
+            fmt = formats.get(owned[0], gitobj.SHA1)
+            blob = gitobj.blob_sha_stream(cast(BinaryIO, entry.reader), entry.size, fmt=fmt)
+        count.file(path, blob)
+    return count.result(), files, size
 
 
 def _member(entry: tarsafe.Entry, path: str | None = None) -> tarfile.TarInfo:
@@ -422,46 +499,96 @@ def _member(entry: tarsafe.Entry, path: str | None = None) -> tarfile.TarInfo:
     return info
 
 
-def _git_member(repos: list[dict[str, Any]]) -> tuple[tarfile.TarInfo, bytes]:
-    data = json.dumps({"v": 1, "repos": repos}, separators=(",", ":"), sort_keys=True).encode()
-    info = tarfile.TarInfo(GIT_JSON)
-    info.size, info.mode, info.mtime = len(data), 0o600, 0
+def _json_member(name: str, value: Mapping[str, Any]) -> tuple[tarfile.TarInfo, bytes]:
+    data = json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
+    info = tarfile.TarInfo(name)
+    info.size, info.mode, info.mtime = len(data), 0o600 if name == GIT_JSON else 0o644, 0
     return info, data
 
 
-def reduce(source: Path, target: Path, bases: Sequence[Base], blobs: Blobs, limits: tarsafe.Limits) -> Reduction:
-    """Write the archive `source` without what git holds to `target` (module docstring); the measurement."""
-    by_dir = {base.dir: base for base in bases}
-    counts = Reduction()
+def kept(path: str) -> bool:
+    """Whether `strip` keeps the archive member `path`: never a workspace member, never the file history, never the
+    guest's `git.json` (module docstring)."""
+    if path in (WORK, GIT_JSON) or path.startswith(f"{WORK}/"):
+        return False
+    return not (path == HISTORY or path.startswith(f"{HISTORY}/"))
+
+
+def _measure(source: Path, limits: tarsafe.Limits, counts: Stripping) -> bool:
+    """Count the file history of the archive into `counts`; whether it has workspace members (an older guest)."""
+    workspace = False
     with sealfile.open_read(source) as first:
-        plan = _plan(first, by_dir, limits, counts)
+        for entry in tarsafe.entries(first, limits=limits, links="symlinks"):
+            if entry.path == HISTORY or entry.path.startswith(f"{HISTORY}/"):
+                if entry.kind == "file":
+                    counts.history_files += 1
+                    counts.history_bytes += entry.size
+            elif entry.path == WORK or entry.path.startswith(f"{WORK}/"):
+                workspace = True
+    return workspace
+
+
+def strip(
+    source: Path,
+    target: Path,
+    references: Sequence[Reference],
+    trees: Mapping[str, Mapping[str, str]],
+    limits: tarsafe.Limits,
+) -> Stripping:
+    """Write the archive `source` without workspace and file history, with the reference of the repositories, to
+    `target` (module docstring); the measurement. `trees` maps each repository directory to the `{path: blob}` of the
+    commit its unsaved files are counted against (only for an archive with workspace members)."""
+    counts = Stripping(repos=len(references))
+    formats = {item.dir: gitobj.object_format(item.head or item.commit) for item in references}
+    workspace = _measure(source, limits, counts)
+    context: dict[str, Any] | None = None
+    if workspace:
+        with sealfile.open_read(source) as second:
+            unsaved, counts.workspace_files, counts.workspace_bytes = unsaved_of(second, trees, formats, limits)
+        counts.unsaved = unsaved
     with (
-        blobs.in_use(),
-        sealfile.open_read(source) as second,
+        sealfile.open_read(source) as third,
         sealfile.open_write(target) as out,
         tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as written,
     ):
-        for index, entry in enumerate(tarsafe.entries(second, limits=limits, links="symlinks")):
-            if index == 1 and plan.repos:
-                info, data = _git_member(plan.repos)
-                written.addfile(info, io.BytesIO(data))
-            blob = plan.git.get(entry.path)
-            if blob is not None:
+        for index, entry in enumerate(tarsafe.entries(third, limits=limits, links="symlinks")):
+            if index == 0:
                 assert entry.reader is not None
-                if not blobs.has(blob):
-                    blobs.put(blob, entry.reader, entry.size)
+                context = json.loads(_read(entry.reader, entry.size))
+                assert isinstance(context, dict)
+                if workspace or context.get("workspace") != WORKSPACE_NONE:
+                    context = _without_workspace(context, counts)
+                elif "unsaved" in context:
+                    counts.unsaved = parse_unsaved(context["unsaved"])
+                info, data = _json_member(CONTEXT_JSON, context)
+                written.addfile(info, io.BytesIO(data))
+                if references:
+                    info, data = _json_member(GIT_JSON, {"v": GIT_VERSION, "repos": [r.json() for r in references]})
+                    written.addfile(info, io.BytesIO(data))
                 continue
-            if entry.path in plan.drop:
+            if not kept(entry.path):
                 continue
-            if entry.kind == "file" and entry.path.startswith(f"{WORK}/"):
-                counts.stored_files += 1
-                counts.stored_bytes += entry.size
             if entry.kind == "file":
                 assert entry.reader is not None
                 written.addfile(_member(entry), _Exact(entry.reader, entry.size))
             else:
                 written.addfile(_member(entry))
     return counts
+
+
+def _without_workspace(context: dict[str, Any], counts: Stripping) -> dict[str, Any]:
+    """The `context.json` of an older guest's archive as a guest with `CONTEXT-NO-WORKSPACE` writes it: `workspace`
+    `none`, the measured workspace, `unsaved` when it was counted (an archive whose workspace the guest left out, too
+    large, has none: unknown)."""
+    if counts.unsaved is None and context.get("workspace") == "empty":
+        counts.unsaved = Unsaved()  # the guest found nothing in the workspace
+    found = {key: value for key, value in context.items() if key not in ("workspace_omitted", "unsaved")}
+    found["workspace"] = WORKSPACE_NONE
+    found["workspace_files"] = counts.workspace_files
+    found["workspace_bytes"] = counts.workspace_bytes
+    if counts.unsaved is not None:
+        found["unsaved"] = counts.unsaved.json()
+    return found
 
 
 class _Exact:
@@ -500,7 +627,13 @@ class Expanded:
 
 
 def _paths(found: Any) -> bool:
-    return isinstance(found, list) and all(isinstance(path, str) and tarsafe.safe_path(path) == path for path in found)
+    """A list of plain relative paths (`tarsafe.safe_path`; a path it refuses is no plain path either)."""
+    if not isinstance(found, list) or not all(isinstance(path, str) for path in found):
+        return False
+    try:
+        return all(tarsafe.safe_path(path) == path for path in found)
+    except tarsafe.UnsafeArchive:
+        return False
 
 
 def parse_git(raw: bytes) -> list[dict[str, Any]]:
@@ -541,13 +674,15 @@ def parse_git(raw: bytes) -> list[dict[str, Any]]:
 
 
 def read_git(source: BinaryIO, limits: tarsafe.Limits) -> list[dict[str, Any]] | None:
-    """The repositories of the archive's `git.json` (its second member), None for an archive without one."""
+    """The repositories of the archive's `git.json` v1 (its second member), None for an archive without one or with
+    the reference of v2 (nothing to expand)."""
     entries = tarsafe.entries(source, limits=limits, links="symlinks")
     next(entries, None)
     entry = next(entries, None)
     if entry is None or entry.path != GIT_JSON or entry.reader is None or entry.size > GIT_JSON_MAX:
         return None
-    return parse_git(_read(entry.reader, entry.size))
+    raw = _read(entry.reader, entry.size)
+    return None if git_version(raw) == GIT_VERSION else parse_git(raw)
 
 
 class _Writer:
