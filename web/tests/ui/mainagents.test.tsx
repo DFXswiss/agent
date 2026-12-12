@@ -578,7 +578,14 @@ describe('windows', () => {
     const control = (name: string) => screen.queryByTestId(`home.people.rows.${name}`);
     const total = () => screen.getByTestId('home.people.rows').getAttribute('data-total');
     await waitFor(() => expect(total()).toBe('50'));
-    expect(screen.getByTestId('home.people.count')).toHaveTextContent('50 entries');
+    // the hub has a further page: the loaded rows are not every person, so the page states no number of them –
+    // neither "50 entries" nor "x of 50 entries" of a search over the loaded names
+    expect(screen.queryByTestId('home.people.count')).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nobody like this' } });
+    expect(screen.getByTestId('home.people.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.people.count')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(total()).toBe('50');
     // the window of the shared list first, then the next page of the hub – on request only
     while (control('older') !== null) fireEvent.click(control('older')!);
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
@@ -586,6 +593,7 @@ describe('windows', () => {
     fireEvent.click(control('load-more')!);
     await waitFor(() => expect(total()).toBe('100'));
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`).at(-1)!.target).toContain(`after=${owners[49]}`);
+    expect(screen.queryByTestId('home.people.count')).toBeNull();
     // the next page fails: the loaded rows stay, the failure is said above the list with "Try again"
     const pages = t.client.routes.get(`GET /v1/orgs/${t.org}/people/agents`)!;
     t.client.on(`GET /v1/orgs/${t.org}/people/agents`, () => {
@@ -599,6 +607,8 @@ describe('windows', () => {
     t.client.on(`GET /v1/orgs/${t.org}/people/agents`, pages);
     fireEvent.click(screen.getByTestId('agents.people.reload'));
     await waitFor(() => expect(total()).toBe('120'));
+    // the hub's last page is read: these are all people, and the page states their number
+    expect(screen.getByTestId('home.people.count')).toHaveTextContent(/^120 entries$/);
     expect(screen.queryByTestId('agents.people.error')).toBeNull();
     expect(screen.queryByTestId('home.people.intro')).toBeNull();
   });

@@ -87,6 +87,7 @@ function People(props: {
       // a person's row may hold its opened agents: at most `WINDOW` rows in the DOM, moved by `STEP` (HOT-05)
       page={STEP}
       maxRows={WINDOW}
+      // while the hub has a further page the shell states no number of entries: the loaded rows are not every person
       hasMore={people.nextAfter !== null}
       loading={people.status === 'loading'}
       onLoadMore={() => void loadPeople(app.tasks, org, true)}

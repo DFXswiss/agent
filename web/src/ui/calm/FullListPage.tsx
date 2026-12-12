@@ -113,7 +113,8 @@ export interface FullListPageProps<T> extends ShellProps {
   /** Rows added by a move of the window (default 25) and the most rows rendered (default 200). */
   readonly page?: number;
   readonly maxRows?: number;
-  /** Server paging of the windowed list. */
+  /** Server paging of the windowed list. While `hasMore` is true the loaded items are not the whole list, so the page
+   *  states no number of results. */
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
@@ -258,16 +259,22 @@ function Listed<T>(
     return sort === undefined ? found : [...found].sort(sort.compare);
   }, [items, text, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
+  // while the hub has a further page the loaded items are not the whole list: the page states no number of them
+  const partial = props.hasMore === true;
   return (
     <>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-          {props.filtered
-            ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
-            : items.length === 1
-              ? t('calm.list.count.one')
-              : t('calm.list.count', { count: count(items.length) })}
-        </p>
+      <div
+        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${partial ? 'justify-end' : 'justify-between'}`}
+      >
+        {!partial && (
+          <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
+            {props.filtered
+              ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
+              : items.length === 1
+                ? t('calm.list.count.one')
+                : t('calm.list.count', { count: count(items.length) })}
+          </p>
+        )}
         <SortSelect sorts={sorts} testId={testId} />
       </div>
       <WindowedList<T>

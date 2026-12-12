@@ -425,4 +425,24 @@ describe('FullListPage', () => {
     view.update(page({ ...props, loading: true }));
     expect(screen.getByTestId('calm.list.rows.load-more')).toBeDisabled();
   });
+
+  it('states no number of results while the hub has a further page', () => {
+    const props: Partial<FullListPageProps<Sub>> = { text, sorts: SORTS, filters: FILTERS, matches, hasMore: true };
+    const view = mount(page(props), 'en', '/all');
+    // the loaded items are not the whole list: neither their number …
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(names()).toHaveLength(3);
+    // … nor "x of y" of a search or a filter over them; the order stays, at the end of its line
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'z' } });
+    expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    const sort = screen.getByTestId('calm.list.sort');
+    expect(sort.closest('div')!.className).toContain('justify-end');
+    expect(sort.closest('div')!.className).not.toContain('justify-between');
+    // the last page is read: the number of the whole list is stated
+    view.update(page({ ...props, hasMore: false }));
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+    expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
+  });
 });
