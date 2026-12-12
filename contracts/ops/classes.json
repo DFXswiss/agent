@@ -41,6 +41,8 @@
     "github.rerun": "write",
     "github.update_issue": "write",
     "github.update_pull_request": "write",
+    "host.exec": "run",
+    "host.file": "run",
     "human.approval": "ask",
     "human.question": "ask",
     "loki.query": "read",

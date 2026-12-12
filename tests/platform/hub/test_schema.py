@@ -809,6 +809,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # production logs (ADR-775, migration 0106_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
     "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
+    # the laptop bridge (ADR-904 stage S4a, migration 20261212012623_host_bridge): the owner's switch and last poll,
+    # the releases to workgroups and one row per attempt of a host operation (its sealed answer, never content)
+    "host_bridge": [("user_id", U), ("agent_id", U), ("enabled", BOOL), ("switched_at", TS), ("seen_at", TS)],
+    "host_release": [("user_id", U), ("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_at", TS)],
+    "host_request": [
+        ("operation_id", U),
+        ("attempt", INT),
+        ("type", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("owner_id", U),
+        ("agent_id", U),
+        ("state", T),
+        ("outcome", T),
+        ("sealed", J),
+        ("created_at", TS),
+        ("take_by", TS),
+        ("taken_at", TS),
+        ("finished_at", TS),
+    ],
     # auto-merge (ADR-695 section 10, migration 20261211124936_auto_merge): the workgroup switch with its merge
     # account, the setting of a pull-request link and the hub's decision state
     "auto_merge_release": [
@@ -839,6 +862,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("attempt", U),
         ("refusals", INT),
         ("updated_at", TS),
+        ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
     ],
     "log_query": [
         ("operation_id", U),
@@ -1555,6 +1579,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
     "log_query": ("operation_id", "attempt"),  # ADR-775
+    "host_release": ("user_id", "wg_id"),  # ADR-904 stage S4a
+    "host_request": ("operation_id", "attempt"),  # ADR-904 stage S4a
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
@@ -1878,6 +1904,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("log_query", "(owner_id, started_at DESC)"),
         ("log_query", "(task_id, started_at DESC)"),
         ("log_query", "(started_at) WHERE (finished_at IS NULL)"),
+        # the laptop bridge, migration 20261212012623_host_bridge (ADR-904 stage S4a)
+        ("host_release", "(wg_id)"),
+        ("host_request", "(owner_id, created_at) WHERE (finished_at IS NULL)"),
+        ("host_request", "(task_id, created_at DESC)"),
         # 0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
     ],
@@ -2122,13 +2152,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "host_bridge",
+            "host_release",
+            "host_request",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link): never removed
+            # change (ADR-695; a link's rows go with the link), and the laptop bridge's switch, releases and requests
+            # (ADR-904 stage S4a): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

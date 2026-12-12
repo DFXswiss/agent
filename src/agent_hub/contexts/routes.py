@@ -7,6 +7,7 @@
 | `POST /v1/device/pr-links` | `device:session` |
 | `GET /v1/device/pr-links/{wg}/{epoch}/{tag}` (spec 16 section 18.6) | `device:wg` |
 | `GET /v1/device/pr-watch`, `POST /v1/device/pr-watch` (ADR-608, `agent_hub.contexts.watch`) | `device:wg` |
+| `POST /v1/device/auto-merge-attempts` (ADR-695 section 10, `agent_hub.automerge.store.settled`) | `device:wg` |
 | `GET /v1/tasks/{task}/contexts` | `task:read` |
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
@@ -39,6 +40,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -122,6 +124,13 @@ class WatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     items: list[WatchItem] = Field(min_length=1, max_length=watch.ITEMS_MAX)
+
+
+class AttemptsRequest(BaseModel):
+    """Body of `POST /v1/device/auto-merge-attempts` (`agent_hub.automerge.store.settled`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    ids: list[Uuid7] = Field(min_length=1, max_length=watch.ITEMS_MAX)
 
 
 class LinkRequest(BaseModel):
@@ -370,6 +379,15 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
     return answer
+
+
+@router.post("/v1/device/auto-merge-attempts", auth="device", right="device:wg")
+async def post_auto_merge_attempts(context: Context, principal: ActiveDevice, body: AttemptsRequest) -> dict[str, Any]:
+    """The attempts the hub no longer awaits (`agent_hub.automerge.store.settled`): a read that changes nothing."""
+    unchanged()
+    ids = [UUID(ident) for ident in body.ids]
+    found = await _device_work(context, principal, lambda connection, _view, _dev: automerge.settled(connection, ids))
+    return {"settled": found}
 
 
 def _task_contexts(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:

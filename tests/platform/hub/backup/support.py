@@ -449,6 +449,34 @@ class Estate:
                 ),
             ),
             (
+                # the laptop bridge (ADR-904 stage S4a): the writer's switch, its release to the workgroup and one
+                # answered request of a session (its sealed answer, which only the workgroup's key holders open)
+                "INSERT INTO hub.host_bridge (user_id, agent_id, enabled, switched_at, seen_at)"
+                " VALUES (%s, %s, true, %s, %s)",
+                (writer.id, new_id(), now, now),
+            ),
+            (
+                "INSERT INTO hub.host_release (user_id, wg_id, org_id, enabled, set_at) VALUES (%s, %s, %s, true, %s)",
+                (writer.id, wg, org, now),
+            ),
+            (
+                "INSERT INTO hub.host_request (operation_id, attempt, type, org_id, wg_id, task_id, session_id,"
+                " device_id, owner_id, state, outcome, sealed, created_at, take_by, finished_at)"
+                " VALUES (%s, 1, 'host.exec', %s, %s, %s, %s, %s, %s, 'answered', 'ok', '{\"ct\": \"x\"}', %s, %s, %s)",
+                (
+                    new_id(),
+                    org,
+                    wg,
+                    self.task,
+                    self.session,
+                    device.id,
+                    writer.id,
+                    now,
+                    now + timedelta(seconds=30),
+                    now,
+                ),
+            ),
+            (
                 # an own rights profile of the org (ADR-094)
                 "INSERT INTO hub.agent_profile (scope, scope_id, org_id, name, operations, reads, updated_by,"
                 " updated_at) VALUES ('org', %s, %s, 'triage', %s, 'task', %s, %s)",
