@@ -250,14 +250,6 @@ export async function lookupPull(
   };
 }
 
-/** Reads who is responsible for `ref` in `org` (module comment); a hub without the route answers nobody linked. */
-export async function readResponsible(context: TasksContext, org: string, ref: PullRef): Promise<Responsible> {
-  const read = await readPull(context, org, ref);
-  return read === null
-    ? { linked: false, task: null, others: [], unverified: 0 }
-    : responsibleOf(context, org, ref, read);
-}
-
 /** The responsible task and person of the read (module comment). */
 export async function responsibleOf(
   context: TasksContext,

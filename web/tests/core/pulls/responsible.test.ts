@@ -9,7 +9,7 @@ import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { bodyJson } from '../../../src/core/encoding/json';
 import { AGENT, DEVICE, epochKey, USER, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { lookupPull, personOf, PLACES_MAX, readResponsible, resolved } from '../../../src/core/pulls/responsible';
+import { lookupPull, personOf, PLACES_MAX, resolved } from '../../../src/core/pulls/responsible';
 import { addKeys, orgEntry, setLog } from '../../../src/core/store/slices/orgs';
 import { type Actor, idOf, TS } from '../log/world';
 import { taskWorld, type TaskWorld } from '../tasks/world';
@@ -95,7 +95,12 @@ function answer(t: TaskWorld, tag: string, link: unknown, rows: unknown[], tasks
   return asked;
 }
 
-describe('readResponsible', () => {
+/** The responsible part of the one lookup of REF (`lookupPull`), from a hub with the one read. */
+async function responsible(t: TaskWorld) {
+  return (await lookupPull(t.context, t.org, t.wg, REF)).responsible!;
+}
+
+describe('who is responsible (lookupPull)', () => {
   it('names the creating task, the person who opened it, and the other tasks, in one read', async () => {
     const t = await taskWorld();
     const link = await sealedRow(t, { task: TASK, ref: REF });
@@ -110,7 +115,7 @@ describe('readResponsible', () => {
         taskRow(t, OTHER, { title: null, assignee_id: null, opened: [await meta(t, OTHER, 'Push')] }),
       ],
     );
-    const found = await readResponsible(t.context, t.org, REF);
+    const found = await responsible(t);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain(`at=${t.wg}.1.${link.tag}`);
     expect(found.linked).toBe(true);
@@ -136,7 +141,7 @@ describe('readResponsible', () => {
     const opened = await meta(t, TASK, 'Release notes');
     const run = async (extra: Record<string, unknown>) => {
       answer(t, link.tag, link, rows, [taskRow(t, TASK, { title: opened, ...extra })]);
-      return (await readResponsible(t.context, t.org, REF)).task!;
+      return (await responsible(t)).task!;
     };
     expect((await run({ assignee_id: t.me.id, opened: [opened] })).person).toEqual({
       userId: t.me.id,
@@ -161,7 +166,7 @@ describe('readResponsible', () => {
     // a hub before PR-LIST-OPEN, and a task the answer names no row of
     expect(await run({})).toMatchObject({ person: null, personError: 'older_hub' });
     answer(t, link.tag, link, rows, []);
-    expect((await readResponsible(t.context, t.org, REF)).task).toMatchObject({
+    expect((await responsible(t)).task).toMatchObject({
       person: null,
       personError: 'task_unread',
       title: null,
@@ -173,7 +178,7 @@ describe('readResponsible', () => {
     const t = await taskWorld();
     const link = await sealedRow(t, { task: TASK, ref: REF });
     answer(t, link.tag, null, [], []);
-    expect(await readResponsible(t.context, t.org, REF)).toEqual({
+    expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
       others: [],
@@ -187,14 +192,14 @@ describe('readResponsible', () => {
       [await involved(t, link.tag, OTHER, 'pushed')],
       [taskRow(t, OTHER, { title: null, assignee_id: null, opened: [opened] })],
     );
-    const pushed = await readResponsible(t.context, t.org, REF);
+    const pushed = await responsible(t);
     expect([pushed.linked, pushed.task, pushed.others.map((task) => task.taskId)]).toEqual([false, null, [OTHER]]);
     // a device's link without a creating row names its task; a person's link too
     answer(t, link.tag, link, [], [taskRow(t, TASK, { title: null, assignee_id: null, opened: [] })]);
-    expect((await readResponsible(t.context, t.org, REF)).task!.taskId).toBe(TASK);
+    expect((await responsible(t)).task!.taskId).toBe(TASK);
     const person = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id });
     answer(t, link.tag, person, [], []);
-    expect((await readResponsible(t.context, t.org, REF)).task!.taskId).toBe(TASK);
+    expect((await responsible(t)).task!.taskId).toBe(TASK);
     // a link of another pull request and a row that does not open are counted, never shown
     const wrong = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
     answer(
@@ -204,7 +209,7 @@ describe('readResponsible', () => {
       [{ ...(await involved(t, link.tag, TASK, 'created')), sealed: 'AAAA' }],
       [],
     );
-    expect(await readResponsible(t.context, t.org, REF)).toEqual({
+    expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
       others: [],
@@ -223,7 +228,7 @@ describe('readResponsible', () => {
     setLog(t.store, t.org, t.world.log!);
     addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
     const asked = answer(t, 'x', null, [], []);
-    await readResponsible(t.context, t.org, REF);
+    await responsible(t);
     const named = new URLSearchParams(asked[0]!.split('?')[1]).getAll('at').map((place) => place.split('.')[0]);
     expect(new Set(named)).toEqual(new Set([t.wg, readable]));
     const key = t.world.held.get(t.me.id)!;
@@ -233,7 +238,7 @@ describe('readResponsible', () => {
     expect(asked[0]).toContain(`${t.wg}.1.${tag}`);
     // a user without a session asks nothing
     t.store.update('me', (me) => ({ ...me, userId: null }));
-    expect(await readResponsible(t.context, t.org, REF)).toEqual({
+    expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
       others: [],
@@ -245,7 +250,7 @@ describe('readResponsible', () => {
   it('refuses an answer of another form', async () => {
     const t = await taskWorld();
     t.client.on('GET /v1/me/pr-involvement', () => ({ places: 'x' }));
-    await expect(readResponsible(t.context, t.org, REF)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(responsible(t)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 
@@ -258,7 +263,7 @@ describe('answers of other forms', () => {
       answer(t, link.tag, link, rows, [
         taskRow(t, TASK, { title, assignee_id: null, opened: [await meta(t, TASK, 'x')] }),
       ]);
-      return (await readResponsible(t.context, t.org, REF)).task!.title;
+      return (await responsible(t)).task!.title;
     };
     expect(await titled(await meta(t, OTHER, 'Of another task'))).toBeNull();
     expect(await titled(await meta(t, TASK, 'x', t.ada, { status: 'open' }))).toBeNull(); // a body without a title
@@ -273,7 +278,7 @@ describe('answers of other forms', () => {
       }),
       { task_id: 'not-a-task' },
     ]);
-    expect((await readResponsible(t.context, t.org, REF)).task!.person).toEqual({
+    expect((await responsible(t)).task!.person).toEqual({
       userId: t.ada.id,
       rule: 'opener',
       via: null,
@@ -286,7 +291,7 @@ describe('answers of other forms', () => {
       tasks: [],
       unread: [],
     }));
-    expect(await readResponsible(t.context, t.org, REF)).toEqual({
+    expect(await responsible(t)).toEqual({
       linked: false,
       task: null,
       others: [],
@@ -330,7 +335,7 @@ describe('a title under an epoch the browser holds no key for', () => {
     answer(t, link.tag, link, rows, [
       taskRow(t, TASK, { title, assignee_id: null, opened: [await meta(t, TASK, 'x')] }),
     ]);
-    const found = await readResponsible(t.context, t.org, REF);
+    const found = await responsible(t);
     expect(found.task).toMatchObject({ taskId: TASK, title: null });
     expect(found.task!.person).toEqual({ userId: t.ada.id, rule: 'opener', via: null });
   });
@@ -360,7 +365,7 @@ describe('many places', () => {
         unread: [],
       };
     });
-    const found = await readResponsible(t.context, t.org, REF);
+    const found = await responsible(t);
     expect(asked.map((named) => named.length)).toEqual([PLACES_MAX, 1]);
     expect(new Set(asked.flat()).size).toBe(PLACES_MAX + 1);
     expect(asked[1]).toEqual([`${t.wg}.1.${tag}`]);
@@ -380,12 +385,6 @@ describe('many places', () => {
       truncated: false,
       tasks: [],
     }));
-    expect(await readResponsible(t.context, t.org, REF)).toEqual({
-      linked: false,
-      task: null,
-      others: [],
-      unverified: 0,
-    });
     const found = await lookupPull(t.context, t.org, t.wg, REF);
     expect(found.responsible).toBeNull();
     expect(found.involvement.tasks.map((task) => task.taskId)).toEqual([TASK]);
@@ -393,7 +392,7 @@ describe('many places', () => {
     t.client.on('GET /v1/me/pr-involvement', () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(readResponsible(t.context, t.org, REF)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(responsible(t)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 
@@ -424,7 +423,7 @@ describe('two links of the pull request', () => {
       tasks: [],
       unread: [],
     }));
-    const found = await readResponsible(t.context, t.org, REF);
+    const found = await responsible(t);
     expect([found.task?.taskId, found.others.map((task) => task.taskId)]).toEqual([OTHER, [TASK]]);
   });
 });
@@ -434,7 +433,7 @@ describe('the creating task', () => {
     const t = await taskWorld();
     const personLink = await sealedRow(t, { task: OTHER, ref: REF, linkedBy: t.ada.id });
     answer(t, personLink.tag, personLink, [await involved(t, personLink.tag, TASK, 'adopted')], []);
-    const found = await readResponsible(t.context, t.org, REF);
+    const found = await responsible(t);
     expect([found.task?.taskId, found.others.map((task) => task.taskId)]).toEqual([TASK, [OTHER]]);
   });
 });
@@ -455,7 +454,7 @@ describe('a title the device wrote', () => {
       [await involved(t, link.tag, TASK, 'created')],
       [taskRow(t, TASK, { title: byAda, assignee_id: null, opened: [byDevice, byAda] })],
     );
-    expect((await readResponsible(t.context, t.org, REF)).task!.person).toEqual({
+    expect((await responsible(t)).task!.person).toEqual({
       userId: t.ada.id,
       rule: 'opener',
       via: null,
@@ -467,7 +466,7 @@ describe('a title the device wrote', () => {
       [await involved(t, link.tag, TASK, 'created')],
       [taskRow(t, TASK, { title: byAda, assignee_id: null, opened: [byDevice] })],
     );
-    expect((await readResponsible(t.context, t.org, REF)).task).toMatchObject({ personError: 'opener_unresolved' });
+    expect((await responsible(t)).task).toMatchObject({ personError: 'opener_unresolved' });
   });
 });
 

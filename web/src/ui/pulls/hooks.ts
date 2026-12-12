@@ -13,7 +13,7 @@ import { type Fixed, selectFixed } from '../../core/pulls/fixed';
 import { checkPulls, refreshAfterFix, type StatusTarget } from '../../core/pulls/status';
 import { selectVerdict, type Verdict } from '../../core/pulls/verdict';
 import { displayOf, type Ended, type PullDisplay, readsByItself } from '../../core/pulls/view';
-import { lastState, pullStatus, type PullStatus } from '../../core/pulls/state';
+import { lastState, pullStatus, type PullStatus, unread } from '../../core/pulls/state';
 import type { PullWatch } from '../../core/store/slices/pulls';
 import { selectTitle, type Title } from '../../core/tasks/directory';
 import { pullOnce } from '../../core/tasks/pull';
@@ -65,7 +65,7 @@ export function usePull(
   const head = last?.found === true ? last.head_sha : null;
   const commit = fixed?.commit ?? null;
   useEffect(() => {
-    if (ref !== null && status === null && !known) checkPulls(app.tasks, { org, wg, task }, [ref]);
+    if (ref !== null && unread(status) && !known) checkPulls(app.tasks, { org, wg, task }, [ref]);
   }, [app, org, wg, task, ref, status, known]);
   useEffect(() => {
     if (live) pullOnce(app.tasks, org, wg, { kinds: OPERATION_KINDS, task }).catch(() => 0);

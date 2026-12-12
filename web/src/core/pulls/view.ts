@@ -7,7 +7,8 @@
 //   well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
 //   `current`) until a device read answers, which then replaces it (a failed read leaves it, with the failure's code);
-//   the row never waits for a device
+//   a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again (`superseded`); the row never
+//   waits for a device
 //   (contracts/changes/PR-LIST-OPEN.md). It reads by itself only a link whose kept state the hub does not call current,
 //   one without a kept state, and a kept conflict (`readsByItself`);
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
@@ -97,9 +98,9 @@ export function displayOf(
 ): PullDisplay {
   if (ended !== null && !readsEnd(status))
     return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
-  // the kept state shows until a device read answered, and stays when the read failed: the list never waits for a
-  // device (PR-LIST-OPEN)
-  if (kept !== null && status?.status !== 'ready')
+  // the kept state shows until a device read answered, stays when the read failed, and shows again when it changed
+  // after the answer (`superseded`): the list never waits for a device, and a newer kept state wins (PR-LIST-OPEN)
+  if (kept !== null && (status?.status !== 'ready' || status.superseded === true))
     return keptOf(ref, kept, status?.status === 'failed' ? status.code : null);
   if (status === null) return { kind: 'unchecked' };
   if (status.status === 'checking') return { kind: 'checking' };

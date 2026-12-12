@@ -34,7 +34,8 @@ and a `checking` one ten seconds more, before it printed anything. `--limit` cut
   task tab and the situation view keep the task's own list. Every row shows the kept state at once (`watch`,
   `core/pulls/view.ts` `kept`); a device reads only a link whose kept state is not current, one without one and a kept
   conflict, in the background, and its answer replaces the kept state in the row as it arrives (a failed read leaves
-  it, with the reason). A row whose `watch` is not of the `pr_watch` form is refused like a malformed outcome.
+  it, with the reason). A kept state of another `checked_at` that arrives later (`pr_watch`, a reloaded list) wins over
+  that answer: the row shows it again and reads anew only as above (`superseded`, `core/store/slices/pulls.ts`). A row whose `watch` is not of the `pr_watch` form is refused like a malformed outcome.
 
 ## The titles of the listed tasks
 `pr list` named its tasks by reading and verifying every title event of the workgroup (about 0.8 ms each in the tool:

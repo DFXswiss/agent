@@ -18,6 +18,7 @@ from agent_runner.crypto.log.state import AGENT, DEVICE, USER, Principal
 
 from .conftest import Tool
 from .fakes.pulls import device_involvement, device_link, index
+from .fakes.sessions import device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
 from .test_pr_who import PULL, REF, GitHub, at, github, made
@@ -88,6 +89,48 @@ def test_the_assignee_wins_and_an_agent_assignee_names_its_person(
     found = tool.run("pr", "responsible", REF)[1]
     assert (found["person"], found["person_error"]) == (None, "assignee_unresolved")
     assert "NOT RESOLVED (assignee_unresolved) - please report this" in found["answer"]
+
+
+def test_a_first_title_a_device_signed_is_skipped_on_the_real_path(
+    tool: Tool, hub: HubFake, account: User, github: GitHub
+) -> None:
+    """Review 2: the opener rule through the real verification - the task's first `task.meta` is signed by a device
+    (it captured the task), the next one by the user's tool: the device is skipped and the person is named."""
+    _org, wg, device = assign_device(tool, hub, account)
+    task = new_task(tool, wg, "Captured work")
+    device_involvement(hub, account, task, PULL, "created", session=uuid7(), at=at(1))
+    stored = hub.events[wg]
+    titles = [i for i, item in enumerate(stored) if item["event"]["header"]["kind"] == "task.meta"]
+    device_event(hub, account, device, "task.meta", {"title": "Captured by the device"}, wg=wg, task=task)
+    # the device's title is the task's first one in the double (it captured the task before the tool named it)
+    stored.insert(titles[0], stored.pop())
+    assert opener_of(hub, task) == device
+    found = tool.run("pr", "responsible", REF)[1]
+    assert found["task"]["task_id"] == task
+    person = found["person"]
+    assert (person["user_id"], person["rule"], found["person_error"]) == (account.id, "opener", None)
+    assert person["via"] in (None, opener_of_person(hub, task))
+    # only the device's title: reported, never a device as the person
+    hub.events[wg] = [
+        item
+        for item in stored
+        if not (item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["author"] != device)
+    ]
+    found = tool.run("pr", "responsible", REF)[1]
+    assert (found["person"], found["person_error"]) == (None, "opener_unresolved")
+
+
+def opener_of_person(hub: HubFake, task: str) -> str:
+    """The author of the task's first `task.meta` event that a device did not sign (the tool's agent or the user)."""
+    row = hub.tasks[task]["task"]
+    devices = set(hub.platform_devices)
+    return next(
+        str(item["event"]["header"]["author"])
+        for item in hub.events[row["wg_id"]]
+        if item["event"]["header"]["kind"] == "task.meta"
+        and item["event"]["header"]["task"] == task
+        and item["event"]["header"]["author"] not in devices
+    )
 
 
 def test_a_link_without_a_creating_session_and_no_linked_task(

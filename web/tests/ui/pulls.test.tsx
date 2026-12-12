@@ -442,6 +442,63 @@ describe('row variants', () => {
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
   });
 
+  it('lets a newer kept state from the live channel win over an older device answer', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    // a device answered: a conflict
+    act(() => statuses(t, [[A, ready(A, { mergeable: false })]]));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
+    const frame = (watch: Record<string, unknown>) =>
+      act(() => {
+        applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0);
+      });
+    // the same kept state again changes nothing: the device's answer is newer
+    frame(kept);
+    expect(item(A)).toHaveAttribute('data-source', 'device');
+    // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
+    frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    expect(item(A)).toHaveAttribute('data-conflict', 'clean');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    // the device's state stays as the last checked one (the fix feedback reads its head branch)
+    const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
+    expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
+    // a newer kept state the hub does not call current is read again in the background, as an unread row is
+    frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    expect(item(A)).toHaveAttribute('data-state', 'merged');
+  });
+
+  it('lets a newer kept state from a reloaded list win over an older device answer', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'conflict', checked_at: ENDED_AT, conflict_since: ENDED_AT, told_at: null, current: true };
+    let watch: Record<string, unknown> = kept;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch }], next_cursor: null }));
+    // the device answered for the kept conflict before the page was opened again
+    statuses(t, [[A, ready(A, { mergeable: false })]]);
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    // the list again with the same kept state: the device's answer stays
+    cleanup();
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    // the list again with a newer kept state: merged in the meantime
+    watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
+    cleanup();
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    expect(item(A)).toHaveAttribute('data-state', 'merged');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+  });
+
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
     const refs = [1, 2, 3].map((number) => ({ repo: 'o/r', number }));
     const blocked = {

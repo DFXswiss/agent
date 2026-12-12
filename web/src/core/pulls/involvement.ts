@@ -146,6 +146,8 @@ export async function openEntry(place: Place, row: Record<string, unknown>): Pro
   };
 }
 
+const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
 /** The hub's answer for one tag; null from an older hub without the route (module comment). */
 async function answerOf(
   context: TasksContext,
@@ -266,12 +268,13 @@ export async function readInvolvement(
       if (link.code === null || link.code === 'legacy') links.set(`${place.epoch}/${place.tag}`, link);
       else unverified += 1;
     }
-    for (const row of (answer.involved as unknown[]).filter(isRecord)) {
+    // an answer of the one read is not checked as a whole (`readPull`): rows that are no list are none
+    for (const row of listOf(answer.involved).filter(isRecord)) {
       const entry = await openEntry(place, row);
       if (entry === null) unverified += 1;
       else entries.push(entry);
     }
-    for (const row of (answer.tasks as unknown[]).filter(isRecord)) {
+    for (const row of listOf(answer.tasks).filter(isRecord)) {
       hubTasks.set(row.task_id, row);
       truncated ||= row.sessions_truncated === true;
     }
