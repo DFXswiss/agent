@@ -485,6 +485,29 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('page.empty')).toBeInTheDocument();
   });
 
+  it('keeps the search while a further page arrives: no match keeps "Load more", a match is shown and focused', () => {
+    const onLoadMore = vi.fn();
+    const props: Partial<FullListPageProps<Sub>> = { text, hasMore: true, onLoadMore };
+    const view = mount(page({ ...props, items: SUBS.slice(0, 2) }), 'en', '/all#q=zen');
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    // the page that arrives holds no match either and the hub has more: text and control stay, the control works
+    const other: Sub = { id: 's4', name: 'Lager Basel', used: 1, state: 'active' };
+    view.update(page({ ...props, items: [...SUBS.slice(0, 2), other] }));
+    expect(names()).toEqual([]);
+    expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('calm.list.rows.load-more'));
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+    // the last page holds a match: its row is shown and focused, and the page states the numbers of the whole list
+    view.update(page({ ...props, hasMore: false, items: [...SUBS.slice(0, 2), other, SUBS[2]!] }));
+    expect(names()).toEqual(['Zentrale']);
+    expect(document.activeElement).toBe(screen.getByTestId('calm.list.rows').querySelector('li'));
+    expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
+    expect(screen.queryByTestId('calm.list.rows.load-more')).toBeNull();
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^1 of 4 entries$/);
+    expect(address()).toBe('/all#q=zen');
+  });
+
   it('says in German that no loaded entry matches', () => {
     mount(page({ text, hasMore: true }), 'de', '/all#q=nichts');
     expect(screen.getByTestId('calm.list.none-loaded')).toHaveTextContent(
