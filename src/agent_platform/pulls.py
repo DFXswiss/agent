@@ -212,13 +212,14 @@ def _watch(value: object) -> dict[str, Any] | None:
 
 def _untold(value: object) -> dict[str, str] | None:
     """The hub's `untold` of a link (ADR-608, amendment of 2026-12-12): since when and why no session of the task was
-    told of its current conflict, or no report read it, past the bound; None when the hub names none or it has not the
-    contract's shape. The reason is the hub's, shown as it is (KONZEPT E-58)."""
-    if not isinstance(value, dict) or set(value) != {"since", "reason"}:
+    told of its current conflict, or no report read it, past the bound, and what `since` is (`basis`: `conflict`,
+    `read` or `linked`); None when the hub names none or it has not the contract's shape. The reason and the basis are
+    the hub's, shown as they are (KONZEPT E-58)."""
+    if not isinstance(value, dict) or set(value) != {"since", "basis", "reason"}:
         return None
-    if not isinstance(value["since"], str) or not isinstance(value["reason"], str):
+    if not all(isinstance(value[key], str) for key in ("since", "basis", "reason")):
         return None
-    return {"since": value["since"], "reason": value["reason"]}
+    return {"since": value["since"], "basis": value["basis"], "reason": value["reason"]}
 
 
 def _count(value: object, limit: int) -> bool:

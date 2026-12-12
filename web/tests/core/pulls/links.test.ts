@@ -17,9 +17,9 @@ import {
   loadLinks,
   openLink,
   originOf,
-  UNTOLD_REASONS,
   unlinkPull,
 } from '../../../src/core/pulls/links';
+import { UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
 import { addKeys } from '../../../src/core/store/slices/orgs';
 import { linkList, listKey, type PullLink } from '../../../src/core/pulls/state';
 import { taskWorld, type TaskWorld } from '../tasks/world';
@@ -99,12 +99,29 @@ describe('isLinkRow', () => {
     }
     expect(isLinkRow({ ...base, watch: { ...kept, current: 'yes' } })).toBe(false);
     // the bound (`untold`, ADR-608 amendment of 2026-12-12): absent, null or a `pr_untold` with a reason of the list
+    // and the hub's basis of `since`
     expect(isLinkRow({ ...base, untold: null })).toBe(true);
-    for (const reason of UNTOLD_REASONS) expect(isLinkRow({ ...base, untold: { since: AT, reason } })).toBe(true);
-    for (const untold of [5, { since: AT }, { since: 1, reason: 'keeper' }, { since: AT, reason: 'nonsense' }]) {
+    for (const reason of UNTOLD_REASONS) {
+      expect(isLinkRow({ ...base, untold: { since: AT, basis: 'conflict', reason } })).toBe(true);
+    }
+    for (const basis of ['read', 'linked']) {
+      expect(isLinkRow({ ...base, untold: { since: AT, basis, reason: 'unread' } })).toBe(true);
+    }
+    const shown = { since: AT, basis: 'conflict', reason: 'keeper' };
+    for (const untold of [
+      5,
+      { since: AT },
+      { since: AT, reason: 'keeper' }, // the form before `basis`
+      { ...shown, since: 1 },
+      { ...shown, reason: 'nonsense' },
+      { ...shown, reason: 7 },
+      { ...shown, basis: 'never' },
+    ]) {
       expect(isLinkRow({ ...base, untold })).toBe(false);
     }
-    expect(isLinkRow({ ...base, untold: { since: AT, reason: 7 } })).toBe(false);
+    // a task's list marks a closed task's link the task watches (ADR-608, adopted links)
+    expect(isLinkRow({ ...base, watching_task_id: OTHER })).toBe(true);
+    expect(isLinkRow({ ...base, watching_task_id: 'task' })).toBe(false);
     for (const bad of [
       null,
       { task_id: TASK, session_id: SESSION, linked_by: null, sealed: null, created_at: AT },
@@ -158,7 +175,7 @@ describe('openLink', () => {
       pull: REF,
     });
     // the hub's `untold` (ADR-608, the bound) is kept as the hub sent it; null or absent keeps none
-    const untold = { since: AT, reason: 'device_away' };
+    const untold = { since: AT, basis: 'linked', reason: 'device_away' };
     expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold })).toMatchObject({ untold });
     expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold: null })).not.toHaveProperty(
       'untold',
@@ -227,6 +244,18 @@ describe('loadLinks', () => {
     await loadLinks(t.context, t.org, t.wg, TASK);
     const key = listKey(t.wg, TASK);
     expect(linkList(t.store.getState().pulls, key).ids).toHaveLength(1);
+    // a closed task's link the hub marks as watched by this task stays (ADR-608, adopted links), one marked for another
+    // task does not
+    const watched = { ...foreign, watching_task_id: TASK };
+    const elsewhere = await row(t, { task: OTHER, ref: { repo: 'a/b', number: 4 } });
+    t.client.on(listRoute(t), () => ({
+      items: [own, watched, { ...elsewhere, watching_task_id: OTHER }],
+      next_cursor: null,
+    }));
+    await loadLinks(t.context, t.org, t.wg, TASK);
+    const ids = linkList(t.store.getState().pulls, key).ids;
+    expect(ids.map((id) => t.store.getState().pulls.links[id]!.taskId)).toEqual([TASK, OTHER]);
+    expect(t.store.getState().pulls.links[ids[1]!]!.pull).toEqual({ repo: 'a/b', number: 3 }); // bound to its own task
     for (const answer of [
       { items: 'x', next_cursor: null },
       { items: [{ ...own, epoch: undefined }], next_cursor: null },

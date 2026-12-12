@@ -524,11 +524,21 @@ def test_why_no_session_was_told_is_listed_as_the_hub_says(tool: Tool, hub: HubF
     _org, wg, _device, task = setup(tool, hub, account)
     link = device_link(hub, account, task, "Octo/Repo", 5)
     device_link(hub, account, task, "Octo/Other", 6)  # an older hub's row: no `untold` at all
-    shown = {"since": "2026-12-12T14:00:00.000Z", "reason": "device_away"}
+    shown = {"since": "2026-12-12T14:00:00.000Z", "basis": "conflict", "reason": "device_away"}
     link["untold"] = shown
     found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
     assert (found[5]["untold"], found[6]["untold"]) == (shown, None)
-    for wrong in (None, "x", {"since": "t"}, {**shown, "extra": 1}, {**shown, "since": 5}, {**shown, "reason": None}):
+    reason_only = {"since": shown["since"], "reason": shown["reason"]}  # the form before `basis`
+    for wrong in (
+        None,
+        "x",
+        {"since": "t"},
+        reason_only,
+        {**shown, "extra": 1},
+        {**shown, "since": 5},
+        {**shown, "reason": None},
+        {**shown, "basis": 1},
+    ):
         link["untold"] = wrong
         found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
         assert found[5]["untold"] is None, wrong

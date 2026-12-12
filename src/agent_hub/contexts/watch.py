@@ -48,10 +48,13 @@ itself. It decides centrally **who** watches what and keeps the result:
   `waits` (it waits for the next session; when another writer holds the task row, nothing is kept and the device
   reports the conflict again with its next tick) or `told` (this conflict was told already, nothing kept).
 - **Live** (PR-LIST-OPEN): a report that changes what a reader is shown of a link - its first report, another state,
-  another conflict, or a state the hub no longer called current read again (`_shown_anew`) - sends the frame
-  `pr_watch` `{wg_id, epoch, tag, watch}` after the commit, only to the readers of the link's workgroup, so an open
+  another conflict, or a state the hub no longer called current read again (`_shown_anew`), or another `untold` (a
+  session told, another reason) - sends the frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` after the commit
+  (`link_frame`; the job `contexts.pr_watch_untold` sends it for each link it audits), only to the readers of the
+  link's workgroup, so an open
   "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
-  only confirms a current state and the report of a closed task's link (it changes no stored state) send nothing.
+  only confirms a current state and `untold`, and the report of a closed task's link (it changes no stored state)
+  send nothing.
 - **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
   false` - except a link whose auto-merge outcome is pending (below), which stays assigned until the device reported
   that outcome; its report only decides auto-merge and renews the link's `polled_at` (so it moves to the end of the
@@ -204,6 +207,24 @@ _WATCHER = (
 ).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
 """The open task a link of a closed task is watched for (`i`, none for a link of an open task or with a pending
 auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
+
+
+def watched_for(link: str) -> str:
+    """SQL that holds when the link `link` (an alias or the table name of `hub.pr_link`) of a closed task is watched
+    for the task given as the only parameter `%s` (`_WATCHER`, module docstring "Adopted links"): no outcome, no
+    pending auto-merge outcome, and that task is the open task with the newest `hub.pr_involvement` row of the link in
+    a working role. The task's own rows narrow it first, so a task's list never scans the links of its workgroup."""
+    pending = automerge.OUTCOME_PENDING.format(link=link)
+    roles = ", ".join(f"'{role}'" for role in WORKING_ROLES)
+    return (
+        f"({link}.outcome IS NULL AND NOT {pending}"
+        f" AND EXISTS (SELECT 1 FROM hub.task lt WHERE lt.id = {link}.task_id AND lt.state = 'closed')"
+        f" AND (SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
+        f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag AND it.state <> 'closed'"
+        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) = %s)"
+    )
+
+
 _TASK = "COALESCE(i.task_id, l.task_id)"
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
@@ -620,16 +641,15 @@ def _one(
     answer["found"] = True
     previous: tuple[Any, ...] | None = None
     told_key: str | None = None
+    before: Any = None
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
             "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch"
             " WHERE wg_id = %s AND epoch = %s AND tag = %s",
             (item.wg_id, item.epoch, item.tag),
         ).fetchone()
+        before = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
         told_key = _watch(connection, item, scope.task_id, now)
-        # the live frame of a kept state the report changed (PR-LIST-OPEN); a closed task's stored state stays as it was
-        if _shown_anew(previous, item, now):
-            _frame(connection, effects, scope.org_id, item, now)
     else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
         _polled(connection, item, now)
     merged: list[str] = []
@@ -638,8 +658,44 @@ def _one(
         reporter = automerge.Scope(device, scope.session_id)
         answer["auto_merge"], merged = automerge.decide(connection, key, item.auto_merge, reporter, now=now)
     events: list[str] = []
-    if item.state != "conflict" or not scope.task_open:  # a closed task: no notice, no session, no audit
+    if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)
         return answer, events, merged
+    if item.state == "conflict":
+        events = _conflict_events(
+            connection,
+            (device, item, scope),
+            previous=previous,
+            told_key=told_key,
+            answer=answer,
+            now=now,
+            online=online,
+            effects=effects,
+            locked=locked,
+        )
+    # the live frame of what the report changed of the link (PR-LIST-OPEN): its kept state, or its `untold` - also a
+    # session told or another reason, which leave the state as it was
+    shown = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
+    if _shown_anew(previous, item, now) or shown != before:
+        link_frame(connection, effects, scope.org_id, (item.wg_id, item.epoch, item.tag), now=now, shown=shown)
+    return answer, events, merged
+
+
+def _conflict_events(
+    connection: Connection,
+    reported: tuple[UUID, Item, Watched],
+    *,
+    previous: tuple[Any, ...] | None,
+    told_key: str | None,
+    answer: dict[str, Any],
+    now: datetime,
+    online: int,
+    effects: Effects,
+    locked: frozenset[UUID],
+) -> list[str]:
+    """The `pr.conflict` events of a conflict item of an open task, audited (`_one`; `reported` is the device, the item
+    and its scope); its `wake` set on `answer`."""
+    device, item, scope = reported
+    events: list[str] = []
     if previous is None or previous[0] != item.conflict_key:
         events.append("detected")
 
@@ -655,12 +711,13 @@ def _one(
         events.append(found)
     for event in events:
         _audit(connection, device, item, scope, event=event, now=now)
-    return answer, events, merged
+    return events
 
 
 FRAME = "pr_watch"
-"""The live frame of a link whose kept state a report changed (module docstring, "Live"; contracts/changes/
-PR-LIST-OPEN.md): `{wg_id, epoch, tag, watch}`, only to the readers of the link's workgroup."""
+"""The live frame of a link whose kept state or `untold` a report or the job `contexts.pr_watch_untold` changed (module
+docstring, "Live"; contracts/changes/PR-LIST-OPEN.md, ADR-608): `{wg_id, epoch, tag, watch, untold}`, only to the
+readers of the link's workgroup."""
 
 
 def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
@@ -676,12 +733,27 @@ def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> 
     return bool(previous[1] != item.state or previous[0] != key or stale)
 
 
-def _frame(connection: Connection, effects: Effects, org_id: UUID, item: Item, now: datetime) -> None:
-    """The `pr_watch` frame of the link with its `watch` as the list serves it, sent after the commit (`effects`)."""
-    key = (item.epoch, item.tag)
-    shown = watches(connection, UUID(item.wg_id), [key], now=now).get(key)
-    data = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "watch": shown}
-    effects.org_frame(org_id, FRAME, data, wg_id=item.wg_id)
+def _untold_of(connection: Connection, wg_id: str, key: tuple[int, str], now: datetime, online: int) -> Any:
+    """`untold` of one link as the list serves it (`untold`), None within the bound."""
+    return untold(connection, UUID(wg_id), [key], now=now, online_seconds=online).get(key)
+
+
+def link_frame(
+    connection: Connection, effects: Effects, org_id: UUID, link: tuple[str, int, str], *, now: datetime, shown: Any
+) -> None:
+    """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of the link `(wg, epoch, tag)` with its `watch` as the
+    list serves it and its `untold` (`shown`, null within the bound), sent after the commit (`effects`): a client sets
+    or clears both from it, so the line never mixes a new state with an old reason."""
+    wg_id, epoch, tag = link
+    kept = watches(connection, UUID(wg_id), [(epoch, tag)], now=now).get((epoch, tag))
+    _send(effects, org_id, link, kept, shown)
+
+
+def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:
+    """Queue the `pr_watch` frame of the link with its `watch` (`kept`) and `untold` (`shown`) (`link_frame`)."""
+    wg_id, epoch, tag = link
+    data = {"wg_id": wg_id, "epoch": epoch, "tag": tag, "watch": kept, "untold": shown}
+    effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
 
 
 def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
@@ -838,22 +910,34 @@ def _reason(row: tuple[Any, ...]) -> str:
 
 
 def _untold(row: tuple[Any, ...], now: datetime) -> dict[str, Any] | None:
-    """`{since, reason}` of an `_UNTOLD` row past the bound (`BOUND_S`), None within it: a conflict whose current key no
-    session of the watching task was told of since that key was first reported (`conflict_at`), or a link no report
-    read since `checked_at` (a link without any report: since it was linked)."""
+    """`{since, basis, reason}` of an `_UNTOLD` row past the bound (`BOUND_S`), None within it: a conflict whose current
+    key no session of the watching task was told of since that key was first reported (`conflict_at`), or a link no
+    report read since `checked_at` (a link without any report: since it was linked); `basis` names which of these
+    `since` is (`_basis`), so a client shows it and decides nothing (E-58)."""
     if row[3] == "conflict" and row[7]:
         return None
     since = _since(row)
     if since > now - timedelta(seconds=BOUND_S):
         return None
-    return {"since": format_time(since), "reason": _reason(row)}
+    return {"since": format_time(since), "basis": _basis(row), "reason": _reason(row)}
+
+
+UNTOLD_BASES = ("conflict", "read", "linked")
+"""What `since` of `untold` is: the first report of the current conflict key, the last report that read the link, or
+the link's creation (no report at all)."""
+
+
+def _basis(row: tuple[Any, ...]) -> str:
+    """The basis of an `_UNTOLD` row (`UNTOLD_BASES`): `conflict` for a stored conflict, `read` for another stored
+    state, `linked` without any report."""
+    state = row[3]
+    return "conflict" if state == "conflict" else "read" if state is not None else "linked"
 
 
 def _since(row: tuple[Any, ...]) -> datetime:
-    """The time an `_UNTOLD` row counts from: `conflict_at` of a conflict, `checked_at` of another state, the link's
-    creation without a report."""
-    state = row[3]
-    return cast(datetime, row[4] if state == "conflict" else row[5] if state is not None else row[8])
+    """The time an `_UNTOLD` row counts from, by its basis (`_basis`): `conflict_at`, `checked_at` or the link's
+    creation."""
+    return cast(datetime, {"conflict": row[4], "read": row[5], "linked": row[8]}[_basis(row)])
 
 
 def untold(
@@ -896,34 +980,58 @@ def task_untold(connection: Connection, task_id: UUID | str, *, now: datetime) -
 UNTOLD_EVENT = "untold"
 """The `pr.conflict` event of a link past the bound (`untold_pass`), with its `reason`."""
 _AUDITED = (
-    "SELECT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = %s AND a.action = %s AND a.target_id = %s"
-    " AND a.at >= %s AND a.detail ->> 'event' = %s AND a.detail ->> 'reason' = %s AND (a.detail ->> 'epoch')::int = %s)"
+    "SELECT c.n FROM unnest(%s::uuid[], %s::text[], %s::int[], %s::text[], %s::timestamptz[]) WITH ORDINALITY"
+    " AS c(task_id, tag, epoch, reason, since, n) WHERE EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = c.task_id"
+    " AND a.action = %s AND a.target_id = c.tag AND a.at >= c.since AND a.detail ->> 'event' = %s"
+    " AND a.detail ->> 'reason' = c.reason AND (a.detail ->> 'epoch')::int = c.epoch)"
 )
+"""The positions (from 1) of the candidates `(task, tag, epoch, reason, since)` of `untold_pass` that were audited with
+their reason since the time they count from: one query for the whole pass, under the audit lock."""
 
 
-def untold_pass(connection: Connection, *, now: datetime, online_seconds: int) -> tuple[int, list[UUID]]:
+def untold_pass(
+    connection: Connection, *, now: datetime, online_seconds: int, effects: Effects
+) -> tuple[int, list[UUID]]:
     """One pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an open task: the
     number audited and the tasks whose attention record to derive again - those audited now and those whose record is
     `blocked/conflict_untold` (it may have ended). A link past the bound is audited `pr.conflict {epoch, event: untold,
     reason}` on its watching task (actor the hub, target the link) once per reason since the time it counts from
-    (`_since`), so its task and owner see why no session was told, and since when. The hub tells no session itself: it
-    cannot read the notice."""
+    (`_since`), so its task and owner see why no session was told, and since when; each link audited gets its
+    `pr_watch` frame (`link_frame`, `effects`), so an open page shows the reason as the bound passes. The hub tells no
+    session itself: it cannot read the notice.
+
+    The audit lock is taken only after the links were read and their frames prepared, and under it one query
+    (`_AUDITED`) finds the candidates audited already; the check stays exact because the lock is held from that query
+    to the commit, so a concurrent pass sees these audits."""
     rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": load.online_after(now, online_seconds)})
-    audited = 0
     tasks = [
         cast(UUID, row[0])
         for row in connection.execute(
             "SELECT task_id FROM hub.task_attention WHERE category = 'blocked' AND reason = 'conflict_untold'"
         ).fetchall()
     ]
-    for row in rows.fetchall():
-        shown = _untold(row, now)
-        if shown is None:
+    candidates = [(row, shown) for row in rows.fetchall() if (shown := _untold(row, now)) is not None]
+    if not candidates:
+        return 0, tasks
+    kept: dict[tuple[str, int, str], Any] = {}
+    for wg_id in dict.fromkeys(cast(UUID, row[0]) for row, _shown in candidates):
+        keys = [(row[1], row[2]) for row, _shown in candidates if row[0] == wg_id]
+        found = watches(connection, wg_id, keys, now=now)
+        kept.update({(str(wg_id), epoch, tag): found.get((epoch, tag)) for epoch, tag in keys})
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    columns = (
+        [row[14] for row, _shown in candidates],
+        [row[2] for row, _shown in candidates],
+        [row[1] for row, _shown in candidates],
+        [shown["reason"] for _row, shown in candidates],
+        [_since(row) for row, _shown in candidates],
+    )
+    done = {position for (position,) in connection.execute(_AUDITED, (*columns, AUDIT, UNTOLD_EVENT)).fetchall()}
+    audited = 0
+    for position, (row, shown) in enumerate(candidates, start=1):
+        if position in done:
             continue
         task_id, reason = cast(UUID, row[14]), shown["reason"]
-        found = connection.execute(_AUDITED, (task_id, AUDIT, row[2], _since(row), UNTOLD_EVENT, reason, row[1]))
-        if cast(tuple[bool], found.fetchone())[0]:
-            continue
         append_audit(
             connection,
             AuditRow(
@@ -940,6 +1048,8 @@ def untold_pass(connection: Connection, *, now: datetime, online_seconds: int) -
                 detail={"epoch": row[1], "event": UNTOLD_EVENT, "reason": reason},
             ),
         )
+        link = (str(row[0]), row[1], row[2])
+        _send(effects, cast(UUID, row[15]), link, kept[link], shown)
         audited += 1
         tasks.append(task_id)
     return audited, list(dict.fromkeys(tasks))

@@ -816,9 +816,10 @@ describe('task tab', () => {
 });
 
 describe('situation view line', () => {
-  function line(t: TaskWorld, writer: boolean, locale: 'en' | 'de' = 'en') {
+  function line(t: TaskWorld, writer: boolean, locale: 'en' | 'de' = 'en', untold = false) {
+    const task = t.store.getState().tasks.tasks[TASK]!;
     const router = createMemoryRouter(
-      [{ path: '*', element: <PullLine org={t.org} task={t.store.getState().tasks.tasks[TASK]!} writer={writer} /> }],
+      [{ path: '*', element: <PullLine org={t.org} task={task} writer={writer} untold={untold} /> }],
       { initialEntries: ['/'] },
     );
     render(
@@ -881,21 +882,23 @@ describe('situation view line', () => {
     const [conflict, clean, never] = await Promise.all(refs.map((ref) => sealedRow(t, { task: TASK, ref })));
     const since = '2026-12-12T11:40:00.000Z';
     const kept = (state: string) => ({ state, checked_at: since, conflict_since: null, told_at: null, current: true });
+    // what `since` is comes from the hub (`basis`), never from the row's `watch` (E-58): the third row's kept state
+    // is `checking`, its basis `linked`
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
       items: [
-        { ...conflict, watch: kept('conflict'), untold: { since, reason: 'device_away' } },
-        { ...clean, watch: kept('clean'), untold: { since, reason: 'unread' } },
-        { ...never, watch: null, untold: { since, reason: 'unreported' } },
+        { ...conflict, watch: kept('conflict'), untold: { since, basis: 'conflict', reason: 'device_away' } },
+        { ...clean, watch: kept('clean'), untold: { since, basis: 'read', reason: 'unread' } },
+        { ...never, watch: kept('checking'), untold: { since, basis: 'linked', reason: 'unreported' } },
       ],
       next_cursor: null,
     }));
     line(t, false);
     await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(LINE_MAX));
     const shown = screen.getAllByTestId('attention.pull.untold');
-    expect(shown.map((node) => [node.dataset.kind, node.dataset.reason])).toEqual([
+    expect(shown.map((node) => [node.dataset.basis, node.dataset.reason])).toEqual([
       ['conflict', 'device_away'],
-      ['unread', 'unread'],
-      ['unread', 'unreported'],
+      ['read', 'unread'],
+      ['linked', 'unreported'],
     ]);
     expect(shown[0]).toHaveTextContent(
       "Conflict not told to the agent: the device of the task's session is offline · conflict reported 20 min. ago",
@@ -910,6 +913,44 @@ describe('situation view line', () => {
     expect(screen.getAllByTestId('attention.pull.untold')[0]).toHaveTextContent(
       'Konflikt dem Agenten nicht gemeldet: das Gerät der Session der Aufgabe ist offline · Konflikt gemeldet',
     );
+  });
+
+  it('shows and clears the reason live from the pr_watch frame while the page is open', async () => {
+    // review 1 of the bound, round 2, defect 1: the frame carried only `watch`, so a told link kept its old reason and
+    // a link crossing the bound showed none until the page was loaded again
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const watch = { state: 'conflict', checked_at: ENDED_AT, conflict_since: ENDED_AT, told_at: null, current: true };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch }], next_cursor: null }));
+    line(t, false);
+    await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(1));
+    expect(screen.queryByTestId('attention.pull.untold')).toBeNull();
+    const untold = { since: ENDED_AT, basis: 'conflict', reason: 'keeper' };
+    const frame = { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch };
+    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, untold }, 0)); // the bound passed
+    expect(await screen.findByTestId('attention.pull.untold')).toHaveAttribute('data-reason', 'keeper');
+    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, untold: null }, 0)); // a session was told
+    await waitFor(() => expect(screen.queryByTestId('attention.pull.untold')).toBeNull());
+    expect(screen.getByTestId('attention.pull.state')).toHaveTextContent('Conflict');
+  });
+
+  it('loads the list of a task whose record is conflict_untold although it has no link of its own', async () => {
+    // review 1 of the bound, round 2, defect 2: the untold link may be a closed task's that this task works on
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 0, pr_open: 0 }) as TaskRow]);
+    const row = await sealedRow(t, { task: OTHER, ref: A });
+    const untold = { since: ENDED_AT, basis: 'conflict', reason: 'device_away' };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [{ ...row, untold, watching_task_id: TASK }],
+      next_cursor: null,
+    }));
+    line(t, false, 'en', true);
+    expect(await screen.findByTestId('attention.pull.untold')).toHaveAttribute('data-reason', 'device_away');
+    expect(screen.getByTestId('attention.pull')).toHaveAttribute('data-pull', 'Org/App#7');
+    cleanup();
+    line(t, false); // another record: nothing is read for a task without links
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1);
   });
 
   it('names at most LINE_MAX links and counts the rest of the hub’s number with a link to the task tab', async () => {

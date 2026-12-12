@@ -5,9 +5,11 @@
 //   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md); a
 //   task's list holds all of its links. Every row carries the merge state the platform keeps (`watch`, ADR-608),
 //   which the row shows at once (`core/pulls/view.ts`). Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
-//   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links and never
-//   reads the links of the whole workgroup to filter them per task. A hub must not slip another task's link into a
-//   task's list: rows of other tasks are left out.
+//   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links (or its
+//   record is `blocked/conflict_untold`) and never reads the links of the whole workgroup to filter them per task. A
+//   hub must not slip another task's link into a task's list: rows of other tasks are left out - except a closed
+//   task's link the hub marks `watching_task_id` with this task (ADR-608, adopted links: the task works on it, and its
+//   conflict and `untold` are this task's); its body stays bound to the task that opened it.
 // - Every row carries the hub's `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time), both null while the
 //   pull request is open or nothing was reported; a row without them (an older hub) is refused as the old form. A link
 //   with an outcome is shown as it is and no device is asked for its state (`core/pulls/view.ts` `displayOf`).
@@ -38,7 +40,7 @@ import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import { addLink, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
-import type { PullOutcome, PullUntold, PullWatch } from '../store/slices/pulls';
+import { parseUntold, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -80,6 +82,8 @@ interface LinkRow {
   readonly watch?: unknown;
   /** Why the link is past the bound of ADR-608 (`pr_untold`); null within it, absent from an older hub. */
   readonly untold?: unknown;
+  /** In a task's list: the task, when it watches this link of a closed task (ADR-608, adopted links). */
+  readonly watching_task_id?: string;
 }
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
@@ -104,46 +108,8 @@ function watchOf(value: unknown): PullWatch | null {
   };
 }
 
-/** The reasons of `pr_untold` (contracts/api/objects.json): the hub's own first, then the device's. */
-export const UNTOLD_REASONS: readonly string[] = [
-  'unsealed',
-  'no_session',
-  'unplaced',
-  'device_away',
-  'session_ended',
-  'unreported',
-  'untold',
-  'unread',
-  'pending',
-  'unopened',
-  'owner_gone',
-  'no_owner',
-  'identity',
-  'not_connected',
-  'repo_not_allowed',
-  'quota',
-  'github',
-  'failed',
-  'handed',
-  'waiting',
-  'in_turn',
-  'keeper',
-];
-
-/** `untold` of a row: absent, null, or a `pr_untold` (the time it counts from and a reason of `UNTOLD_REASONS`). */
-export const isUntoldField = (value: unknown): boolean =>
-  value === undefined ||
-  value === null ||
-  (isRecord(value) &&
-    typeof value.since === 'string' &&
-    typeof value.reason === 'string' &&
-    UNTOLD_REASONS.includes(value.reason));
-
-/** The untold state of a row that carries one (`isUntoldField` checked it). */
-function untoldOf(value: unknown): PullUntold | null {
-  if (!isRecord(value)) return null;
-  return { since: value.since as string, reason: value.reason as string };
-}
+/** `untold` of a row: absent, null, or a `pr_untold` (`parseUntold` of the slice, which the `pr_watch` frame uses too). */
+export const isUntoldField = (value: unknown): boolean => parseUntold(value) !== undefined;
 
 const nullableUuid = (value: unknown): boolean => value === null || value === undefined || isUuid7(value);
 
@@ -167,7 +133,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     isOutcome(value.outcome, value.outcome_at) &&
     isAutoMergeField(value.auto_merge) &&
     isWatchField(value.watch) &&
-    isUntoldField(value.untold)
+    isUntoldField(value.untold) &&
+    (value.watching_task_id === undefined || isUuid7(value.watching_task_id))
   );
 }
 
@@ -193,7 +160,7 @@ export async function openLink(
   const linkedBy = row.linked_by ?? null;
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
-  const untold = untoldOf(row.untold);
+  const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
   const base = {
     wg,
     epoch,
@@ -267,7 +234,10 @@ async function readPage(
   ) {
     throw new HubError('unavailable', 200);
   }
-  const rows = (body.items as LinkRow[]).filter((row) => task === null || row.task_id === task);
+  // a task's list: its own links and the closed tasks' links it is the watching task of (ADR-608, adopted links)
+  const rows = (body.items as LinkRow[]).filter(
+    (row) => task === null || row.task_id === task || row.watching_task_id === task,
+  );
   const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
   return { items, nextCursor: body.next_cursor as string | null };
 }

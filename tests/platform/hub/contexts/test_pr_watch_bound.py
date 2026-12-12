@@ -24,6 +24,7 @@ from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
@@ -156,26 +157,26 @@ def test_a_link_past_the_bound_shows_why_it_is_untold(checkpoints: Checkpoints) 
     linked = links(checkpoints)[0]["created_at"]
     assert untold(checkpoints) is None
     later(checkpoints, hub_watch.BOUND_S)
-    assert untold(checkpoints) == {"since": linked, "reason": "unreported"}  # never reported at all
+    assert untold(checkpoints) == {"since": linked, "basis": "linked", "reason": "unreported"}  # never reported at all
     assert report(checkpoints, item("checking", reason="identity"))[0] == 200
     online(checkpoints)
     first = links(checkpoints)[0]["watch"]["checked_at"]
     assert untold(checkpoints) is None
     later(checkpoints, hub_watch.BOUND_S)
-    assert untold(checkpoints) == {"since": first, "reason": "identity"}  # read by no report since
+    assert untold(checkpoints) == {"since": first, "basis": "read", "reason": "identity"}  # read by no report since
     assert report(checkpoints, item("checking"))[0] == 200
     online(checkpoints)
-    assert untold(checkpoints) == {"since": first, "reason": "unread"}
+    assert untold(checkpoints) == {"since": first, "basis": "read", "reason": "unread"}
     # a conflict counts from the first report of its key
     assert report(checkpoints, item(reason="keeper"))[0] == 200
     online(checkpoints)
     conflict_at = format_time(hub.clock())
     assert untold(checkpoints) is None
     later(checkpoints, hub_watch.BOUND_S)
-    assert untold(checkpoints) == {"since": conflict_at, "reason": "keeper"}
+    assert untold(checkpoints) == {"since": conflict_at, "basis": "conflict", "reason": "keeper"}
     assert report(checkpoints, item())[0] == 200
     online(checkpoints)
-    assert untold(checkpoints) == {"since": conflict_at, "reason": "untold"}
+    assert untold(checkpoints) == {"since": conflict_at, "basis": "conflict", "reason": "untold"}
     path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links/1/{TAG}"
     assert error(checkpoints.scene.reader.browser.get(path))[1]["untold"] == untold(checkpoints)
     # the hub's own facts first: the session ended, its device is away, it is on no device
@@ -374,7 +375,7 @@ def test_a_conflict_at_the_previous_hub_code_left_behind_counts_no_more(checkpoi
     later(checkpoints, hub_watch.TELL_AFTER_S)
     assert tell(checkpoints) is True
     later(checkpoints, hub_watch.BOUND_S)
-    assert untold(checkpoints) == {"since": format_time(began), "reason": "keeper"}
+    assert untold(checkpoints) == {"since": format_time(began), "basis": "conflict", "reason": "keeper"}
 
 
 def involve(checkpoints: Checkpoints, task: str, session: str, role: str) -> str:
@@ -395,6 +396,82 @@ def involve(checkpoints: Checkpoints, task: str, session: str, role: str) -> str
         now,
     )
     return body
+
+
+def test_a_closed_tasks_link_is_listed_for_the_open_task_that_works_on_it(checkpoints: Checkpoints) -> None:
+    """Review 1 of the bound, round 2, defect 2: the open task that watches a closed task's link gets its
+    `blocked/conflict_untold`, so its own list (`?task=`) holds the link with its `untold`, marked `watching_task_id`;
+    the closed task's list keeps it unmarked, a task that only read the pull request lists nothing, and once the
+    working task is closed too the link is nobody's again."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    checkpoints_wg[0] = str(desk.wg)
+    online(checkpoints)
+    old_task, old_session = checkpoints.outbox.session()
+    assert device_link(checkpoints, old_session, sealed=sealed(old_task, f"device:{old_session}"))[0] == 200
+    task, session = checkpoints.outbox.session()
+    reader, _ = checkpoints.outbox.session()
+    involve(checkpoints, reader, session, "read")
+
+    def listed(of: str) -> list[dict[str, Any]]:
+        path = f"/v1/workgroups/{desk.wg}/pr-links?task={of}"
+        status, body = error(checkpoints.scene.reader.browser.get(path))
+        assert status == 200, body
+        return list(body["items"])
+
+    involve(checkpoints, task, session, "resolved_conflicts")
+    assert listed(task) == []  # the task that opened it is open: the link is that task's alone
+    assert writer.browser.post(f"/v1/tasks/{old_task}/close", json={}).status_code == 200
+    assert report(checkpoints, item(reason="keeper"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    [row] = listed(task)
+    assert (row["tag"], row["task_id"], row["watching_task_id"]) == (TAG, old_task, task)
+    assert row["untold"] == {"since": row["untold"]["since"], "basis": "conflict", "reason": "keeper"}
+    [own] = listed(old_task)
+    assert own["tag"] == TAG
+    assert "watching_task_id" not in own
+    assert listed(reader) == []
+    assert "watching_task_id" not in links(checkpoints)[0]  # the workgroup's list marks nothing
+    assert writer.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    assert listed(task) == []
+
+
+def test_the_live_frame_carries_untold_and_clears_it(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """Review 1 of the bound, round 2, defect 1: the `pr_watch` frame carried only `watch`, so an open page kept an
+    old reason after a session was told and never showed one when the bound passed. Now the frame carries `untold` as
+    the list serves it: the job sends it when it audits a link past the bound, and a report sends it when `untold`
+    changes although the kept state does not (another reason, a session told)."""
+    context = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=checkpoints.outbox.hub.clock)
+    context.config = SimpleNamespace(device_online_seconds=120)
+    online(checkpoints)
+    _task, session = scene(checkpoints)
+
+    def frames() -> list[dict[str, Any]]:
+        found = [dict(entry.data) for entry in published.items() if entry.frame == hub_watch.FRAME]
+        published.clear()
+        return found
+
+    published.clear()
+    assert report(checkpoints, item(reason="keeper"))[0] == 200
+    [first] = frames()
+    assert (first["watch"]["state"], first["untold"]) == ("conflict", None)
+    later(checkpoints, hub_watch.BOUND_S)
+    assert frames() == []  # no report: the page learns of the bound from the job
+    assert jobs.pr_watch_untold(context) == 1
+    [passed] = frames()
+    assert (passed["untold"], passed["watch"]) == (untold(checkpoints), links(checkpoints)[0]["watch"])
+    assert passed["untold"]["reason"] == "keeper"
+    assert jobs.pr_watch_untold(context) == 0
+    assert frames() == []  # audited once: nothing new to show
+    assert report(checkpoints, item(reason="waiting"))[0] == 200  # the same current conflict, another reason
+    [reason] = frames()
+    assert reason["untold"]["reason"] == "waiting"
+    assert report(checkpoints, item(reason="waiting"))[0] == 200  # nothing changed: nothing sent
+    assert frames() == []
+    assert report(checkpoints, item(told_session_id=session))[0] == 200  # told: the reason goes
+    [told] = frames()
+    assert (told["watch"]["state"], told["untold"]) == ("conflict", None)
 
 
 def test_a_closed_tasks_link_is_watched_for_the_open_task_that_works_on_it(checkpoints: Checkpoints) -> None:

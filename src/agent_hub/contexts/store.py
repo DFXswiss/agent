@@ -834,11 +834,19 @@ def list_links(
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
     `untold` whether the link is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`).
     `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`), so a client
-    that lists the open pull requests reads one page instead of every link the workgroup ever had."""
+    that lists the open pull requests reads one page instead of every link the workgroup ever had. A task's list also
+    holds the links of closed tasks that the task is the watching task of (ADR-608, "Adopted links": the conflict, its
+    `untold` and the task's `blocked/conflict_untold` belong to that task), each marked `watching_task_id` (the task):
+    its body stays bound to the task that opened it."""
     where = "wg_id = %s"
     params: list[object] = [wg_id]
     if task_id is not None:
-        where, params = where + " AND task_id = %s", [*params, task_id]
+        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links")
+        where += (
+            " AND (task_id = %s OR ((epoch, tag) IN (SELECT i.epoch, i.tag FROM hub.pr_involvement i"
+            f" WHERE i.wg_id = %s AND i.task_id = %s) AND {watch.watched_for('pr_link')}))"
+        )
+        params = [*params, task_id, wg_id, task_id, task_id]
     if open_only:
         where += OPEN_FILTER
     if cursor is not None:
@@ -859,6 +867,7 @@ def list_links(
                 "watch": found.get((row[0], row[1])),
                 "untold": untold.get((row[0], row[1])),
                 "auto_merge": merges[(row[0], row[1])],
+                **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
             }
             for row in rows[:limit]
         ],

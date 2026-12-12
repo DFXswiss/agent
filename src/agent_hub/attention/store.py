@@ -239,8 +239,8 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
 
 
 def _conflict_untold(connection: Connection, task_id: UUID | str, now: datetime) -> bool:
-    """Whether a link the task watches is past the bound of the conflict watch (rule 6; ADR-608 amendment of
-    2026-12-12) - read only for an idle task, the only state rule 6 decides."""
+    """Whether a link the task watches is in a stored conflict that no session was told of past the bound (rule 6;
+    ADR-608 amendment of 2026-12-12) - read only for an idle task, the only state rule 6 decides."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area refreshes this record
 
     return watch.task_untold(connection, task_id, now=now)

@@ -45,8 +45,11 @@ def pr_watch_untold(context: Any) -> int:
     `task.attention` notifies its owner (`agent_hub.notifications.rules.attention_rule`), and a record whose link was
     told or settled meanwhile leaves it."""
     now = context.clock()
+    frames = Effects()
     with transaction(context.pool) as connection:
-        audited, tasks = watch.untold_pass(connection, now=now, online_seconds=context.config.device_online_seconds)
+        online = context.config.device_online_seconds
+        audited, tasks = watch.untold_pass(connection, now=now, online_seconds=online, effects=frames)
+    frames.flush()  # the `pr_watch` frames of the links audited, so an open page shows the reason (ADR-608)
     for task_id in tasks:
         effects = Effects()
         with transaction(context.pool) as connection:

@@ -304,7 +304,10 @@ The decision is now:
    outcome, is watched for the open task that took part in it last in a working role (`hub.pr_involvement` of ADR-650:
    `created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`). Its item names that task, its newest main
    session, and the row's sealed body and origin, which that task's device opens like a link. Reports, notices and
-   starts count for that task. A conflict a session of another task was told of is none of its own.
+   starts count for that task. A conflict a session of another task was told of is none of its own. The task's list
+   (`GET /v1/workgroups/{wg}/pr-links?task=`) holds such a link as well, marked `watching_task_id`, so its conflict,
+   its `untold` and the task's `blocked/conflict_untold` show on the task that works on it; the link stays the closed
+   task's (`task_id`, the sealed body bound to it).
 2. **The hub orders the telling (b, c).** Every assignment item carries `tell`. It is true for a conflict of an open
    task whose current key no session of the watching task was told of, when a notice waits for the link or the key is
    untold for 300 seconds (`TELL_AFTER_S`, two device ticks and a margin, since `conflict_at`, the first report of the
@@ -323,7 +326,14 @@ The decision is now:
    else `unreported`, `untold` or `unread`. The job `contexts.pr_watch_untold` (every 60 seconds) audits such a link on
    the watching task as `pr.conflict {epoch, event: untold, reason}`, once per reason since the time it counts from.
    This also holds where no device reports any more. The involvement read of ADR-650, which `pr show` reads,
-   carries `untold` in its `link` as well.
+   carries `untold` in its `link` as well. `untold` names its `basis`, what `since` is: `conflict` (the first report
+   of the current key), `read` (the last report that read the link) or `linked` (no report at all), so a client shows
+   it and decides nothing (KONZEPT E-58). The stream frame `pr_watch` carries `untold` next to `watch`: a report sends
+   it when either changes - also a session told or another reason, which leave the kept state as it was - and the job
+   sends it for every link it audits, so an open page shows the reason as the bound passes and drops it once the
+   conflict is told; a client sets or clears both from the frame. The job reads the links first and takes the audit
+   lock only for one query that finds the candidates audited already and for the new audits; the lock stays until the
+   commit, so a concurrent pass still audits each reason once.
 5. **The task and its owner see it.** After its audits, the job derives the attention record of each task it names
    again (ADR-076). An idle task with a link in a stored `conflict` past the bound is `blocked/conflict_untold` (ref:
    its main session), before `needs_decision/merge`. That record names a merge conflict, so a link no report read past

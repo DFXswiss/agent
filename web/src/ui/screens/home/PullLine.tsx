@@ -47,24 +47,22 @@ export function selectTaskLinks(wg: string, task: string) {
 
 /**
  * The hub's `untold` of a link (ADR-608, the bound): why its conflict was not told to the task's agent, or why nobody
- * read it, in the catalog's words, and the time the hub counts from. What it counts from follows the kept state the
- * same row carries (`watch`): the first report of a conflict, else the last read, else the link's creation - the
- * hub's rule (`agent_hub.contexts.watch._since`) shown, not decided here (E-58).
+ * read it, in the catalog's words, and the time the hub counts from with what that time is (`basis`: the conflict's
+ * first report, the last read, or the link's creation) - all three the hub's (`agent_hub.contexts.watch._untold`),
+ * shown and not decided here (E-58).
  */
-function Untold({ link, untold }: { readonly link: PullLink; readonly untold: PullUntold }) {
+function Untold({ untold }: { readonly untold: PullUntold }) {
   const { t } = useI18n();
-  const kind = link.watch?.state === 'conflict' ? 'conflict' : 'unread';
-  const since = kind === 'conflict' ? 'conflict' : link.watch === undefined ? 'linked' : 'read';
   return (
     <span
-      className={`sm:basis-full ${kind === 'conflict' ? 'text-red-800' : 'text-gray-700'}`}
+      className={`sm:basis-full ${untold.basis === 'conflict' ? 'text-red-800' : 'text-gray-700'}`}
       data-testid="attention.pull.untold"
-      data-kind={kind}
+      data-basis={untold.basis}
       data-reason={untold.reason}
     >
-      {t(`pulls.untold.${kind}`, { reason: t(`pulls.untold.reason.${untold.reason}`) })}
+      {t(`pulls.untold.head.${untold.basis}`, { reason: t(`pulls.untold.reason.${untold.reason}`) })}
       {' · '}
-      {t(`pulls.untold.since.${since}`)}{' '}
+      {t(`pulls.untold.since.${untold.basis}`)}{' '}
       <TimeLabel at={Date.parse(untold.since)} testId="attention.pull.untold.since" />
     </span>
   );
@@ -103,7 +101,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
           {conflict !== null && ` · ${t(`pulls.conflict.${conflict}`)}`}
         </span>
       )}
-      {link.untold !== undefined && <Untold link={link} untold={link.untold} />}
+      {link.untold !== undefined && <Untold untold={link.untold} />}
       {canFix(display, writer) && status.kind !== 'sent' && (
         <button
           type="button"
@@ -133,10 +131,14 @@ export function PullLine({
   org,
   task,
   writer,
+  untold = false,
 }: {
   readonly org: string;
   readonly task: TaskRow;
   readonly writer: boolean;
+  /** The task's record is `blocked/conflict_untold` (the hub's): its list is loaded also when the task has no link of
+   *  its own - the untold link may be a closed task's that it works on (ADR-608, adopted links). */
+  readonly untold?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -144,10 +146,11 @@ export function PullLine({
   const links = useStore(select, app.store);
   const count = task.pr_links ?? 0;
   const open = task.pr_open ?? 0;
+  const load = count > 0 || untold;
   useEffect(() => {
-    if (count > 0) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
-  }, [app, org, task.wg_id, task.task_id, count, open]);
-  if (count === 0 || links.length === 0) return null;
+    if (load) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
+  }, [app, org, task.wg_id, task.task_id, load, count, open]);
+  if (!load || links.length === 0) return null;
   const more = count - LINE_MAX;
   return (
     <div className="flex flex-col gap-1 px-2 pb-2 text-sm">
