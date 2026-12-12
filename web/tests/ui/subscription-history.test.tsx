@@ -427,7 +427,7 @@ describe('the course of "net free"', () => {
     const note = within(section_).getByTestId('subscriptions.preview.held');
     expect(note).toBeVisible();
     expect(note).toHaveTextContent(
-      'not recovering without an action, so not in the preview after “now”: 3 refused by the provider (log in again),' +
+      'DFX Workspace · Claude – not recovering without an action, so not in the preview after “now”: 3 refused by the provider (log in again),' +
         ' 1 blocked without a known end.',
     );
     // switched off, the chart is the course alone and names nothing of the preview

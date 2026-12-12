@@ -59,7 +59,7 @@
   "preview.at": "ab {at} ({in})",
   "preview.already": "schon jetzt",
   "preview.never": "nicht innerhalb von 7 Tagen",
-  "preview.held": "{line} – ohne Handlung nicht erholbar, darum nach „jetzt“ nicht in der Vorschau: {reasons}.",
+  "preview.held": "ohne Handlung nicht erholbar, darum nach „jetzt“ nicht in der Vorschau: {reasons}.",
   "preview.held.blocked": "{n} vom Anbieter abgewiesen (neu anmelden)",
   "preview.held.unknown_release": "{n} gesperrt ohne bekanntes Ende",
   "state.usable": "nutzbar",

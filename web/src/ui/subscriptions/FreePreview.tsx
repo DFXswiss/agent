@@ -105,17 +105,15 @@ export function PreviewHeld({
   readonly labels: readonly string[];
 }) {
   const { t } = useTexts();
-  const shown = [...preview.lines.keys()].flatMap((line, index) => {
-    const held = preview.held.get(line) ?? [];
-    return held.length === 0 ? [] : [{ line, index, held }];
-  });
+  // `parseSummary` keeps `held` for every line it keeps, in the order of the lines: its index is the line's
+  const shown = [...preview.held].flatMap(([line, held], index) => (held.length === 0 ? [] : [{ line, index, held }]));
   if (shown.length === 0) return null;
   return (
     <ul className="text-sm text-gray-700" data-testid="subscriptions.preview.held">
       {shown.map(({ line, index, held }) => (
         <li key={line} data-line={line}>
+          {labels[index]} –{' '}
           {t('subscriptions.preview.held', {
-            line: labels[index] ?? line,
             reasons: held.map((item) => t(`subscriptions.preview.held.${item.reason}`, { n: item.count })).join(', '),
           })}
         </li>

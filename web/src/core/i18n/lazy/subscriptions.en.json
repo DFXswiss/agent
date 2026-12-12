@@ -59,7 +59,7 @@
   "preview.at": "from {at} ({in})",
   "preview.already": "already now",
   "preview.never": "not within 7 days",
-  "preview.held": "{line} – not recovering without an action, so not in the preview after “now”: {reasons}.",
+  "preview.held": "not recovering without an action, so not in the preview after “now”: {reasons}.",
   "preview.held.blocked": "{n} refused by the provider (log in again)",
   "preview.held.unknown_release": "{n} blocked without a known end",
   "state.usable": "usable",

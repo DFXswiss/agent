@@ -91,6 +91,7 @@ from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, usable_by
 from agent_hub.subscriptions.store import owner_records, rows_for
 from agent_hub.subscriptions.store import reading_of as stored_reading
+from agent_hub.subscriptions.usage import WINDOWS
 
 Connection = psycopg.Connection[Any]
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -610,8 +611,6 @@ SETTLE_MS = 1
 """What is due at now already but not in the page's figure of now - a release or a latest reset that has passed, a held
 subscription leaving its line - happens this long after now, so the preview starts at the figure the page shows
 (2026-12-12)."""
-FIVE_HOURS_MS = 5 * 3_600_000
-WEEK_MS = 7 * 86_400_000
 HELD_BLOCKED, HELD_UNKNOWN = "blocked", "unknown_release"
 HELD_REASONS = (HELD_BLOCKED, HELD_UNKNOWN)
 """Why a subscription does not recover without further use (`Outlook.held`): the provider refused it (a new login or
@@ -619,9 +618,11 @@ reading is needed), or it is not usable without any known end that a reset or a 
 
 
 def period(window: str) -> int:
-    """The longest a window runs: 5 hours for the 5 hours, a week for the week, a week per model and a token file's
-    fullest window (the longest window it can be)."""
-    return FIVE_HOURS_MS if window == "five_hour" else WEEK_MS
+    """The longest a window runs in ms, by the lengths of `agent_hub.subscriptions.usage.WINDOWS`: the 5 hours for the
+    5 hours, the week for the week, a week per model and a token file's fullest window (the longest window it can
+    be)."""
+    _name, length = WINDOWS["five_hour" if window == "five_hour" else "week"]
+    return length // timedelta(milliseconds=1)
 
 
 def latest_reset(window: Window, read: int, now: int) -> int:
