@@ -26,6 +26,9 @@
   it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
   access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
+  Every row carries `retired` (ADR-1006, `retirement_json`): a device a platform operator retired stays in this list
+  while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
+  org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
 `capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `load` and `session_limit`): the scheduler's
@@ -228,7 +231,7 @@ def org_devices(
             " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
             " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted'),"
             # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
-            f" p.disconnected_at IS NULL, {LOAD_COLUMNS}"
+            f" p.disconnected_at IS NULL, d.retired_at, d.retired_by, d.retire_reason, {LOAD_COLUMNS}"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -254,9 +257,17 @@ def org_devices(
                 "vms": vms.get(str(row[0]), []),
                 **_name_hint(row[9]),
                 **_serves(row),
+                "retired": retirement_json(row[15], row[16], row[17]),
             }
         )
     return {"devices": devices, **window.extra((rows[-1][8], str(rows[-1][0])) if more else None)}
+
+
+def retirement_json(at: datetime | None, by: UUID | None, reason: str | None) -> dict[str, str] | None:
+    """`retired` of a device row (ADR-1006, `common.json#/$defs/device_retirement`): None while it is not retired."""
+    if at is None:
+        return None
+    return {"at": format_time(at), "by": str(by), "reason": str(reason)}
 
 
 def _serves(row: tuple[Any, ...]) -> dict[str, Any]:

@@ -389,6 +389,9 @@ def test_the_open_streams_of_one_user_are_bounded(scene: Scene, live: LiveHub) -
     user = uuid.UUID(scene.reader.id)
     second = live.keys.session(user)  # a second browser session of the same user shares the count
     bound = MAX_STREAMS_PER_USER
+    # sized for every client of one person, not for tabs (the tabs of a browser profile share one stream, 03-api.md
+    # section 5): 8 was reached by one person with several windows and a second browser
+    assert bound == 32
     streams = [live.stream(key, org=scene.org) for _ in range(bound - 1)] + [live.stream(second, org=scene.org)]
     assert [stream.frame().event for stream in streams] == ["hello"] * bound  # type: ignore[union-attr]
     with pytest.raises(Refused) as refused:

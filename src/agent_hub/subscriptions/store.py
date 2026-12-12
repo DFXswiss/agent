@@ -242,14 +242,16 @@ def set_use(
     connection: Connection, record_id: UUID, owner: UUID, *, pool: bool, orgs: list[str], now: datetime
 ) -> None:
     """The mirror of a further subscription's sealed `use` (ADR-090 section 3): replaced, or removed when it allows
-    nothing (measure only)."""
+    nothing (measure only). Every write of the record sends the mirror again: the same values change nothing, so
+    `set_at` stays the time they were set (rule E-66, task 01a2699c)."""
     if not pool and not orgs:
         connection.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", (record_id,))
         return
     connection.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)"
         " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs,"
-        " set_at = EXCLUDED.set_at",
+        " set_at = EXCLUDED.set_at"
+        " WHERE (hub.subscription_use.pool, hub.subscription_use.orgs) IS DISTINCT FROM (EXCLUDED.pool, EXCLUDED.orgs)",
         (record_id, owner, pool, Jsonb(sorted(set(orgs))), now),
     )
 

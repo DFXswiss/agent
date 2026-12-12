@@ -427,6 +427,45 @@ def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     assert (second["tasks"], first["tasks"]) == ([], [])
 
 
+def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Meter) -> None:
+    """ADR-091 section 3d as of 2026-12-12: a subscription of another owner the caller's sessions may use that the
+    provider refused (a `blocked` limit of the hub, ADR-818 section 6) does not recover by a reset - not even by the
+    future reset of its used-up week. It counts at now as on the page, leaves the line after now and is named per
+    line (`held`)."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    usable, refused = _signed(meter, reader), _signed(meter, reader)
+    for record in (usable, refused):
+        _use(meter, record, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, usable, window("five_hour", 30, meter.time(3600))) == ("ok", None)
+    assert _reading(meter, reader, refused, window("seven_day", 100, meter.time(2 * 86_400))) == ("ok", None)
+    clock = meter.hub.clock()
+    meter.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'blocked', %s, NULL, %s, %s, %s, %s)",
+        new_id(),
+        refused,
+        clock - timedelta(minutes=5),
+        meter.desk.org,
+        new_id(),
+        new_id(),
+        clock,
+    )
+    response = writer.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    general = response.json()["general"]
+    states = {item["key"]: (item["source"], item["state"]) for item in general["subscriptions"]}
+    assert states == {usable: ("shared", "usable"), refused: ("shared", "exhausted")}
+    [line] = general["preview"]["lines"]
+    assert line["category"] == "workspace"
+    assert line["held"] == [{"reason": "blocked", "count": 1}]
+    # at now the page's figure (70 % and 0 %), after it the usable one alone: 70 %, 100 % after its 5 hours reset -
+    # the refused one never comes back, also not at the reset of its week in two days
+    assert line["values"][0] == 35.0
+    assert line["values"][1:] == [70.0, 100.0, 100.0]
+    assert [mark["at"] is not None for mark in line["milestones"]] == [True, True, True]
+
+
 def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     """The figures of the page (`GET /v1/me/subscriptions/summary`, ADR-091 section 3e) count a subscription of
     another owner the caller's sessions may use: listed by its ID with the source `shared` in "DFX Workspace", in the

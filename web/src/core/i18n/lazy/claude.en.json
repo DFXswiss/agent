@@ -49,6 +49,7 @@
   "above-input": "State of the session and queued messages",
   "mode.dont-ask": "⏵⏵ don't ask on",
   "status.interrupt": "esc to interrupt",
+  "status.full": "esc to exit full screen",
   "status.detailed": "Showing detailed transcript · ctrl+o to toggle",
   "status.expand": "ctrl+o to expand"
 }

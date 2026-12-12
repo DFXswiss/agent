@@ -71,6 +71,7 @@ describe('monitoring views of the app session', () => {
     app.watchMonitoring('other-org');
     expect(flags).toEqual([]);
     app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
     expect(wirings.at(-1)!.monitoring).toBe(true);
     release();
     release();
@@ -80,6 +81,7 @@ describe('monitoring views of the app session', () => {
   it('keeps the flag until the last view closes', async () => {
     const { app, flags, wirings, org } = await setup();
     app.activate(org);
+    await vi.waitFor(() => expect(wirings).toHaveLength(1));
     expect(wirings.at(-1)!.monitoring).toBe(false);
     const first = app.watchMonitoring(org);
     const second = app.watchMonitoring(org);

@@ -5,9 +5,12 @@ setting gave at login, refuses a superuser, a role that does not own the databas
 LOCK_TIMEOUT_MS for the advisory lock MIGRATE_LOCK and applies every pending file of `migrations/` in one
 transaction. It prints exactly one line - `applied <n>`, `unchanged <n>` (`n` is the number of migration files) or
 `failed <step>` - and never a value of the configuration or the text of a database error (the connection strings are
-secrets). The files are numbered `0001`... or carry an ID (ADR-504, `agent_hub.db.migration_files`); the applied
-versions are a set, and `hub.schema_version.version` is widened to `bigint` by the run itself. `agent-hub migrate
---plan` (`run_plan`) only reads: the applied and the pending migrations, late ones marked (ADR-504 section 9).
+secrets). A migration file that breaks a rule adds the rule and every file that breaks it, for example
+`failed files: duplicate: 0106_central_executor.sql 0106_production_logs.sql`: file names are no secret, and the
+operator must see which files to fix. The files are numbered `0001`... or carry an ID (ADR-504,
+`agent_hub.db.migration_files`); the applied versions are a set, and `hub.schema_version.version` is widened to
+`bigint` by the run itself. `agent-hub migrate --plan` (`run_plan`) only reads: the applied and the pending
+migrations, late ones marked (ADR-504 section 9).
 """
 
 from __future__ import annotations
@@ -135,16 +138,17 @@ def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]
     return todo
 
 
-def _failed(step: str) -> tuple[str, int]:
-    return f"failed {step}", 1
+def _failed(step: str, detail: str = "") -> tuple[str, int]:
+    return (f"failed {step}: {detail}" if detail else f"failed {step}"), 1
 
 
 class _StepFailed(Exception):
-    """A step of the run failed; only its name is printed."""
+    """A step of the run failed; its name is printed, and for the step `files` the rule and the files."""
 
-    def __init__(self, step: str) -> None:
+    def __init__(self, step: str, detail: str = "") -> None:
         super().__init__(step)
         self.step = step
+        self.detail = detail
 
 
 def _config(environ: Mapping[str, str]) -> tuple[ConnectionString, ConnectionString]:
@@ -163,7 +167,9 @@ def _config(environ: Mapping[str, str]) -> tuple[ConnectionString, ConnectionStr
 def _files(directory: Traversable | None) -> list[Migration]:
     try:
         return load_migrations(directory)
-    except (MigrationFileError, UnicodeDecodeError):
+    except MigrationFileError as error:
+        raise _StepFailed(STEP_FILES, f"{error.rule}: {' '.join(error.files)}") from None
+    except UnicodeDecodeError:
         raise _StepFailed(STEP_FILES) from None
 
 
@@ -178,7 +184,7 @@ def run_migrate(
         owner, writer = _config(environ)
         migrations = _files(directory)
     except _StepFailed as failure:
-        return _failed(failure.step)
+        return _failed(failure.step, failure.detail)
     return _run(owner, writer.role, migrations, lock_timeout_ms)
 
 
@@ -195,7 +201,7 @@ def run_plan(
         owner, _writer = _config(environ)
         migrations = _files(directory)
     except _StepFailed as failure:
-        return [_failed(failure.step)[0]], 1
+        return [_failed(failure.step, failure.detail)[0]], 1
     step = STEP_OWNER
     try:
         with owner.connect(autocommit=True) as connection:

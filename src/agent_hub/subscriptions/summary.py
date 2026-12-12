@@ -45,11 +45,13 @@ not verify), `unreadable`, `view_only`, `unverifiable` and the next release.
 is usable again; subscriptions of one rank and the order by name are the client's (the names are sealed).
 
 **Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
-nothing more is used (`released_at`; a value changes only at the resets of the counted windows and the releases,
-`changes`) and when it reaches 50, 75 and 100 % (`milestones`). With `ahead` (seconds, only with a span) the same
-preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will ich 24 Stunden
-links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the milestones keep
-the 7 days.
+nothing more is used (`outlook`: a value changes only at the latest resets of the counted windows and the releases,
+`changes`), when it reaches 50, 75 and 100 % (`milestones`) and the subscriptions that do not recover without an
+action (`held`: refused by the provider, or not usable without any known end), which leave the line just after now
+(2026-12-12: the line stayed at about 92 % because they counted 0 % for ever). With `ahead` (seconds, only with a
+span) the same preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will
+ich 24 Stunden links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the
+milestones keep the 7 days.
 
 **Course** (`history`, ADR-091 section 3c, only with `since`, `step` and optionally `until`, the span of
 `agent_hub.subscriptions.history.checked`): per line and step the total of the rows as they were at the step's end
@@ -88,6 +90,7 @@ from agent_hub.subscriptions import history
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, usable_by
 from agent_hub.subscriptions.store import owner_records, readings_of, rows_for
+from agent_hub.subscriptions.usage import WINDOWS
 
 Connection = psycopg.Connection[Any]
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -228,6 +231,13 @@ class Row:
     by_file: bool = False
     """Its reading is a token file's: a token file, or a record named like one without a reading of its own (its one
     window is the file's fullest, also when the file names none)."""
+    blocked: bool = False
+    """The provider refused it (`401`/`403`: a `blocked` limit of `agent_hub.models.limits`, a token file in the state
+    `blocked`): it is usable again only after a new login or reading, never by a reset - the preview names it apart
+    (`HELD_BLOCKED`)."""
+    deferred_until: int | None = None
+    """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
+    the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
 
 
 def _order(window: Window) -> tuple[int, str]:
@@ -294,6 +304,8 @@ def file_row(entry: dict[str, Any]) -> Row:
         name=None,
         entry=entry,
         by_file=True,
+        blocked=state == limits.BLOCKED,
+        deferred_until=until if state == limits.DEFERRED else None,
     )
 
 
@@ -598,34 +610,110 @@ def line_totals(rows: Sequence[Row], now: int) -> dict[tuple[str, str], float | 
 # --- preview ---
 
 
-def released_at(rows: Sequence[Row], now: int, at: int) -> list[Row]:
-    """The rows as they count at `at` when nothing more is used after `now`: an exhausted subscription whose known
-    release lies in `(now, at]` is usable from it on - unless it has no counted window (no product to count with: it
-    stays at its 0 %)."""
-    found = []
-    for row in rows:
-        usage = row.usage
-        if (
-            usage is None
-            or usage.state != "exhausted"
-            or usage.release is None
-            or usage.release <= now
-            or usage.release > at
-            or not counted_windows(() if row.reading is None else row.reading.windows)
-        ):
-            found.append(row)
-        else:
-            found.append(replace(row, usage=Usage("usable", usage.binding, None)))
-    return found
+SETTLE_MS = 1
+"""What is due at now already but not in the page's figure of now - a release or a latest reset that has passed, a held
+subscription leaving its line - happens this long after now, so the preview starts at the figure the page shows
+(2026-12-12)."""
+HELD_BLOCKED, HELD_UNKNOWN = "blocked", "unknown_release"
+HELD_REASONS = (HELD_BLOCKED, HELD_UNKNOWN)
+"""Why a subscription does not recover without further use (`Outlook.held`): the provider refused it (a new login or
+reading is needed), or it is not usable without any known end that a reset or a release would bring."""
+
+
+def period(window: str) -> int:
+    """The longest a window runs in ms, by the lengths of `agent_hub.subscriptions.usage.WINDOWS`: the 5 hours for the
+    5 hours, the week for the week, a week per model and a token file's fullest window (the longest window it can
+    be)."""
+    _name, length = WINDOWS["five_hour" if window == "five_hour" else "week"]
+    return length // timedelta(milliseconds=1)
+
+
+def latest_reset(window: Window, read: int, now: int) -> int:
+    """When a window resets if nothing more is used: its reset, and without one at the latest one period after the
+    reading that measured it (a window ends at most its period after any time inside it) - at least just after now."""
+    if window.resets is not None:
+        return window.resets
+    return max(read + period(window.window), now + SETTLE_MS)
+
+
+@dataclass(frozen=True)
+class Outlook:
+    """How one subscription its line counts now recovers without further use (ADR-091 section 3d as of 2026-12-12):
+    `held` the reason it cannot (it leaves its line just after now and is named apart), else from `release` on (None:
+    usable now) the product of `windows` - its counted windows, each with its latest reset (`latest_reset`)."""
+
+    held: str | None
+    release: int | None
+    windows: tuple[Window, ...]
+
+
+def _due(at: int, now: int) -> int:
+    """A release: one that has passed is due just after now."""
+    return max(at, now + SETTLE_MS)
+
+
+def outlook(row: Row, now: int) -> Outlook | None:
+    """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: unmeasured,
+    unreadable, not verifiable, no figure).
+
+    - refused by the provider (`blocked`): held (`HELD_BLOCKED`), whatever its state and windows say - also a record
+      that takes the reading and the state of a usable token file named like it;
+    - usable: its windows recover at their latest resets;
+    - not usable with a known release: 0 % until the release (a passed one just after now), then its windows;
+    - a token file the hub defers (`deferred`, a few minutes): 0 % until the deferral ends, then its windows;
+    - not usable without a known release: 0 % until the latest reset of its used-up counted windows (with a week of
+      Fable without a reset: at the latest a week after its reading) when they are what holds it, else held
+      (`HELD_UNKNOWN`: a limit or a device's state that names no end)."""
+    if _part(row, now)[0] is not None:
+        return None
+    reading, usage = row.reading, row.usage
+    # `_part` counts only a read subscription with a state
+    assert reading is not None
+    assert usage is not None
+    windows = tuple(
+        replace(window, resets=latest_reset(window, reading.at, now)) for window in counted_windows(reading.windows)
+    )
+    if row.blocked:
+        return Outlook(HELD_BLOCKED, None, windows)
+    if usage.state == "usable":
+        return Outlook(None, None, windows)
+    if usage.state == "other":
+        until = row.deferred_until
+        return Outlook(HELD_UNKNOWN, None, windows) if until is None else Outlook(None, _due(until, now), windows)
+    if usage.release is not None:
+        return Outlook(None, _due(usage.release, now), windows)
+    # used up: the windows that read 100 % now (`free_percent`), each until its latest reset
+    used_up = [
+        window.resets for window in windows if window.resets is not None and window.resets > now and window.used >= 100
+    ]
+    return Outlook(None, max(used_up), windows) if used_up else Outlook(HELD_UNKNOWN, None, windows)
+
+
+def outlook_figure(found: Outlook | None, at: int) -> float | None:
+    """The figure of a subscription at `at` after now by its outlook (`outlook`), None where its line leaves it out."""
+    if found is None or found.held is not None:
+        return None
+    if found.release is not None and at < found.release:
+        return 0.0
+    return window_product(found.windows, at)
+
+
+def outlook_moments(found: Outlook | None, now: int, length: int = PREVIEW_MS) -> set[int]:
+    """The moments in `(now, now + length]` at which the figure of a subscription changes by its outlook: the latest
+    resets of its windows and its release, or just after now for a held one."""
+    if found is None:
+        return set()
+    if found.held is not None:
+        return {now + SETTLE_MS}
+    moments = [window.resets for window in found.windows]
+    if found.release is not None:
+        moments.append(found.release)
+    return {at for at in moments if at is not None and now < at <= now + length}
 
 
 def moments_of(row: Row, now: int, length: int = PREVIEW_MS) -> set[int]:
-    """The moments in `(now, now + length]` at which the figure of one subscription can change: the resets of its
-    counted windows and, exhausted, its release."""
-    moments = [window.resets for window in counted_windows(() if row.reading is None else row.reading.windows)]
-    if row.usage is not None and row.usage.state == "exhausted":
-        moments.append(row.usage.release)
-    return {at for at in moments if at is not None and now < at <= now + length}
+    """The moments in `(now, now + length]` at which the figure of one subscription can change (`outlook_moments`)."""
+    return outlook_moments(outlook(row, now), now, length)
 
 
 def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int]:
@@ -636,19 +724,26 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
     return sorted(found)
 
 
-def preview_figure(row: Row, now: int, at: int) -> float | None:
-    """The figure of one subscription in its line's headline at `at` of the preview (`released_at`, `_part`)."""
-    return _part(released_at((row,), now, at)[0], at)[1]
+def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], category: str) -> list[dict[str, Any]]:
+    """The subscriptions of a category that do not recover without further use (`Outlook.held`), counted per reason in
+    the order of `HELD_REASONS`; a reason without one is left out."""
+    counts = dict.fromkeys(HELD_REASONS, 0)
+    for row, found in zip(rows, outlooks, strict=True):
+        if row.category == category and found is not None and found.held is not None:
+            counts[found.held] += 1
+    return [{"reason": reason, "count": count} for reason, count in counts.items() if count]
 
 
 class _Lines:
     """The headline of every category of the preview, kept per moment: a subscription's figure changes only at its own
-    moments (`moments_of`), so a moment recomputes only the subscriptions due then and the means of their categories -
-    each mean summed in the order of the rows, as `totals` sums it, so every value equals that of `line_totals`."""
+    moments (`outlook_moments`), so a moment recomputes only the subscriptions due then and the means of their
+    categories - each mean summed in the order of the rows, as `totals` sums it, so the value at now equals that of
+    `line_totals`."""
 
     def __init__(self, rows: Sequence[Row], now: int) -> None:
         self.rows, self.now = rows, now
-        self.figures = [preview_figure(row, now, now) for row in rows]
+        self.outlooks = [outlook(row, now) for row in rows]
+        self.figures = [_part(row, now)[1] for row in rows]
         self.members: dict[str, list[int]] = {}
         for position, row in enumerate(rows):
             self.members.setdefault(row.category, []).append(position)
@@ -663,7 +758,7 @@ class _Lines:
         """The subscriptions at the positions `due` at `at` (every other one keeps its figure)."""
         touched = set()
         for position in due:
-            self.figures[position] = preview_figure(self.rows[position], self.now, at)
+            self.figures[position] = outlook_figure(self.outlooks[position], at)
             touched.add(self.rows[position].category)
         for category in touched:
             self.means[category] = self._mean(category)
@@ -676,14 +771,15 @@ def preview(
     rows: Sequence[Row], lines: Sequence[tuple[str, str]], now: int, length: int = PREVIEW_MS
 ) -> dict[str, Any]:
     """How every line recovers over `length` ms from now without further use (module docstring): the 7 days of the
-    milestones, or the range of the chart (`ahead`)."""
+    milestones, or the range of the chart (`ahead`). Each line names the subscriptions that do not recover (`held`,
+    `held_of`): they count at now, as on the page, and leave the line just after now."""
     end = now + length
+    current = _Lines(rows, now)
     due: dict[int, list[int]] = {}
-    for position, row in enumerate(rows):
-        for at in moments_of(row, now, length):
+    for position, found in enumerate(current.outlooks):
+        for at in outlook_moments(found, now, length):
             due.setdefault(at, []).append(position)
     moments = [now, *sorted(at for at in due if at < end), end]
-    current = _Lines(rows, now)
     x: list[int] = []
     values: list[list[float | None]] = [[] for _ in lines]
     for position, at in enumerate(moments):
@@ -706,6 +802,7 @@ def preview(
                 "provider": line[1],
                 "values": values[index],
                 "milestones": milestones(x, values[index]),
+                "held": held_of(rows, current.outlooks, line[0]),
             }
             for index, line in enumerate(lines)
         ],
@@ -1025,6 +1122,9 @@ def _records(
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user)
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
+    # the limits the hub keeps centrally (ADR-818 section 6): a block ends only with a new login (`Row.blocked`)
+    own = limits.own_key(user)
+    held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
     rows = []
     for item in rows_for(connection, user, now, stored):
         record = item["id"]
@@ -1044,9 +1144,14 @@ def _records(
                 # only an opened record has a name the client could send
                 name=query.names.get(record) if known else None,
                 entry=None,
+                blocked=_blocked(held.get(own if item["primary"] else record)),
             )
         )
     return rows
+
+
+def _blocked(limit: limits.Limit | None) -> bool:
+    return limit is not None and limit.kind == limits.BLOCKED
 
 
 def shared_rows(
@@ -1083,6 +1188,7 @@ def shared_rows(
                 fable_windows=None,
                 name=None,
                 entry=None,
+                blocked=_blocked(limit),
             )
         )
     return rows
@@ -1127,6 +1233,8 @@ def subscription_rows(records: list[Row], files: Sequence[dict[str, Any]], share
                 fable_usage=file.fable_usage,
                 fable_windows=file.fable_windows,
                 by_file=True,
+                blocked=records[index].blocked or file.blocked,
+                deferred_until=file.deferred_until,
             )
     return [*records, *listed, *shared]
 

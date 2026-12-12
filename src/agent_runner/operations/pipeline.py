@@ -83,8 +83,8 @@
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
    starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
    twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) or of
-   `INTERRUPTED_TEXTS` (`telegram.send`, ADR-904 stage S2b) ends `timeout` without a retry and says to check that
-   service first. A planned restart avoids that with a drain
+   `INTERRUPTED_TEXTS` (`mail.send` and `mail.draft`, ADR-904 stage S2a; `telegram.send`, stage S2b) ends `timeout`
+   without a retry and says to check that service first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
    operation).
@@ -137,7 +137,7 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import identity, ops, quota, reach
+from agent_runner.github import identity, label_ci, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.handover import runs as handed_runs
@@ -211,11 +211,17 @@ INTERRUPTED = (
     " project's deployments before you {action} again."
 )
 INTERRUPTED_TEXTS = {
+    "mail.send": "The runner stopped while this operation ran: the mail may have been sent, or it was still held for"
+    " the owner's confirmation and nothing was sent. Check the mailbox's sent folder (mail.find) before you send it"
+    " again.",
+    "mail.draft": "The runner stopped while this operation ran; the draft may have been stored. Check the mailbox's"
+    " drafts with its owner before you draft it again.",
     "telegram.send": "The runner stopped while this operation ran: the message may have been sent, or it was still held"
     " for the owner's confirmation and nothing was sent. Read the chat (telegram.find) before you send it again.",
 }
-"""Further types whose executor may have changed an outside service (ADR-904 stage S2b: a Telegram message sent twice),
-each with its own sentence: found `executing`, they end `timeout` without a retry like `INTERRUPTED_ACTIONS`."""
+"""Further types whose executor may have changed an outside service (ADR-904 stage S2a: a mail sent or a draft stored
+twice; stage S2b: a Telegram message sent twice), each with its own sentence: found `executing`, they end `timeout`
+without a retry like `INTERRUPTED_ACTIONS`."""
 MCP_WAIT_S = 20.0
 PENDING_AFTER_S = 19.0
 EXPIRY_S = 600.0
@@ -939,6 +945,7 @@ class Pipeline:
                         params=checked.get("params", op.params),
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
+                        label_facts=label_ci.hub_takes_facts(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

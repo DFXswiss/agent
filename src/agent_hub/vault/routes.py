@@ -11,11 +11,13 @@
 | `PUT /v1/vault/items/{id}/vm/sessions/{session}` | `user`: a session confirmed for SSH (`store.confirm_session`) |
 | `POST /v1/device/vault/items/{id}/use` | `device:session`: the record for a session's task and tool (`store.use`) |
 | `PUT /v1/vault/items/{id}/send` | `user`: a writer switches the confirmation per message (`telegram.set_send`) |
-| `GET /v1/me/vault-confirmations` | `user`: the sends held for the caller (`telegram.confirmations_for`) |
-| `PUT /v1/vault/items/{id}/confirmations/{operation}` | `user`: confirm or decline a held send (`telegram.confirm`) |
+| `GET /v1/me/vault-confirmations` | `user`: the sends held for the caller, both subjects (`hold.confirmations_for`) |
+| `PUT /v1/vault/items/{id}/confirmations/{operation}` | `user`: confirm or decline a held send (`hold.confirm`) |
 
 The last three and the tool `telegram` of the use are those of ADR-904 stage S2b (`agent_hub.vault.telegram`); the use
-answer of the tool `telegram` carries `held_until` and `retry_after_seconds` (both null: act now).
+answer of the tool `telegram` carries `held_until` and `retry_after_seconds` (both null: act now). The last two serve
+the one hold of a send (`agent_hub.vault.hold`): a `telegram.send` with a vault item and, since stage S2a, a
+`mail.send` with a mailbox record, whose `{id}` is then the mailbox (the caller must own it).
 
 `device:session` of the use follows rule E-62 (`store.session`): for a session on a platform device the central
 executor that serves its workgroup asks, never the runner device; for one on a device of an organization that device.
@@ -43,8 +45,9 @@ from agent_hub.events import paging
 from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.mailboxes import store as mailbox_store
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.vault import store, telegram
+from agent_hub.vault import hold, store, telegram
 
 router = HubRouter()
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -298,18 +301,23 @@ async def put_send(context: Context, principal: CurrentPrincipal, id: str, body:
 @router.get("/v1/me/vault-confirmations", auth="browser", right="user", read_resource="me.vault_confirmations")
 async def get_confirmations(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
-    return {"confirmations": await _in_transaction(context, lambda c: telegram.confirmations_for(c, user, now))}
+    return {"confirmations": await _in_transaction(context, lambda c: hold.confirmations_for(c, user, now))}
 
 
 @router.put("/v1/vault/items/{id}/confirmations/{operation}", auth="browser", right="user")
 async def put_confirmation(
     context: Context, principal: CurrentPrincipal, id: str, operation: str, body: ConfirmBody
 ) -> dict[str, Any]:
-    user, item_id, now = user_id(principal), _path(id, write=True), context.clock()
+    """`{id}` is the subject of the hold (`agent_hub.vault.hold`): a vault item the caller writes, or an own mailbox
+    record for a held `mail.send` (ADR-904 stage S2a)."""
+    user, subject_id, now = user_id(principal), _path(id, write=True), context.clock()
     operation_id = _path(operation)
 
     def work(connection: Any) -> dict[str, Any]:
-        store.writable(connection, user, item_id)
-        return telegram.confirm(connection, item_id, operation_id, user=user, allow=body.allow, now=now)
+        if hold.subject_of(connection, subject_id, operation_id) == hold.MAILBOX:
+            mailbox_store.own(connection, subject_id, user)
+        else:
+            store.writable(connection, user, subject_id)
+        return hold.confirm(connection, subject_id, operation_id, user=user, allow=body.allow, now=now)
 
     return {"confirmation": await _in_transaction(context, work)}
