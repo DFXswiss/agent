@@ -453,8 +453,13 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(protocol.scrollTop).toBe(0);
     act(() => resized());
     expect(protocol.scrollTop).toBe(0);
-    // the way back: at the newest line, and it follows again
+    // the way back: at the newest line, and it follows again; the focus goes from the control, which goes away, to the
+    // newest line (the list holds no rows back here, so its own jump is not there)
+    expect(within(protocol).queryByTestId('chat.latest')).toBeNull();
+    newest.focus();
     fireEvent.click(newest);
+    expect(document.activeElement).toBe(itemsOf(protocol).at(-1));
+    expect(document.activeElement).toHaveTextContent('Line 14');
     expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client);
     expect(protocol).toHaveAttribute('data-follow', 'end');
     expect(screen.queryByTestId('task.terminal.newest')).toBeNull();
@@ -475,8 +480,13 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(within(protocol).getByTestId('chat.later')).toBeInTheDocument();
     expect(within(protocol).queryByText('Line 259')).toBeNull();
     scrollTo(protocol, 0);
-    fireEvent.click(screen.getByTestId('task.terminal.newest'));
+    const newest = screen.getByTestId('task.terminal.newest');
+    newest.focus();
+    fireEvent.click(newest);
     expect(within(protocol).getByText('Line 259')).toBeInTheDocument();
+    // the list's own jump focused its newest row
+    expect(document.activeElement).toBe(itemsOf(protocol).at(-1));
+    expect(document.activeElement).toHaveTextContent('Line 259');
     expect(within(protocol).queryByTestId('chat.later')).toBeNull();
     await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
   });
@@ -536,6 +546,10 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(box).toHaveAttribute('data-follow', 'away');
     act(() => resized());
     expect(box.scrollTop).toBe(0);
+    // the way back without a line to focus: the control goes, nothing breaks
+    fireEvent.click(screen.getByTestId('task.terminal.newest'));
+    expect(box).toHaveAttribute('data-follow', 'end');
+    expect(screen.queryByTestId('task.terminal.newest')).toBeNull();
   });
 });
 

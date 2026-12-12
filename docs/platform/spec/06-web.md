@@ -1265,7 +1265,7 @@ the look of Claude Code started locally.
   arrive (new events, a folded run opened, a size change; `useFollowEnd`). Scrolled away from the end (more than 24 px)
   it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
   lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
-  again. While it is away, the first line in view stays in its place: "Load more" and lines above the view that the
+  again, and the newest line takes the focus (the control goes away; without scrolling, as the list's own jump does). While it is away, the first line in view stays in its place: "Load more" and lines above the view that the
   browser draws only later at their real height move nothing the person sees. The browser's scroll anchoring holds
   them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,

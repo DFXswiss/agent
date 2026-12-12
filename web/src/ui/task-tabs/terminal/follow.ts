@@ -111,8 +111,12 @@ export function useFollowEnd(): {
     const node = box.current!;
     follow.current = true;
     setAway(false);
-    // rows the list window holds back (after "Show earlier items") come first: its own jump shows them
-    node.querySelector<HTMLButtonElement>('[data-testid="chat.latest"]')?.click();
+    // rows the list window holds back (after "Show earlier items") come first: its own jump shows them and focuses the
+    // newest row; else the newest row takes the focus here, since the control that had it goes away (as the list's
+    // own jump does it, without scrolling)
+    const latest = node.querySelector<HTMLButtonElement>('[data-testid="chat.latest"]');
+    if (latest !== null) latest.click();
+    else rowsOf(node).at(-1)?.focus({ preventScroll: true });
     scrollToEnd(node);
   };
   return { box, content, away, toNewest };
