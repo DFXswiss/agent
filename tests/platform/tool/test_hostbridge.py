@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import stat
+import subprocess
 import threading
 import time
 import uuid
@@ -1132,3 +1133,90 @@ def test_a_store_in_another_case_is_refused_through_a_request(user_home: Path, h
             hostbridge.file_operation(params, user_home, state)
         assert refused.value.reason == "refused_tool", params
     assert not (state / "host.json").exists()
+
+
+# --- Review 1 pass 5 of #998 -----------------------------------------------------------------------------------------
+
+
+def test_a_hanging_hub_never_delays_the_command(home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 1: the hub is asked in the background (right before the start it is waited for at most
+    `HUB_CHECK_SECONDS`); while it hangs, the local `host off` and the command's timeout still stop the command at once
+    (the probe: hub hangs 6 s, local off at 1 s - it stopped at 6.8 s)."""
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    monkeypatch.setattr(hostgate, "HUB_CHECK_SECONDS", 0.05)
+    release = threading.Event()
+    calls: list[float] = []
+
+    def hub_on() -> bool:
+        calls.append(time.monotonic())
+        release.wait(6)
+        return True
+
+    try:
+        switch = threading.Timer(1.0, lambda: hostgate.off_marker(home).touch())
+        switch.start()
+        started = time.monotonic()
+        with pytest.raises(Refusal) as refused:
+            hostbridge.run_command(home, {"command": "sleep 30"}, user_home, hostgate.OffWatch(home, hub_on))
+        switch.join()
+        assert refused.value.reason == hostgate.OFF
+        assert time.monotonic() - started < 3
+        assert len(calls) == 1  # one question to the hub at a time
+        hostgate.off_marker(home).unlink()
+        started = time.monotonic()
+        params = {"command": "sleep 30", "timeout_seconds": 1}
+        result = hostbridge.run_command(home, params, user_home, hostgate.OffWatch(home, hub_on))
+        assert result["timed_out"] is True
+        assert time.monotonic() - started < 3
+    finally:
+        release.set()
+
+
+def test_a_busy_root_without_children_and_output_is_stopped_at_the_timeout(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect 2a: the shell itself loops, has no child and holds no output pipe - only its own process group (the
+    command starts in a session of its own) reaches it; it is stopped at the timeout and the bridge returns."""
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    command = "exec >/dev/null 2>&1 </dev/null; echo $$ > root; while :; do :; done"
+    found: list[Any] = []
+    worker = threading.Thread(
+        target=lambda: found.append(
+            hostbridge.run_command(home, {"command": command, "timeout_seconds": 1}, user_home)
+        ),
+        daemon=True,
+    )
+    started = time.monotonic()
+    worker.start()
+    worker.join(10)
+    root = _pid(user_home / "root")
+    try:
+        assert not worker.is_alive(), "the bridge waited for the busy root"
+        assert time.monotonic() - started < 5
+        assert found[0]["timed_out"] is True
+        assert _ended(root)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(root, 9)
+
+
+def test_a_process_number_used_again_is_never_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 2c: a descendant is stopped only while its number still names the process that was seen (the same start
+    time); another process that got the number since is left alone."""
+    stranger = subprocess.Popen(["sleep", "30"])
+    gone = subprocess.Popen(["true"])
+    gone.wait()  # a process group that no longer exists: the family's root has ended
+    try:
+        family = hostbridge.Family(gone.pid, set())
+        family.seen = {stranger.pid: "seen-start"}
+        monkeypatch.setattr(hostbridge, "processes", lambda: {stranger.pid: (1, "another-start")})
+        family.stop()
+        time.sleep(0.2)
+        assert stranger.poll() is None  # not the process that was seen: alive
+        monkeypatch.setattr(hostbridge, "processes", lambda: {stranger.pid: (1, "seen-start")})
+        family.stop()
+        assert stranger.wait(5) == -9  # the very process that was seen: stopped
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            stranger.kill()
+        stranger.wait()

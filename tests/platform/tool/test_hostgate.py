@@ -9,9 +9,12 @@ import json
 import os
 import stat
 import subprocess
+import threading
+import time
 import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -170,14 +173,44 @@ def test_the_macos_dialog_answers_with_its_button(home: Home, tmp_path: Path, mo
         assert hostgate.ask(home, {}, "run ls?") == expected
 
 
+def _ended(pid_file: Path) -> bool:
+    """The process whose number a confirmer wrote ended (gone or a zombie), waiting up to two seconds."""
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text().strip():
+            break
+        time.sleep(0.02)
+    pid = int(pid_file.read_text())
+    for _ in range(100):
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            return True
+        if state in ("Z", "X"):
+            return True
+        time.sleep(0.02)
+    return False
+
+
 def test_a_question_ends_when_the_bridge_is_switched_off_or_nobody_answers(home: Home, tmp_path: Path) -> None:
+    """The question ends and its confirmer is stopped at once - with its process group (`stop`), not when it would end
+    by itself (Review 1 pass 5 of #998, defect 2b: the time and the confirmer's end are asserted, not only the
+    outcome)."""
     home.ensure_dir()
-    slow = program(tmp_path, "slow", "sleep 30\n")
-    hostgate.off_marker(home).touch()
+    slow = program(tmp_path, "slow", f"echo $$ > '{tmp_path}/pid'\nexec sleep 30\n")
+    switch = threading.Timer(0.5, lambda: hostgate.off_marker(home).touch())
+    switch.start()
+    started = time.monotonic()
     assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?") == hostgate.OFF
+    switch.join()
+    assert time.monotonic() - started < 3
+    assert _ended(tmp_path / "pid")
     hostgate.off_marker(home).unlink()
+    (tmp_path / "pid").unlink()
     ticks = iter([0.0, 0.0, hostgate.CONFIRM_SECONDS + 10.0])
+    started = time.monotonic()
     assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?", clock=lambda: next(ticks)) == hostgate.DENY
+    assert time.monotonic() - started < 3
+    assert _ended(tmp_path / "pid")
 
 
 def test_stop_ends_a_process_that_ended_already() -> None:
@@ -247,13 +280,18 @@ def test_the_off_watch_asks_the_hub_now_and_then(home: Home) -> None:
 
     watch = hostgate.OffWatch(home, hub_on, clock=lambda: ticks[0])
     assert not watch.off()  # too early to ask
-    assert not watch.off(now=True)  # asked at once
+    assert watch.asking is None
+    assert not watch.off(now=True)  # asked at once, and waited for
+    assert answers == [True]
     ticks[0] = hostgate.HUB_CHECK_SECONDS - 0.1
     assert not watch.off()
     ticks[0] = hostgate.HUB_CHECK_SECONDS + 0.1
-    assert not watch.off()
+    watch.off()  # asked in the background
+    cast(Any, watch.asking).join()
     ticks[0] = 3 * hostgate.HUB_CHECK_SECONDS
-    assert watch.off()
+    watch.off()
+    cast(Any, watch.asking).join()
+    assert watch.off()  # the hub's last answer: off
     assert hostgate.is_off(home)
     assert len(answers) == 3
     assert hostgate.OffWatch(home).off()  # the marker alone
@@ -263,11 +301,70 @@ def test_the_off_watch_asks_the_hub_now_and_then(home: Home) -> None:
 
 def test_a_question_ends_when_the_hub_switches_the_bridge_off(home: Home, tmp_path: Path) -> None:
     home.ensure_dir()
-    slow = program(tmp_path, "slow-hub", "sleep 30\n")
-    watch = hostgate.OffWatch(home, lambda: False, clock=lambda: 1000.0)
+    slow = program(tmp_path, "slow-hub", f"echo $$ > '{tmp_path}/pid'\nexec sleep 30\n")
+
+    def hub_on() -> bool:  # off - once the confirmer runs (its number written)
+        for _ in range(200):
+            if (tmp_path / "pid").exists() and (tmp_path / "pid").read_text().strip():
+                break
+            time.sleep(0.01)
+        return False
+
+    watch = hostgate.OffWatch(home, hub_on, clock=lambda: 1000.0)
     watch.asked = 0.0
+    started = time.monotonic()
     assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?", watch=watch) == hostgate.OFF
+    assert time.monotonic() - started < 3  # the confirmer is stopped with its group, not waited for
+    assert _ended(tmp_path / "pid")
     assert hostgate.is_off(home)
+
+
+# --- Review 1 pass 5 of #998 -----------------------------------------------------------------------------------------
+
+
+def _hanging_hub(release: threading.Event) -> Any:
+    """A hub that answers only when released (at most after six seconds): the bridge is on."""
+
+    def hub_on() -> bool:
+        release.wait(6)
+        return True
+
+    return hub_on
+
+
+def test_a_hanging_hub_never_delays_the_question(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Defect 1: the hub is asked in the background; while it hangs, the local `host off` and the question's own time
+    still end the question at once (the probe: hub hangs 6 s, local off at 1 s - it ended at 6.8 s)."""
+    home.ensure_dir()
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    monkeypatch.setattr(hostgate, "HUB_CHECK_SECONDS", 0.05)
+    slow = program(tmp_path, "slow-q", "exec sleep 30\n")
+    release = threading.Event()
+    try:
+        calls: list[float] = []
+        hub = _hanging_hub(release)
+
+        def counted() -> bool:
+            calls.append(time.monotonic())
+            return bool(hub())
+
+        switch = threading.Timer(1.0, lambda: hostgate.off_marker(home).touch())
+        switch.start()
+        started = time.monotonic()
+        watch = hostgate.OffWatch(home, counted)
+        assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?", watch=watch) == hostgate.OFF
+        switch.join()
+        assert time.monotonic() - started < 3
+        assert len(calls) == 1  # one question to the hub at a time, never a second while it hangs
+        hostgate.off_marker(home).unlink()
+        # the question's own time ends it while the hub hangs
+        monkeypatch.setattr(hostgate, "CONFIRM_SECONDS", -4.5)  # 0.5 s
+        started = time.monotonic()
+        watch = hostgate.OffWatch(home, _hanging_hub(release))
+        assert hostgate.ask(home, {hostgate.CONFIRMER_ENV: slow}, "run ls?", watch=watch) == hostgate.DENY
+        assert time.monotonic() - started < 3
+    finally:
+        release.set()
 
 
 # --- Review 2 of #998 ------------------------------------------------------------------------------------------------

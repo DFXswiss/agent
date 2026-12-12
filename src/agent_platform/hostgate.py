@@ -42,6 +42,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -254,7 +255,9 @@ def first_hand_over(home: Home, operation_id: str, now: datetime | None = None) 
     before anything runs); False when it was handed over before, or when `MAX_HANDLED` young IDs are kept already (it
     must not run). IDs older than `HANDLED_KEEP` are dropped - their `operation.params` event can no longer be accepted
     - and a young one is never dropped, also one whose time does not read; a record that does not read is
-    `state_damaged` (the bridge stops rather than run an operation twice). The read, the check and the write hold an
+    `state_damaged`: the request runs nothing and is not answered (the hub ends it by its own time), and the bridge
+    keeps polling - every later request ends the same way until the record reads again, so no operation runs twice.
+    The read, the check and the write hold an
     exclusive lock (`HANDLED_LOCK`), so of two bridges of one account handed the same operation exactly one runs it."""
     moment = datetime.now(UTC) if now is None else now
     home.ensure_dir()
@@ -294,23 +297,39 @@ def _record(path: Path, operation_id: str, moment: datetime) -> bool:
 
 class OffWatch:
     """Whether the bridge was switched off while a question or a command runs: the local marker (`host off` on this
-    computer) at every look, the hub's switch (`hub_on`, another computer or the web) every `HUB_CHECK_SECONDS`; a hub
-    that reports it off is written to the local marker as well, so a LaunchAgent's restart stays off."""
+    computer) at every look, the hub's switch (`hub_on`, another computer or the web) asked every `HUB_CHECK_SECONDS`
+    in a thread of its own, whose last answer `off` only reads - a hub that hangs (up to its request timeouts) never
+    delays the local marker, the command's timeout or the question's end (Review 1 pass 5 of #998). A hub that reports
+    the bridge off is written to the local marker as well, so a LaunchAgent's restart stays off."""
 
     def __init__(self, home: Home, hub_on: Any = None, clock: Any = time.monotonic) -> None:
         self.home = home
         self.hub_on = hub_on
         self.clock = clock
         self.asked = clock()
+        self.hub_off = False
+        self.asking: threading.Thread | None = None
+
+    def _ask_hub(self) -> None:
+        if not self.hub_on():
+            self.hub_off = True
 
     def off(self, *, now: bool = False) -> bool:
-        """`now`: ask the hub at once (right before a command starts)."""
+        """`now`: ask the hub at once and wait for it at most `HUB_CHECK_SECONDS` (right before a command starts; a hub
+        that does not answer by then counts as on, like one out of reach)."""
         if is_off(self.home):
             return True
-        if self.hub_on is None or (not now and self.clock() - self.asked < HUB_CHECK_SECONDS):
+        if self.hub_on is None:
             return False
-        self.asked = self.clock()
-        if self.hub_on():
+        if (now or self.clock() - self.asked >= HUB_CHECK_SECONDS) and (
+            self.asking is None or not self.asking.is_alive()
+        ):
+            self.asked = self.clock()
+            self.asking = threading.Thread(target=self._ask_hub, daemon=True)
+            self.asking.start()
+        if now and self.asking is not None:
+            self.asking.join(HUB_CHECK_SECONDS)
+        if not self.hub_off:
             return False
         self.home.ensure_dir()
         off_marker(self.home).touch(mode=0o600)
