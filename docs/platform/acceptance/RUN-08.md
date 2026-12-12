@@ -23,7 +23,8 @@
   - rights at call time: workgroup access revoked (org level stays, workgroup level `forbidden`), granted again,
     owner removed (`forbidden` everywhere), owner that is no user, device unassigned or org stopped (`unavailable`);
   - one `platform.read` event and one `read.session.<tool>` audit per call with tool, arguments and `result_count`,
-    results `ok`/`denied`/`failed`;
+    results `ok`/`denied`/`failed` (update, ADR-063 §3 addendum, 2026-12-12: the hub counts identical reads within
+    300 s in one `audit.repeat` row instead of a row each);
   - hostile or broken hub answers, unreachable hub, events that do not open (wrong key, missing epoch), invalid
     arguments of every tool.
 - Coverage of `src/agent_runner/queries/`: 100 % lines and branches.

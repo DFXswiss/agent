@@ -316,7 +316,9 @@ Expected growth per day of what is now kept
 - Table (what writes): `row_history`: `device_vm_queue`
   - Rows per day: at most 5 760 per device
   - Bytes per day: at most about 115 MB per device whose full queue changes at every sample; 0 while it is empty or unchanged
-  - Basis: one device sample every 15 s (`agent_runner/metrics/tasks.py:30`) replaces the queue, a row only when `counts` or `entries` changed; up to 100 entries of about 0.2 KB (kind, task, size, since, reason), about 20 KB a row before TOAST compression
+  - Basis: one device sample every 15 s (`agent_runner/metrics/tasks.py:30`) replaces the queue, a row only when `counts` or `entries` changed; up to 100 entries of about 0.2 KB (kind, task, size, since, reason), about 20 KB a row before TOAST compression.
+    Note (task 01a2699c): runners before that task derived each `since` anew at every sample from two clocks, a few milliseconds off each time, so every non-empty queue counted as changed and reached the upper bound;
+    the hub now keeps the stored entries when only `since` moved by less than 1 s (`agent_hub.outbox.handlers_metrics.steady_entries`), which absorbs that jitter, and the runner reports a wall time stored once per request
 - Table (what writes): `row_history`: session placement
   - Rows per day: 1 per placement, plus 1 per wait, retry or move, plus 1 per release request, answer or clearing of a capacity move and 1 per change of a task's move marks
   - Bytes per day: about 0.4 KB per placement

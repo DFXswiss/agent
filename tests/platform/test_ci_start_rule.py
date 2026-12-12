@@ -4313,13 +4313,23 @@ def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_pa
 # --- the documented rules (decisions D1 and D2) ------------------------------------------------------
 
 ORDER_RULE = (
-    "On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, "
-    "nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) "
-    "or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either "
-    "order works."
+    "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted. If the label comes after the "
+    "comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f "
+    "pr=<n>`) or posts the Review 1 comment again."
 )
 """D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
-and no schedule sweep (it would run all day) start the light checks when the label comes later."""
+and no schedule sweep (it would run all day) start the light checks when the label comes later. Since ADR-983 only a
+person sets the label before Review 1 (`LABEL_RULE`)."""
+LABEL_RULE = (
+    "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform "
+    "refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding "
+    "whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is "
+    "always allowed. So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by "
+    "hand or the Review 1 comment is posted again."
+)
+"""ADR-983, the owner's decision of 2026-12-11 after DFXswiss/agent#980: the platform refuses the label `ci` from every
+agent and bot until a defect-free Review 1 names the current head."""
+CONTROLLER_RULE = "The CI controller polls, so for the checks of `.agent/ci.json` either order works."
 FALLBACK_RULE = (
     "Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that "
     "declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its "
@@ -4357,7 +4367,14 @@ def _doc(relative: str) -> str:
 def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative: str) -> None:
     text = _doc(relative)
     assert normal(ORDER_RULE) in text
+    assert normal(CONTROLLER_RULE) in text
     assert not any(old in text for old in OLD_ORDER)
+    assert normal("On a draft, set the label `ci` first") not in text  # ADR-983: an agent never sets it first
+
+
+@pytest.mark.parametrize("relative", [*ORDER_DOCS, "docs/a38-guard.md"])
+def test_the_docs_state_that_only_a_person_sets_ci_before_review_1(relative: str) -> None:
+    assert normal(LABEL_RULE) in _doc(relative)
 
 
 @pytest.mark.parametrize("relative", FALLBACK_DOCS)

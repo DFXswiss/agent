@@ -31,6 +31,10 @@ write request (`client.TextRefused`). First of all, an A38 review comment's mode
 models of the task's subagent sessions (`review_models`, `a38_models`, KONZEPT E-80): a record that does not name the
 model its review session ran with is refused, and only its verified model texts pass the name rule, in its title,
 lane and machine-block lines.
+
+After all of this, for every type that sets labels (`label_ci.LABEL_TYPES`: `github.update_pull_request`,
+`github.create_issue`, `github.update_issue`), `labelled` reads the facts of the label `ci` into the pre-check data for
+the hub, which decides (ADR-983); it refuses nothing itself.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ from __future__ import annotations
 import base64
 import binascii
 
-from agent_runner.github import a38_models, identity, ops, precheck, text_rules, vendor_names
+from agent_runner.github import a38_models, identity, label_ci, label_names, ops, precheck, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
@@ -83,10 +87,31 @@ def vendor_free(request: PrecheckRequest, permitted: frozenset[str] = frozenset(
 
 
 async def issue_checked(request: PrecheckRequest) -> PrecheckResult:
-    """`github.create_issue` and `github.update_issue`: no vendor or model name of AI (`vendor_free`), then
-    `precheck.repo_access`."""
+    """`github.create_issue` and `github.update_issue`: no vendor or model name of AI (`vendor_free`),
+    `precheck.repo_access`, then the label `ci` (`labelled`)."""
     vendor_free(request)
-    return await precheck.repo_access(request)
+    return await labelled(request, await precheck.repo_access(request))
+
+
+async def labelled(request: PrecheckRequest, result: PrecheckResult) -> PrecheckResult:
+    """The facts of the label `ci` of the types that set labels (`label_ci`, ADR-983), read at GitHub with the resolved
+    identity - nothing is read when the labels leave out `ci`, or for a new issue - into the pre-check data: the
+    registration carries them to the hub, which decides (`agent_hub.operations.labels`). Nothing is refused here; a
+    fact that does not read stays unknown, and the hub refuses on it."""
+    if request.operation.type not in label_ci.LABEL_TYPES:
+        return result
+    params, kind = request.params, request.operation.type
+    if not label_names.has_ci(params.get("labels")):
+        facts = label_ci.Facts(requested=False)
+    elif kind == "github.create_issue":
+        facts = label_ci.Facts(requested=True, present=False, review1=False)
+    else:
+        try:
+            async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
+                facts = await label_ci.read_facts(client, str(params["repo"]), int(str(params["number"])), kind)
+        except (ops.NotConnected, GitHubError):
+            facts = label_ci.Facts(requested=True)
+    return PrecheckResult(dedupe=result.dedupe, data={**result.data, label_ci.DATA: facts.registration()})
 
 
 async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None:
@@ -197,6 +222,6 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     vendor_free(request, permitted)
     result = await precheck.repo_access(request)
     await judge(request)
-    if not permitted:
-        return result
-    return PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})
+    if permitted:
+        result = PrecheckResult(dedupe=result.dedupe, data={**result.data, a38_models.DATA_KEY: sorted(permitted)})
+    return await labelled(request, result)

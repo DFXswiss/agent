@@ -185,10 +185,15 @@ their vectors: [key model](../key-model.md)** (§11).
   - Created by: HKDF from device seed
   - Held by: runner memory
   - At the hub: never
+- Key: Guest boot key **(new, ADR-538 §3, step P3)**
+  - Type: X25519
+  - Created by: the guest's control process, at each of its starts
+  - Held by: the memory of that process only (§4.15b); its public key with the runner (`runner.session.boot_key`)
+  - At the hub: never
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4a (rule [E-62](../KONZEPT.md#e-62)): two keys
-> are added - the guest's **boot key** (X25519, created in the guest's memory per boot, its public half reported to the
-> runner; step P3) and a **session key** per session (created by the central executor, sealed to the boot key; step
+> are added - the guest's **boot key** (built with step P3, §4.15b; nothing is sealed to it yet) and a **session key**
+> per session (created by the central executor, sealed to the boot key; step
 > P7).
 > Where `dk_e` is derived after P7, and who seals and signs the session's events for the readers, is open
 > decision D-538-3 (recommendation: the central executor).
@@ -1106,6 +1111,41 @@ do not stop at an unknown entry type (`agent_hub.crypto.central`):
   A runner device is never named in one; the operator signs it with `agent-hub platform central --device ID` at the
   head of the platform log it verified itself.
 
+### 4.15b Guest boot key **(new, ADR-538 §3, step P3, rule E-62)**
+
+A key pair of the guest of a session VM, so that a central party can seal an item to the guest and the runner, which
+carries it, cannot open it (`agent_guest.bootkey`):
+
+- **Key.**
+  One X25519 key pair, drawn by the guest's control process when it starts and held in the memory of that
+  process only: it is never written to a file, the journal, a log or a socket.
+  A restart of the control process or
+  of the VM draws a new one; an item sealed to the former key cannot be opened any more.
+- **Public key.**
+  The guest names it in every answer of `POST /v1/sessions` as `boot_key`, the 32 bytes as b64u
+  (03-api.md §7.1).
+  The runner keeps what the newest start or resume of a session reported
+  (`runner.session.boot_key`) and opens nothing with it.
+  A guest of a golden before the guest change
+  `ADR-538-P3-boot-key` names none; its sessions keep the former path (ADR-538 §4).
+- **Sealing.**
+  An item for the guest is the single-shot HPKE seal of §1 to that public key, `enc(32) ‖ ct`, with an
+  empty AAD and an `info` that starts with `P` and is named by the format of the item (the session grant of the
+  central model relay and the workspace transfers of ADR-538 §3 and §4 each define theirs with their step).
+  The
+  guest answers a failed open with `hpke_short` (shorter than `enc` and the tag) or `decrypt_failed` (§8).
+- **Library.**
+  The guest's control process loads pyca `cryptography` for it - the wheel pinned in
+  `images/versions.json`, unpacked into `/opt/agent-guest/crypto`, owned by root with no access for group or others
+  ([key model](../key-model.md) KM-37); no other part of the guest loads it, and a control process that cannot load
+  it from that directory - a missing directory, or another copy the interpreter finds first or instead - does not
+  start.
+- **Not authenticated.**
+  HPKE base mode lets anyone seal to the key, and the public key reaches the sender through
+  the runner: a runner whose host is compromised can name a key of its own instead (the residual of ADR-538 §8).
+  What an item authorizes is therefore decided by its own content and its sender's signature, never by the fact
+  that it opens.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client
@@ -1791,6 +1831,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times).
   The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`)
   - Purpose: the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access
+- Data: Monitors (ADR-940; `hub.monitor`, `hub.monitor_run`, `hub.monitor_hit`, `hub.monitor_wake`, `hub.monitor_tell`): a monitor's state and reason, interval and the bounds of its brakes, the version of its check, the times of its runs, successes, hits and wakes, the error codes and the number of hits and operations of each run,
+  the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day.
+  The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
+  - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`)
 - Data: Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata
   - Purpose: rights, notifications, the organization's audit
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext

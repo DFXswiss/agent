@@ -18,6 +18,8 @@ Devices hold keys only for assigned workgroups (+ org key, ADR-007); a VM serves
   Update
   (KOR-03): a read whose arguments the tool refused or that failed inside the tool has the audit row only, no
   `platform.read` event (`03-api.md` §8).
+  Update (ADR-063 §3 addendum, 2026-12-12): identical reads within 300 s are
+  counted in one `audit.repeat` row instead of a row each.
 
 ## Addendum: default workgroup
 KONZEPT §8 says members have write access in the default workgroup "standardmässig".

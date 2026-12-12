@@ -344,10 +344,12 @@ A heavy check started by the command waits for the
 
 ## Consequences
 
-- A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` on its draft - since ADR-902 before it
-  posts its Review 1 comment, not after it -, which since
+- A session never sets a label to start a heavy suite and never starts one by itself; it sets the label `ci` on its draft
+  only after a defect-free Review 1 comment names the current head - since [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md)
+  the hub refuses it before then, and before then only a person sets `ci` -, which since
   [ADR-902](902-no-ci-before-review-1.md) starts nothing by itself: the light checks start once the Review 1 comment of the
-  head exists (`images/harness/RULES.md`).
+  head exists, and on a draft whose label came after that comment a person starts the gate by hand or the comment is
+  posted again (`images/harness/RULES.md`).
 - A heavy suite that did not run is no failure of a change; it runs when a person orders it, before a release or when a
   change needs it.
 - `platform-web` no longer runs on a push to develop: a web change is checked by hand (or by the platform command

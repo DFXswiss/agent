@@ -74,9 +74,11 @@ Proposal measurement for A38 migrations or bootstrap may follow publication; it 
 The full test suite of the pull request (the A38 local CI run, `agent a38 job`, a manifest job command or CI script under any name, the pull request's CI checks on agent.dfx.swiss) runs only after the defect-free Review 1 comment of the same head; until then only targeted tests of the changed files run, and a new head needs a new Review 1 comment before its next full run.
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
 Then only the light checks start automatically - the gate `ci after review 1` dispatches them for exactly that head, and a draft needs the label `ci` as well -; the heavy suites run only on an explicit manual start (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]`); a newer commit cancels everything of the older one at once.
-On a draft, set the label `ci` first, then post the Review 1 comment.
+On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
 The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
+So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.

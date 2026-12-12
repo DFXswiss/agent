@@ -90,9 +90,11 @@ The review does not change files.
   the visible title `First review with <reviewer>` (or `Erster Review mit <reviewer>`) with any reviewer - the review session's model on the platform ([KONZEPT E-80](docs/platform/KONZEPT.md#e-80);
   older comments name `Review session <ID>`), the reviewer's name in a local review run, every first-run comment the A38 guard counts and in its JSON `"head"` equal to the pull request's current head and `"defects":0` (the platform uses the A38 guard's stricter count of the author's first run);
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
-  On a draft, set the label `ci` first, then post the Review 1 comment.
+  On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
   The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+  Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
+  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
   Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
@@ -177,6 +179,18 @@ The review does not change files.
   A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`.
   The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
   A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
+
+## Internal content belongs in DFXswiss/intern
+
+Rule of the owner, verbatim:
+
+> interne arbeitspläne, und co, das dokumentieren wir alles im intern repo.
+> die anderen 7 repos sollen nur das beinhalten was wirklich in dieses repo gehört und sollen nur die ist situation abbilden. keine historie, keine "geplant" und so
+
+In English: Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern).
+This repository contains only what belongs to it and describes only the current state: no history, no "planned"/roadmap/TODO content.
+
+This section is the single allowed mention of a private repository in this repository.
 
 ## The frontend shows what the database holds
 

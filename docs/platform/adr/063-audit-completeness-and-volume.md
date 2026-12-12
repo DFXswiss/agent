@@ -103,6 +103,15 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
 - What can still be lost: the repeat count of windows open when the process is killed (not stopped).
   The fact that the
   actor read that target in that window is durable; documented as accepted.
+  Also lost: a repeat of an outbox read
+  whose window ended before the push committed and whose own row (the fallback `ReadLog.admit` of `ReadLog.count`)
+  then fails to write; the failure is logged (`Outcome.follow`) and the count dropped, the key's first row stays.
+- The reads a session's runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`)
+  use the same keys and windows (addendum of 2026-12-12, task 01a2699c): the first read of a key is appended in the
+  push's transaction, an identical read while its window is open is counted after the push's commit.
+  Before, every
+  poll of `get_operation` or `get_subagent_result` was a row of its own (390 000 rows in one workgroup by
+  2026-12-12).
 - `GET /v1/stream` gets read rows: `read.stream` per opened stream (the organization) and `read.stream.terminal` per
   watched session (its terminal output).
   The route declaration allows `read_resource` on streaming `GET` routes; the

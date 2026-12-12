@@ -887,6 +887,98 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("driver_state", J),
         ("settings_sealed", J),
     ],
+    # the working mode monitor (ADR-940, migration 20261211141501_monitor): plaintext figures, digests and the sealed
+    # check versions and run results the hub never opens
+    "monitor": [
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("state", T),
+        ("reason", T),
+        ("interval_s", INT),
+        ("wakes_per_hour", INT),
+        ("daily_cost_cap_micro_usd", BI),
+        ("check_version", INT),
+        ("last_started_at", TS),
+        ("last_ok_at", TS),
+        ("last_reported_at", TS),
+        ("last_hit_at", TS),
+        ("last_error_code", T),
+        ("paused_by", U),
+        ("cap_since", TS),
+        ("cost_day", "date"),
+        ("cost_base_micro_usd", BI),
+        ("state_at", TS),
+        ("created_at", TS),
+        ("updated_at", TS),
+    ],
+    "monitor_check": [
+        ("task_id", U),
+        ("version", INT),
+        ("sealed", B),
+        ("sha256", T),
+        ("size", INT),
+        ("set_by_session", U),
+        ("set_at", TS),
+    ],
+    "monitor_run": [
+        ("id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("check_version", INT),
+        ("state", T),
+        ("error_code", T),
+        ("timeout_s", INT),
+        ("ordered_at", TS),
+        ("started_at", TS),
+        ("ended_at", TS),
+        ("reported_at", TS),
+        ("operations", INT),
+        ("hits", INT),
+        ("woke", BOOL),
+        ("result_sealed", B),
+        ("state_sealed", B),
+    ],
+    "monitor_hit": [
+        ("id", U),
+        ("task_id", U),
+        ("digest", T),
+        ("fingerprint", T),
+        ("severity", T),
+        ("state", T),
+        ("opened_run", U),
+        ("changed_run", U),
+        ("cleared_run", U),
+        ("opened_at", TS),
+        ("changed_at", TS),
+        ("cleared_at", TS),
+        ("acked", BOOL),
+        ("muted_until", TS),
+        ("told_at", TS),
+        ("told_wake", U),
+    ],
+    "monitor_wake": [
+        ("id", U),
+        ("task_id", U),
+        ("run_id", U),
+        ("kind", T),
+        ("new_hits", INT),
+        ("changed_hits", INT),
+        ("cleared_hits", INT),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
+        ("cancelled_at", TS),
+    ],
+    "monitor_tell": [
+        ("wake_id", U),
+        ("hit_id", U),
+        ("task_id", U),
+        ("before_at", TS),
+        ("before_wake", U),
+        ("told_at", TS),
+    ],
     "device_request": [
         ("id", U),
         ("user_id", U),
@@ -1500,6 +1592,10 @@ APPEND_ONLY = (
     "credit_entry",
     "charge",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
+    # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
+    # 20261211141501_monitor)
+    "monitor_check",
+    "monitor_tell",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -1535,6 +1631,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
+    "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211141501_monitor
+    "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211141501_monitor
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
@@ -1582,6 +1680,11 @@ PLAINTEXT_ALLOWED = {
     ("operation", "result_event_id"),
     ("operation", "error_code"),
     ("operation_transition", "error_code"),
+    # the error code of a monitor's run, a code of the contract, never the check's output (ADR-940, migration
+    # 20261211141501_monitor)
+    ("monitor", "last_error_code"),
+    ("monitor_run", "error_code"),
+    ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
@@ -1725,6 +1828,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
+        # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
+        ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1785,6 +1890,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
+        ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
@@ -1862,6 +1969,15 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("host_request", "(task_id, created_at DESC)"),
         # 0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
+        # the working mode monitor (ADR-940, migration 20261211141501_monitor): the list of a workgroup, the runs of a
+        # task and of a device, the hits of a task and the wakes of a task and those still to deliver
+        ("monitor", "(wg_id, updated_at DESC, task_id DESC)"),
+        ("monitor_run", "(task_id, ordered_at DESC, id DESC)"),
+        ("monitor_run", "(device_id, ordered_at) WHERE (state = 'ordered'::text)"),
+        ("monitor_run", "(task_id, ended_at DESC) WHERE (state = 'ok'::text)"),
+        ("monitor_hit", "(task_id, opened_at DESC, id DESC)"),
+        ("monitor_wake", "(task_id, ordered_at DESC, id DESC)"),
+        ("monitor_wake", "(task_id, ordered_at) WHERE ((delivered_at IS NULL) AND (cancelled_at IS NULL))"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1941,6 +2057,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task_mode", "state", ["on", "off"]),
         ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
         ("task_mode", "reason", ["person", "session", "chooser_left"]),
+        # the working mode monitor (ADR-940, migration 20261211141501_monitor)
+        ("monitor_run", "state", ["ordered", "ok", "error", "timeout"]),
+        ("monitor_hit", "severity", ["info", "warn", "critical"]),
+        ("monitor_hit", "state", ["open", "cleared"]),
+        ("monitor_wake", "kind", ["hits", "degraded"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1964,6 +2085,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "subscription.attention",
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
+                "monitor.alert",  # ADR-940, migration 20261211141501_monitor
             ],
         ),
         (
@@ -2138,6 +2260,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "vault_item",
             "vault_send",
             "mailbox_write",
+            "monitor",
+            "monitor_run",
+            "monitor_hit",
+            "monitor_wake",
         ):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
@@ -2145,7 +2271,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
             # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
-            # 20261212090949_hold_subjects)
+            # 20261212090949_hold_subjects); a monitor, its runs, hits and wakes are kept when the mode goes off, its
+            # check versions and tellings are append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,

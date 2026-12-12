@@ -368,7 +368,7 @@ Nothing is computed a second time: every share and figure of the page is
      `fable_state`) and counts with the product of its windows at `t` from then on; one exhausted without a known
      release – or with a release already passed, which the page shows as unknown –, and one without a counted window (no
      product to count with after its release), stays 0 % for the whole preview, so it never drops out of the mean while
-     nothing resets.
+     nothing resets (superseded 2026-12-12 by "Every subscription recovers, or is named apart" below).
      A subscription without a figure now (no reading, unreadable, no state) is left out, as on the
      page.
      So the value is constant between the resets of the counted windows and the releases that lie in
@@ -377,6 +377,38 @@ Nothing is computed a second time: every share and figure of the page is
      The preview starts at the hub's time of the answer, the time the
      list is computed at; its value there is the figure the list shows (the page reads the answer again every minute).
      Nothing stored.
+   - **Every subscription recovers, or is named apart** (2026-12-12, owner: "Die Berechnung der Vorschau, blaue Linie,
+     ist fehlerhaft." – "DFX Workspace" at 4.8 %, 40 of 74 usable: the preview rose for four days and stayed at about
+     92 %, never 100 %, while "View only" reached 100 % in two days).
+     This replaces the rule above for the time after
+     now; the value at now stays the figure the list shows.
+     Without further use every window resets within its period,
+     so the old rule's "stays 0 % for the whole preview" was the error: a plateau of 92 % means about 8 % of the
+     counted subscriptions stayed at 0 % (or a window kept its use) for ever – about 6 of 74. Reproduced on fixed
+     fixtures of that page
+     (`tests/platform/hub/models/test_subscription_preview_recovery.py`: the old rule gives 4.8 % → 26.5 % in 24 hours
+     and 92.0 % from day 4 on, the new one 4.8 % → 29.6 % and 100 % at day 4).
+     Decision
+     (`agent_hub.subscriptions.summary.outlook`):
+     - a window without a reset resets at the latest one period after the reading that measured it (5 hours; a week for
+       the week, a week per model and a token file's fullest window) – before, it kept its use for ever;
+     - a used-up subscription is 0 % until its release; a release that has passed (a token file whose device still
+       says used up) is due just after now – before, 0 % for ever; a token file the hub defers (`deferred`, minutes) is
+       0 % until the deferral ends – before, 0 % for ever; one without a known release is 0 % until the latest reset of
+       its used-up counted windows (the week of Fable without a reset: a week after its reading) – before, 0 % for ever;
+     - after its release a subscription without a counted window has no figure, as the list counts it – before, 0 % for
+       ever;
+     - a subscription that does not recover without an action – refused by the provider (a `blocked` limit of the hub,
+       ADR-818 §6, or a token file in the state `blocked`: a new login or reading is needed) or not usable without any
+       known end that a reset or a release would bring (a limit without an end, a state that names none) – counts at now
+       as on the list and is left out of the line just after now (1 ms, so the point at now stays the list's figure).
+       The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
+       says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
+       So
+       the line reaches 100 % (or the value of the subscriptions that recover) and never ends lower unexplained.
+       Not
+       chosen: keeping them at 0 % in the line – that is the value the list will show if nobody acts, but it hides
+       which subscriptions hold the line down and makes "when 100 % again" never come.
    - **One time axis, "now" in its middle** (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke
      und die rechte Seite von Jetzt soll immer gleich sein.
      Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24
@@ -402,9 +434,10 @@ Nothing is computed a second time: every share and figure of the page is
      Switching the preview off gives the past the whole width again, "now" at the right end, as before.
      No second
      scale.
-   - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
-     milestones over the next 7 days (the milestones of the page), as the hub gives them (§3e); `subscriptions summary`
-     names the milestones of each category.
+   - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points, its
+     milestones over the next 7 days (the milestones of the page) and `held`, the subscriptions that do not recover
+     without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
+     each category and, as `not_recovering` and at the end of its line, those subscriptions per reason.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
@@ -426,7 +459,8 @@ Nothing is computed a second time: every share and figure of the page is
      their ID, in "DFX Workspace"), the token files only for the holder of the role `operator`) gives per subscription its one figure (§3), its factors and the windows that
      are no factor, per category and per category and provider the totals – the number of
      subscriptions, "usable now: x of y", "net x% free" with every subscription's part, the next release –, the preview
-     of §3d with the times of 50, 75 and 100 %, and with a span the course of §3c; each with the switch "Fable" off
+     of §3d with the times of 50, 75 and 100 % (and, since 2026-12-12, per line `held`: the subscriptions that do not
+     recover without an action), and with a span the course of §3c; each with the switch "Fable" off
      and on.
      The page renders it and computes nothing (the client computation is removed); the tool prints
      it: `agent-platform subscriptions summary [--fable] [--sort]` with every figure and one line per category as the

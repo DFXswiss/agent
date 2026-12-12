@@ -273,13 +273,16 @@ fast answer: it needs no VM and is red within one poll.
 ## Amendment (2026-12-07, ADR-608)
 
 Section 2, bullet "Pull requests" page, "the agent tool's `pr show` passes the field on": since
-[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr list` and `pr show` show the state the
-platform keeps while the hub calls it current and then read no pull request through a device (except `pr show` of a
-kept `conflict`), so they carry no `pull` and no `migrations`; with `--fresh` both carry them.
-`pr show` passes `migrations` on when it reads the pull request through a device: with `--fresh`,
-for a kept `conflict`, and for a link without a current state.
-The web reads every link without an outcome through a
-device and shows the field as before.
+[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) `pr show` shows the state the platform keeps
+while the hub calls it current and then reads no pull request through a device (except a kept `conflict`), so it
+carries no `pull` and no `migrations`; since PR-LIST-OPEN (2026-12-12, contracts/changes/PR-LIST-OPEN.md) `pr list`
+reads no pull request through a device without `--fresh`, also for a state that is not current; with `--fresh` both
+carry them.
+`pr show` passes `migrations` on when it reads the pull request through a device: with `--fresh`, for a
+kept `conflict`, and for a link without a current state.
+The web shows the kept state at once and reads through a
+device, in the background, only a link whose kept state is not current, one without one and a kept conflict
+(PR-LIST-OPEN); it shows the field once such a read answered.
 
 ## Amendment (2026-12-09, ADR-855)
 

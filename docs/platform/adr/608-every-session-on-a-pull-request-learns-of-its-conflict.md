@@ -323,3 +323,21 @@ It is visible: the link's `watch.checked_at` stops moving, and
   predecessor - while that person still writes in the workgroup.
 - The GitHub cost is one conditional pull-request read per assigned link and tick (`304` while unchanged), one ref
   read of the base tip per link in a conflict and tick, and one merge computation per new conflict.
+
+## Amendment (2026-12-12, PR-LIST-OPEN)
+
+Sections 2 and 5 and "Worst-case delay", on what the clients read: since contracts/changes/PR-LIST-OPEN.md
+`agent-platform pr list` lists the
+open links (`--all` every link), answers from the hub's stored state alone and never reads a pull request through a
+device without `--fresh`: a kept state the hub does not call current is printed as it is with `state_current: false`,
+and a link without a kept state has `merge_state` null; `--fresh` reads through a device as before, in batches whose
+failure names only their own links.
+So "`pr list` reads it fresh" (section 2) and "`pr list`/`pr show` read a state
+the hub no longer calls current ... fresh through another device" ("Worst-case delay") hold for `pr show` and for
+`pr list --fresh`; a state that is no longer current stays visible by `state_current: false` and its unmoving
+`checked_at`.
+`pr show` and `pr fix-conflicts` are unchanged.
+The web's rows show the kept state at once and read
+through a device in the background only a link whose kept state is not current, one without one and a kept conflict;
+the hub sends the stream frame `pr_watch` to the readers of a link's workgroup when a report changed what they are
+shown, and a kept state newer than a device's answer wins over it in the row.

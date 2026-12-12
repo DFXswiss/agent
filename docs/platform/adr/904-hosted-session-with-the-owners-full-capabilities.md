@@ -357,12 +357,18 @@ that lists the row, or the question the row names); **no** – not possible, wit
   The laptop's gate also holds: the question shows the whole command, the size and an escaped start of standard input
   or of a file's content (no control, invisible or blank character and no run of spaces hides a part); an operation runs
   at most once (the IDs of verified requests are kept on the laptop for 20 minutes, never evicted while young) and only while its `operation.params` event is at most 15 minutes old; a
-  standing permission counts only within 480 minutes of its grant; a switch off at the hub stops a running command and
-  stays off on the laptop.
+  standing permission counts only within 480 minutes of its grant; a switch off at the hub (`host off` with the agent
+  tool on another computer - the switch is the agent tool's, a browser cannot set it) stops a running command and
+  stays off on the laptop, also when it was made while the laptop's bridge did not run: the LaunchAgent's start
+  (`--respect-off`) never switches the bridge on, asks the hub first and stays off while the hub holds it off or cannot
+  be asked (fail closed).
   Residual, accepted with decision 5: `host.file` never touches the agent tool's state
   directory, but a command the owner allows runs in the owner's account and can write the gate's settings
   (`host.json`) like any file of the account - the gate protects the laptop against the hub and the platform, not
   against a command the owner let run.
+  Decisions 5 and 13 are enforced at the hub: with a standing permission, a
+  compromised hub together with a platform device that holds the workgroup key could inject commands; the laptop's
+  confirmation per operation is the gate that stops that.
 
 ### 5. Who can read what
 

@@ -138,9 +138,11 @@ and the pull request through the API, check out no code of it and build or test 
    Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
    There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
    **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day).
-   On a draft, set the label `ci` first, then post the Review 1 comment.
+   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
    If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
    The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+   Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
+   So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
    The gate dispatches only for a pull request whose base is `develop`; a pull request into any other base gets the notice that it targets another base and nothing is dispatched, since the close of such a pull request would not cancel a dispatched run.
    The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case); such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close.
    The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and a new pin;
@@ -329,9 +331,11 @@ open pull request by head repository, branch and SHA) and change only their two 
   workflow files of a head, not what an unreviewed head runs.
   Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
   so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
-- On a draft, set the label `ci` first, then post the Review 1 comment.
+- On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
   The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+  Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
+  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
   Posting the comment starts the light checks.
   A head pushed after Review 1 needs a new Review 1 comment before anything runs again.
 - The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its completed light

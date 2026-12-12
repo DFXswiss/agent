@@ -122,7 +122,7 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Responsibility: Device enrollment and identity, scope keys, outbox/inbox sync with resume, VM lifecycle (golden image, pool, clone, stop, delete), session start/stop, prompt delivery, operation validation and execution (GitHub, subagents, task title), credential handling, model-gateway credential provisioning, metrics.
 - ID: GST
   - Component: Guest agent
-  - Repo / path: `agent`: `src/agent_guest/` (stdlib only)
+  - Repo / path: `agent`: `src/agent_guest/` (stdlib only; the boot key's module is the stated exception, section 4)
   - Runs on: inside each Lima VM
   - Responsibility: Session sandboxes, MCP platform API, HTTP hooks with deterministic policy, model gateway, prompt-origin check, transcript and terminal capture, append-only journal, control endpoint for RUN.
 - ID: SBX
@@ -243,8 +243,10 @@ the memory of the request that relays it, never stored.
   - Decision: Own local PostgreSQL cluster under `$AGENT_RUNNER_HOME/pg`
   - Reason: Same as `agent`; separate from any existing `agent` installation.
 - Topic: Guest agent
-  - Decision: Python 3.12 **standard library only** (`http.server`, `sqlite3`, `ctypes`); installed into the golden image
+  - Decision: Python 3.12 **standard library only** (`http.server`, `sqlite3`, `ctypes`); installed into the golden image.
+    One stated exception ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3, step P3; [key model](../key-model.md) KM-37): the control process loads the pinned pyca `cryptography` wheel for its boot key (`agent_guest/bootkey.py`, `05-runner.md` §5.1)
   - Reason: Boot speed, no package manager in the hot path, small audit surface; Spike B prototype is stdlib.
+    X25519 and HPKE are not in the standard library.
 - Topic: VMs
   - Decision: Lima ≥ 2.3, `vmType: vz`, Ubuntu 24.04 arm64, golden image + warm pool
   - Reason: Spike A: 0.1 s pool assignment, ≤ 6.0 s clone fallback.
@@ -314,7 +316,7 @@ src/agent_runner/              host daemon and CLI `agent-runner`
   vm/ (lima, golden, pool) guestlink/ (control client) sessions/ operations/ github/ credentials/
   model/ (credential selection, quota polling) login/ (setup-token relay, mailbox automation)
   metrics/ service/ (launchd) cli.py
-src/agent_guest/               in-VM agent, stdlib only
+src/agent_guest/               in-VM agent, stdlib only (bootkey.py: pinned cryptography, section 4)
   server.py (127.0.0.1:7700: /mcp /hooks /model) control.py (unix socket API) journal.py policy.py
   mcp.py gateway.py sessions.py sandbox/ (landlock.py, unit.py) recorder.py transcript.py
 src/agent_doubles/             model/, github/, mail/, login_cli/ (stdlib only)

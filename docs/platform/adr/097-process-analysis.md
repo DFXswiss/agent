@@ -156,6 +156,9 @@ view, and a figure that is not of a workgroup cannot be bound to the read scope.
   event (03-api.md §8), the refusals included; the hub writes its read log `read.device.workgroup.<resource>` for each
   device route.
   So the read log names who read what and on whose instruction.
+  Update (ADR-063 §3 addendum,
+  2026-12-12): identical `read.session.<tool>` reads within 300 s are counted in one `audit.repeat` row instead of a
+  row each.
 - `list_operations` and `get_task` stay as they are; `get_task` answers the session tree of one task with states,
   `get_usage` by session the tree across tasks with figures.
 

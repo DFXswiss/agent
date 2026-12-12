@@ -64,7 +64,7 @@ sees confidential content** (KONZEPT §5, [ADR-003](adr/003-zero-knowledge-hub.m
   - Runs on: runner device (macOS, LaunchDaemon)
   - Responsibility: identity and enrollment, scope keys, outbox/inbox sync, reconcile, VM pool and lifecycle, sessions, prompt delivery, operations (GitHub REST, subagents), credentials and model access, metrics ([05 §1–§3, §6, §10–§14](spec/05-runner.md), ADR-013, ADR-022, ADR-028, ADR-030–ADR-041)
 - Component: Guest agent
-  - Repository / path: `src/agent_guest/` (stdlib only)
+  - Repository / path: `src/agent_guest/` (stdlib only; the boot key of its control process uses the pinned `cryptography` wheel, ADR-538 §3)
   - Runs on: each Lima VM
   - Responsibility: session sandboxes, MCP platform API, hook policy, prompt-origin check, model gateway, terminal recording and transcript, journal, control socket ([05 §4–§9](spec/05-runner.md#4-sandbox-two-independent-layers-adr-008))
 - Component: Golden image

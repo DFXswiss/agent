@@ -8,6 +8,15 @@ Both restarts are designed for and tested:
 - `agent-guest-control`: the session units and their tmux server live in units and scopes of their own, so they keep
   running; the restarted process attaches its transcript and workspace capture again (KOR-02, AUD-02 NB-14,
   `tests/platform/guest_linux/test_units_linux.py::test_a_real_restart_of_the_control_unit_keeps_the_running_session`).
+  A guest with a boot key ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §3, guest change
+  `ADR-538-P3-boot-key`) draws a **new boot key** with this restart: the key lives in the memory of the control
+  process only (`05-runner.md` §5.1).
+  The public key the runner keeps for the VM's running sessions
+  (`runner.session.boot_key`) is the former one until each session's next start or resume names the new key, and an
+  item sealed to the former key cannot be opened any more.
+  Nothing is sealed to the boot key yet, so today this
+  changes nothing for a session; from the central model relay on (the next part of P3) a restart of the control
+  process is followed by a new grant for each session of the VM, and this runbook is updated with that part.
 - `agent-guest-api`: it loses the sessions' model credentials, which live only in its memory; the next model request
   of a session reports `guest.error credential_missing`, waits up to 22 s and the runner provisions the credential
   again (KOR-09, golden scenario `kor-09-api-restart`).

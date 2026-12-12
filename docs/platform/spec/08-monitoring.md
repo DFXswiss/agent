@@ -343,7 +343,10 @@ a few seconds after the job's end: the web reads a missing one again ("Reload", 
   or on another device, unless the session was placed here meanwhile).
   No name, no title, no text.
 - The hub keeps the newest queue of each device (`device_vm_queue`, `02-data-model.md` §2.8; an older sample never
-  replaces it; a replaced queue is kept in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`).
+  replaces it; a newer sample always moves its time and counts, but entries that differ from the stored ones only by
+  less than 1 s in `since` are not replaced - the jitter of runners that derived `since` anew at every sample, task
+  01a2699c; the runner now reports the wall time each request stored when it began to wait; a replaced queue is kept
+  in `hub.row_history`, rule E-66) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`).
   A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,

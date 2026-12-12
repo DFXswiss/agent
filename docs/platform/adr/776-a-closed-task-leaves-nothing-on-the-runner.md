@@ -386,7 +386,7 @@ its directory went, and the cached chunk left in place, open with no key after t
   The guest keeps that key in the session's encrypted base (`journal.key`,
   root's, 0400): readable while the kernel holds the folder key, across restarts of the control process, gone with
   the purge.
-  The cipher uses the standard library only, as every guest module (the kernel's AEAD socket `algif_aead`
+  The cipher uses the standard library only, as every guest module but the boot key's of ADR-538 step P3 (the kernel's AEAD socket `algif_aead`
   is disabled in the Ubuntu image): a SHAKE256 keystream under the key and a random nonce, the construction of KMAC
   (NIST SP 800-185), with HMAC-SHA256 over the session, the record's kind or column, the nonce and the ciphertext,
   checked before anything is decrypted.

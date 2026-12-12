@@ -63,8 +63,10 @@ The examples follow it, and an adopter installs them so:
   `DFXswiss/agent`'s `.github/workflows/ci-after-review-1.yml` is the reference of the gate.
   `DFXswiss/agent` itself goes one step further ([ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)): its light workflows have no `pull_request` trigger at all, since a release pull request takes the results of the push run of its head's commit, and one canceller, `.github/workflows/ci-cancel.yml`, runs once per push with one job per target in that target's group,
   each job only calling `.github/workflows/ci-cancel-nothing.yml`, whose one job is skipped; the example keeps the release `pull_request` trigger of the light workflows.
-  On a draft, set the label `ci` first, then post the Review 1 comment.
+  On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+  Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
+  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
   Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
   There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.

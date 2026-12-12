@@ -23,6 +23,7 @@ values and split nothing themselves.
 | `support.people` | `joined:<user>`, `left:<user>` | `{change, user}` |
 | `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
+| `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
@@ -180,6 +181,14 @@ def _skills(ref: str | None) -> Detail | None:
     return {"setting": setting or None, "error": error}
 
 
+MONITOR_EVENTS = frozenset({"degraded", "stale", "wake_cap", "cost_cap", "recovered"})
+"""The events of a `monitor.alert` (ADR-940 section 7, `agent_hub.monitor.store`)."""
+
+
+def _monitor(ref: str | None) -> Detail | None:
+    return {"event": ref} if ref in MONITOR_EVENTS else None
+
+
 DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "whiteboard.entry": _id("entry"),
     "task.idle": _none,
@@ -199,6 +208,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "support.people": _people,
     "subscription.attention": _subscription,
     "skills.failed": _skills,
+    "monitor.alert": _monitor,
 }
 
 
@@ -239,7 +249,7 @@ def _task_or_org(org: str, task: str | None) -> Detail:
     return {"kind": "org", "org": org} if task is None else {"kind": "task", "org": org, "task": task}
 
 
-TASK_KINDS = frozenset({"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device"})
+TASK_KINDS = frozenset({"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device", "monitor.alert"})
 """Kinds that open their task (the org's home without one)."""
 ORG_PAGES = {
     "support.people": "workgroups",
