@@ -93,10 +93,6 @@ NEXT: dict[str, str] = {
         "A credential record cannot be opened (see `kinds`); replace or delete it, then run "
         "`agent-platform credentials rotate` again."
     ),
-    "workgroup_key_missing": (
-        "You hold no key of the workgroup's current epoch (see `scope_id`): nothing was sealed or sent. Open the web "
-        "client once or run `agent-platform status` so a member hands it over, then run the command again."
-    ),
     "community_key_missing": (
         "The community key is not here yet (see `key`): run `agent-platform community key --wait 120`; another user's "
         "client hands it over as soon as one is online. `failed` means the stored key does not open; tell your user."

@@ -194,7 +194,7 @@ describe('the watched list', () => {
     await expect(addWatch(t.context, t.org, t.wg, 'no slash', rows)).rejects.toThrow('header_invalid');
     await expect(addWatch(t.context, t.org, '0190f000-0000-7000-8000-00000000ffff', 'a/b', rows)).rejects.toMatchObject(
       {
-        code: 'workgroup_key_missing',
+        code: 'epoch_stale',
       },
     );
     await expect(addWatch(t.context, '0190f000-0000-7000-8000-00000000eeee', t.wg, 'a/b', rows)).rejects.toMatchObject({

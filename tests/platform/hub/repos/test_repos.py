@@ -140,6 +140,10 @@ def test_the_list_refuses_another_orgs_workgroup_and_too_many(desk: Desk, monkey
     response = add(desk, wg_id=other.default_wg if hasattr(other, "default_wg") else new_id())
     assert response.status_code == 400
     assert response.json()["error"] == "params_invalid"
+    # an epoch the workgroup does not have (as the link route refuses it): the name would open for nobody
+    unknown = add(desk, epoch=9)
+    assert unknown.status_code == 400
+    assert unknown.json()["detail"]["pointers"] == ["/epoch"]
     short = {"id": new_id(), "wg_id": desk.scene.wg, "epoch": 1, "sealed": "short"}
     assert desk.scene.admin.browser.post(watches_path(desk), json=short, extensions=NOT_CONTRACT).status_code == 400
     # an ID that exists is a conflict (the client made it, the sealed name is bound to it)
@@ -253,6 +257,13 @@ def test_a_report_keeps_versions_only_on_a_change(desk: Desk, published: publish
     assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change") == [(5,)]
     # the end of a pull request the hub never held open is nothing to tell
     assert report(desk, device, watch, pulls=[pull(3, state="closed")]).json() == {"changed": False}
+    # new link tags alone (a key rotation) are a version too, so the pull request keeps its task; the same tags in
+    # another order are none
+    links = [{"epoch": 1, "tag": tag(51)}, {"epoch": 1, "tag": tag(52)}]
+    red = {"class": "red", "ci": "failure", "fp": tag(80)}
+    assert report(desk, device, watch, pulls=[pull(1, **red, links=links)]).json() == {"changed": True}
+    assert report(desk, device, watch, pulls=[pull(1, **red, links=links[::-1])]).json() == {"changed": False}
+    assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change") == [(5,)]
 
 
 def test_a_failed_read_is_kept_on_the_entry(desk: Desk) -> None:
@@ -273,6 +284,14 @@ def test_a_report_of_another_device_or_form_is_refused(desk: Desk) -> None:
     assert report(desk, desk.scene.device, watch, snapshot=SNAPSHOT).status_code == 403
     assert report(desk, device, new_id(), snapshot=SNAPSHOT).status_code == 404
     assert report(desk, device, watch, pulls=[pull(1), pull(1)]).status_code == 400
+    # a body or a link tag under an epoch the workgroup does not have opens for nobody
+    for changes, pointer in (
+        ({"epoch": 9}, "/pulls/0/epoch"),
+        ({"links": [{"epoch": 9, "tag": tag(51)}]}, "/pulls/0/links"),
+    ):
+        refused = report(desk, device, watch, pulls=[pull(1, **changes)])
+        assert refused.status_code == 400
+        assert refused.json()["detail"]["pointers"] == [pointer]
     bad = desk.client(device).post(
         f"/v1/device/repo-overview/{watch}", json={"read_at": "yesterday"}, extensions=NOT_CONTRACT
     )

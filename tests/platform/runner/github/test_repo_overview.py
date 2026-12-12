@@ -274,11 +274,21 @@ def test_an_event_schedules_what_it_asks_for(world: World) -> None:
     assert state.wake.is_set()
 
 
+def timed(state: overview.State) -> overview.State:
+    state.refresh_s, state.live_refresh_s, state.min_interval_s = 60.0, 300.0, 5.0
+    return state
+
+
 def test_the_pause_follows_the_hub(world: World) -> None:
     state = overview.State()
-    assert overview.pause(state) == state.refresh_s
+    # before the hub's first assignment there is no time of the device's own: it waits for the hub's hint
+    assert overview.pause(state) is None
+    with pytest.raises(RuntimeError, match="decision_missing"):
+        overview._timing(state)
+    timed(state)
+    assert overview.pause(state) == 60.0
     state.entries[WATCH] = None  # type: ignore[assignment]
-    assert overview.pause(state) == state.min_interval_s
+    assert overview.pause(state) == 5.0
 
 
 # -- the assignment --------------------------------------------------------------------------------------------------
@@ -288,15 +298,33 @@ def test_the_assignment_opens_the_entries_and_takes_the_timing(world: World) -> 
     world.hub.answers[("GET", overview.TARGET)] = {
         "entries": [entry_item(), entry_item(watch_id=ORG), entry_item(epoch=9), "x", entry_item(sealed=5)],
         "refresh_s": 30,
-        "live_refresh_s": True,
-        "min_interval_s": 0,
+        "live_refresh_s": 120,
+        "min_interval_s": 2,
     }
     state = overview.state_for(world.context)
     assert run(overview.assignment(world.context, b"s", state, 5.0)) is True
     assert list(state.entries) == [WATCH]
     assert state.entries[WATCH].repo == REPO
-    assert (state.refresh_s, state.live_refresh_s, state.min_interval_s) == (30.0, 300.0, 5.0)
+    assert (state.refresh_s, state.live_refresh_s, state.min_interval_s) == (30.0, 120.0, 2.0)
     assert sum("entry_unopened" in line for line in world.context.log.lines) == 4
+    # an entry this device cannot open is reported with its error, so the page shows why it is not read
+    assert [(target, body["error"]) for method, target, body in world.hub.sent if method == "POST"] == [
+        (f"{overview.TARGET}/{ORG}", "keys_missing"),
+        (f"{overview.TARGET}/{WATCH}", "keys_missing"),
+        (f"{overview.TARGET}/{WATCH}", "keys_missing"),
+    ]
+    # an answer without the hub's timing, or with one out of form, is refused: the device keeps no time of its own
+    for bad in ({"live_refresh_s": True}, {"min_interval_s": 0}, {"refresh_s": None}):
+        world.hub.answers[("GET", overview.TARGET)] = {
+            "entries": [entry_item()],
+            "refresh_s": 30,
+            "live_refresh_s": 120,
+            "min_interval_s": 2,
+            **bad,
+        }
+        assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
+    assert (state.refresh_s, state.live_refresh_s, state.min_interval_s) == (30.0, 120.0, 2.0)
+    assert sum("decision_missing" in line for line in world.context.log.lines) == 3
     world.hub.answers[("GET", overview.TARGET)] = {"entries": None}
     assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(404, "not_found") if True else None
@@ -451,6 +479,7 @@ def test_the_daemon_runs_rounds_until_it_stops(world: World, monkeypatch: pytest
 
     monkeypatch.setattr(overview, "round_once", round_once)
     monkeypatch.setattr(events, "until", until)
+    timed(overview.state_for(world.context))
     run(overview.run(world.context))
     assert calls == [1000.0, 1000.0]
     assert sum("round_crashed" in line for line in world.context.log.lines) == 2
@@ -465,7 +494,12 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
     run(overview.round_once(world.context, b"s", 1.0))
     assert world.github.asked == []
     # a repository of more pages than the bound is read up to the bound
-    world.hub.answers[("GET", overview.TARGET)] = {"entries": [entry_item()]}
+    world.hub.answers[("GET", overview.TARGET)] = {
+        "entries": [entry_item()],
+        "refresh_s": 60,
+        "live_refresh_s": 300,
+        "min_interval_s": 5,
+    }
     world.github.pages = [[node(1)], [node(2)], [node(3)]]
     monkeypatch.setattr(overview, "PAGES_MAX", 2)
     # an epoch whose key does not open here is passed over for the link tags
@@ -511,20 +545,30 @@ def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.Monkey
     monkeypatch.setattr(overview, "runtime", lambda _context: None)
 
     async def until(_context: Any, _event: asyncio.Event, seconds: float) -> bool:
-        world.context.stopping.set()
-        return False
+        raise AssertionError("no time of the device's own before the hub's first assignment")  # pragma: no cover
 
     monkeypatch.setattr(events, "until", until)
-    run(overview.run(world.context))
+    state = overview.state_for(world.context)
+
+    async def scenario() -> None:
+        daemon = asyncio.ensure_future(overview.run(world.context))
+        await asyncio.sleep(0)
+        # it waits for the hub's hint: a hint wakes it for one more round, the end of the runner ends it
+        state.wake.set()
+        await asyncio.sleep(0)
+        world.context.stopping.set()
+        await asyncio.wait_for(daemon, 1)
+
+    run(scenario())
     assert world.hub.sent == []
 
 
 def test_the_live_interval_and_the_key_store(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    state = overview.state_for(world.context)
+    state = timed(overview.state_for(world.context))
     entry = overview.Entry(WATCH, ORG, WG, 1, ADMIN, REPO, [])
     live = SimpleNamespace(cache=SimpleNamespace(is_live=lambda _repo, _now: True), wall=lambda: 1.0)
     monkeypatch.setattr(github_client, "settings_for", lambda _context: live)
-    assert overview._interval(world.context, state, entry) == state.live_refresh_s
+    assert overview._interval(world.context, state, entry) == 300.0
     assert overview._time().endswith("Z")
     assert len(overview._time()) == 24
 

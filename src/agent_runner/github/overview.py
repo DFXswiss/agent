@@ -6,9 +6,12 @@ entries it reads (only a valid central executor that announced `central.repo_ove
 open pull requests the hub holds and the timing (`refresh_s`, `live_refresh_s`, `min_interval_s`). This module carries
 it out and reports what it read with `POST /v1/device/repo-overview/{watch}`; it decides nothing of its own.
 
-**Entries** (`assignment`): read on the hint `repo_overview` (the list changed) and at least every `refresh_s`. Each
-entry's name is opened with the workgroup key of its epoch (`crypto.repos.open_watch`); an entry this device cannot
-open is left out (and logged).
+**Entries** (`assignment`): read on the hint `repo_overview` (the list changed, and on every connection of this
+device) and at least every `refresh_s`. An answer without the hub's timing is refused (`decision_missing`, logged):
+the device then reads nothing and never takes a time of its own (rule E-76); before the first valid assignment it
+waits only for the hub's hint. Each entry's name is opened with the workgroup key of its epoch
+(`crypto.repos.open_watch`); an entry this device cannot open is reported with the error `keys_missing`, so the page
+and the CLI show why it is not read.
 
 **Reads** (`read_full`, `read_pulls`, `read_facts`), each one GraphQL query of the identity the entry's workgroup uses
 for the admin who added it (`identity.resolve` with the stand-ins of `github.pull_status`, a token scoped to the
@@ -64,6 +67,8 @@ REPORT_MAX = 500
 """Pull requests in one report at most (the hub's bound, `agent_hub.repos.routes.MAX_PULLS`)."""
 SHORT = 50
 """Characters a title or branch name keeps when the whole body does not fit the sealed form (`pull_item`)."""
+TIMING = ("refresh_s", "live_refresh_s", "min_interval_s")
+"""The hub's timing in every assignment; one missing or out of form refuses the assignment (`decision_missing`)."""
 RELEASE_HEADS = frozenset({"develop", "staging"})
 BRANCHES = ("develop", "staging", "main")
 ROLLUP = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure", "PENDING": "pending", "EXPECTED": "pending"}
@@ -214,9 +219,11 @@ class State:
     """What the daemon keeps between rounds."""
 
     entries: dict[str, Entry] = field(default_factory=dict)
-    refresh_s: float = 60.0
-    live_refresh_s: float = 300.0
-    min_interval_s: float = 5.0
+    refresh_s: float | None = None
+    """The hub's timing of the newest valid assignment; None before the first one (the daemon then waits for the
+    hub's hint and reads nothing)."""
+    live_refresh_s: float | None = None
+    min_interval_s: float | None = None
     assigned_at: float | None = None
     full_at: dict[str, float] = field(default_factory=dict)
     facts: dict[str, Facts] = field(default_factory=dict)
@@ -322,15 +329,25 @@ async def assignment(context: Any, storage_key: bytes, state: State, now: float)
     if not isinstance(items, list):
         _line(context, "assignment_invalid")
         return False
-    for name in ("refresh_s", "live_refresh_s", "min_interval_s"):
+    timing: dict[str, float] = {}
+    for name in TIMING:
         value = answer.get(name)
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            setattr(state, name, float(value))
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            # the hub's decision is missing: the device carries out nothing and never takes a time of its own (E-76)
+            _line(context, f"decision_missing field={name}")
+            return False
+        timing[name] = float(value)
+    for name, value in timing.items():
+        setattr(state, name, value)
     entries: dict[str, Entry] = {}
     for item in items:
         entry = await _open(context, storage_key, item) if isinstance(item, dict) else None
         if entry is None:
             _line(context, "entry_unopened")
+            # the page and the CLI show why the entry is not read (ADR-1035 section 2)
+            watch = item.get("watch_id") if isinstance(item, dict) else None
+            if isinstance(watch, str):
+                await report(context, watch, {"error": "keys_missing"})
             continue
         entries[entry.watch_id] = entry
     state.entries = entries
@@ -572,10 +589,20 @@ async def facts_round(context: Any, state: State, entry: Entry) -> None:
 # -- the round -----------------------------------------------------------------------------------------------------
 
 
+def _timing(state: State) -> tuple[float, float, float]:
+    """The hub's `refresh_s`, `live_refresh_s` and `min_interval_s` of the newest valid assignment (set together by
+    `assignment`, before any entry is read)."""
+    refresh, live, interval = state.refresh_s, state.live_refresh_s, state.min_interval_s
+    if refresh is None or live is None or interval is None:
+        raise RuntimeError("decision_missing")  # unreachable: `round_once` reads only after a valid assignment
+    return refresh, live, interval
+
+
 def _interval(context: Any, state: State, entry: Entry) -> float:
     settings = github_client.settings_for(context)
     live = settings.cache.is_live(events.repo_path(entry.repo), settings.wall())
-    return state.live_refresh_s if live else state.refresh_s
+    refresh, live_refresh, _ = _timing(state)
+    return live_refresh if live else refresh
 
 
 async def _guarded(context: Any, entry: Entry, work: Any) -> None:
@@ -591,9 +618,15 @@ async def _guarded(context: Any, entry: Entry, work: Any) -> None:
 async def round_once(context: Any, storage_key: bytes, now: float) -> None:
     """One round: the assignment when due, then every due read (module docstring)."""
     state = state_for(context)
-    stale = state.hinted or state.assigned_at is None or now - state.assigned_at >= state.refresh_s
+    stale = (
+        state.hinted
+        or state.assigned_at is None
+        or state.refresh_s is None
+        or now - state.assigned_at >= state.refresh_s
+    )
     if stale and not await assignment(context, storage_key, state, now):
         return
+    min_interval = _timing(state)[2]
     for entry in list(state.entries.values()):
         watch = entry.watch_id
         if watch not in state.full_at or now - state.full_at[watch] >= _interval(context, state, entry):
@@ -605,7 +638,7 @@ async def round_once(context: Any, storage_key: bytes, now: float) -> None:
         due = sorted(
             number
             for number in state.pulls_due.get(watch, set())
-            if now - state.read_at.get((watch, number), -1e18) >= state.min_interval_s
+            if now - state.read_at.get((watch, number), -1e18) >= min_interval
         )
         if due:
             for number in due:
@@ -628,11 +661,30 @@ async def run(context: Any) -> None:
                 await round_once(context, sync.storage_key, settings.wall())
             except Exception as exc:
                 _line(context, f"round_crashed error={type(exc).__name__}")
-        await events.until(context, state.wake, pause(state))
+        seconds = pause(state)
+        if seconds is None:
+            await _hinted(context, state)
+        else:
+            await events.until(context, state.wake, seconds)
         state.wake.clear()
 
 
-def pause(state: State) -> float:
+async def _hinted(context: Any, state: State) -> None:
+    """Wait for the hub's hint (or an event) without a time of the device's own; the end of the runner ends it too."""
+    waiters = {asyncio.ensure_future(state.wake.wait()), asyncio.ensure_future(context.stopping.wait())}
+    try:
+        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in waiters:
+            task.cancel()
+        await asyncio.gather(*waiters, return_exceptions=True)
+
+
+def pause(state: State) -> float | None:
     """How long the daemon waits for a hint or an event before its next round: the hub's `min_interval_s` while it
-    reads entries (a read an event asked for, or a full read, may come due), its `refresh_s` without any."""
+    reads entries (a read an event asked for, or a full read, may come due), its `refresh_s` without any; None before
+    the hub's first valid assignment - the daemon then waits only for the hub's hint `repo_overview`, which the hub
+    sends on every connection of this device (E-76: the device keeps no schedule of its own)."""
+    if state.refresh_s is None or state.min_interval_s is None:
+        return None
     return state.min_interval_s if state.entries else state.refresh_s

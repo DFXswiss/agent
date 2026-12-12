@@ -296,6 +296,17 @@ def test_announced_features_are_recorded_and_replaced_on_every_connection(hub: H
     assert _features(hub, device) == []
 
 
+def test_a_reader_of_the_repository_overview_is_hinted_on_every_connection(hub: HubHarness, live: LiveHub) -> None:
+    """ADR-1035 section 2, rule E-76: the first read of the assignment after a connection is the hub's to start."""
+    key = hub.keys.device()
+    reader = live.device(
+        key, headers=signed_headers(key, live.clock, "/v1/device/ws") | {"Agent-Features": "central.repo_overview"}
+    )
+    assert reader.hint() == HELLO
+    assert reader.hint() == {"type": "repo_overview"}
+    reader.close()
+
+
 def _name_hint(hub: HubHarness, device: uuid.UUID) -> str | None:
     found: str | None = _rows(hub, "SELECT name_hint FROM hub.device WHERE id = %s", device)[0][0]
     return found

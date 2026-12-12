@@ -315,7 +315,7 @@ def test_without_the_workgroup_key_nothing_is_added(tool: Tool, hub: HubFake, ac
     monkeypatch.setattr(Account, "keys", lambda self, org: {})
     code, shown = tool.run("repo", "watch", "add", "--org", org, "a/b")
     assert code != 0
-    assert shown["error"] == "workgroup_key_missing"
+    assert (shown["error"], shown["reason"]) == ("hub_refused", "epoch_stale")
     assert repos(hub).watches == []
 
 

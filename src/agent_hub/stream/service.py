@@ -44,8 +44,11 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
+from agent_hub.features import REPO_OVERVIEW
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.repos.store import FEATURE as REPO_READER
+from agent_hub.repos.store import HINT as REPO_HINT
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
@@ -457,6 +460,10 @@ class StreamService:
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})
+        if REPO_READER in features and self.context.config.features.enabled(REPO_OVERVIEW):
+            # the first read of the repository overview's assignment after every connection is the hub's to start
+            # (ADR-1035 section 2, rule E-76): the device keeps no schedule of its own
+            socket.offer(REPO_HINT, {})
         if previous is not None:
             previous.close(POLICY)
         try:

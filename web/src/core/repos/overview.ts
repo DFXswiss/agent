@@ -17,6 +17,7 @@ import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
+import { SendError } from '../tasks/send';
 
 export const BRANCHES = ['develop', 'staging', 'main'] as const;
 export type Branch = (typeof BRANCHES)[number];
@@ -264,7 +265,7 @@ export async function addWatch(
   if (state === undefined) throw new OverviewError('not_loaded');
   const epoch = state.epoch(WG, wg);
   const key = keyOf(context.store, org, wg, epoch);
-  if (key === null) throw new OverviewError('workgroup_key_missing');
+  if (key === null) throw new SendError('epoch_stale');
   const id = uuid7();
   const sealed = await sealWatch((await repoKeys(key)).watch, { org, wg, epoch, watchId: id }, name);
   await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/repo-watches`, {

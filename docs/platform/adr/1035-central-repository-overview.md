@@ -54,6 +54,11 @@ organization whose **reader** it is - the online valid central executor with the
 entry carries its workgroup and epoch, the sealed name, who added it, and the open pull requests the hub holds for it
 (tag, epoch, sealed body), so the executor knows which ones it must find merged or closed. The answer also carries the
 timing the executor follows (`refresh_s`, `live_refresh_s`, `min_interval_s`): the device keeps no schedule of its own.
+An answer without that timing is refused by the device (`decision_missing`, it reads nothing); before its first valid
+answer it waits for the hint `repo_overview`, which the hub sends after a change of the list and on every connection of
+a device that announced the feature. An entry the executor cannot open is reported with the error `keys_missing`. The
+hub refuses an entry or a report under an epoch the workgroup does not have (`400 params_invalid`, as the link route of
+ADR-608), and a version of a pull request is new also when only its link tags changed (a key rotation).
 Every other device gets an empty list; a device of an organization `403` (as the webhook feed).
 
 The executor reads with the GitHub identity of the entry's workgroup, acting for the admin who added the entry while

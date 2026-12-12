@@ -39,6 +39,9 @@ Connection = psycopg.Connection[Any]
 
 FEATURE = "central.repo_overview"
 """What a runner announces when it carries out the reads of the overview (`agent_runner.github.overview`)."""
+HINT = "repo_overview"
+"""The device hint that has the reader read its assignment: after a change of the list and on every connection of a
+device that announced `FEATURE` (`agent_hub.stream.service`), so the device keeps no schedule of its own (E-76)."""
 WATCH_MAX = 50
 """Active watched repositories of one organization at most."""
 REFRESH_S = 60
@@ -158,6 +161,18 @@ def watches(connection: Connection, org: UUID, user: UUID) -> list[dict[str, Any
     return [_watch_item(row) for row in rows if row[1] in readable]
 
 
+def _epochs(connection: Connection, wg: UUID) -> frozenset[int]:
+    """The epochs the workgroup has (`hub.scope_epoch`, the check of `contexts.store` for a pull request link)."""
+    rows = connection.execute(
+        "SELECT epoch FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s", (wg,)
+    ).fetchall()
+    return frozenset(int(row[0]) for row in rows)
+
+
+def _known_epoch(connection: Connection, wg: UUID, epoch: int) -> bool:
+    return epoch in _epochs(connection, wg)
+
+
 def add_watch(
     connection: Connection,
     org: UUID,
@@ -170,9 +185,12 @@ def add_watch(
     now: datetime,
 ) -> UUID:
     """A new active entry with the ID the client made (its sealed name is bound to it); `params_invalid` for a
-    workgroup of another organization, `quota_exceeded` beyond `WATCH_MAX`, `id_conflict` for an ID that exists."""
+    workgroup of another organization or an epoch the workgroup does not have (as `hub.pr_link`), `quota_exceeded`
+    beyond `WATCH_MAX`, `id_conflict` for an ID that exists."""
     if rights.wg_org(connection, wg) != org:
         raise HubError("params_invalid", detail={"pointers": ["/wg_id"]})
+    if not _known_epoch(connection, wg, epoch):
+        raise HubError("params_invalid", detail={"pointers": ["/epoch"]})
     connection.execute("SELECT pg_advisory_xact_lock(hashtext('hub.repo_watch'), hashtext(%s))", (str(org),))
     count = connection.execute(
         "SELECT count(*) FROM hub.repo_watch WHERE org_id = %s AND removed_at IS NULL", (org,)
@@ -333,14 +351,25 @@ def _snapshot(connection: Connection, entry: Entry, found: Snapshot, now: dateti
     return True
 
 
+def _link_set(links: Iterable[Sequence[Any]] | None) -> frozenset[tuple[int, str]]:
+    """The link tags of a version as a set of `(epoch, tag)` (stored as a JSON list of pairs)."""
+    return frozenset((int(epoch), str(tag)) for epoch, tag in links or ())
+
+
 def _pull(connection: Connection, entry: Entry, found: Pull, now: datetime) -> bool:
     watch_id = entry.watch_id
     current = connection.execute(
-        "SELECT id, state, class, draft, release, counted, ci, mergeable, review, fp FROM hub.repo_item"
+        "SELECT id, state, class, draft, release, counted, ci, mergeable, review, fp, links FROM hub.repo_item"
         " WHERE watch_id = %s AND tag = %s AND superseded_at IS NULL FOR UPDATE",
         (watch_id, found.tag),
     ).fetchone()
-    if current is not None and tuple(current[1:]) == found.values():
+    # new link tags alone (a key rotation: the executor computes them under every epoch, ADR-1035 section 5) are a new
+    # version too, so the pull request keeps its task
+    if (
+        current is not None
+        and tuple(current[1:-1]) == found.values()
+        and _link_set(current[-1]) == _link_set(found.links)
+    ):
         return False
     if current is None and found.state != "open":
         return False  # the end of a pull request the hub never held open: nothing to tell
@@ -392,6 +421,13 @@ def report(
     if row is None or reader_of(connection, row[0], root_key, now, online_seconds) != device:
         raise HubError("not_found")
     org_id, wg_id = cast(UUID, row[0]), cast(UUID, row[1])
+    epochs = _epochs(connection, wg_id)
+    for index, pull in enumerate(found.pulls):
+        # a body sealed, or a link tag made, under an epoch the workgroup does not have opens for nobody
+        if pull.epoch not in epochs:
+            raise HubError("params_invalid", detail={"pointers": [f"/pulls/{index}/epoch"]})
+        if any(epoch not in epochs for epoch, _tag in pull.links):
+            raise HubError("params_invalid", detail={"pointers": [f"/pulls/{index}/links"]})
     unchanged()  # the reader's report is its metadata (as the conflict watch's, ADR-608): `repo_change` is its record
     connection.execute(
         "UPDATE hub.repo_watch SET read_at = %s, read_error = %s, read_by = %s WHERE id = %s",

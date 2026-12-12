@@ -74,11 +74,11 @@ def setup(real: RealHub) -> tuple[Person, str, str, str]:
 def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: RealHub, relayed: Any) -> None:
     ada, org, wg, task = setup(real)
     # the real hub is a local one: work management is on (`features.json`)
-    assert real.harness.config.features == features.Switches("local", frozenset({"work_management"}))
+    assert real.harness.config.features.enabled("work_management")
     account = Account.open(Home.from_env(ada.tool.env))
     try:
         # the agent's signed request reaches the anonymous route, and the signed client verified the answer
-        assert account.call("GET", work.CONFIG)["features"] == {"work_management": True}
+        assert account.call("GET", work.CONFIG)["features"]["work_management"] is True
         assert work.enabled(account)
         work.require(account)
 
@@ -129,7 +129,7 @@ def test_off_a_command_ends_with_the_sentence_before_its_work(real_off: RealHub,
 
     account = Account.open(Home.from_env(ada.tool.env))
     try:
-        assert account.call("GET", work.CONFIG)["features"] == {"work_management": False}
+        assert account.call("GET", work.CONFIG)["features"]["work_management"] is False
         assert not work.enabled(account)
         with pytest.raises(PlatformError) as error:
             work.command(never)(account, None, None)

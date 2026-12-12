@@ -296,7 +296,7 @@ def watch_add(account: Account, org: str, wg: str | None, repos: list[str]) -> d
     epoch = state.epoch(WG, target)
     key = account.keys(org).get((WG, target, epoch))
     if key is None:
-        raise PlatformError("workgroup_key_missing", scope=WG, scope_id=target)
+        raise PlatformError("hub_refused", reason="epoch_stale")
     listed = {str(item["repo"]).lower() for item in watch_list(account, org)["watches"] if item["repo"] is not None}
     added, kept = [], []
     for repo in _checked(repos):
