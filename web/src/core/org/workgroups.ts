@@ -46,8 +46,18 @@ export interface WorkgroupRow {
   readonly devices: readonly string[];
 }
 
-/** Every workgroup of the org: the default one first, then active ones, then archived, each by ID. */
-export function workgroupRows(state: OrgState, me: string, directory: Directory): WorkgroupRow[] {
+const NO_RETIRED: ReadonlySet<string> = new Set();
+
+/**
+ * Every workgroup of the org: the default one first, then active ones, then archived, each by ID. A device a platform
+ * operator retired (`retired`, the IDs the hub's device list marks, ADR-1006 C6) is in no count of its devices.
+ */
+export function workgroupRows(
+  state: OrgState,
+  me: string,
+  directory: Directory,
+  retired: ReadonlySet<string> = NO_RETIRED,
+): WorkgroupRow[] {
   return workgroupOrder(state)
     .map((id) => ({
       id,
@@ -55,7 +65,7 @@ export function workgroupRows(state: OrgState, me: string, directory: Directory)
       isDefault: id === state.defaultWg,
       archived: !state.writable(id),
       myAccess: state.wgAccess(me, id) as Access | null,
-      devices: [...state.principals.keys()].filter((p) => state.assigned(p, id)).sort(),
+      devices: [...state.principals.keys()].filter((p) => state.assigned(p, id) && !retired.has(p)).sort(),
     }))
     .sort((a, b) => Number(a.archived) - Number(b.archived));
 }
@@ -63,17 +73,20 @@ export function workgroupRows(state: OrgState, me: string, directory: Directory)
 /**
  * Devices an admin can assign to a new workgroup: active devices of the org that are not decertified; platform
  * devices only while the org has platform access (ADR-026); not the devices of the whole organization (ADR-075: they
- * are assigned to the new workgroup already and receive its `WK_1` from the batch). With their `platform_seq` (null
- * for org devices).
+ * are assigned to the new workgroup already and receive its `WK_1` from the batch); not the devices a platform operator
+ * retired (`retired`, the IDs the hub's device list marks, ADR-1006 C6). With their `platform_seq` (null for org
+ * devices).
  */
 export function assignableDevices(
   state: OrgState,
   platform: PlatformState | null,
+  retired: ReadonlySet<string> = NO_RETIRED,
 ): { id: string; platformSeq: number | null }[] {
   const excluded = new Set(excludedFor(platform, state));
   const access = platform?.platformAccess(state.org, state.private) ?? false;
   return [...state.principals.values()]
     .filter((p) => p.kind === DEVICE && p.removedSeq === null && !excluded.has(p.id) && !state.orgAssigned(p.id))
+    .filter((p) => !retired.has(p.id))
     .filter((p) => p.platformSeq === null || access)
     .map((p) => ({ id: p.id, platformSeq: p.platformSeq }))
     .sort((a, b) => Number(a.id > b.id) - Number(a.id < b.id));

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.run.json",
+  "title": "audit detail monitor.run",
+  "description": "detail of audit rows with action monitor.run: a device reported a run of a monitor the hub ordered for it (PUT /v1/device/tasks/{task}/monitor/runs/{run}; target the task; ADR-940 section 3): the run, its outcome, the error code of a failed run, the number of hits and of the operations it requested. Never a hit, a key or a sealed part. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "run_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "error",
+        "timeout"
+      ]
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hits": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "operations": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "required": [
+    "run_id",
+    "outcome",
+    "error_code",
+    "hits",
+    "operations"
+  ],
+  "additionalProperties": false
+}

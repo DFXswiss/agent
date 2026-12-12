@@ -1,0 +1,8 @@
+{
+  "mailbox": "office",
+  "to": [
+    "alice@example.com"
+  ],
+  "subject": "",
+  "body": ""
+}

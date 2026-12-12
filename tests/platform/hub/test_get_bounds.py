@@ -101,6 +101,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
+    # ADR-904 stage S4a: the user's switch of the laptop bridge and one release per workgroup it was ever released to
+    "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
@@ -146,6 +148,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/support": "structural: one release per workgroup at most, the support roster (administrative)",
     "/v1/monitoring/series": "capped:20000",
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
+    "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
+    "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",

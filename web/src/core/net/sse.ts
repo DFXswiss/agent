@@ -26,6 +26,15 @@
 // (HOT-05, KOR-35).
 // The `monitoring=1` flag (`metrics` frames, only while a monitoring screen is open) changes with `setMonitoring` the
 // same way: a running connection is reopened.
+// A refused stream request (`429 rate_limited`: the user holds the most open streams the hub allows, 03-api.md section
+// 5) waits the hub's `Retry-After` (`STREAM_RETRY_FALLBACK_S` when missing) instead of the backoff, and the state's
+// error is `STREAM_LIMITED`, so the banner says why (06-web.md section 12.5); a `429` of a pull (the session key's
+// request limit) waits its `Retry-After` too but stays `rate_limited`, an ordinary "Reconnecting". A `Handover` (the tab of the browser profile's shared stream changed,
+// `core/net/shared.ts`) reconnects at once, without counting a failed attempt; `retryNow` ends a waiting backoff when
+// this tab becomes the leader, but never the wait of a refused stream (the hub's `Retry-After` holds for every tab).
+// A `hello` head below a cursor moves the cursor back only when the hub's own head (a pull from the cursor) is below it
+// too (a restored hub): a `hello` relayed or replayed by the shared stream can be older than a cursor this tab, or
+// another tab of the profile, pulled to the hub head.
 import { HubError, type SignedClient } from './signedFetch';
 import { Cursors } from './cursors';
 
@@ -170,6 +179,47 @@ export const SYSTEM_TIMERS: Timers = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
 };
 
+/**
+ * The wait after a refused stream (`429 rate_limited`, the bound of open streams) when the hub's `Retry-After` is
+ * missing or invalid: the hub names 15 s, its heartbeat, because a closed stream frees its place by its next heartbeat
+ * (03-api.md section 5). Not `RATE_RETRY_FALLBACK_S` of `core/credentials/subscriptions.ts` (1 s): that one waits for
+ * the request bucket of a session key, which refills ten requests a second; nor `RETRY_FALLBACK_S` of
+ * `core/community/engine.ts` (6 s, one refill of the posting bucket): a stream place frees only when another stream
+ * ends. The header itself is read by `retryAfterOf` of `signedFetch.ts`, as for every signed request.
+ */
+export const STREAM_RETRY_FALLBACK_S = 15;
+/** The longest `Retry-After` the channel honours for a stream (a larger value waits this long and asks again). */
+export const STREAM_RETRY_MAX_S = 300;
+
+/** The live stream moved to this tab or away from it (`core/net/shared.ts`): reconnect at once. */
+export class Handover extends Error {
+  constructor() {
+    super('handover');
+    this.name = 'Handover';
+  }
+}
+
+/**
+ * The state's `error` when the hub refused the stream request itself (`429 rate_limited` of `GET /v1/stream`: the
+ * user holds the most open streams the hub allows, 03-api.md section 5), also when a follower tab gets it from its
+ * leader (`core/net/shared.ts`). A `429` of a pull is the session key's request limit: it stays `rate_limited` and
+ * reconnects like any failure (06-web.md section 12.5). The banner, `retryNow` and `STREAM_RETRY_FALLBACK_S` go by
+ * this mark only. The hub answers a stream request over the session key's request limit with the same body
+ * (`429 rate_limited`), so that rare case counts as a refused stream too (its short `Retry-After` is honoured).
+ */
+export const STREAM_LIMITED = 'stream_limited';
+
+/**
+ * Delay before reconnect attempt `attempt` after `error`: the seconds the error names – a `Retry-After` of the hub, or
+ * the leader's next attempt relayed to a follower tab (`core/net/shared.ts`) – within 1 s … `STREAM_RETRY_MAX_S`;
+ * without them `STREAM_RETRY_FALLBACK_S` for a refused stream (`streamLimited`), else the backoff.
+ */
+export function retryDelay(error: unknown, attempt: number, random: number, streamLimited = false): number {
+  const seconds = error instanceof HubError ? error.retryAfter : null;
+  if (seconds !== null) return Math.min(STREAM_RETRY_MAX_S, Math.max(1, seconds)) * 1000;
+  return streamLimited ? STREAM_RETRY_FALLBACK_S * 1000 : backoff(attempt, random);
+}
+
 /** Delay before reconnect attempt `attempt` (1-based): doubling from 1 s, ±20 % jitter, within 1 s … 30 s. */
 export function backoff(attempt: number, random: number): number {
   const base = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** Math.min(attempt - 1, 16));
@@ -307,6 +357,15 @@ export class LiveChannel {
     this.#set({ status: 'offline', retryAt: null });
   }
 
+  /**
+   * Ends a waiting backoff and connects at once (this tab became the leader of the shared stream). The wait of a
+   * refused stream (`STREAM_LIMITED`) is kept: the hub named its time, whichever tab asks next.
+   */
+  retryNow(): void {
+    if (this.#retry === null || this.#state.error === STREAM_LIMITED) return;
+    this.#open();
+  }
+
   /** Back online: connect at once (only if `offline()` closed the channel). */
   online(): void {
     if (!this.#offline) return;
@@ -353,8 +412,15 @@ export class LiveChannel {
   }
 
   async #run(generation: number, abort: AbortController): Promise<void> {
+    let response: Response;
     try {
-      const response = await this.#options.client.stream(this.#target(), abort.signal);
+      response = await this.#options.client.stream(this.#target(), abort.signal);
+    } catch (error) {
+      // the refusal of the stream request itself (its `429` is the bound of open streams, `STREAM_LIMITED`)
+      this.#failed(generation, error, true);
+      return;
+    }
+    try {
       await this.#read(response, generation, abort);
       throw new HubError('unavailable', 0);
     } catch (error) {
@@ -362,9 +428,17 @@ export class LiveChannel {
     }
   }
 
-  #failed(generation: number, error: unknown): void {
+  #failed(generation: number, error: unknown, opening = false): void {
     if (generation !== this.#generation) return;
+    if (error instanceof Handover) {
+      this.#open();
+      return;
+    }
     const code = error instanceof HubError ? error.code : 'unavailable';
+    // only a `429` of the stream request itself is the bound of open streams (`STREAM_LIMITED`); one of a pull is the
+    // session key's request limit and keeps its code; a follower tab gets the mark from its leader as its code (with
+    // the leader's time as `retryAfter`)
+    const limited = opening && code === 'rate_limited';
     const list = this.#browsers;
     if (code === 'not_found' && list.length > 0 && this.#state.status === 'connecting') {
       // the newest watched session is the likely cause (the others were watched before): drop it and try again; if the
@@ -381,12 +455,17 @@ export class LiveChannel {
     }
     this.#close();
     const attempt = this.#state.attempt + 1;
-    const delay = backoff(attempt, this.#random());
+    const delay = retryDelay(error, attempt, this.#random(), limited);
     this.#retry = this.#timers.setTimeout(() => {
       this.#retry = null;
       this.#open();
     }, delay);
-    this.#set({ status: 'reconnecting', retryAt: this.#now() + delay, attempt, error: code });
+    this.#set({
+      status: 'reconnecting',
+      retryAt: this.#now() + delay,
+      attempt,
+      error: limited ? STREAM_LIMITED : code,
+    });
   }
 
   #armHeartbeat(abort: AbortController): void {
@@ -460,12 +539,22 @@ export class LiveChannel {
       const head = heads[scope];
       if (!isSeq(head)) continue;
       const cursor = cursors.get(scope);
-      if (cursor === undefined || head < cursor) {
-        // a new scope starts at its head; a head below the cursor means the hub was restored: start over there
+      if (cursor === undefined) {
+        // a new scope starts at its head
         cursors.reset(scope, head);
         this.#ahead.delete(scope);
       } else if (head > cursor) {
         await this.#pull(scope, generation, signal);
+      } else if (head < cursor) {
+        // a head below the cursor: a restored hub, or a head older than the cursor (a `hello` relayed or replayed by
+        // the browser profile's shared stream, `core/net/shared.ts`, while this tab's cursor came from a pull to the
+        // hub head - its own or another tab's, the stored cursors are shared): the hub's own head decides. It is below
+        // the cursor only on a restored hub, which starts over there; any other head the pull has reached already
+        const actual = await this.#pull(scope, generation, signal);
+        if (actual !== null) {
+          cursors.reset(scope, actual);
+          this.#ahead.delete(scope);
+        }
       }
     }
     this.#live();
@@ -527,16 +616,22 @@ export class LiveChannel {
     const handle = this.#timers.setTimeout(() => {
       // `#close` cancels every repair, so the generation is still current here
       this.#repairs.delete(scope);
-      this.#task(generation, (signal) => this.#pull(scope, generation, signal));
+      this.#task(generation, async (signal) => void (await this.#pull(scope, generation, signal)));
     }, REPAIR_DELAY_MS);
     this.#repairs.set(scope, handle);
   }
 
   /**
    * Pulls a scope from its cursor up to the hub's head (skipping ahead beyond `MAX_BACKFILL`); with `kinds` only these
-   * kinds, without skipping ahead (`resync`, module comment).
+   * kinds, without skipping ahead (`resync`, module comment). Gives the hub's head of the last page (null for a scope
+   * that is no longer readable).
    */
-  async #pull(scope: string, generation: number, signal: AbortSignal, kinds?: readonly string[]): Promise<void> {
+  async #pull(
+    scope: string,
+    generation: number,
+    signal: AbortSignal,
+    kinds?: readonly string[],
+  ): Promise<number | null> {
     const cursors = this.#options.cursors;
     // every pulled scope has a cursor: `hello`/`resync` pull known scopes, a gap frame set one in `#accept`
     let after = cursors.get(scope)!;
@@ -555,7 +650,7 @@ export class LiveChannel {
           cursors.forget(scope);
           this.#ahead.delete(scope);
           this.#cancelRepair(scope);
-          return;
+          return null;
         }
         throw error;
       }
@@ -578,12 +673,12 @@ export class LiveChannel {
         cursors.advance(scope, head);
         this.#cancelRepair(scope);
         const ahead = this.#ahead.get(scope);
-        if (ahead === undefined) return;
+        if (ahead === undefined) return head;
         for (const seq of ahead) if (seq <= head) ahead.delete(seq);
         // frames beyond a stale head leave a gap: repair again later
         if (ahead.size === 0) this.#ahead.delete(scope);
         else this.#scheduleRepair(scope, generation);
-        return;
+        return head;
       }
       after = Math.max(after, page.next_after);
     }

@@ -143,7 +143,7 @@
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "check",
-      "reason": "The required check of every pull request (.github/pr-guard.json): a light check of seconds that the gate dispatches once a Review 1 comment names the head (a draft also needs the label ci) and that every push to develop, staging and main and every release pull request runs (ADR-902); checks that the JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not part of the author report."
+      "reason": "The required check of every pull request (.github/pr-guard.json): a light check of seconds that the gate dispatches once a Review 1 comment names the head (a draft also needs the label ci) and that every push to develop, staging and main runs, whose result on the head's commit is the release pull request's (ADR-902, ADR-957); checks that the JSON configuration files parse and lets the lifecycle mark a pull request ready on light CI alone; not part of the author report."
     },
     {
       "workflow": ".github/workflows/agent-core-dev.yaml",
@@ -191,34 +191,39 @@
       "reason": "Gate of No CI before Review 1 (ADR-902): runs on a Review 1 comment of a trusted poster, reads the comment and the pull request through the API, checks out no code and dispatches the light workflows for the verified head; part of the review process, builds and tests nothing, not part of the author report."
     },
     {
-      "workflow": ".github/workflows/ci-cancel-platform-pr-check.yml",
-      "job": "cancel",
-      "reason": "Canceller of platform-pr-check.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel.yml",
+      "job": "platform-static",
+      "reason": "Canceller of platform-static.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel-platform-runner.yml",
-      "job": "cancel",
-      "reason": "Canceller of platform-runner.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel.yml",
+      "job": "platform-pr-check",
+      "reason": "Canceller of platform-pr-check.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel-platform-static.yml",
-      "job": "cancel",
-      "reason": "Canceller of platform-static.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel.yml",
+      "job": "test",
+      "reason": "Canceller of test.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel-platform-web-e2e.yml",
-      "job": "cancel",
-      "reason": "Canceller of platform-web-e2e.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel.yml",
+      "job": "platform-runner",
+      "reason": "Canceller of platform-runner.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel-platform-web.yml",
-      "job": "cancel",
-      "reason": "Canceller of platform-web.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel.yml",
+      "job": "platform-web",
+      "reason": "Canceller of platform-web.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
     },
     {
-      "workflow": ".github/workflows/ci-cancel-test.yml",
-      "job": "cancel",
-      "reason": "Canceller of test.yml (ADR-902): on a push or a closed pull request it joins the target's concurrency group so a newer commit cancels the older run; its only job is skipped by if: false and takes no runner; tests nothing."
+      "workflow": ".github/workflows/ci-cancel.yml",
+      "job": "platform-web-e2e",
+      "reason": "Canceller of platform-web-e2e.yml (ADR-902, ADR-957): on a push or a closed pull request this job joins the target's concurrency group so a newer commit cancels the older run; it only calls ci-cancel-nothing.yml, whose one job is skipped by if: false, and takes no runner; tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/ci-cancel-nothing.yml",
+      "job": "nothing",
+      "reason": "The workflow every job of ci-cancel.yml calls (ADR-957): its one job is skipped by if: false and takes no runner; tests nothing."
     }
   ]
 }

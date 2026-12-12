@@ -217,12 +217,15 @@ export class SignedClient {
     return body;
   }
 
-  /** `GET` with the signed request headers; the stream is not response-signed (03-api.md section 1). */
+  /**
+   * `GET` with the signed request headers; the stream is not response-signed (03-api.md section 1). A refusal carries
+   * the `Retry-After` of a `429` (the hub's bound of open streams, section 5).
+   */
   async stream(target: string, signal: AbortSignal): Promise<Response> {
     const { response } = await this.#send('GET', target, { signal }, 'text/event-stream');
     if (!response.ok) {
       const raw = new Uint8Array(await response.arrayBuffer().catch(() => new ArrayBuffer(0)));
-      this.#fail(errorOf(response.status, parseBody(raw)));
+      this.#fail(errorOf(response.status, parseBody(raw), response.headers));
     }
     return response;
   }
