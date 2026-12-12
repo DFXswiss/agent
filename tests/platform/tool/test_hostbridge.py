@@ -514,6 +514,56 @@ def test_one_poll_and_its_failures(home: Home, user_home: Path, monkeypatch: pyt
         hostbridge.switch(account, True)
 
 
+def test_a_poll_the_hub_cannot_answer_is_asked_again(home: Home, user_home: Path) -> None:
+    """No connection, no answer in time, a server error or the rate limit: the bridge pauses and polls again, and
+    nothing is switched off by them; with `--once` the failure is the command's."""
+    polls: list[Any] = [
+        PlatformError("hub_unreachable"),
+        PlatformError("hub_refused", hub_error="unavailable", status=503),
+        PlatformError("hub_refused", hub_error="timeout", status=504),
+        PlatformError("hub_refused", hub_error="rate_limited", status=429, retry_after=1),
+        {"enabled": True, "request": None},
+        {"enabled": False, "request": None},
+    ]
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls})
+    slept: list[float] = []
+    found = hostbridge.serve(account, {}, user_home=user_home, sleep=slept.append)
+    assert found == {"enabled": False, "stopped": "switched_off", "handled": {}}
+    assert slept == [5.0] * 4
+    assert [path for _method, path, _body in account.calls].count("/v1/me/host/poll") == 6
+    hostgate.off_marker(home).unlink()
+    account.answers[("POST", "/v1/me/host/poll")] = PlatformError("hub_refused", hub_error="internal", status=500)
+    with pytest.raises(PlatformError):
+        hostbridge.serve(account, {}, once=True, user_home=user_home)
+    assert not hostgate.is_off(home)
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        PlatformError("agent_revoked"),
+        PlatformError("not_paired", hub_error="key_unknown"),
+        PlatformError("hub_refused", hub_error="unauthorized", status=401),
+        PlatformError("hub_refused", hub_error="forbidden", status=403),
+        PlatformError("hub_refused", reason="bad_signature"),
+    ],
+)
+def test_a_poll_the_hub_refuses_switches_the_bridge_off_and_ends_it(
+    home: Home, user_home: Path, refusal: PlatformError
+) -> None:
+    """A refusal is an answer: the bridge writes the off marker and ends with the refusal, never polls again, and the
+    LaunchAgent's restart (`--respect-off`) stays off."""
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): refusal})
+    slept: list[float] = []
+    with pytest.raises(PlatformError) as ended:
+        hostbridge.serve(account, {}, user_home=user_home, sleep=slept.append)
+    assert ended.value is refusal
+    assert slept == []
+    assert [path for _method, path, _body in account.calls].count("/v1/me/host/poll") == 1
+    assert hostgate.is_off(home)
+    assert hostbridge.serve(account, {}, respect_off=True, user_home=user_home)["stopped"] == "off"
+
+
 def _args(**fields: Any) -> Any:
     return SimpleNamespace(**fields)
 

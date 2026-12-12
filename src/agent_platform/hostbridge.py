@@ -645,7 +645,8 @@ def serve(
 ) -> dict[str, Any]:
     """`host on` (module docstring): until the bridge is switched off; with `once` one poll. A person's `host on`
     ends an earlier `host off`; with `respect_off` (the LaunchAgent, which starts it again by itself) the bridge stays
-    off while the owner switched it off and nothing is switched on."""
+    off while the owner switched it off and nothing is switched on. A poll the hub cannot answer (`unreachable`) is
+    asked again after a pause; a poll the hub refuses switches the bridge off on this computer and ends it."""
     home = account.home
     home.ensure_dir()
     if respect_off and hostgate.is_off(home):
@@ -662,10 +663,15 @@ def serve(
         try:
             found = account.call("POST", "/v1/me/host/poll", {})
         except PlatformError as error:
-            if error.code in ("hub_unreachable", "timeout") and not once:
-                sleep(5.0)
-                continue
-            raise
+            if not unreachable(error):
+                # a refusal (a revoked agent, an unknown key, 401/403) or an answer that does not verify: off here as
+                # well and end, so a LaunchAgent's restart with `--respect-off` does not poll a refusing hub again
+                hostgate.off_marker(home).touch(mode=0o600)
+                raise
+            if once:
+                raise
+            sleep(5.0)  # out of reach (the client waited out a rate limit already): ask again
+            continue
         if found.get("enabled") is not True:
             # switched off at the hub (another computer's `host off`, a browser): off here as well, so a LaunchAgent's
             # restart with `--respect-off` does not switch it on again
