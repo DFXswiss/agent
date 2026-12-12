@@ -613,10 +613,12 @@ def test_a_page_whose_cursor_does_not_move_ends_the_read() -> None:
         def __init__(self) -> None:
             self.asked: list[Any] = []
 
-        async def graphql(self, _query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        async def graphql_read(
+            self, _query: str, variables: dict[str, Any]
+        ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
             self.asked.append(variables["after"])
             page = {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": [node(len(self.asked))]}
-            return {"repository": {**FACTS, "pullRequests": page}}
+            return {"repository": {**FACTS, "pullRequests": page}}, []
 
     stuck = Stuck()
     facts, nodes = run(overview.read_full(stuck, "o/r"))  # type: ignore[arg-type]
