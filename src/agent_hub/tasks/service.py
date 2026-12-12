@@ -85,7 +85,6 @@ from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_model
-from agent_hub.models.allowed import require_feature as require_model_feature
 from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -336,13 +335,15 @@ def _placed(
     requested: placement.Requested,
     now: datetime,
     captured: bool,
+    model: bool,  # the task's model is chosen (`load.with_model`)
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107)."""
     pin = placement.for_new_task(connection, wg_id, requested)
     if captured:
         return pin, None
-    return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
+    online = context.config.device_online_seconds
+    return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, model=model)
 
 
 def _captured(
@@ -400,8 +401,9 @@ def create_task(
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
-    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
-    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`). `imported` (ADR-455 section 7): a
+    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`); its main session goes only to a device
+    that announced `task.model`, else the task waits `device_outdated` (`agent_hub.scheduler.load.with_model`, ADR-641
+    section 2 as amended 2026-12-12). `imported` (ADR-455 section 7): a
     captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
     for any other task)."""
     now = context.clock()
@@ -437,12 +439,17 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
-        if model_id is not None:
-            require_model_feature(connection, org_id, context.config.platform_root_key)
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         pin, decision = _placed(
-            context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            requested=requested,
+            now=now,
+            captured=captured,
+            model=model_id is not None,
         )
         stored = append_events(
             connection,
@@ -597,7 +604,13 @@ def _follow_up_placement(
     if move is not None:
         return move, prompts.moved_to(connection, task, move, now, plan=plan)
     return None, load.decide(
-        connection, task.wg_id, now, window, pin=load.task_pin(connection, task.id), owner=task.owner_id
+        connection,
+        task.wg_id,
+        now,
+        window,
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        model=load.task_model(connection, task.id),
     )
 
 

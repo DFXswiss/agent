@@ -181,6 +181,9 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "keys_pending": (WORKING, "queued"),
         # no device reports a fresh load measurement (ADR-819 section 6): placed with the next heartbeat that does
         "load_unknown": (WORKING, "queued"),
+        # the task's model is chosen and no device runs it yet (ADR-641 section 2 as amended): placed by itself once a
+        # device announces `task.model`, as `load_unknown` once a device reports; the task page names the reason
+        "device_outdated": (WORKING, "queued"),
     }
 )
 WG_DEVICE_REASONS = frozenset({"device_offline"})

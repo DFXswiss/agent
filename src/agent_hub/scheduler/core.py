@@ -17,6 +17,9 @@ that fails one point is no candidate, whatever its score:
 1. **online** (`Candidate.online`: connected, heartbeat within the online window, not closed for new sessions);
 2. **keys** (`Candidate.keys`: a device assigned only through the organization holds the wraps it needs);
 3. **paid** (`Candidate.unpaid`: a platform device of an org whose credit is used up is never chosen, KOR-31, ADR-062);
+   **runs the task's model** (`Candidate.runs_model`, ADR-641 section 2 as amended 2026-12-12): a task whose model is
+   chosen goes only to a device that announced `task.model` - an older runner reads past `model_required` and would
+   run the access default instead (`agent_hub.scheduler.load.with_model`); a task without a chosen model goes anywhere;
 4. **a fresh score** (`Load.fresh`);
 5. **room for the session** (`Candidate.fit`): for each candidate the hub knows the workgroup's live VMs on that device
    with their occupying sessions (`Vm`) and the sessions of the workgroup placed there without a VM yet (`pending`).
@@ -54,7 +57,9 @@ device the failed start was on is left out of the devices the whole judgment (po
 eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
 eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
-Nothing eligible: `device_offline` without an online device; `credit_exhausted` when an online device was skipped for
+Nothing eligible: `device_outdated` when no candidate runs the task's model (every device must be updated first, or
+the task's model cleared; the devices that do not run it count for no other reason); `device_offline` without an
+online device; `credit_exhausted` when an online device was skipped for
 the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
 have no fresh score; `keys_pending` when only devices without the key had room; else `capacity_exhausted`. A chosen
 device (`pinned`) is the only candidate and must be eligible like any other - its score decides nothing; the reasons
@@ -120,6 +125,9 @@ NO_DEVICE = "no_device"
 PLATFORM_ACCESS_REQUIRED = "platform_access_required"
 LOAD_UNKNOWN = "load_unknown"
 """Devices are online, hold the keys and are paid, but none of them has a fresh load score (ADR-819 section 6)."""
+DEVICE_OUTDATED = "device_outdated"
+"""The task's model is chosen and no device of the workgroup announced `task.model` (ADR-641 section 2 as amended
+2026-12-12): the task waits until a device is updated, or until its model is cleared."""
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
@@ -184,6 +192,7 @@ CATEGORIES: Mapping[str, str] = {
     NO_DEVICE: WAITING_FOR_DEVICE,
     PLATFORM_ACCESS_REQUIRED: WAITING_FOR_DEVICE,
     LOAD_UNKNOWN: WAITING_FOR_DEVICE,
+    DEVICE_OUTDATED: WAITING_FOR_DEVICE,
     CREDIT_EXHAUSTED: WAITING_FOR_CREDIT,
     DEVICE_FAILED: INTERRUPTED,
 }
@@ -436,6 +445,8 @@ class Candidate:
     """The device's newest stored load measurement; None for a device that never reported one."""
     start_failures: int = 0
     """Start failures on the device in the window of `agent_hub.scheduler.health` (point 8)."""
+    runs_model: bool = True
+    """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -512,17 +523,21 @@ class Judged:
 
 
 def _absent(item: Candidate) -> str | None:
-    """The first of the points online, keys and paid a candidate fails on (module docstring, points 1-3)."""
+    """The first of the points online, keys, paid and the task's model a candidate fails on (module docstring, points
+    1-3)."""
     if not item.online:
         return "offline"
     if not item.keys:
         return "keys"
-    return "unpaid" if item.unpaid else None
+    if item.unpaid:
+        return "unpaid"
+    return None if item.runs_model else "outdated"
 
 
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
-    first failed point named as the placement log names it - `offline`, `keys`, `unpaid`, `none` (the device never
+    first failed point named as the placement log names it - `offline`, `keys`, `unpaid`, `outdated` (it does not run
+    the task's chosen model), `none` (the device never
     reported a score), `stale(<seconds>)` (its score is older than `LOAD_FRESH_SECONDS`), `full` (no room for the
     session), `refused` (it refused the workgroup since its last report), and with `strain` (a new session, `choose`)
     `strained(<strains>)` (its work would wait while another device that passed the points before has room for it,
@@ -590,6 +605,14 @@ def _fresh(item: Candidate, now: datetime) -> bool:
 
 
 def _reason(items: list[Candidate], now: datetime, *, pinned: bool) -> str:
+    """Why nothing is eligible (module docstring): `device_outdated` when no candidate runs the task's model, else the
+    reason among the candidates that run it - a device that does not counts for no other reason."""
+    if items and not any(item.runs_model for item in items):
+        return DEVICE_OUTDATED
+    return _reason_among([item for item in items if item.runs_model], now, pinned=pinned)
+
+
+def _reason_among(items: list[Candidate], now: datetime, *, pinned: bool) -> str:
     online = [item for item in items if item.online]
     if not online:
         return PLACEMENT_OFFLINE if pinned else DEVICE_OFFLINE

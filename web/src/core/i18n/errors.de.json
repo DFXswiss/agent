@@ -179,6 +179,11 @@
     "body": "Das Ausführungsgerät ist offline – der Task startet, sobald es wieder da ist.",
     "action": "Keine Aktion nötig."
   },
+  "device_outdated": {
+    "title": "Noch kein Gerät führt das gewählte Modell aus",
+    "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät der Workgroup hat eine Runner-Version, die gewählte Modelle kennt – die Aufgabe startet, sobald eines das tut.",
+    "action": "Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+  },
   "device_short": {
     "title": "Für einen Umzug auf ein Gerät mit Platz beendet",
     "body": "Diese Session wurde beendet, weil ihr Gerät keinen Platz hatte und die Aufgabe auf ein Gerät mit Platz umziehen soll. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter.",

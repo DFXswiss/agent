@@ -73,7 +73,10 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 session = cast(SessionRow, lock_session(connection, session_id))
                 if task.state == "closed" or session.device_id is not None or session.state != "requested":
                     continue
-                pick, pinned = load.pinned(load.with_owner(connection, found, task.owner_id), pins[str(task_id)])
+                owned = load.with_owner(connection, found, task.owner_id)
+                # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
+                owned = load.with_model(connection, owned, load.task_model(connection, task_id))
+                pick, pinned = load.pinned(owned, pins[str(task_id)])
                 # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
                 avoid = health.avoided(connection, session_id)
                 decision = (

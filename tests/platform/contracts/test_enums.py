@@ -319,6 +319,7 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
     " load_unknown"  # ADR-819 section 6 (contracts/changes/E-71.md): no device reports a fresh load measurement
+    " device_outdated"  # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md)
     " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).

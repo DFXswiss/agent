@@ -553,7 +553,15 @@ def moved_to(
     found = room.pick(connection, plan, now, prefer=move.target)
     if found is not None:
         return found
-    return load.decide(connection, task.wg_id, now, online, pin=load.task_pin(connection, task.id), owner=task.owner_id)
+    return load.decide(
+        connection,
+        task.wg_id,
+        now,
+        online,
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        model=load.task_model(connection, task.id),
+    )
 
 
 def carry_over(
@@ -641,6 +649,7 @@ def carry_over(
             binding.online_window(),
             pin=load.task_pin(connection, task.id),
             owner=task.owner_id,
+            model=load.task_model(connection, task.id),
         )
     )
     new_id = UUID(uuid7(int(created.timestamp() * 1000)))

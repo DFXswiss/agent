@@ -3,7 +3,9 @@
 Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
 (2026-12-08): a session never changes its model. Amended by
 [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): sections 2 and 6 - the hub
-resolves the access of a required model and checks the week of its family; the runner carries the hub's order out
+resolves the access of a required model and checks the week of its family; the runner carries the hub's order out.
+Amended on 2026-12-12 (bug fix ordered by the owner, `contracts/changes/TASK-MODEL-PLACEMENT.md`): sections 1, 2 and
+5 - the feature gate `task.model` is gone; see "Amendment 2026-12-12" below.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
@@ -37,10 +39,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of
    the task's live sessions (the pattern of `PUT /v1/tasks/{task}/github-identity`). A model must be one the catalog
    allows for some access kind (the union of `/v1/config.models`; `PUT /v1/me/settings` checks `auto` with the same
-   rule): else `400 params_invalid` at `/model_id`. Choosing a model (not clearing it) passes the feature gate
-   `task.model`: while an active device assigned to a workgroup of the organization has not announced it,
-   `409 peer_outdated` names those devices - an older runner would read past `model_required` and run the access
-   default (the pattern of `agent.profiles`, `agent_hub.device.features`). A repeated `POST /v1/tasks` must name the
+   rule): else `400 params_invalid` at `/model_id`. (Until 2026-12-12 choosing a model also passed a feature gate
+   `task.model` of the whole organization, `409 peer_outdated`; replaced by the placement rule of the amendment below.)
+   A repeated `POST /v1/tasks` must name the
    same model (`409 id_conflict`). The task row carries `model_id`; the session row
    already carries the model the session runs on (`model_id`), so both are visible on the task page and in `task show`.
 2. **To the device: a required model.** The device state names, per session, `model_id_pref` = the task's model when it
@@ -108,7 +109,8 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `subscription` and `api_key` with its list prices; an entry may carry `label` and `retires`; the catalog's `withheld`
    names the models the provider does not offer at all. The packaged runner catalog stays equal to
    `contracts/model-catalog.example.json`. An older runner reads only the catalog fields it knows; it does not know
-   `model_required`, which is why a task's model waits for the feature gate of section 1. The hub that ships with this
+   `model_required`, which is why a task with a chosen model is placed only on a device that announced `task.model`
+   (amendment 2026-12-12 below). The hub that ships with this
    catalog reads the new fields.
 6. **Quota and billing follow the model.** A required model on a subscription counts the subscription's week of that
    model (`weekly:<model>` whose model names the model's family: Fable, Opus, Sonnet, Haiku) besides the whole windows:
@@ -132,6 +134,23 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    model ID; the hub's refusal of an unknown one names `agent-platform models`. The hosted orchestrator keeps its
    closed list of commands: it may pass `--model` with `task create`, the list and the change are not on it. The
    desktop program "DFX Cloud Task" asks nothing (E-56) and uses the default.
+
+## Amendment 2026-12-12: the hub places a chosen model, it does not refuse it
+
+The feature gate of section 1 refused every chosen model of an organization with `409 peer_outdated` as long as one
+active device of it had not announced `task.model` (in production one device with an old runner blocked the choice for
+everyone). The owner ordered the fix: one outdated device must not block the choice for everyone.
+
+- Choosing or clearing a task's model is never refused for a device's runner version: `POST /v1/tasks` and
+  `PUT /v1/tasks/{task}/model` keep only their other checks.
+- The hub places a task whose model is chosen only on a device that announced `task.model`: its new main session, a
+  follow-up, the successor after a failure or a failed start, a move off a failed device or a device short of room
+  (ADR-087, ADR-631) and a child placed on another device than its parent (`agent_hub.scheduler.load.with_model`; a
+  device that did not announce it is not eligible, `outdated` in the placement log). A task without a chosen model is
+  placed as before.
+- While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
+  (category `waiting_for_device`); it starts by itself once a device announces the feature on its next connection, or
+  once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
 
 ## Alternatives
 - **A model per session only.** Rejected: a task's next main session (after a stop or a device failure) would lose it,

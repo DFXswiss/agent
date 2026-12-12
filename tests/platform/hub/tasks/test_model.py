@@ -1,7 +1,9 @@
 """U-HUB-tasks (KONZEPT E-65, ADR-641 sections 1 and 2): the model of a task. `POST /v1/tasks` takes `model_id` (also
 for a captured task and for a start without a first prompt), `PUT /v1/tasks/{task}/model` chooses or clears it, the
 task row and the `task` frame carry it, and the device state names it as the required model of every session of the
-task (`model_id_pref` with `model_required`), the owner's default otherwise."""
+task (`model_id_pref` with `model_required`), the owner's default otherwise. A device that has not announced
+`task.model` refuses no choice; the hub places, moves and resumes a task with a model only on a device that announced
+it, and the task waits `device_outdated` while none does (ADR-641 section 2 as amended 2026-12-12)."""
 
 from __future__ import annotations
 
@@ -9,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler.core import Decision, NoPlacement, Placement, choose
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -144,21 +148,135 @@ def test_a_child_session_runs_on_the_task_model(world: World, fleet: Fleet) -> N
     assert found[child]["task_id"] == task
 
 
-def test_an_older_device_holds_a_chosen_model_back(desk: Desk) -> None:
-    """The feature gate `task.model`: while an active device of the org has not announced it, a model is refused with
-    `409 peer_outdated` naming it - at creation and as a change -; clearing always passes."""
-    writer, other = desk.scene.writer, desk.scene.other_device
-    _announce(desk, desk.scene.device)
-    outdated = (409, {"error": "peer_outdated", "detail": {"devices": [other.id]}})
-    response, _body = _create(desk, writer, OPUS_48)
-    assert (response.status_code, response.json()) == outdated
-    assert desk.rows("SELECT count(*) FROM hub.task") == [(0,)]
-    task, _session = desk.started()
-    response = _put(writer, task, OPUS_48)
-    assert (response.status_code, response.json()) == outdated
-    assert _put(writer, task, None).status_code == 200
-    _announce(desk)
+def _newest_main(desk: Desk, task: str) -> tuple[str, str | None]:
+    """The task's newest main session and its device."""
+    ((session, device),) = desk.rows(
+        "SELECT id::text, device_id::text FROM hub.session WHERE task_id = %s AND depth = 0"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        task,
+    )
+    return session, device
+
+
+def test_an_outdated_device_holds_no_model_back_and_takes_no_task_with_one(desk: Desk) -> None:
+    """ADR-641 section 2 as amended 2026-12-12 (bug: one device without `task.model` refused every chosen model of
+    the org with `409 peer_outdated`): with one outdated device a model is accepted at creation and as a change, the
+    task's session goes to the device that runs it although the outdated one is idler, a task without a model still
+    goes to the outdated one, and clearing passes."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))  # the outdated device would win the order
+    desk.online(current, load=(90, 20))
+    response, body = _create(desk, writer, OPUS_48)
+    assert response.status_code == 200, response.text
+    assert response.json()["session"]["device_id"] == current.id
+    assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", body["task_id"]) == [(OPUS_48,)]
+    task, session = desk.started()  # without a model: the idler device, outdated or not
+    assert desk.session(session)["device_id"] == old.id
     assert _put(writer, task, OPUS_48).status_code == 200
+    assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(OPUS_48,)]
+    assert _put(writer, task, None).status_code == 200
+    assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(None,)]
+
+
+def test_without_a_device_that_runs_the_model_the_task_waits_device_outdated(desk: Desk) -> None:
+    """No device of the workgroup announced `task.model`: a task with a model waits `device_outdated` (category
+    `waiting_for_device`) and the sweep keeps it waiting; cleared, its model no longer holds it; once a device
+    announces the feature, the sweep places the other one there."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    desk.online(current)
+    desk.online(old)
+    waiting = []
+    for model in (OPUS_48, FABLE):
+        response, body = _create(desk, writer, model)
+        assert response.status_code == 200, response.text
+        assert response.json()["session"]["device_id"] is None
+        detail = desk.task(body["task_id"])
+        assert (detail["state"], detail["state_reason"]) == ("scheduling", "device_outdated")
+        waiting.append((body["task_id"], response.json()["session"]["session_id"]))
+    (first, first_session), (second, second_session) = waiting
+    hub = desk.hub.app.state.hub
+    assert jobs.sweep(hub) == 0
+    assert desk.task(first)["state_reason"] == "device_outdated"
+    # clearing the model: the task waits for nothing any more
+    assert _put(writer, second, None).status_code == 200
+    assert jobs.sweep(hub) == 1
+    assert desk.session(second_session)["device_id"] in (current.id, old.id)
+    assert desk.task(first)["state_reason"] == "device_outdated"
+    # a device announces the feature (its next connection after an update)
+    _announce(desk, old)
+    assert jobs.sweep(hub) == 1
+    assert desk.session(first_session)["device_id"] == old.id
+    assert desk.task(first)["state"] == "starting"
+
+
+def test_a_follow_up_of_a_task_with_a_model_starts_only_on_a_device_that_runs_it(desk: Desk) -> None:
+    """The next main session of a task with a model (a follow-up after its session ended) goes only to a device that
+    announced `task.model`, also when the device it ran on no longer does (a runner downgraded)."""
+    writer, current, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(current, load=(1, 1))
+    desk.online(other, load=(90, 20))
+    response, body = _create(desk, writer, OPUS_48)
+    task, first = body["task_id"], response.json()["session"]["session_id"]
+    assert response.json()["session"]["device_id"] == current.id
+    desk.walk(first, "prompt_delivering", "working", "idle")
+    desk.transition(first, "stopped")
+    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", current.id)
+    _announce(desk, other)
+    assert desk.prompt(writer, task).status_code == 200
+    second, device = _newest_main(desk, task)
+    assert second != first
+    assert device == other.id
+    # nothing runs it any more: the next one waits
+    desk.walk(second, "prompt_delivering", "working", "idle", device=other)
+    desk.transition(second, "stopped", device=other)
+    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", other.id)
+    assert desk.prompt(writer, task).status_code == 200
+    third, device = _newest_main(desk, task)
+    assert (third not in (first, second), device) == (True, None)
+    assert desk.task(task)["state_reason"] == "device_outdated"
+
+
+def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> None:
+    """A move off a failed or full device (`load.elsewhere`, ADR-087, ADR-631) offers a device that has not announced
+    `task.model` as no candidate for a task with a model, and as a candidate once the model is cleared."""
+    writer, current, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(current)
+    desk.online(other)
+    response, body = _create(desk, writer, OPUS_48)
+    task = body["task_id"]
+    assert response.json()["session"]["device_id"] == current.id
+    source = load.Source(current.id, "platform", None)  # a failed device whose task may go to any other one
+
+    def moves() -> tuple[list[tuple[str, bool]], Decision]:
+        with desk.hub.pool.connection() as connection:
+            found = load.elsewhere(
+                connection, desk.wg, source, desk.hub.clock(), task_id=task, owner=writer.id, online_seconds=30
+            )
+        return [(item.device_id, item.runs_model) for item in found.candidates], choose(
+            found.candidates, now=desk.hub.clock()
+        )
+
+    assert moves() == ([(other.id, False)], NoPlacement("device_outdated"))
+    assert _put(writer, task, None).status_code == 200
+    candidates, decision = moves()
+    assert candidates == [(other.id, True)]
+    assert isinstance(decision, Placement)
+    assert decision.device_id == other.id
+
+
+def test_the_task_model_of_a_task(desk: Desk) -> None:
+    """`load.task_model`: whether the task's model is chosen; False for an unknown task."""
+    _announce(desk)
+    response, body = _create(desk, desk.scene.writer, FABLE)
+    assert response.status_code == 200, response.text
+    plain, _session = desk.started()
+    with desk.hub.pool.connection() as connection:
+        assert load.task_model(connection, body["task_id"]) is True
+        assert load.task_model(connection, plain) is False
+        assert load.task_model(connection, new_id()) is False
 
 
 @pytest.mark.parametrize("case", ["reader", "other_writer", "unknown", "bad_id", "bad_model", "withheld"])

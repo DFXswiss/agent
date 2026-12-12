@@ -4107,6 +4107,7 @@
         "placement_offline",
         "keys_pending",
         "load_unknown",
+        "device_outdated",
         "recovering"
       ],
       "description": "reasons of a waiting (scheduling) task beyond the session failure reasons (03-api.md section 4.6.2, ADR-075 section 7; enums/task-states.json)"

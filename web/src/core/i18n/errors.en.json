@@ -179,6 +179,11 @@
     "body": "The execution device is offline – the task starts as soon as it is back.",
     "action": "No action needed."
   },
+  "device_outdated": {
+    "title": "No device runs the chosen model yet",
+    "body": "A model is chosen for this task, and no device of the workgroup runs a runner version that knows chosen models – the task starts as soon as one does.",
+    "action": "Update a device of the workgroup, or set the task's model back to the default."
+  },
   "device_short": {
     "title": "Ended for a move to a device with room",
     "body": "This session ended because its device had no room and the task is to move to a device with room. The task continues from its last saved checkpoint.",
