@@ -13,8 +13,11 @@ before any request to a route of the feature, and `task show`, `task list` and `
   `handling_invalid`), then the switch, before anything is written (`chosen`). `task create` sends it as `handling` of
   `POST /v1/tasks`; `task capture` sends `todo` the same way; `task start` changes it with
   `PUT /v1/tasks/{task}/handling` before the first prompt, since the hub starts a to-do as `session` otherwise. Without
-  the option nothing is sent: the hub applies the organization's `default_handling` (`session` for a task with its
-  prompt when that is `todo`). A refusal of the hub at `/handling` is `handling_invalid` as well (`refusal`).
+  the option, while the switch is on, the tool sends the preselection of the web's dialog, because the hub applies the
+  organization's role model only to a handling the request names: `task create` the organization's `default_handling`
+  (`session` for `todo`), `task start` the same for a task that is still a to-do (a handling chosen before stays), and
+  `task capture` `todo` (`started_default`, `captured_default`); while the switch is off, or the setting answers `404`,
+  nothing is sent. A refusal of the hub at `/handling` is `handling_invalid` as well (`refusal`).
 - `task handling --task --handling` (`change`): `PUT /v1/tasks/{task}/handling {handling}`, answered with the task row.
   The hub refuses while a main session of the task has not ended (`409 conflict`, `detail.reason` `running`: reason
   `handling_running`) and for a closed task (`closed`: `handling_closed`); the hosted orchestrator's task and an
@@ -204,6 +207,27 @@ def org_setting(account: Account, org: str | None) -> dict[str, Any]:
     found = chosen_org(account, org)
     require(account)
     return _answer(found, account.call("GET", _path(found)))
+
+
+def captured_default(account: Account) -> str | None:
+    """The handling `task capture` sends without `--handling`: `todo` while the switch is on, else None (nothing)."""
+    return "todo" if enabled(account) else None
+
+
+def started_default(account: Account, org: str) -> str | None:
+    """The handling `task create` and `task start` send without `--handling` (the preselection of the web's dialog):
+    the organization's `default_handling`, `session` for `todo`; None (nothing is sent) while the switch is off or the
+    setting cannot be read (`404`). The hub applies a role model only to a handling the request names."""
+    if not enabled(account):
+        return None
+    try:
+        answer = account.call("GET", _path(org))
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            return None
+        raise
+    value = _answer(org, answer)["settings"]["default_handling"]
+    return "session" if value == "todo" else str(value)
 
 
 def parsed(pairs: list[str]) -> dict[str, str]:

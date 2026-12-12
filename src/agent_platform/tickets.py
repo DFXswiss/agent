@@ -39,6 +39,7 @@ from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
 from agent_platform.handling import change as change_handling
+from agent_platform.handling import started_default
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
@@ -710,7 +711,9 @@ def task_start(
     """`task start`: the task's agent starts with its first prompt (default `start_text`); with `model` the task's model
     is chosen first (`PUT /v1/tasks/{task}/model`, ADR-641), so the main session starts on it; with `handling`
     (`session` or `orchestrator`, ADR-1012, checked by the caller with `handling.chosen`) the task's handling is
-    changed before that (`PUT /v1/tasks/{task}/handling`), since the hub starts a to-do as `session` otherwise."""
+    changed before that (`PUT /v1/tasks/{task}/handling`), since the hub starts a to-do as `session` otherwise. Without
+    it a task that is still a to-do gets the organization's preselected handling while the switch is on
+    (`handling.started_default`); a handling chosen before stays."""
     from agent_platform.tasks import task_prompt  # noqa: PLC0415 - tasks imports this module
 
     chosen = model_choice(model)
@@ -718,6 +721,8 @@ def task_start(
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     prompt = start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text)
+    if handling is None and row.get("handling") == "todo":
+        handling = started_default(account, org)
     handled = {} if handling is None else {"handling": change_handling(account, task, handling)["handling"]}
     if chosen is not None:
         set_task_model(account, task, chosen)

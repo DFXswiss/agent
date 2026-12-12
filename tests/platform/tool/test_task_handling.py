@@ -135,12 +135,10 @@ def test_task_create_sends_the_chosen_handling(tool: Tool, on: HubFake, account:
     assert _row(on, created["task_id"])["handling"] == "orchestrator"
     single = tool.run("task", "create", "--wg", wg, "--text", "Do it", "--handling", "session")[1]
     assert (single["handling"], _row(on, single["task_id"])["handling"]) == ("session", "session")
-    # without --handling: nothing is sent and the switch is not asked; the hub applies the organization's default
-    seen = len(on.requests)
+    # without --handling: the organization's preselected handling is sent (DFX's default: session)
     plain = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
-    assert "handling" not in plain
-    assert "handling" not in _bodies(on, "POST", "/v1/tasks")[-1]
-    assert ("GET", "/v1/config") not in _since(on, seen)
+    assert plain["handling"] == "session"
+    assert _bodies(on, "POST", "/v1/tasks")[-1]["handling"] == "session"
     assert _row(on, plain["task_id"])["handling"] == "session"
 
 
@@ -201,10 +199,10 @@ def test_task_capture_takes_only_todo(tool: Tool, on: HubFake, account: User) ->
         assert (refused["reason"], refused["allowed"]) == ("handling_invalid", ["todo"])
     assert _written(on, seen) == []
     assert ("GET", "/v1/config") not in _since(on, seen)
-    # without the option a captured task is a to-do all the same, and the answer names nothing
+    # without the option todo is sent all the same while the switch is on
     plain = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]
-    assert "handling" not in plain
-    assert "handling" not in _bodies(on, "POST", "/v1/tasks")[-1]
+    assert plain["handling"] == "todo"
+    assert _bodies(on, "POST", "/v1/tasks")[-1]["handling"] == "todo"
     assert _row(on, plain["task_id"])["handling"] == "todo"
 
 
@@ -232,11 +230,62 @@ def test_task_start_changes_the_handling_before_the_first_prompt(tool: Tool, on:
         "prompt",
     ]
     assert _row(on, task)["handling"] == "orchestrator"
-    # without --handling a to-do starts as one session, and the answer names nothing
+    # without --handling a to-do gets the organization's preselected handling (DFX's default: session)
     other = tool.run("task", "capture", "--wg", wg, "--title", "Another one")[1]["task_id"]
     plain = tool.run("task", "start", "--task", other)[1]
-    assert "handling" not in plain
+    assert plain["handling"] == "session"
+    assert _bodies(on, "PUT", f"/v1/tasks/{other}/handling") == [{"handling": "session"}]
     assert _row(on, other)["handling"] == "session"
+
+
+def test_without_handling_the_organizations_preselection_is_sent(tool: Tool, on: HubFake, account: User) -> None:
+    """The hub applies a role model only to a handling the request names, so the tool preselects as the web's dialog
+    does: the organization's `default_handling`, `session` for `todo`; nothing while it cannot be read or the switch
+    is off; a handling chosen before a start stays."""
+    org = private_org(on, account)
+    wg = default_wg(on, account)
+    assert tool.run("org", "task-handling", "--set", "default_handling=orchestrator")[0] == 0
+    created = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
+    assert (created["handling"], _bodies(on, "POST", "/v1/tasks")[-1]["handling"]) == ("orchestrator", "orchestrator")
+    todo = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]
+    chosen = tool.run("task", "capture", "--wg", wg, "--title", "Chosen")[1]["task_id"]
+    assert tool.run("task", "handling", "--task", chosen, "--handling", "session")[0] == 0
+    assert tool.run("task", "start", "--task", todo)[1]["handling"] == "orchestrator"
+    assert _row(on, todo)["handling"] == "orchestrator"
+    # a handling chosen before the start stays: no PUT, and the answer names none
+    seen = len(on.requests)
+    kept = tool.run("task", "start", "--task", chosen)[1]
+    assert "handling" not in kept
+    assert ("PUT", f"/v1/tasks/{chosen}/handling") not in _since(on, seen)
+    assert _row(on, chosen)["handling"] == "session"
+    # a to-do as the preselection: a task with its prompt is sent as session, a captured one as todo
+    assert tool.run("org", "task-handling", "--set", "default_handling=todo")[0] == 0
+    assert tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]["handling"] == "session"
+    assert tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["handling"] == "todo"
+    # the setting answers 404: nothing is sent
+    path = ("GET", f"/v1/orgs/{org}/task-handling")
+    on.hooks[path] = _answering((404, {"error": "not_found"}))
+    unread = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
+    assert "handling" not in unread
+    assert "handling" not in _bodies(on, "POST", "/v1/tasks")[-1]
+    later = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]
+    assert "handling" not in tool.run("task", "start", "--task", later)[1]
+    # another refusal of the read, or an answer without its form, stands: nothing is created
+    sent = len(_bodies(on, "POST", "/v1/tasks"))
+    on.hooks[path] = _answering((403, {"error": "forbidden"}))
+    assert tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]["hub_error"] == "forbidden"
+    on.hooks[path] = _answering((200, {"settings": None}))
+    assert tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]["reason"] == "response_invalid"
+    assert len(_bodies(on, "POST", "/v1/tasks")) == sent
+    del on.hooks[path]
+    # the switch off: nothing is sent, the setting is not read
+    on.features = {"work_management": True}
+    seen = len(on.requests)
+    off = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
+    captured = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]
+    assert ("handling" in off, "handling" in captured) == (False, False)
+    assert path not in _since(on, seen)
+    assert all("handling" not in body for body in _bodies(on, "POST", "/v1/tasks")[-2:])
 
 
 def test_task_start_is_not_started_when_the_hub_refuses_the_handling(tool: Tool, on: HubFake, account: User) -> None:
