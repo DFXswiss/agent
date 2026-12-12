@@ -139,6 +139,35 @@
         "theme": {
           "$ref": "#/$defs/theme",
           "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
+        },
+        "work_notifications": {
+          "type": "object",
+          "description": "the person's notification preferences per kind of work management (ADR-906 section 9; contracts/changes/WM-16a.md): one key per preference of the hub's notification kinds, true unless the person switched it off. Answered only while the feature work_management is on; absent from an older hub. Closed: a later package adds the property of its kind's key",
+          "properties": {
+            "assigned": {
+              "type": "boolean",
+              "description": "task.assigned"
+            },
+            "status": {
+              "type": "boolean",
+              "description": "task.status"
+            },
+            "changed": {
+              "type": "boolean",
+              "description": "task.changed"
+            },
+            "mentioned": {
+              "type": "boolean",
+              "description": "task.mentioned"
+            }
+          },
+          "required": [
+            "assigned",
+            "status",
+            "changed",
+            "mentioned"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -496,16 +525,41 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "watching": {
+          "type": "boolean",
+          "description": "whether the caller watches the task (ADR-906 section 9; contracts/changes/WM-16a.md)"
         }
       },
       "required": [
         "task_id"
       ],
       "additionalProperties": false
+    },
+    "task_watcher": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "source": {
+          "$ref": "../common.json#/$defs/watch_source"
+        }
+      },
+      "required": [
+        "user_id",
+        "since",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "one open watch of a task (ADR-906 section 9; contracts/changes/WM-16a.md): the person, since when and why"
     },
     "runtime_ms": {
       "anyOf": [
@@ -2132,7 +2186,11 @@
         "subscription.attention",
         "task.reply",
         "skills.failed",
-        "monitor.alert"
+        "monitor.alert",
+        "task.assigned",
+        "task.status",
+        "task.changed",
+        "task.mentioned"
       ]
     },
     "notification_ref": {
@@ -2179,6 +2237,12 @@
           "type": "string",
           "pattern": "^(degraded|stale|wake_cap|cost_cap|recovered)$",
           "description": "monitor.alert (ADR-940 section 7): the event of the monitor of task_id"
+        },
+        {
+          "type": "string",
+          "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?:([a-z][a-z0-9_]{0,62}(,[a-z][a-z0-9_]{0,62}){0,31}|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$",
+          "maxLength": 2100,
+          "description": "the kinds of work management (ADR-906 section 9; contracts/changes/WM-16a.md): <by>:<what>, <by> the person who made the change (empty: no person did - the hub, an agent's session, a rule). task.assigned: <by>: ; task.status and task.changed: <by>:<names of the changed task fields, at most 32, separated by commas>; task.mentioned: <by>:<the event that holds the mention>"
         },
         {
           "type": "null"
@@ -2533,6 +2597,80 @@
             "event"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "additionalProperties": false,
+          "description": "task.assigned (ADR-906 section 9): the person who assigned the task to the recipient, null when no person did"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              }
+            }
+          },
+          "required": [
+            "by",
+            "fields"
+          ],
+          "additionalProperties": false,
+          "description": "task.status, task.changed (ADR-906 section 9): the person who changed the task (null: no person) and the names of the changed task fields, codes of the hub"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "event": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "by",
+            "event"
+          ],
+          "additionalProperties": false,
+          "description": "task.mentioned (ADR-906 section 9): the person who mentioned the recipient and the event that holds the mention (a prompt or a whiteboard entry of the task)"
         },
         {
           "type": "null"

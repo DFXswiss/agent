@@ -88,10 +88,11 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
                 "readers": found.call("GET", f"/v1/workgroups/{wg}/tasks")["readers"],
             }
 
-        # the two task answers carry the per-reader object of a hub that has the feature on
+        # the two task answers carry the per-reader object of a hub that has the feature on (`watching`: Ada created
+        # the task and watches it from then on, ADR-906 section 9)
         assert work.command(read)(account, None, None) == {
-            "reader": {"task_id": task},
-            "readers": [{"task_id": task}],
+            "reader": {"task_id": task, "watching": True},
+            "readers": [{"task_id": task, "watching": True}],
         }
 
         # on, a `404` is what the hub says - a path no route serves, with and without a query - never the switch

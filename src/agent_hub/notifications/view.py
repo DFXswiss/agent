@@ -25,6 +25,10 @@ values and split nothing themselves.
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 | `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
 
+The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
+`agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
+such a kind names its task and opens it (`task`). The first four are those of `agent_hub.watchers.notification_kinds`.
+
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
@@ -46,6 +50,7 @@ from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import is_uuid7
+from agent_hub.notifications import kinds
 from agent_hub.outbox.bodies import ModelAccessKind
 
 Detail = dict[str, Any]
@@ -215,7 +220,10 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
 def detail(kind: str, ref: str | None) -> Detail | None:
     """The structured detail of a row (module docstring); null for a `ref` of another form or an unknown kind."""
     split = DETAILS.get(kind)
-    return None if split is None else split(ref)
+    if split is None:
+        registered = kinds.registered().get(kind)
+        return None if registered is None else registered.detail(ref)
+    return split(ref)
 
 
 def _text(value: UUID | None) -> str | None:
@@ -281,6 +289,7 @@ def _org_target(kind: str, org: str, wg: str | None, task: str | None, ref: str 
         # view (the org's home)
         found = _attention(ref)
         return _task_or_org(org, task if found is not None and found["reason"] == ASSIGNED[1] else None)
-    if kind in TASK_KINDS:
+    if kind in TASK_KINDS or kind in kinds.registered():
+        # a kind of work management tells of one task and opens it (ADR-906 section 9)
         return _task_or_org(org, task)
     return {"kind": ORG_PAGES.get(kind, "org"), "org": org}

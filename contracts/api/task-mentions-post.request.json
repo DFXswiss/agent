@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-mentions-post.request.json",
+  "title": "POST /v1/tasks/{task}/mentions request",
+  "description": "Body of POST /v1/tasks/{task}/mentions (ADR-906 section 9): the client that stored a text of the task names whom it mentions. event_id is an event of this task the caller wrote - a prompt, or a whiteboard entry or edit of the task level - 400 request_invalid at /event_id otherwise.",
+  "type": "object",
+  "properties": {
+    "event_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "user_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "event_id",
+    "user_ids"
+  ],
+  "additionalProperties": false
+}

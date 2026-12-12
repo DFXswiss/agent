@@ -1085,6 +1085,96 @@ and, for the sentence of each of those kinds, by the web package of its data): r
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
 
+#### Built by WM-16a
+
+Work package WM-16a built watchers, the notification mechanism with the kinds of its own data, and mentions – the hub
+with its contracts, its migration and the agent tool's side. The contracts are `contracts/changes/WM-16a.md`; the
+routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §4.6 (the five routes) and §4.9
+("Notifications of work management"); the tables are 02-data-model.md §2.1 (`user_settings`), §2.4 (`task_watcher`,
+`task_mention`) and §2.6 (`notification`). What it settled beyond the decision above:
+
+- **Watchers** (`hub.task_watcher`, `agent_hub.watchers.store`). Routes: `PUT` / `DELETE /v1/tasks/{task}/watch`
+  (`task:read`, the caller's own watch), `GET /v1/tasks/{task}/watchers` (`task:read`, paged, with the hub's
+  `total`), `POST /v1/tasks/{task}/watchers` (`task:write`, another person). The creator, each assignee and each
+  mentioned person watch from that moment, written in the transaction and with the actor of the act that caused it:
+  a task captured by a person (`POST /v1/tasks`, also an import), a task a session captured for another person
+  (`person.request`, ADR-351: its owner as the creator, the person as the assignee, nobody told `task.assigned` beside
+  `task.attention`), a change of the person (`PUT /v1/tasks/{task}/fields`) and a mention. A person who stopped watching a task is not added again by an automatic source; watching again by choice lifts
+  that. *Why:* otherwise a person could not leave a task they stay assigned to or keep being mentioned in. At most
+  200 open watches per task (invariant 8): one more by choice is `413 quota_exceeded`, an automatic one is left out,
+  so no act fails for it. Whether the caller watches is `watching` of the per-reader object (section 11).
+- **Who watches and who is told is an active member with access to the task's workgroup.** A support person, who
+  reads a released workgroup without being a member, neither watches nor is told (invariant 16: nothing is released
+  to such a reader for work management). The list, its count and every notification take a watcher only while that
+  person reads the task (invariant 2); the watch stays open and counts again when the access returns.
+- **The mechanism** (`agent_hub.notifications.kinds`, `agent_hub.notifications.work`). A kind is an entry of the
+  registry `agent_hub/<area>/notification_kinds.py:KINDS`: its preference key, the split of its content-free
+  reference into the `detail` of the API, whether it collapses while unread, and its feature. `notify` writes the rows
+  of one kind about one task for the recipients its caller names and keeps the rules for every kind: never the acting
+  person, only a recipient who reads the task, not against the recipient's preference, a collapsing kind not while an
+  unread row of it about the task exists, once per recipient, kind, task, reference and time, and nothing while the
+  kind's feature is off (invariant 10). A row of a registered kind names its task and opens it.
+- **The kinds of this package's data:** `task.assigned` (to the person a task was assigned to), `task.status` and
+  `task.changed` (to the watchers), `task.mentioned`. Their reference is `<by>:<what>` – the acting person, empty
+  when no person acted (the hub itself, an agent's session, a rule), then the names of the changed fields or the event
+  that holds the mention. *An agent's session and the hub are no person:* such a change leaves nobody out.
+- **What tells the watchers is read from the registry of task fields** (section 11): `TaskField.notifies`, and
+  `TaskField.notify_kind` for the kind (none: `task.changed`; a field that holds a status names `task.status`). The
+  write of the fields compares the stored values before and after it, so the package of a field – WM-02 for its
+  status field, each later package for its columns – marks its entry and changes nothing in the watchers' code. The
+  four fields of the base are marked. The hub's own status moves tell the watchers too: the move to `inProgress` when
+  an agent starts on a prompt, and every close, whichever route, job or agent closed the task. A change of WM-02's
+  own status `status_id` through `PUT /v1/tasks/{task}/fields` is a status change and tells `task.status`, also a move
+  within one category, while a change of `resolution_id` alone tells `task.changed`; the moves of a status that goes
+  or of a topic given another workflow (section 1), by the request or by the job `workflows.moves`, tell no watcher:
+  they are an administrative repoint of up to 2000 tasks per step, audited per task, not a status change of a person.
+- **Nobody is notified twice.** One write tells a person once (the new assignee `task.assigned`, every other watcher
+  one row with every changed field). Beside the existing kinds: a person a write makes the one the task waits for is
+  told by `task.attention` alone (ADR-351); the owner and the assignee of a task assigned to another person hear of
+  its close by `task.reply` and get no `task.status` for it; a mention in a whiteboard entry that already reached the
+  person as `whiteboard.entry` or `task.reply` tells nothing more, while an edit of the entry tells a person it newly
+  mentions once and not one an earlier event of the entry mentioned already; a write that closes a task - the state
+  after the write decides, not the value of one field - tells of the close and not of an assignment in the same
+  write. The existing kinds and their rules are unchanged.
+- **Preferences** are one switch per preference key of the registered kinds (`assigned`, `status`, `changed`,
+  `mentioned`), stored in `hub.user_settings.work_notifications` and read and written with the person's settings
+  (`GET /v1/me`, `PUT /v1/me/settings`, the existing route of section 13); a key the person never set is on.
+- **Mentions** (`hub.task_mention`, `agent_hub.watchers.mentions`): `POST /v1/tasks/{task}/mentions`
+  `{event_id, user_ids}` (`task:write`, 1 to 20 people) for a text the caller wrote – a prompt, or a whiteboard entry
+  or edit of the task level. A named person who reads the task is stored once per event, watches the task and is told
+  once; one who does not is answered as skipped and gets nothing. In the sealed text a mention is written
+  `@[<name>](user:<user id>)`, the form both clients read; rendering it and the picker are WM-17's.
+- **The agent tool** (`agent_platform.watchers`): `task watch`, `task unwatch`, `task watchers [--add]`,
+  `task mention --event | --text`, `notifications settings [--set KEY=on|off]`.
+- **How a later package adds its kind** (WM-07 a sprint's start and end, WM-09 a due day, WM-14 an offer and a
+  rule's notice; the package list, section 4): it adds `notification_kinds.py` to its area with its kind and
+  preference key, calls `notify` with the recipients its data names (`actor` None for a job or a rule), and enters the
+  kind in the contracts as `contracts/changes/WM-16a.md` says. The database check of `hub.notification.kind` admits
+  the kinds of this section already – `task.due`, `sprint.state`, `task.agent_offer`, `automation.notice` beside the
+  four above – so that no such package rewrites the check from its own base and drops another package's kind; a
+  package that needs another name writes the migration for it. For the same reason the migration of this package
+  writes no list of its own base: it reads the kinds the check admits in the database it runs on and adds its eight,
+  so a kind that a migration of another change admitted before it stays. A migration that still replaces the check
+  with a fixed list and runs after this one must name these eight kinds in its list. The web client's sentence of each kind and the
+  preferences page are WM-17's and the web package's of the data (the package list, section 4); until then a client
+  shows these kinds as it shows any kind it does not know.
+- **The watchers in the query language** (section 6; the row "WM-16a / WM-10" of the package list's section 3):
+  the list function `watchedBy(user)`, registered through WM-10's extension points without a change to the query
+  core - `agent_hub/watchers/query_fields.py:FUNCTIONS`, its row in `contracts/query/fields.json` and in
+  `FUNCTIONS` of `agent_platform.queryplan`. Its argument is a person: a user ID, or `currentUser()` for the reader.
+  It answers the tasks of the person's open watches, a task only while the person reads its workgroup - the rule of
+  the watcher list -, and stands after `IN` and `NOT IN` of `task`; the rows carry no watches, so a client part that
+  holds it is `not_evaluable`. *Whose watching may be asked:* anybody's, because the clause only ever selects among
+  the tasks of the request, which the caller reads, and over those it tells no more than the watcher list of each
+  of them (invariant 2): an unknown user, a user of another organization and a member without watches select the
+  same nothing. Unlike `linkedTasks`, whose argument names a task, it asks for no list of the workgroups the caller
+  reads, so a support person gets what the watcher lists of the released tasks tell that person. Its sub-select
+  names no task of the row and is run once per request. No field of the reader's own watching is registered:
+  `task IN watchedBy(currentUser())` asks the same, a field of it would need a boolean kind the query core does not
+  have, and the per-reader object carries `watching` for every task of an answer.
+- **Not built here, with the owner named by the package list:** the action of a rule that adds a watcher is WM-14's,
+  which calls `agent_hub.watchers.store.add` with the source `rule`.
+
 ### 10. Navigation and visual design
 
 **Decision.** Layout and flow are those a Jira user knows; brand, name, logo, icons, font and artwork of Atlassian

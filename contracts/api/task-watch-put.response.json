@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-watch-put.response.json",
+  "title": "PUT /v1/tasks/{task}/watch response",
+  "description": "The caller watches the task (ADR-906 section 9); a repeated request changes nothing. A task the caller cannot read is 404 not_found, like an unknown one; a caller who is no member with access to the task's workgroup (a support person) is 403 forbidden; the 201st open watch of a task is 413 quota_exceeded with detail.quota {scope: task, limit, used}.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "watching": {
+      "const": true
+    }
+  },
+  "required": [
+    "task_id",
+    "watching"
+  ],
+  "additionalProperties": false
+}

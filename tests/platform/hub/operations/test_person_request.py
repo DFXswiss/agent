@@ -15,7 +15,7 @@ import pytest
 from agent_hub.notifications import pings, signals
 from agent_hub.stream import publish
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.conftest import HubHarness, switched_off
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -248,3 +248,62 @@ def test_the_task_id_of_a_refused_request_stays_in_the_sessions_workgroup(ops: O
     own = scene.wg_event(scene.writer, "task.meta", task=task, scope_id=scene.wg, wg=scene.wg)
     response = scene.writer.browser.post("/v1/tasks", json={"task_id": task, "wg_id": scene.wg, "events": [own]})
     assert response.status_code == 200, response.text
+
+
+WORK_KINDS = ("task.assigned", "task.status", "task.changed", "task.mentioned")
+
+
+def _watches(ops: Ops, task: str) -> list[tuple[str, str]]:
+    rows = ops.desk.rows(
+        "SELECT user_id::text, source FROM hub.task_watcher WHERE task_id = %s AND ended_at IS NULL ORDER BY source",
+        task,
+    )
+    return [(row[0], row[1]) for row in rows]
+
+
+def _work(actor: Actor) -> list[tuple[str, Any]]:
+    signals.wait()
+    rows = actor.browser.get("/v1/notifications").json()["notifications"]
+    return [(row["kind"], row["detail"]) for row in reversed(rows) if row["kind"] in WORK_KINDS]
+
+
+def test_the_owner_and_the_person_watch_a_requested_task(ops: Ops, bound: None) -> None:
+    """ADR-906 section 9: the creator and each assignee watch a task from that moment - also one a session captured
+    with `person.request`, with the session as the actor. The person hears of it by `task.attention` alone, and each
+    later change tells the other one."""
+    scene = ops.scene
+    owner, person = scene.writer, scene.admin
+    _asking, session = ops.session()
+    task = _ask(ops, session, person.id)[1]
+    assert _watches(ops, task) == [(person.id, "assignee"), (owner.id, "creator")]
+    audited = ops.desk.rows(
+        "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'task.watch' AND task_id = %s"
+        " ORDER BY seq",
+        task,
+    )
+    assert audited == [
+        ("main_agent", session, {"user_id": owner.id, "source": "creator"}),
+        ("main_agent", session, {"user_id": person.id, "source": "assignee"}),
+    ]
+    assert [note["task_id"] for note in _notes(person, "task.attention")] == [task]
+    assert _work(person) == []
+    ops.hub.clock.advance(1)
+    changed = owner.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"})
+    assert changed.status_code == 200, changed.text
+    assert _work(person) == [("task.changed", {"by": owner.id, "fields": ["urgency"]})]
+    ops.hub.clock.advance(1)
+    moved = person.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
+    assert moved.status_code == 200, moved.text
+    assert _work(owner) == [("task.status", {"by": person.id, "fields": ["status"]})]
+
+
+@switched_off
+def test_switched_off_a_requested_task_has_no_watchers(ops: Ops, bound: None) -> None:
+    scene = ops.scene
+    _asking, session = ops.session()
+    task = _ask(ops, session, scene.admin.id)[1]
+    assert _watches(ops, task) == []
+    changed = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"})
+    assert changed.status_code == 200, changed.text
+    assert _work(scene.admin) == []
+    assert [note["task_id"] for note in _notes(scene.admin, "task.attention")] == [task]

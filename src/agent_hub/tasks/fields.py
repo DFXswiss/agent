@@ -21,8 +21,10 @@ edited): an area registers the fields of its columns as `agent_hub/<area>/task_f
 field's name - its key in the request and its column of `hub.task` - to a `TaskField`. The four fields above are the
 entries of the tasks area (`agent_hub.tasks.task_fields`). An entry names the JSON types of its value and its form
 check (`parse`), its check against the stored data under the task's row lock (`check`), its value in the audit row
-`task.fields` (`audit`), whether a change of it notifies the task's watchers (`notifies`), what a move of the task to
-another topic does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`).
+`task.fields` (`audit`), whether a change of it notifies the task's watchers and with which kind (`notifies`,
+`notify_kind`; while `work_management` is on, `put_fields` compares the stored values before and after its write and
+hands the difference to `agent_hub.watchers.changes`, ADR-906 section 9), what a move of the task to another topic
+does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`).
 An entry may also say that it is written after the status change of its request (`after_status`): the two fields of
 the workflows area, `status_id` and `resolution_id` (ADR-906 section 1, `agent_hub.workflows.task_fields`), which the
 trigger of the task's row judges against its category. With them `status` is the category of a task's status: while
@@ -104,7 +106,10 @@ class TaskField:
     audit: Callable[[Any], Any] = audit_text
     """The value in the detail of the audit row `task.fields`: codes, IDs and numbers only, never a text."""
     notifies: bool = False
-    """A change of the field notifies the task's watchers (ADR-906 section 9; WM-16a settles the kind)."""
+    """A change of the field notifies the task's watchers (ADR-906 section 9, `agent_hub.watchers.changes`)."""
+    notify_kind: str | None = None
+    """The notification kind that tells the watchers of a change of the field; None: the general kind
+    `task.changed`. A field that holds a status names `task.status` (`agent_hub.watchers.notification_kinds`)."""
     topic_move: Callable[[Connection, TaskRow, UUID | None], Any] | None = None
     """The field's value after a move of the task to another topic (or to none) that does not name the field itself;
     None: a move leaves the field as it is."""
@@ -310,13 +315,18 @@ def put_fields(
 ) -> tuple[dict[str, Any], Effects]:
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
     from agent_hub.tasks.service import task_for_write  # noqa: PLC0415 - the service imports this module
+    from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
 
     now = context.clock()
     effects = Effects()
+    switches = context.config.features
     with context.pool.connection() as connection, connection.transaction():
         task = task_for_write(connection, user, task_id)
-        on = context.config.features.enabled(WORK_MANAGEMENT)
+        before = watched.snapshot(connection, switches, task_id)
+        on = switches.enabled(WORK_MANAGEMENT)
         update(connection, task, changes, now=now, actor=Actor("user", user), effects=effects, workflows=on)
+        # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)
+        watched.changed(connection, switches, task, before, user=user, now=now, effects=effects)
         body = {"task": rows.task_json(connection, task_id)}
     return body, effects
 

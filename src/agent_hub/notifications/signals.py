@@ -66,6 +66,12 @@ def _queue(work: Work) -> None:
         _pending.append(_worker.submit(run, work))
 
 
+def queue(work: Work) -> None:
+    """Queue a piece of after-commit notification work of another area on this worker, with the bound context (the
+    watchers of ADR-906 section 9, `agent_hub.watchers.signals`): it runs after the work queued before it."""
+    _queue(work)
+
+
 def wait() -> None:
     """Wait until every queued piece of work has run."""
     while _pending:

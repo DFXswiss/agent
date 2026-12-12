@@ -5,7 +5,8 @@
 feature that is off in the hub's environment are left out, `agent_hub.http.routing.served_routes`), the web build as
 the last routes (`agent_hub.static_routes`), the key resolvers of the signature gate (`<area>/keys.py:RESOLVERS`), the
 jobs (`<area>/jobs.py:JOBS`), the signal subscribers (`<area>/signals.py:SUBSCRIBERS`), the task fields
-(`<area>/task_fields.py:FIELDS`) and the fields of the per-reader object (`<area>/task_reader.py:FIELDS`). The
+(`<area>/task_fields.py:FIELDS`), the fields of the per-reader object (`<area>/task_reader.py:FIELDS`) and the
+notification kinds of work management (`<area>/notification_kinds.py:KINDS`). The
 middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/…` (API), `/assets/…` and the SPA routes
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
@@ -42,6 +43,8 @@ from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.notifications import kinds as notification_kinds
+from agent_hub.notifications import preferences
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
@@ -80,6 +83,26 @@ def collect_routes(routers: Iterable[tuple[str, Any]]) -> list[BaseRoute]:
     return routes
 
 
+def _configure_registries(config: HubConfig) -> None:
+    """The registries the routes read on first use, discovered at the build of the app (`create_app`), so that no
+    request imports their modules on the event loop (a broken registration stops the start instead of failing a
+    request), and the parts of them that follow the hub's feature switches."""
+    task_fields.configure()
+    task_reader.configure()
+    notification_kinds.configure()
+    # `work_notifications` is a field of a settings body only while a preference key exists here (ADR-906 section 11)
+    preferences.configure(config.features)
+    task_query.configure()
+    transition_conditions.configure()
+    # the list of zone names is read from the zone database once (a walk of its directory): here, so that the
+    # first request that names `tz` does not read it on the event loop
+    task_days.zone_names()
+    # a task row carries the fields of work management only while this hub serves the feature (ADR-906 section 11)
+    session_rows.bind(config.features)
+    # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
+    event_store.configure(config.features.off_kinds())
+
+
 def create_app(
     config: HubConfig,
     *,
@@ -98,19 +121,7 @@ def create_app(
     # every router is checked (declaration, duplicates); the routes of a feature that is off here are then left out
     routes = served_routes(collect_routes(discovered_routers() if routers is None else routers), config.features)
     signals.configure()
-    # the registries the routes read on first use are discovered here, at the build of the app, so that no request
-    # imports their modules on the event loop (a broken registration stops the start instead of failing a request)
-    task_fields.configure()
-    task_reader.configure()
-    task_query.configure()
-    transition_conditions.configure()
-    # the list of zone names is read from the zone database once (a walk of its directory): here, so that the
-    # first request that names `tz` does not read it on the event loop
-    task_days.zone_names()
-    # a task row carries the fields of work management only while this hub serves the feature (ADR-906 section 11)
-    session_rows.bind(config.features)
-    # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
-    event_store.configure(config.features.off_kinds())
+    _configure_registries(config)
     signer = config.signer()
 
     @asynccontextmanager

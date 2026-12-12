@@ -1158,6 +1158,22 @@
       "group": "task"
     },
     {
+      "action": "task.watch",
+      "group": "task"
+    },
+    {
+      "action": "task.unwatch",
+      "group": "task"
+    },
+    {
+      "action": "task.mention",
+      "group": "task"
+    },
+    {
+      "action": "read.task.watchers",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },

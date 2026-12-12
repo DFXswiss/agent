@@ -126,8 +126,13 @@ def test_the_four_ticket_fields_are_the_first_entries() -> None:
     assert fields.registered() is found
     for entry in task_fields.FIELDS.values():
         assert entry.after_status is False
-        assert (entry.feature, entry.notifies, entry.topic_move, entry.types) == (None, False, None, (str,))
+        # a change of each tells the task's watchers (ADR-906 section 9; tests/platform/hub/watchers/test_changes.py)
+        assert (entry.feature, entry.notifies, entry.topic_move, entry.types) == (None, True, None, (str,))
         assert entry.audit is fields.audit_text
+    assert {name: entry.notify_kind for name, entry in found.items() if entry.notify_kind} == {
+        "status": "task.status",
+        "status_id": "task.status",
+    }
     assert (found["status"].check, found["urgency"].check) == (None, None)
 
 
