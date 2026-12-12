@@ -888,6 +888,28 @@ def test_an_interrupted_telegram_send_is_not_retried(rig: Rig) -> None:
     run(rig, body)
 
 
+@pytest.mark.parametrize("op_type", ["mail.send", "mail.draft"])
+def test_an_interrupted_mail_write_is_not_retryable_and_says_what_to_check(rig: Rig, op_type: str) -> None:
+    """ADR-904 stage S2a: the daemon may have stopped after the mail left the device (or while the hub held it) or the
+    draft reached the mailbox, so a retry could send or draft it twice; the answer says what to check first."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', type = %s WHERE id = %s", (op_type, op_id)
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", False)
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == pipeline_module.INTERRUPTED_TEXTS[op_type]
+
+    run(rig, body)
+
+
 def test_wg_scope_of_the_result_event(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, _ = await comment_kit(env)

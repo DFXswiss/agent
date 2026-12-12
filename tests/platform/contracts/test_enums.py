@@ -152,6 +152,7 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
+    " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -217,6 +218,8 @@ DECIDED_AUDIT = (
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
+# ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
+ADR904_S2C_AUDIT = "mailbox.use"
 # ADR-798 addendum 1: a platform operator creates or ends a GitHub webhook of a GitHub owner
 ADR798_WEBHOOKS_AUDIT = "github_hook.create github_hook.retire"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""
@@ -308,6 +311,9 @@ seeing, the web request."""
 ADR904_S1C_AUDIT = "vault.vm"
 """ADR-904 stage S1c (contracts/changes/ADR-904.md): the owner's release of a vault item into the VMs of a task."""
 ADR904_S1D_AUDIT = "vault.confirm vault.ssh"
+ADR904_S2A_AUDIT = "mail.write mail.settings mail.use mail.confirm"
+"""ADR-904 stage S2a (contracts/changes/ADR-904.md): drafting, sending and labelling mail in a released mailbox, the
+owner's settings of it, the hub's decision on each use and the owner's confirmation of a held send."""
 """ADR-904 stage S1d (contracts/changes/ADR-904.md): the owner's confirmation of a session for SSH forwarding and the
 forwarding of an SSH key into a work VM job."""
 ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
@@ -350,6 +356,7 @@ SPEC_EVENT_MATRIX = [
     ("topic.fields", "org", "user", "org_member"),
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
+    ("filter.profile", "org", "user", "org_member"),  # ADR-906 section 6 (contracts/changes/WM-10.md)
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -408,6 +415,7 @@ SPEC_EVENT_KINDS = (
     " rules.org rules.workgroup"  # ADR-478 section 2
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
+    " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
 )
 
 

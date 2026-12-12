@@ -45,6 +45,7 @@ export const VIEW_PATTERNS = {
     '/subscriptions',
     '/subscriptions/all',
     '/subscriptions/usage',
+    '/subscriptions/usage/people',
     '/subscriptions/usage/all',
     '/subscriptions/usage/:subscription',
     '/subscriptions/manage',

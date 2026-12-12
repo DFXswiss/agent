@@ -4868,6 +4868,19 @@
           "user"
         ],
         "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "filter.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
           "ref": "entry",
           "task": "empty",
           "wg": "empty"

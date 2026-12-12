@@ -1,0 +1,32 @@
+// The event kinds of a feature in the web client (ADR-906 section 11 and section 12, invariant 10). The hub refuses
+// a read that names a kind of a feature that is off in its environment exactly like a read that names a kind it does
+// not have (`400 request_invalid`, `agent_hub.events.routes.parse_kinds`). So the client names such a kind in the
+// `kinds` of a read only while the hub publishes the feature as on (`core/work/features.ts`): off, absent from the
+// hub's configuration (an older hub) or before the configuration is read, the kind is left out.
+//
+// `KIND_FEATURES` is the one place of the web client that gives a kind its feature. It mirrors `KIND_FEATURES` of
+// `agent_hub.features` through `contracts/vectors/features/kinds.json`, which both are tested against; the package
+// whose scope names a sealed event kind adds its row in both.
+//
+// Who must ask: every read that names a list of kinds which can hold a kind of a feature - today the pull after
+// `resync` (`core/net/live.ts`, every non-bulk kind). A read of one feature's own kinds is sent only by code of that
+// feature, which runs only while the feature is on (`core/work/features.ts`); a test keeps every other module of the
+// client from naming such a kind (`tests/core/work/kinds.test.ts`).
+import type { PlatformConfig } from '../config/check';
+import { featureOn, WORK_MANAGEMENT } from './features';
+
+/** The sealed event kinds that belong to a feature: the kind and its feature. */
+export const KIND_FEATURES: Readonly<Record<string, string>> = {
+  // a saved filter (ADR-906 section 6)
+  'filter.profile': WORK_MANAGEMENT,
+};
+
+/** Whether the hub with this configuration takes and answers events of `kind`. */
+export function kindServed(config: PlatformConfig | null, kind: string): boolean {
+  return !Object.hasOwn(KIND_FEATURES, kind) || featureOn(config, KIND_FEATURES[kind]!);
+}
+
+/** `kinds` without the kinds of a feature the hub with this configuration has switched off, in the same order. */
+export function servedKinds(config: PlatformConfig | null, kinds: readonly string[]): string[] {
+  return kinds.filter((kind) => kindServed(config, kind));
+}

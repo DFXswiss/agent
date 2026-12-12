@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mailbox.use.json",
+  "title": "audit detail mailbox.use",
+  "description": "detail of audit rows with action mailbox.use: a device asked whether it may use the provider sign-in of a mailbox for the mail.find operation operation_id (ADR-904 stage S2c; the mailbox is target_id, target_kind credential, the device device_id): result ok, or denied; never content. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "operation_id"
+  ],
+  "additionalProperties": false
+}

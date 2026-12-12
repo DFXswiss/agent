@@ -15,7 +15,7 @@ subscriptions, the three levels with every (i) are its full list `/subscriptions
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §5 - every member of a workspace sees
 the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category;
 amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) section 8): §3 and §3c - on
-`/subscriptions` the two charts stand open directly below the figures (side by side on a wide screen), up to three
+`/subscriptions` the two charts stand open directly below the figures (one below the other in the full width, ADR-796 section 8 point 6), up to three
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 
@@ -280,12 +280,12 @@ subscriptions of the operator, records measured by the central executor, and end
      there dashed and as steps (the value holds until the next reset, then jumps), with a dot where it first reaches
      100 %. A switch "Preview" ("Vorschau"; until 2026-12-07 "Preview as long as the range", "Vorschau gleich lang wie
      der Zeitraum"; until 2026-12-04 "Preview next 7 days") next to the range switch, on by default; off, the chart is
-     exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now" is the recovery
+     exactly the chart of §3c. While it is on, one sentence behind the (i) beside the title of the chart (above it until 2026-12-11) says that right of "now" is the recovery
      without further use and that every step is the reset of a window or a release; below the chart, per line, when it
      reaches 50 %, 75 % and 100 % free within the next 7 days, whatever the range – the time and the time to it as the
      page writes a release (`formatClock`: the time of day, with the date when it is not today – "from 12/06/2026 13:00
      (in 3 days 18 hr)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
-     without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
+     without a figure has none. The legend names every line once; the tooltip and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
      draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
      dot at 100 %), labelled with each line's value at now (the figure the list shows, never an older or a foreseen

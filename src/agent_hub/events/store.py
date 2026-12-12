@@ -327,6 +327,7 @@ def _check(
         session_device=device,
         excluded=excluded,
         support=roster,
+        off=switched_off(),
     )
     if header["kind"] == CI_CHECK:
         ci_run_binding(connection, header)
@@ -489,6 +490,38 @@ def _recheck(connection: Connection, item: _Checked) -> StoredEvent | None:
     return _replayed(item.header, item.event, found[1], found[2])
 
 
+_state: dict[str, frozenset[str]] = {}
+
+
+def configure(off_kinds: frozenset[str] = frozenset()) -> None:
+    """Set the event kinds this hub process does not take: the kinds of a feature that is off in its environment
+    (`agent_hub.features.Switches.off_kinds`; ADR-906 section 12, invariant 10). The app sets them when it is built
+    (`agent_hub.app.create_app`), for every way into `hub.event` at once; code that runs without an app takes every
+    kind of the matrix. An event of such a kind is refused like a kind the matrix does not have
+    (`kind_not_allowed`) - by rule E3 itself, so in the same place of the checks and with the same answer for every
+    caller, a writer of the scope or not -, before anything is stored or replayed; stored events of the kind stay as
+    they are.
+
+    The gate is one per process, like the registry of the task fields (`agent_hub.tasks.fields.configure`): a second
+    app built in the same process replaces the first one's gate. A hub process runs one app; tests that build apps of
+    both switch states set the gate for the app they ask (the fixture of `tests/platform/hub/conftest.py` builds one
+    app per test)."""
+    _state["off_kinds"] = off_kinds
+
+
+def switched_off() -> frozenset[str]:
+    """The event kinds this hub process does not take (`configure`)."""
+    return _state.get("off_kinds", frozenset())
+
+
+def served(kinds: frozenset[str]) -> frozenset[str]:
+    """`kinds` without those of a feature that is off here: the kinds a request may name. Every route that takes
+    the name of an event kind from a request checks it against this - the scope reads
+    (`agent_hub.events.routes.parse_kinds`) and the device pull (`agent_hub.device.pull.check_kinds`) -, so a kind
+    of a switched-off feature is answered there exactly like a name that is no kind."""
+    return kinds - switched_off()
+
+
 def append_events(
     connection: Connection,
     events: Sequence[object],
@@ -536,7 +569,9 @@ def append_events(
                 check_replay(earlier, event)
                 results.append((True, position))
                 continue
-            found = stored_event(connection, event_id)
+            # a kind of a switched-off feature is refused by E3 (`_check`), in the place and for every caller as a
+            # kind the matrix does not have - which has no stored event, so none of such a kind is replayed either
+            found = None if header["kind"] in switched_off() else stored_event(connection, event_id)
             if found is not None and check_replay(found[0], event):
                 results.append(_replayed(header, cast(dict[str, Any], event), found[1], found[2]))
                 continue

@@ -343,22 +343,45 @@ def test_an_installation_token_reads_only_with_its_read_permissions(gh: Any) -> 
     assert fetched.status == 404  # a Git fetch needs `contents` too
 
 
-def test_a_pull_request_reads_with_pull_requests_or_contents_and_an_issue_with_issues_only(gh: Any) -> None:
-    """GitHub's "Permissions required for GitHub Apps": `GET /pulls/{n}` takes pull requests or contents read, `GET
-    /issues/{n}` issues read alone (also for a pull request's number)."""
+def test_a_pull_request_reads_with_pull_requests_and_an_issue_with_issues(gh: Any) -> None:
+    """As GitHub enforces it on a private repository: `GET /pulls/{n}` needs pull requests read (GitHub refused it to a
+    token with contents alone, although its list names contents as well); `GET /issues/{n}` needs issues read for an
+    issue and pull requests read for a pull request's number (GitHub refused issues alone there)."""
     token = token_of(gh)
     number = gh.api(
         "POST", f"/repos/{REPO}/pulls", {"title": "Change", "head": "feature", "base": "main"}, token=token
     ).json()["number"]
+    other = gh.api("POST", f"/repos/{REPO}/issues", {"title": "A bug"}, token=token).json()["number"]
     pulls = token_of(gh, {"permissions": {"pull_requests": "read"}})
     contents = token_of(gh, {"permissions": {"contents": "read"}})
     issues = token_of(gh, {"permissions": {"issues": "read"}})
     assert gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=pulls).status == 200
-    assert gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=contents).status == 200
+    refused = gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=contents)
+    assert (refused.status, refused.json()["message"]) == (403, "Resource not accessible by integration")
     assert gh.api("GET", f"/repos/{REPO}/pulls/{number}", token=issues).status == 403
-    assert gh.api("GET", f"/repos/{REPO}/issues/{number}", token=issues).status == 200
-    assert gh.api("GET", f"/repos/{REPO}/issues/{number}", token=pulls).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/issues/{number}", token=pulls).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/issues/{number}", token=issues).status == 403
+    assert gh.api("GET", f"/repos/{REPO}/issues/{other}", token=issues).status == 200
+    assert gh.api("GET", f"/repos/{REPO}/issues/{other}", token=pulls).status == 403
     assert gh.api("GET", f"/repos/{REPO}/pulls/{number}/files", token=contents).status == 403
+
+
+def test_a_draft_change_needs_pull_requests_and_contents_write(gh: Any) -> None:
+    """GitHub answers the draft mutations `FORBIDDEN` to an installation token without `contents: write`, also when it
+    holds `pull_requests: write` (ready for review of a pull request of the App)."""
+    token = token_of(gh)
+    opened = {"title": "Change", "head": "feature", "base": "main", "draft": True}
+    pull = gh.api("POST", f"/repos/{REPO}/pulls", opened, token=token).json()
+    mutation = "markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } }"
+    ready = {"query": f"mutation($id: ID!) {{ {mutation} }}", "variables": {"id": pull["node_id"]}}
+    pulls_only = token_of(gh, {"permissions": {"pull_requests": "write", "contents": "read"}})
+    refused = gh.api("POST", "/graphql", ready, token=pulls_only).json()["errors"][0]
+    assert (refused["type"], refused["message"]) == ("FORBIDDEN", "Resource not accessible by integration")
+    contents_only = token_of(gh, {"permissions": {"contents": "write"}})
+    assert gh.api("POST", "/graphql", ready, token=contents_only).json()["errors"][0]["type"] == "FORBIDDEN"
+    both = token_of(gh, {"permissions": {"pull_requests": "write", "contents": "write"}})
+    done = gh.api("POST", "/graphql", ready, token=both).json()
+    assert done["data"]["markPullRequestReadyForReview"]["pullRequest"]["isDraft"] is False
 
 
 def test_a_commit_of_the_app_without_author_is_signed_by_github_and_with_one_unsigned(gh: Any) -> None:

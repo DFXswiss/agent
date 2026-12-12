@@ -47,12 +47,11 @@ from psycopg.types.json import Jsonb
 from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto import credential as credential_format
-from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.orgs import audit
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
-from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "claude_subscription"
@@ -240,22 +239,7 @@ async def opened(context: Any, found: Subscription) -> AsyncIterator[dict[str, A
 
 async def seal(context: Any, owner: str, record_id: str, version: int, body: Mapping[str, object]) -> dict[str, Any]:
     """`body` sealed as version `version + 1` under the newest `CK` epoch this device holds (author this device)."""
-    sync, identity = cache._sync(context), context.identity
-    epoch = await cache.newest_epoch(context, owner)
-    if epoch is None:
-        raise CredentialUnavailable("key_missing")
-    key = await cache._key(context, owner, epoch)
-    header = credential_format.new_header(
-        id=record_id,
-        owner=owner,
-        kind=KIND,
-        version=version + 1,
-        epoch=epoch,
-        author=identity.device.device_id,
-        ts=time_text(sync.wall()),
-    )
-    record = credential_format.seal_credential(key, header, body_json(dict(body)), identity.keys.signing_key())
-    return cast(dict[str, Any], record)
+    return await cache.seal(context, owner, KIND, record_id, version=version, body=body)
 
 
 async def _put(

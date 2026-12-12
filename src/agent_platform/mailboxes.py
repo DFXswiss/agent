@@ -23,7 +23,25 @@ workgroup with the operation `mail.find`.
   Every write sends the plaintext mirror `use {wgs}` of the release it sealed (`{wgs: []}` when none; the sealed body
   then has no `use`).
 - `mailbox check`: the device request `mailbox.check` with the opened body (`{mailbox}`); the device tries the login.
+  A mailbox with the provider's own sign-in is refused (`invalid_argument` `provider_sign_in`): the check signs in
+  with a password; `mail.find` checks such a mailbox.
+- `mailbox signin` (ADR-904 stage S2c): the owner signs in at the provider in the browser with the owner's own client
+  (`mailsignin.authorize`); the refresh token, the client ID (and secret, from stdin) and the provider's addresses are
+  sealed as `oauth` into a new mailbox, or into the mailbox `--id` in place of its password. `mailbox list` names the
+  sign-in (`sign_in`: `password` or `provider`), never a token or secret.
 - `mailbox delete`: `DELETE /v1/mailboxes/{id}` (`404` counts as done).
+
+Writing to a mailbox (ADR-904 stage S2a; sessions use `mail.draft`, `mail.send` and `mail.label`):
+- `mailbox add` and `mailbox change` take the SMTP server of `mail.send` (`--smtp-host`, `--smtp-port`, default
+  `DEFAULT_SMTP_PORT`, implicit TLS with the IMAP user and password) and `--smtp-saves-sent` (the server keeps a copy
+  of every sent mail itself); `change --no-smtp` removes the SMTP server.
+- `mailbox write`: the owner's settings, `PUT /v1/mailboxes/{id}/write` - `--business` (the mailbox serves every task
+  of a workgroup it is released to; without it it is personal: only the owner's own tasks in a workgroup of the
+  owner's private organization where the owner alone writes, decision 13) and `--confirm` (every `mail.send` waits for
+  the owner's confirmation, decision 8; optional, E-11); both are replaced.
+- A `mail.send` held for the owner's confirmation is listed and decided with the held Telegram messages: `vault held`
+  and `vault decide` (`agent_platform.vault`; `GET /v1/me/vault-confirmations`, `PUT /v1/vault/items/{id}/
+  confirmations/{operation}` with the mailbox as `{id}`), which show its recipients, subject and body.
 """
 
 from __future__ import annotations
@@ -31,9 +49,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_platform import mailsignin
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import MAILBOX_NAME_RE, MAX_PURPOSE, MAX_RELEASES, valid_mailbox
+from agent_platform.credentials import MAILBOX_NAME_RE, MAX_PURPOSE, MAX_RELEASES, valid_mailbox, valid_oauth
 from agent_platform.devicereq import choose_device, device_keys, finish, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
@@ -48,7 +67,9 @@ KIND = "mailbox"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 DEFAULT_PORT = 993
 DEFAULT_WAIT_S = 60
-SHOWN = ("name", "email", "purpose", "imap_host", "imap_port", "imap_user")
+SHOWN = ("name", "email", "purpose", "imap_host", "imap_port", "imap_user", "smtp_host", "smtp_port", "smtp_saves_sent")
+DEFAULT_SMTP_PORT = 465
+SMTP_FIELDS = ("smtp_host", "smtp_port", "smtp_saves_sent")
 
 
 class Unverifiable(Exception):
@@ -169,7 +190,11 @@ def _entry(meta: dict[str, Any], body: dict[str, Any] | str, hint: dict[str, str
         # only when it re-signs this record (a replaced agent of the user wrote it)
         return {**entry, "status": "unverifiable", "code": body, **hint}
     wgs = _wgs(body)
-    entry.update({name: body.get(name) for name in SHOWN}, status="verified", wgs=wgs)
+    shown = {name: body.get(name) for name in SHOWN if name in body or name not in SMTP_FIELDS}
+    sign_in = "provider" if "oauth" in body else "password"
+    entry.update(shown, status="verified", wgs=wgs, sign_in=sign_in)
+    if isinstance(meta.get("write"), dict):  # ADR-904 stage S2a: the writing settings, from a hub that sends them
+        entry["write"] = meta["write"]
     mirror = (meta.get("use") or {}).get("wgs", [])
     if sorted(mirror) != sorted(wgs):
         entry["mirror"] = mirror
@@ -218,7 +243,9 @@ def _seal_put(account: Account, record_id: str, body: dict[str, Any], version: i
         ts=format_time(datetime.now(UTC)),
     )
     record = seal_credential(key, fields, body_json(body), account.signer.sig)
-    put = {"record": record, "expected_version": version, "use": {"wgs": _wgs(body)}}
+    put: dict[str, Any] = {"record": record, "expected_version": version, "use": {"wgs": _wgs(body)}}
+    if "oauth" in body:  # never the mailbox of the automatic login (ADR-904 stage S2c)
+        put["login"] = False
     try:
         stored = account.call("PUT", f"/v1/mailboxes/{segment(record_id)}", put)
     except PlatformError as error:
@@ -280,6 +307,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
         body["purpose"] = args.purpose
     if wgs:
         body["use"] = {"wgs": wgs}
+    body.update(_smtp(args.smtp_host, args.smtp_port, args.smtp_saves_sent))
     if not valid_mailbox(body):
         raise PlatformError("invalid_argument", reason="mailbox")
     _unique(account, args.name, "")
@@ -304,10 +332,52 @@ def change_command(account: Account, args: Any, context: Context) -> dict[str, A
         "imap_password": context.read_stdin().removesuffix("\n") if args.password_stdin else None,
     }
     changes = {name: value for name, value in given.items() if value is not None}
-    if not changes:
+    if args.no_smtp and (args.smtp_host is not None or args.smtp_port is not None or args.smtp_saves_sent is not None):
+        raise PlatformError("invalid_argument", reason="smtp")
+    saves = None if args.smtp_saves_sent is None else args.smtp_saves_sent == "yes"
+    smtp = {"smtp_port": args.smtp_port, "smtp_saves_sent": saves}
+    changes.update({name: value for name, value in smtp.items() if value is not None})
+    if args.smtp_host is not None:
+        changes["smtp_host"] = args.smtp_host.strip()
+    if not changes and not args.no_smtp:
         raise PlatformError("invalid_argument", reason="nothing_to_change")
-    result = change(account, record_id, lambda body: body.update(changes))
-    return {**result, "changed": sorted("password" if name == "imap_password" else name for name in changes)}
+
+    def edit(body: dict[str, Any]) -> None:
+        if args.no_smtp:
+            for name in SMTP_FIELDS:
+                body.pop(name, None)
+        body.update(changes)
+        if "smtp_host" in body:
+            body.setdefault("smtp_port", DEFAULT_SMTP_PORT)
+        elif any(name in body for name in SMTP_FIELDS):
+            raise PlatformError("invalid_argument", reason="smtp")  # a port or the copy setting without a server
+
+    result = change(account, record_id, edit)
+    named = sorted("password" if name == "imap_password" else name for name in changes)
+    return {**result, "changed": [*named, *(["smtp_removed"] if args.no_smtp else [])]}
+
+
+def _smtp(host: str | None, port: int | None, saves_sent: bool) -> dict[str, Any]:
+    """The SMTP fields of a new mailbox (module docstring): none without a host."""
+    if host is None:
+        if port is not None or saves_sent:
+            raise PlatformError("invalid_argument", reason="smtp")
+        return {}
+    found: dict[str, Any] = {"smtp_host": host.strip(), "smtp_port": DEFAULT_SMTP_PORT if port is None else port}
+    if saves_sent:
+        found["smtp_saves_sent"] = True
+    return found
+
+
+# --- writing (ADR-904 stage S2a) ---
+
+
+def write(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    """`mailbox write` (module docstring)."""
+    record_id = uuid_argument(args.id)
+    body = {"business": bool(args.business), "confirm": bool(args.confirm)}
+    answer = account.call("PUT", f"/v1/mailboxes/{segment(record_id)}/write", body)
+    return {"mailbox_id": record_id, "write": answer.get("write")}
 
 
 def release(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -324,19 +394,136 @@ def release(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     return {**result, "wgs": wgs}
 
 
-def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    record_id = uuid_argument(args.id)
+def _own_body(account: Account, record_id: str) -> dict[str, Any]:
+    """The opened body of an own mailbox, with the hub's `primary` mark added under the key `primary` (not a body
+    field: the callers drop it)."""
     answer = fetch(account, record_id)
     if answer is None:
         raise PlatformError("not_found")
     try:
-        _header, body = open_own(account, record_id, answer, account.cred_keys())
+        body = open_own(account, record_id, answer, account.cred_keys())[1]
     except Unverifiable as error:
         raise unverified(error.code) from None
+    return {**body, "primary": answer.get("primary") is True}
+
+
+def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+    record_id = uuid_argument(args.id)
+    body = _own_body(account, record_id)
+    body.pop("primary")
+    if "oauth" in body:  # `mailbox.check` signs in with a password; `mail.find` checks the provider's sign-in
+        body.clear()
+        raise PlatformError("invalid_argument", reason="provider_sign_in")
     prepared = submit(account, choose_device(account, args.device), "mailbox.check", {"mailbox": body})
     body.clear()
     found = wait(account, prepared, args.wait, frozenset({"done", "failed"}))
     return {"mailbox_id": record_id, **finish(prepared, found)}
+
+
+def _client(args: Any, context: Context, stored: dict[str, Any]) -> mailsignin.Client:
+    """The owner's client and the provider's addresses (`mailsignin`): the options first, then `--provider` (or the
+    provider the mailbox stored), then what the mailbox stored (`stored`, its `oauth`; empty for a new mailbox);
+    `invalid_argument` `sign_in_options` when something is missing."""
+    name = args.provider or stored.get("provider")
+    provider = mailsignin.PROVIDERS.get(name) if isinstance(name, str) else None
+    preset: dict[str, Any] = (
+        {}
+        if provider is None
+        else {
+            "authorize_url": provider.authorize_url,
+            "token_url": provider.token_url,
+            "scope": provider.scope,
+        }
+    )
+    found = {
+        name: getattr(args, name) or preset.get(name) or stored.get(name)
+        for name in ("authorize_url", "token_url", "client_id", "scope")
+    }
+    secret = context.read_stdin().removesuffix("\n") if args.client_secret_stdin else stored.get("client_secret")
+    oauth = {name: value for name, value in {**found, "client_secret": secret}.items() if value}
+    if not valid_oauth({**oauth, "refresh_token": "-"}) or "authorize_url" not in oauth or "scope" not in oauth:
+        raise PlatformError("invalid_argument", reason="sign_in_options")
+    if provider is None:
+        return mailsignin.Client(
+            oauth["authorize_url"], oauth["token_url"], oauth["client_id"], oauth["scope"], oauth.get("client_secret")
+        )
+    return mailsignin.Client(
+        oauth["authorize_url"],
+        oauth["token_url"],
+        oauth["client_id"],
+        oauth["scope"],
+        oauth.get("client_secret"),
+        provider.extra,
+        provider.redirect_host,
+    )
+
+
+def _oauth(client: mailsignin.Client, refresh_token: str, provider: str | None) -> dict[str, Any]:
+    oauth = {
+        "token_url": client.token_url,
+        "authorize_url": client.authorize_url,
+        "client_id": client.client_id,
+        "scope": client.scope,
+        "refresh_token": refresh_token,
+    }
+    if client.client_secret is not None:
+        oauth["client_secret"] = client.client_secret
+    if provider is not None:
+        oauth["provider"] = provider
+    return oauth
+
+
+def signin(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`mailbox signin` (ADR-904 stage S2c): the owner signs in at the provider in the browser (`mailsignin`), and the
+    refresh token is sealed into a new mailbox, or into the mailbox `--id` (which then signs in this way only: its
+    password is removed)."""
+    if args.id is not None:
+        record_id = uuid_argument(args.id)
+        stored = _own_body(account, record_id)
+        if stored.pop("primary", False):
+            # the mailbox of the automatic login signs in with a password (ADR-904 stage S2c)
+            stored.clear()
+            raise PlatformError("invalid_argument", reason="primary_mailbox")
+        kept = dict(stored.get("oauth", {}))
+        stored.clear()
+        client = _client(args, context, kept)
+        provider = args.provider or kept.get("provider")
+        refresh = mailsignin.authorize(client, context.environ)
+
+        def edit(body: dict[str, Any]) -> None:
+            body.pop("imap_password", None)
+            body["oauth"] = _oauth(client, refresh, provider)
+
+        result = change(account, record_id, edit)
+        return {**result, "sign_in": "provider"}
+    if args.name is None or args.email is None:
+        raise PlatformError("invalid_argument", reason="sign_in_options")
+    wgs = _release(args.wg)
+    _valid_name(args.name)
+    _purpose(args.purpose)
+    provider = mailsignin.PROVIDERS.get(args.provider) if args.provider else None
+    host = args.imap_host or (provider.imap_host if provider is not None else None)
+    if host is None:
+        raise PlatformError("invalid_argument", reason="sign_in_options")
+    _unique(account, args.name, "")
+    client = _client(args, context, {})
+    body: dict[str, Any] = {
+        "imap_host": host.strip(),
+        "imap_port": args.imap_port,
+        "imap_user": (args.imap_user or args.email).strip(),
+        "email": args.email.strip(),
+        "name": args.name,
+    }
+    if args.purpose is not None:
+        body["purpose"] = args.purpose
+    if wgs:
+        body["use"] = {"wgs": wgs}
+    if not valid_mailbox({**body, "imap_password": "-"}):
+        raise PlatformError("invalid_argument", reason="mailbox")
+    body["oauth"] = _oauth(client, mailsignin.authorize(client, context.environ), args.provider)
+    result = create(account, body)
+    body.clear()
+    return {**result, "name": args.name, "wgs": wgs, "sign_in": "provider"}
 
 
 def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
@@ -417,6 +604,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-user", required=True)
     sub.add_argument("--purpose", help="what it is for (up to 500 characters)")
     sub.add_argument("--wg", action="append", help="release it to this workgroup ID (repeatable)")
+    _smtp_arguments(sub)
     sub = tree.command(
         group,
         "change",
@@ -434,6 +622,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-user")
     sub.add_argument("--purpose")
     sub.add_argument("--password-stdin", action="store_true", help="read a new password from stdin")
+    _smtp_change_arguments(sub)
     sub = tree.command(
         group,
         "release",
@@ -460,6 +649,30 @@ def register(tree: Tree) -> None:
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
     sub = tree.command(
         group,
+        "signin",
+        signin,
+        "sign in to a mailbox at its provider in the browser (no IMAP password), with your own client at the provider",
+        writes=True,
+        example="agent-platform mailbox signin --provider microsoft --client-id <your client id> --name work "
+        "--email you@example.com --wg <wg_id>",
+        words="postfach anmelden anbieter oauth microsoft google refresh token signin sign in provider mailbox",
+    )
+    sub.add_argument("--id", help="sign in again to this mailbox (its password, if any, is removed)")
+    sub.add_argument("--provider", choices=sorted(mailsignin.PROVIDERS), help="the provider's public endpoints")
+    sub.add_argument("--client-id", help="the ID of the client you registered at the provider")
+    sub.add_argument("--client-secret-stdin", action="store_true", help="read your client's secret from stdin")
+    sub.add_argument("--authorize-url", help="the provider's authorization address (without --provider)")
+    sub.add_argument("--token-url", help="the provider's token address (without --provider)")
+    sub.add_argument("--scope", help="the scopes for IMAP and offline access (without --provider)")
+    sub.add_argument("--name", help="a new mailbox: unique among your mailboxes")
+    sub.add_argument("--email", help="a new mailbox: its address")
+    sub.add_argument("--imap-host", help="a new mailbox: the IMAP host (default: the provider's)")
+    sub.add_argument("--imap-port", type=int, default=DEFAULT_PORT)
+    sub.add_argument("--imap-user", help="a new mailbox: the IMAP user (default: the address)")
+    sub.add_argument("--purpose", help="a new mailbox: what it is for (up to 500 characters)")
+    sub.add_argument("--wg", action="append", help="a new mailbox: release it to this workgroup ID (repeatable)")
+    sub = tree.command(
+        group,
         "delete",
         delete,
         "delete a mailbox (sessions can no longer read it)",
@@ -468,3 +681,39 @@ def register(tree: Tree) -> None:
         words="postfach löschen entfernen delete remove mailbox",
     )
     sub.add_argument("--id", required=True)
+    _register_writing(tree, group)
+
+
+def _register_writing(tree: Tree, group: Any) -> None:
+    """The commands of the writing mail operations (ADR-904 stage S2a)."""
+    sub = tree.command(
+        group,
+        "write",
+        write,
+        "how sessions may write with a mailbox: business or personal, and a confirmation per sent mail (optional)",
+        writes=True,
+        example="agent-platform mailbox write --id <mailbox_id> --confirm",
+        words="postfach schreiben senden geschäftlich persönlich bestätigen mailbox send business personal confirm",
+    )
+    sub.add_argument("--id", required=True)
+    sub.add_argument("--business", action="store_true", help="every task of a released workgroup may write with it")
+    sub.add_argument("--confirm", action="store_true", help="every mail.send waits for your confirmation")
+
+
+def _smtp_arguments(sub: Any) -> None:
+    """The SMTP options of mailbox add (ADR-904 stage S2a)."""
+    sub.add_argument("--smtp-host", help="the SMTP server of mail.send (implicit TLS, the IMAP user and password)")
+    sub.add_argument("--smtp-port", type=int, help=f"default {DEFAULT_SMTP_PORT} with --smtp-host")
+    sub.add_argument("--smtp-saves-sent", action="store_true", help="the SMTP server keeps a copy of sent mail itself")
+
+
+def _smtp_change_arguments(sub: Any) -> None:
+    """The SMTP options of mailbox change (ADR-904 stage S2a)."""
+    sub.add_argument("--smtp-host", help="the SMTP server of mail.send (implicit TLS, the IMAP user and password)")
+    sub.add_argument("--smtp-port", type=int)
+    sub.add_argument(
+        "--smtp-saves-sent",
+        choices=("yes", "no"),
+        help="yes: the SMTP server keeps a copy of sent mail itself; no: mail.send stores it",
+    )
+    sub.add_argument("--no-smtp", action="store_true", help="remove the SMTP server (the mailbox sends nothing)")
