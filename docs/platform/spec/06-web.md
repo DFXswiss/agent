@@ -160,6 +160,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
 | `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
 | `/o/:org/skills` | the organization's skill source and the source of each workgroup (§8.2b, ADR-433) | org:member |
+| `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items` | milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off) | org:member (a workgroup milestone: wg:read) |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/platform/fleet` | the platform's devices and VMs: the figures and one row per device (§7.6) | platform:admin |
 | `/platform/fleet/all` | its full list: every platform and org device with search, order and filters (§7.6, ADR-796) | platform:admin |
