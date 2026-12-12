@@ -957,11 +957,13 @@ tasks and one figure per ticket status. For users with `wg:write`, "New task" (`
 that opens the composer and "Capture task", and "Process analysis" (`tasks.analysis`) a labelled disclosure with one
 sentence of what it is and "Optimize processes" (§4.0b). Then the ten tasks with the newest activity and "Show all {n}"
 (the hub's total) to the sub-page `/o/:org/w/:wg/all`: every task in the sub-page shell (`FullListPage`, heading "All
-tasks of <workgroup>", the way back) with three visible filter controls – the title search (the bounded search of
-§5.1a), the state and the ticket status –, the order of the list ("Sort by", the orders of §5.1a), the other ticket
-filters (situation of the open tasks, urgency, person, topic, GitHub organisation and repository) behind "More filters"
-(`?filters=1`) with the number of active ones, every active filter a chip that removes it, and "Reset" (C5): the one
-of the bar clears the search and the bar's two filters, the one of the chips below it every filter of the list. The
+tasks of <workgroup>", the way back) and its one filter bar with three visible controls (C5) – the title search (the
+bounded search of §5.1a, placeholder "Words from the title"), the state and "More filters" –, and the order of the list
+("Sort by", the orders of §5.1a). "More filters" (`calm.filter.more`; its sheet is named in the address as
+`?filters=1`) holds every other filter and names the number of active ones: the ticket status and, with their own
+controls, the situation of the open tasks, urgency, person, topic, GitHub organisation and repository. Every active
+filter is a chip of the bar that removes it (`calm.filter.chip`), in one line, and the bar's one "Reset" clears the
+search and every filter of the list. The
 state of the list stands in its address (C4), so a reload or a link shows the same list: the filters with closed
 values or IDs in the query, one parameter each (`state`, `status`, `urgency`, `overview` for the situation of the open
 tasks, `assignee`, `topic`), the order as `sort`, and the search text in the fragment (`#q=`, which a browser never
@@ -1009,13 +1011,15 @@ working.
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
 rest of this section describes. Its head has the introduction and "Capture task" (the form is collapsed until it is
 opened; `?capture=1` is its open state in the address, removed when it closes).
-Three filter controls are visible (C5), the ones of the sub-page shell: the title search, "Situation" and "My tasks"
-(the tasks of the reader, a choice of the bar). Every other filter stands behind "More filters" (`tasks.filters.more`,
-`?filters=1`, a disclosure that names the number of active ones): organization where applicable, workgroup, "Only open
-tasks", the counters, task state, labels, status, urgency, person, topic, GitHub organization and repository. Every
-active filter is a chip that removes it – the bar's own, and below it the ones of "More filters" and of the table's
-columns that are not shown (`tasks.active-filters`) – and "Reset" is offered while any is active: the one of the bar
-clears the search and the bar's two filters, the one of the chips line every filter of the list. The shell also holds
+Every filter is in the one filter bar of the sub-page shell, with three visible controls (C5): the title search
+(placeholder "Words from the title"), "Situation" and "More filters" (`calm.filter.more`; its sheet is named in the
+address as `?filters=1`), which names the number of active filters it holds: "My tasks" (the tasks of the reader, a
+choice of the bar) and, with their own controls, organization where applicable, workgroup, "Only open tasks", the
+counters, task state, labels, status, urgency, person, topic, GitHub organization and repository. While the table
+shows the title column, its header is the search and "My tasks" stands beside "Situation". Every active filter is a
+chip of the bar that removes it (`calm.filter.chip`), in one line – the bar's own, the ones with their own controls
+and the ones of the table's columns that are not shown – and the bar's one "Reset" (`calm.filter.reset`), offered
+while any filter is active, clears the search and every filter of the list. The shell also holds
 the order of the list ("Sort by"; the table orders by its columns). The one view switch of ADR-455 offers List, Table
 and Board, beside it "Group by" and the saved views; `?view=<id>` names an applied saved view, never a presentation
 mode.
@@ -1094,7 +1098,7 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one loaded set; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. The closed disclosure "More filters" contains the
+offer the organization and the workgroups of all of them. "More filters" of the filter bar contains the
 counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
 started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
@@ -1109,7 +1113,7 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. The closed disclosure "More filters" contains those counters and the remaining
+the last numbers and says so. "More filters" of the filter bar contains those counters and the remaining
 filters. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
 highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
@@ -1279,7 +1283,7 @@ when none is chosen), and the grouping with its collapsed groups when one is cho
 `collapsed`: at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others
 left out). The list applies every
 browser filter of a view as the table does (custom fields, number, created and activity) and names each active one
-above the rows with a button to clear it (`tasks.active-filters`); the table names there the browser filters of the
+above the rows as a chip of the filter bar that clears it (`calm.filter.chip`); the table names there the browser filters of the
 columns it does not show (hidden, or a field of another topic), which apply all the same – a filter in the header of a
 shown column is named only there. In the table the GitHub organisation and repository filters stand in their column
 headers and are the view's `github_org` and `github_repo` (the inputs above the table are hidden while those columns
