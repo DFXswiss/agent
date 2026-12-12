@@ -71,6 +71,10 @@ BOUNDS: dict[str, str] = {
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
+    # ADR-940 section 8 (P2): one sealed check version (at most agent_guest.monitor.SCRIPT_MAX, 256 KiB, before
+    # sealing) and one run's sealed result and state (agent_hub.monitor.routes.REPORT_BODY_MAX bounds what was stored)
+    "/v1/device/tasks/{task}/monitor/check/{version}": ONE,
+    "/v1/device/tasks/{task}/monitor/runs/{run}/sealed": ONE,
     "/v1/device/workgroups/{wg}/tasks": "paged",
     # KOR-53 (ADR-097 section 4): the analysis reads of one workgroup; `group_by` answers at most 200 groups
     "/v1/device/workgroups/{wg}/usage": "paged",
@@ -140,6 +144,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
     "/v1/monitoring/overview": "capped:2000",
+    "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX (ADR-940 section 8)
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
     # ADR-641: one entry per model and per withheld model of the platform's model catalog
@@ -188,6 +193,7 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
     "/v1/tasks/{task}/links": "capped:1000",
+    "/v1/tasks/{task}/monitor": ONE,  # the task's one monitor (ADR-940 section 8)
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,
