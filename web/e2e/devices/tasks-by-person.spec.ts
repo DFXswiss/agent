@@ -1,6 +1,6 @@
 // The task dashboard by responsible person (06-web.md section 5.1a, owner order of 2026-12-12) against the real hub,
-// which has work management switched on (a hub on `localhost` is the environment `local`), on the desktop and on the
-// phones: one click from Home opens the dashboard grouped by person with only the open tasks; the responsible person is
+// which has work management switched on (a hub on `localhost` is the environment `local`), on the desktop: one click
+// from Home opens the dashboard grouped by person with only the open tasks; the responsible person is
 // the task's person, else the person who opened it - also for captured tasks nobody started -; every header carries the
 // hub's figures of the person (open, active now), which count every open task, also beyond the one page of the list
 // that is loaded; a closed task counts nowhere, and there is no group without a person.
