@@ -655,6 +655,13 @@ class Estate:
                 (self.session, self.session, str(self.session)),
             ),
             (
+                # the computed costs of the session per UTC hour (ADR-1010 section 4)
+                "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
+                " value_micro_usd) SELECT to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), id,"
+                " task_id, org_id, wg_id, 'tokens', 'claude-opus-5-5', 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
+            ),
+            (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
                 " VALUES (%s, 'five_hour', 42.5, %s, %s, %s)",
                 (writer.id, now + timedelta(hours=5), now, device.id),

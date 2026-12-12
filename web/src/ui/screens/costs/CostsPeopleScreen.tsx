@@ -1,0 +1,54 @@
+// Every person of the cost monitoring (ADR-1010, 06-web.md section 9.3, route `/o/:org/costs/people`): the full list
+// of the overview's people (`?people=all`, at most 10 000, the hub says when it cut the list), in the hub's order,
+// with the period of the overview kept in the address, a search by name (in the rows the page holds: the hub reads no
+// name) and the hub's orders (`people_sort`: computed or real costs, number of tasks). Each row leads to the person's
+// page.
+import { useParams } from 'react-router-dom';
+import { PEOPLE_SORTS, type PeopleSort } from '../../../core/costs/costs';
+import { FullListPage } from '../../calm/FullListPage';
+import { useI18n } from '../../i18n';
+import { type PersonItem, personAttributes, personKey, PersonRow, personText, useHubSort, usePeople } from './lists';
+import { costsPath, PeriodBar, ReadState, Truncated } from './parts';
+import { useCostOverview, useCostPeriod } from './useCosts';
+
+export function CostsPeopleScreen() {
+  const { org } = useParams() as { org: string };
+  const { t } = useI18n();
+  const state = useCostPeriod();
+  const order = useHubSort<PersonItem, PeopleSort>(PEOPLE_SORTS);
+  const read = useCostOverview(org, state.query, 'people', order.sort);
+  const answer = read.answer;
+  const people = usePeople(org, answer?.people ?? [], state.search);
+  return (
+    <FullListPage<PersonItem>
+      title={t('costs.people.page')}
+      back={{ to: `${costsPath(org)}${state.search}`, label: t('costs.title') }}
+      listId="costs.people"
+      items={people.items}
+      getKey={personKey}
+      Row={PersonRow}
+      rowAttributes={personAttributes}
+      text={personText}
+      searchLabel={t('costs.people.search')}
+      sorts={order.sorts}
+      ready={answer !== null}
+      page={50}
+      intro={
+        <>
+          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          {answer?.peopleTruncated === true && <Truncated cap={answer.limits.people} testId="costs.people.truncated" />}
+        </>
+      }
+      empty={
+        answer === null ? (
+          <ReadState read={read} asked={state.query !== null} />
+        ) : (
+          <p className="text-gray-700" data-testid="costs.empty">
+            {t('costs.empty')}
+          </p>
+        )
+      }
+      testId="costs.people.page"
+    />
+  );
+}

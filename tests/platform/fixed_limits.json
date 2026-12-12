@@ -1813,6 +1813,16 @@
    "MAX_QUERY": "size",
    "MAX_TEXT": "external"
   },
+  "src/agent_hub/costs/periods.py": {
+   "HOUR_SPAN_MAX": "time",
+   "SPAN_MAX": "time"
+  },
+  "src/agent_hub/costs/read.py": {
+   "MODELS_MAX": "page",
+   "PAGE_MAX": "page",
+   "PEOPLE_MAX": "page",
+   "TASKS_MAX": "page"
+  },
   "src/agent_hub/vault/hold.py": {
    "MAX_CONFIRMATIONS": "answer"
   },
@@ -3297,6 +3307,36 @@
   },
   "contracts/vault/telegram_account.json": {
    "/properties/tags/maxItems": "answer"
+  },
+  "contracts/api/org-costs.response.json": {
+   "/$defs/by_type/properties/computed/items/properties/share/maximum": "integer",
+   "/$defs/by_type/properties/computed/maxItems": "answer",
+   "/$defs/by_type/properties/real/items/properties/share/maximum": "integer",
+   "/$defs/by_type/properties/real/maxItems": "answer",
+   "/$defs/column/maxItems": "answer",
+   "/$defs/models/items/properties/share/maximum": "integer",
+   "/$defs/models/maxItems": "answer",
+   "/$defs/series/properties/buckets/maxItems": "answer",
+   "/properties/by_person/items/properties/computed_share/maximum": "integer",
+   "/properties/by_person/items/properties/real_share/maximum": "integer",
+   "/properties/by_person/maxItems": "page",
+   "/properties/rates/properties/market_prices/maxItems": "answer",
+   "/properties/rates/properties/price_list_versions/maxItems": "answer",
+   "/properties/rates/properties/token_bases/maxItems": "answer",
+   "/properties/top_tasks/maxItems": "page",
+   "/properties/totals/properties/unpriced/maxItems": "answer"
+  },
+  "contracts/api/org-costs-person.response.json": {
+   "/$defs/by_type/properties/computed/items/properties/share/maximum": "integer",
+   "/$defs/by_type/properties/computed/maxItems": "answer",
+   "/$defs/by_type/properties/real/items/properties/share/maximum": "integer",
+   "/$defs/by_type/properties/real/maxItems": "answer",
+   "/$defs/column/maxItems": "answer",
+   "/$defs/models/items/properties/share/maximum": "integer",
+   "/$defs/models/maxItems": "answer",
+   "/$defs/series/properties/buckets/maxItems": "answer",
+   "/properties/tasks/maxItems": "page",
+   "/properties/totals/properties/unpriced/maxItems": "answer"
   },
   "contracts/audit/mail.write.json": {
    "/properties/recipients/maximum": "answer"

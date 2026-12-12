@@ -16,13 +16,18 @@ device (an org device is own hardware: it has an equivalent all the same), what 
 Each quantity goes to the price in force over the interval (`agent_hub.consumption.prices.in_force`; an interval that
 a new price starts inside is split by length), so consumption keeps the price of its time. Waiting for a VM is no item
 and costs nothing.
+
+Every row added to `reservation_counter` is also added to `hub.cost_hour` in the same transaction, split over the UTC
+hours of the part of the interval its price was in force (ADR-1010 section 4, `agent_hub.costs.record.reserved`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 
 from agent_hub.consumption import prices
+from agent_hub.costs import record
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import RuntimeBody
@@ -54,15 +59,24 @@ def capacity(body: RuntimeBody) -> dict[str, int]:
 
 
 def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
-    """Add the item's share and reserved capacity to `reservation_counter` (module docstring)."""
+    """Add the item's share and reserved capacity to `reservation_counter` and, in the same transaction, to the hours of
+    the interval in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.reserved`): each quantity over the
+    part of `[from, to)` its price was in force."""
     start, end = parse_time(body.from_), parse_time(body.to)
-    rows: list[tuple[str, int, int]] = [("held", 0, body.runtime_ms)]
+    rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
     for resource, amount in capacity(body).items():
-        for price_id, share in prices.shares(body.runtime_ms, prices.in_force(item.connection, resource, start, end)):
-            rows.append((resource, price_id, amount * share))
-    for resource, price_id, quantity in rows:
+        periods = prices.in_force(item.connection, resource, start, end)
+        # one share per period: the item's times are whole milliseconds, so every period has a length
+        for (price_id, share), (_id, begin, until) in zip(
+            prices.shares(body.runtime_ms, periods), periods, strict=True
+        ):
+            rows.append((resource, price_id, amount * share, begin, until))
+    for resource, price_id, quantity, begin, until in rows:
         if quantity > 0:
             item.connection.execute(UPSERT, (body.session_id, body.vm_id, body.vm_kind, resource, price_id, quantity))
+            record.reserved(
+                item.connection, body.session_id, resource, price_id=price_id, quantity=quantity, start=begin, end=until
+            )
 
 
 HANDLERS: Mapping[str, Handler] = {"runtime": record_reservation}

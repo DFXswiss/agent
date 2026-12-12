@@ -2927,6 +2927,45 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/costs",
+      "name": "org-costs",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs.request.json",
+      "response": "api/org-costs.response.json",
+      "read_resource": "org.costs",
+      "streaming": false,
+      "owner": "ADR-1010"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/people/{user}",
+      "name": "org-costs-person",
+      "section": "4.11b",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "user": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-costs-person.request.json",
+      "response": "api/org-costs-person.response.json",
+      "read_resource": "org.costs.person",
+      "streaming": false,
+      "owner": "ADR-1010"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/placement",
       "name": "workgroup-placement-get",
       "section": "4.5",

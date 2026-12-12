@@ -1,0 +1,578 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-person.response.json",
+  "title": "GET /v1/orgs/{org}/costs/people/{user} response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/costs/people/{user} (03-api.md section 4.11b, ADR-1010): one person's costs over a span and the tasks they are responsible for (assignee, else the opener), at most 50 per page; a person without costs answers zeros. Only while the feature cost_monitoring is on.",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "currency": {
+      "type": "string",
+      "const": "USD"
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the hub clock of the answer"
+    },
+    "period": {
+      "$ref": "#/$defs/period"
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the span summed: from widened down to the start of its hour"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "bucket": {
+      "$ref": "#/$defs/bucket"
+    },
+    "time_zone": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+    },
+    "recorded_since": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the first exact hour; earlier hours are an even spread (ADR-1010 section 4); null before the migration recorded it"
+    },
+    "egress_through": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the fold cursor: egress after it is not in the figures yet; null before the first fold"
+    },
+    "totals": {
+      "type": "object",
+      "properties": {
+        "real_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "computed_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "real": {
+          "type": "object",
+          "properties": {
+            "tokens_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "runtime_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "tokens_micro_usd",
+            "runtime_micro_usd"
+          ],
+          "additionalProperties": false
+        },
+        "computed": {
+          "type": "object",
+          "properties": {
+            "tokens_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "vcpu_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "memory_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "disk_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "mac_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "egress_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "spread_micro_usd": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "the part of computed_micro_usd from back-filled hours (an even spread)"
+            }
+          },
+          "required": [
+            "tokens_micro_usd",
+            "vcpu_micro_usd",
+            "memory_micro_usd",
+            "disk_micro_usd",
+            "mac_micro_usd",
+            "egress_micro_usd",
+            "spread_micro_usd"
+          ],
+          "additionalProperties": false
+        },
+        "held_ms": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the VM time the sessions bore (a quantity, not priced)"
+        },
+        "tokens": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "input + output + cache read + cache write tokens"
+        },
+        "unpriced": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "enum": [
+              "vcpu",
+              "memory",
+              "disk",
+              "mac",
+              "egress"
+            ]
+          },
+          "description": "resources with a quantity without a price"
+        },
+        "tasks": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many of the person's tasks have any cost"
+        }
+      },
+      "required": [
+        "real_micro_usd",
+        "computed_micro_usd",
+        "real",
+        "computed",
+        "held_ms",
+        "tokens",
+        "unpriced",
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "by_type": {
+      "$ref": "#/$defs/by_type"
+    },
+    "models": {
+      "$ref": "#/$defs/models"
+    },
+    "models_truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "the span has more than the 1000 models listed (MODELS_MAX); absent otherwise"
+    },
+    "models_count": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "how many models the span has, before the cut at limits.models (the number of 'Show all')"
+    },
+    "limits": {
+      "type": "object",
+      "description": "the caps of this answer: tasks per page (50) and models (1000); a client copies no constant",
+      "properties": {
+        "tasks": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "models": {
+          "$ref": "../common.json#/$defs/positive"
+        }
+      },
+      "required": [
+        "tasks",
+        "models"
+      ],
+      "additionalProperties": false
+    },
+    "series": {
+      "$ref": "#/$defs/series"
+    },
+    "tasks": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "description": "a task of a workgroup the caller does not read has readable false and neither state nor status",
+        "properties": {
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "number": {
+            "$ref": "../common.json#/$defs/positive"
+          },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "readable": {
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "../common.json#/$defs/task_state"
+          },
+          "status": {
+            "$ref": "../common.json#/$defs/task_status"
+          },
+          "real_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "computed_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "computed": {
+            "$ref": "#/$defs/computed_split"
+          },
+          "real": {
+            "$ref": "#/$defs/real_split"
+          },
+          "held_ms": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          }
+        },
+        "required": [
+          "task_id",
+          "number",
+          "wg_id",
+          "readable",
+          "real_micro_usd",
+          "computed_micro_usd",
+          "computed",
+          "real",
+          "held_ms",
+          "tokens"
+        ],
+        "additionalProperties": false
+      },
+      "description": "ordered by computed_micro_usd, then real_micro_usd (both descending), then the ID"
+    },
+    "next": {
+      "$ref": "../common.json#/$defs/next_before"
+    }
+  },
+  "required": [
+    "org_id",
+    "user_id",
+    "currency",
+    "at",
+    "period",
+    "from",
+    "to",
+    "bucket",
+    "time_zone",
+    "recorded_since",
+    "egress_through",
+    "totals",
+    "by_type",
+    "models",
+    "models_count",
+    "limits",
+    "series",
+    "tasks",
+    "next"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "period": {
+      "type": "string",
+      "enum": [
+        "today",
+        "7d",
+        "30d",
+        "range"
+      ]
+    },
+    "bucket": {
+      "type": "string",
+      "enum": [
+        "hour",
+        "day"
+      ]
+    },
+    "column": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "$ref": "../common.json#/$defs/count"
+      },
+      "description": "one value per bucket of series.buckets, in micro-USD (gaps 0)"
+    },
+    "computed_split": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "vcpu": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "memory": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "disk": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "mac": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "egress": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "tokens",
+        "vcpu",
+        "memory",
+        "disk",
+        "mac",
+        "egress"
+      ],
+      "additionalProperties": false
+    },
+    "real_split": {
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "runtime": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "tokens",
+        "runtime"
+      ],
+      "additionalProperties": false
+    },
+    "by_type": {
+      "type": "object",
+      "properties": {
+        "computed": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tokens",
+                  "vcpu",
+                  "memory",
+                  "disk",
+                  "mac",
+                  "egress"
+                ]
+              },
+              "amount_micro_usd": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "quantity": {
+                "type": "number",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "tokens",
+                  "vcpu_hour",
+                  "gib_hour",
+                  "gib_month",
+                  "hour",
+                  "gib"
+                ]
+              },
+              "unpriced_quantity": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "amount_micro_usd",
+              "share",
+              "quantity",
+              "unit",
+              "unpriced_quantity"
+            ],
+            "additionalProperties": false
+          },
+          "description": "largest amount first; unit as market_price, tokens: tokens"
+        },
+        "real": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tokens",
+                  "runtime"
+                ]
+              },
+              "amount_micro_usd": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "share": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "quantity": {
+                "type": "number",
+                "minimum": 0
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "tokens",
+                  "hour"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "amount_micro_usd",
+              "share",
+              "quantity",
+              "unit"
+            ],
+            "additionalProperties": false
+          },
+          "description": "largest amount first"
+        }
+      },
+      "required": [
+        "computed",
+        "real"
+      ],
+      "additionalProperties": false
+    },
+    "models": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/model_id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokens": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "computed_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "share": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "real_micro_usd": {
+            "$ref": "../common.json#/$defs/count"
+          }
+        },
+        "required": [
+          "model_id",
+          "tokens",
+          "computed_micro_usd",
+          "share",
+          "real_micro_usd"
+        ],
+        "additionalProperties": false
+      },
+      "description": "most computed first, null (no model known) last"
+    },
+    "series": {
+      "type": "object",
+      "properties": {
+        "buckets": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "description": "the start of every bucket of the span, oldest first"
+        },
+        "computed": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "$ref": "#/$defs/column"
+            },
+            "vcpu": {
+              "$ref": "#/$defs/column"
+            },
+            "memory": {
+              "$ref": "#/$defs/column"
+            },
+            "disk": {
+              "$ref": "#/$defs/column"
+            },
+            "mac": {
+              "$ref": "#/$defs/column"
+            },
+            "egress": {
+              "$ref": "#/$defs/column"
+            }
+          },
+          "required": [
+            "tokens",
+            "vcpu",
+            "memory",
+            "disk",
+            "mac",
+            "egress"
+          ],
+          "additionalProperties": false
+        },
+        "real": {
+          "type": "object",
+          "properties": {
+            "tokens": {
+              "$ref": "#/$defs/column"
+            },
+            "runtime": {
+              "$ref": "#/$defs/column"
+            }
+          },
+          "required": [
+            "tokens",
+            "runtime"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "buckets",
+        "computed",
+        "real"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

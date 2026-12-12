@@ -58,6 +58,13 @@ export const LIST_IDS = [
   'subscriptions.shared',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period
+  'costs.people',
+  'costs.person.tasks',
+  'costs.tasks',
+  // the models of the token costs of the period, and of one person (ADR-1010)
+  'costs.models',
+  'costs.person.models',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

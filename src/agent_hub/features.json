@@ -16,6 +16,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "cost_monitoring": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

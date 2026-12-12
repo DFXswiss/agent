@@ -27,6 +27,10 @@ describe('actions', () => {
     const file = join(import.meta.dirname, '../../../../contracts/enums/audit-actions.json');
     const contract = (JSON.parse(readFileSync(file, 'utf8')) as { actions: { action: string }[] }).actions;
     expect([...AUDIT_ACTIONS]).toEqual(contract.map((item) => item.action).sort());
+    // the reads of the cost monitoring (ADR-1010 section 5) and of auto-merge (ADR-695)
+    expect(AUDIT_ACTIONS).toEqual(
+      expect.arrayContaining(['read.org.costs', 'read.org.costs.person', 'read.workgroup.auto_merge', 'pr.auto_merge']),
+    );
     expect(ACTION_GROUPS).toContain('log');
     expect(ACTION_GROUPS).toContain('read');
     expect([...ACTION_GROUPS]).toEqual([...ACTION_GROUPS].sort());

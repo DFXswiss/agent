@@ -99,7 +99,7 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | Endpoint | Right | Request → Response |
 |---|---|---|
 | `GET /v1/health` | anon | → `{"ok":true,"version":…,"commit":…}` while the database answers (else `503 unavailable`). `commit` is the full SHA (40 lower-case hex) of the commit the running hub image was built from (`AGENT_HUB_COMMIT`, §2), or `"unknown"` when the image names none or a malformed one - never another value and never a reason for `503`. `version` is the package version and the same on every environment; which commit an environment runs after its release is read here (`runbooks/platform-release.md` §0). The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md) |
-| `GET /v1/config` | anon | → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool}}` (model allow-lists per access kind, from the hub config file `AGENT_HUB_MODEL_CATALOG`; runners use the same catalog file). `features` are the feature switches of the hub's environment (ADR-906 §11, contracts/changes/WM-01.md): the versioned file `src/agent_hub/features.json` names per feature one switch per environment, and the environment is that of the hub's public host by the rule of ADR-758 §1 (`dev-…` → `dev`, `stg-…` → `stg`, another DNS name → `prd`, a host that is no such name – `localhost`, the test suites – → `local`; `agent_hub.features.environment_of`, the twin of the runner's rule, both tested against `contracts/vectors/environment/hosts.json`). The hub reads the file at its start (a file out of form stops the start) and is the only switch: no setting of the environment, of a device or of a client changes it. The web client and the agent tool read it here (the tool with its signed request, inside a session through the relay; 11-agent-access.md). While a feature is off the hub's app is built without the routes of it (a route declares its feature, `HubRouter` `feature=`; `agent_hub.http.routing.served_routes`), so such a route does not exist: its path is `404 not_found` like any unknown one – for every method and whatever its query parameters (§1) –, or is answered by a later route that also matches it. The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers. `work_management` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of the file in a pull request. Because `local` is on, production is off only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`. Absent from a hub before the switches, which every client reads as off |
+| `GET /v1/config` | anon | → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"cost_monitoring":bool}}` (model allow-lists per access kind, from the hub config file `AGENT_HUB_MODEL_CATALOG`; runners use the same catalog file). `features` are the feature switches of the hub's environment (ADR-906 §11, contracts/changes/WM-01.md): the versioned file `src/agent_hub/features.json` names per feature one switch per environment, and the environment is that of the hub's public host by the rule of ADR-758 §1 (`dev-…` → `dev`, `stg-…` → `stg`, another DNS name → `prd`, a host that is no such name – `localhost`, the test suites – → `local`; `agent_hub.features.environment_of`, the twin of the runner's rule, both tested against `contracts/vectors/environment/hosts.json`). The hub reads the file at its start (a file out of form stops the start) and is the only switch: no setting of the environment, of a device or of a client changes it. The web client and the agent tool read it here (the tool with its signed request, inside a session through the relay; 11-agent-access.md). While a feature is off the hub's app is built without the routes of it (a route declares its feature, `HubRouter` `feature=`; `agent_hub.http.routing.served_routes`), so such a route does not exist: its path is `404 not_found` like any unknown one – for every method and whatever its query parameters (§1) –, or is answered by a later route that also matches it. The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers. `work_management` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of the file in a pull request. `cost_monitoring` (the two routes of §4.11b) is on in `dev` and `local` and off in `stg` and `prd` as well (ADR-1010 §6). Because `local` is on, production is off only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`. Absent from a hub before the switches, which every client reads as off |
 | `POST /v1/invites/lookup` | anon | `{invite_id, lookup_sig?}` → `{kind,scope,org_id?,expires_at,registered:bool,package_ct?,log_head?,log?:[entries]}` (org invitations return the full membership log up to the head so that the invitee – user or device – can verify it before it is a member); `lookup_sig = Ed25519_{sk_inv}(P‖"invite-lookup\0"‖invite_id)` is the proof of the code (04-crypto.md §3): required for an org invitation (verified under the `pk_inv` of its `invite` entry, as at registration, ADR-043), checked when sent for a platform invitation; unknown/used/revoked/expired, and a missing or wrong proof → `404 invite_unknown` (one code for all, no oracle); order of updates: the hub first, so a runner or `agent-platform` tool from before the proof is answered for platform invitations only and must be updated before it enrolls in or joins an org (`runbooks/hub-operation.md` §1, `contracts/changes/LOOKUP-PROOF.md`) |
 | `POST /v1/passkeys/register/begin` | anon (+invite) or user (`add:true`) | `{invite_id}` (refused with `invite_unknown` if the invitation is used, revoked, expired, already has a `registered_user` or has no known `pk_inv`; the binding happens at `finish` with `inv_sig`, ADR-043) or `{add:true,assertion:{ceremony_id,credential_id,authenticator_data,client_data_json,signature}}` (a further passkey: `assertion` of an active own passkey over a `POST /v1/me/recovery/begin` challenge, checked as for the recovery-code replacement – a foreign, used or expired ceremony `400 ceremony_invalid`, a credential that is no active own passkey `credential_invalid`, the assertion like a login, counter included; without it `403 forbidden`; the finished add notifies the user, `passkey_added`) → `{ceremony_id,user_id,options}` (`PublicKeyCredentialCreationOptions` JSON: rp, user id = `user_id` bytes, challenge, `pubKeyCredParams` `[{type:"public-key",alg:-7}]` only (ES256/P-256, the only algorithm the reused `agent_core.passkey` verification accepts), `authenticatorSelection{residentKey:"required",userVerification:"required"}`, `extensions.prf.eval.first`, timeout 300000) |
 | `POST /v1/passkeys/register/finish` | anon / user | `{ceremony_id,credential:{id,clientDataJSON,attestationObject,transports},identity:{kem_pub,sig_pub}` (first passkey only)`,recovery:{recovery_id,bundle_ct}` (first passkey only)`,cred_wrap:{epoch:1,wrap,sig}` (first passkey only: self-wrap of the user's `CK_1`, signed by the new identity)`,inv_sig` (first passkey only: proof of the invitation code, `04-crypto.md` §5.1, ADR-043; wrong → `401 signature_invalid`, the ceremony is consumed)`}` → `{user_id,credential_id}`. Verification by `agent_core.passkey.webauthn.verify_registration` + `check_client_data`; the stored public key is the 65-byte uncompressed P-256 point. First passkey: the hub creates `scope_epoch(cred,user,1)` + the wrap and sets `invite.registered_user`; a registration that is not followed by `accept` (org invitation) or `POST /v1/orgs {private:true}` (platform invitation) within 24 h is deleted by a hub job (its rows are kept in `row_history`, E-66) and the invitation becomes usable again (until it expires). |
@@ -1161,6 +1161,129 @@ vcpu|memory|disk|egress|mac, unit, price_usd (exact decimal string), source: {pr
 read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: price_id|null}}`, newest valid-from
 first. The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
 organization.
+
+#### 4.11b Cost monitoring
+
+**(new, [ADR-1010](../adr/1010-cost-monitoring.md); feature `cost_monitoring`, contract change COST-MON.)** Both
+routes exist only while the hub has the feature on (ADR-906 §11); off, their paths answer like unknown paths. Right
+`org:member` (an active member of the organization sees the whole organization's figures, ADR-1010 §5); anyone else,
+an unknown or a malformed organization `404 not_found` alike. Read logs `read.org.costs` and `read.org.costs.person`.
+Every figure is summed by the hub in SQL from one snapshot (`REPEATABLE READ`); money in micro-USD (integers), shares
+as numbers 0..1 computed by the hub (0 when the whole is 0), times in the header format (§1).
+
+**Period parameters** (both routes):
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `period` | `today` (default), `7d`, `30d`, `range` | `today`: from the start of the caller's day in `tz` to now; `7d` / `30d`: now minus 7 / 30 days to now; `range`: `from` to `to` |
+| `from`, `to` | header times | only with `range` (`400 request_invalid` with the pointer otherwise); `to` default now; at most 92 days (`/to`) |
+| `bucket` | `hour`, `day` | default `hour` for `today`, else `day`; `hour` only for a span of at most 7 days (`/bucket`) |
+| `tz` | `UTC` or a zone name | the caller's time zone for `today` and the `day` buckets (`agent_hub.tasks.days.zone_of`); default `UTC` |
+
+The orders (the hub orders every list, the clients none; CONTRIBUTING, E-58):
+
+| Parameter | Route | Values (`<key>_desc` or `<key>_asc`) |
+|---|---|---|
+| `people_sort` | overview (`by_person`) | key `computed` (default `computed_desc`), `real` or `tasks` (the number of tasks) |
+| `tasks_sort` | overview (`top_tasks`) | key `computed` (default `computed_desc`), `real` or `number` (the task's number) |
+| `models_sort` | overview (`models`) | key `computed` (default `computed_desc`), `real` or `tokens`; `model_id` null always last, ties by the model ID |
+| `sort` | person (`tasks`) | as `tasks_sort` |
+| `models_sort` | person (`models`) | as `models_sort` of the overview |
+
+Every order goes on by `computed_micro_usd` (descending), `real_micro_usd` (descending) and the ID, so it is total;
+another value is `400` with the parameter's pointer. There is no search parameter: the hub reads no name and no title
+(names come from the member list, titles are sealed), so the clients search the rows they hold, as every full list
+does (`#q=`, D-796-4).
+
+The hub widens `from` down to the start of its first hour (the hour table's unit) and names the span it summed in
+`from` and `to` of the answer. The span is half open, `[from, to)`: it sums the `cost_hour` rows whose hour starts in
+it and the charges whose `at` lies in it. Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
+before the widening; `to` before `from` is `400` (`/to`). A `day` bucket holds the hours whose start lies in that
+calendar day of `tz` (a zone with a half-hour offset shifts its days by that half hour). `series.buckets` names every
+bucket's start, the first at or before `from`; an empty span (`from` = `to`) has the one bucket that holds `from`.
+`today` is exactly the caller's day: where its midnight lies inside a UTC hour (a half-hour zone), that hour belongs to
+the day before, so `from` is the next whole hour (`to` = `from` until then), and a `day` bucket of today is one bucket.
+
+`GET /v1/orgs/{org}/costs` → the overview:
+
+```text
+{ org_id, currency: "USD", at, period, from, to, bucket, time_zone,
+  recorded_since|null,            # the first exact hour (the time migration 20261212093011_cost_hour was applied);
+                                  # earlier hours are an even spread (ADR-1010 §4); null without that migration row
+  egress_through|null,            # the fold cursor: egress after it is not in the figures yet; null before the first fold
+  totals: {
+    real_micro_usd, computed_micro_usd,
+    real:     { tokens_micro_usd, runtime_micro_usd },
+    computed: { tokens_micro_usd, vcpu_micro_usd, memory_micro_usd, disk_micro_usd, mac_micro_usd, egress_micro_usd,
+                spread_micro_usd },   # the part of computed_micro_usd from back-filled hours
+    held_ms, tokens,                  # quantities beside the amounts
+    unpriced: [vcpu|memory|disk|mac|egress],
+    tasks, people,                    # how many tasks and people have a cost in the span: a real or computed
+                                      # amount above 0 (held time or unpriced quantities alone are none; such a
+                                      # task is neither counted nor listed, its quantities stay in the totals)
+    without_task: { real_micro_usd, charges } },   # charges without a task (ADR-1010 §3)
+  by_type: {
+    computed: [ { type: tokens|vcpu|memory|disk|mac|egress, amount_micro_usd, share, quantity, unit,
+                  unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
+    real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
+                                                     # both list only the types with a quantity or an amount
+  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
+                                                    # at most 1000 (MODELS_MAX)
+  models_truncated?,                                # true when the span has more models; absent otherwise
+  models_count,                                     # how many models the span has, before the cut (for "Show all")
+  limits: { people, tasks, models },                # the caps this answer cut at: people 10 (people=all: 10 000),
+                                                    # tasks 10 (tasks=all: 1000), models 1000 - no client copies one
+  by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,
+                 computed: { tokens, vcpu, memory, disk, mac, egress },   # micro-USD each
+                 real: { tokens, runtime } } ],                           # at most 10 (PEOPLE_OVERVIEW)
+  people_more,                                      # how many people the overview left out (the full list: below)
+  series: { buckets: [start time, …],               # every bucket of the span, oldest first, gaps as 0
+            computed: { tokens: [n…], vcpu: [n…], memory: [n…], disk: [n…], mac: [n…], egress: [n…] },
+            real:     { tokens: [n…], runtime: [n…] } },
+  top_tasks: [ { task_id, number, wg_id, readable, responsible_id, real_micro_usd, computed_micro_usd } ],   # 10
+  tasks_more,
+  rates: { market_prices: [ …the entries of §4.11a in force in the span… ],
+           token_bases: [provider|list_price|subscription_equivalent],   # the cost bases of the span's token values
+           price_list_versions: [n…] } }                                   # the charges' price list versions
+```
+
+`by_person` and `top_tasks` are ordered by `people_sort` and `tasks_sort` (default `computed_micro_usd` descending,
+then `real_micro_usd` descending, then the ID); `models` by `models_sort` (default `computed_micro_usd` descending, the
+unknown model last). With `?people=all` the answer carries every person (at most 10 000,
+`people_truncated` beyond) for the sub-page "every person"; with `?tasks=all` up to 1000 tasks (`tasks_truncated`).
+The shares of a person are over the organization's real and computed totals of the span; `real_share` counts the
+charges without a task in the whole.
+
+`GET /v1/orgs/{org}/costs/people/{user}` → one person's tasks, for the drill-down; `user` any user ID (a person without
+costs in the span answers zeros, not `404`):
+
+```text
+{ org_id, user_id, currency: "USD", at, period, from, to, bucket, time_zone, recorded_since, egress_through,
+  totals: { …as above, without people and without_task; tasks: the person's tasks with any cost… },
+  by_type: { …as above… }, models: [ …as above, by models_sort… ], models_truncated?, models_count,
+  limits: { tasks, models },                   # tasks per page (50) and models (1000)
+  series: { …as above… },
+  tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
+             computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
+             held_ms, tokens } ],              # ordered by `sort` (as top_tasks), at most 50 per page
+  next }                                       # cursor for `?before=` (null at the end)
+```
+
+`next` is an opaque cursor, `<sort value>_<computed_micro_usd>_<real_micro_usd>_<task_id>` of the page's last task
+(the sort value: its computed or real amount or its number); the next page, asked with the same `sort`, lists the tasks
+after it in that order. A task of a workgroup the caller does not read has `readable: false` and
+no further fields than its ID, number, workgroup and figures (no `state`, no `status`). Errors: `400 request_invalid`
+(pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/people_sort`,
+`/tasks_sort`, `/models_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
+unknown order or a malformed cursor - checked first, for anyone, since the form of a request tells nothing of the
+organization (only a malformed path ID, of the organization or the user, comes before them: it is `404 not_found`
+like an unknown one, whatever the parameters); then `404 not_found` for a caller who is no active member or an
+unknown organization, and for both paths while the feature is off. CLI: `agent-platform costs overview
+--org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort] [--models-sort]`,
+`agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--models-sort] [--before]`; `--from`/`--to`
+take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
+`hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
+
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are

@@ -22,6 +22,11 @@ written straight into `hub.metric_rollup`.
   device that polls the owner, WEB-10)
 - `POST /devices/<id>/audit {"session_id", "action", "detail"}`: an outbox audit row of a session the device runs (for
   example `session.model_switched`, ADR-081 section 5: the hub stores the row and notifies the task's owner)
+- `POST /devices/<id>/costs {"session_id", "hours": [{"age_h", "source", "quantity", "value_micro_usd"?,
+  "model_id"?}], "charges": [{"age_h", "kind", "amount_micro_usd", "quantity"}]}`: the cost monitoring's data of a
+  session in past hours (ADR-1010): `hub.cost_hour` rows (exact, not spread; a priced source with the market price in
+  force at that hour) and `hub.charge` rows of the device. The hub writes both only when items arrive at their time,
+  so past hours, like rollups, are written straight into the tables.
 
 Only loopback, only for tests.
 """
@@ -33,6 +38,7 @@ import re
 import secrets
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -42,7 +48,9 @@ from agent_hub.device.keys import key_id_of
 
 Json = dict[str, Any]
 SignedHeaders = Callable[[str, Callable[[bytes], bytes], str, str, bytes], dict[str, str]]
-ROUTE_RE = re.compile(r"^/devices/([0-9a-f-]{36})/(vms|metrics|usage|rollups|quotas|audit)$")
+ROUTE_RE = re.compile(r"^/devices/([0-9a-f-]{36})/(vms|metrics|usage|rollups|quotas|audit|costs)$")
+# the charges of the double take origin numbers far above the device's own stream (`UNIQUE (device_id, origin_seq)`)
+CHARGE_SEQ_BASE = 1_000_000_000
 GIB = 1024**3
 SAMPLE_DEFAULTS: Json = {
     "cpu_ratio": 0.5,
@@ -230,6 +238,71 @@ class MetricsDouble:
             "detail": body.get("detail", {}),
         }
         self.push(device_id, [("audit", item)])
+
+    def costs(self, device_id: str, body: Json) -> None:
+        hour = int(now().timestamp()) // 3600 * 3600
+
+        def at(age_h: object) -> datetime:
+            """The start of the UTC hour `age_h` hours before the current one."""
+            return datetime.fromtimestamp(hour - int(float(str(age_h)) * 3600) // 3600 * 3600, UTC)
+
+        with self.director.pool.connection() as connection, connection.transaction():
+            row = connection.execute(
+                "SELECT task_id, org_id, wg_id FROM hub.session WHERE id = %s", (body["session_id"],)
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(f"no session {body['session_id']}")
+            task, org, wg = (str(value) for value in row)
+            for given in body.get("hours", []):
+                start, source = at(given["age_h"]), str(given["source"])
+                price = connection.execute(
+                    "SELECT id FROM hub.market_price WHERE resource = %s AND valid_from <= %s"
+                    " ORDER BY valid_from DESC LIMIT 1",
+                    (source, start),
+                ).fetchone()
+                connection.execute(
+                    "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, price_id,"
+                    " quantity, value_micro_usd) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                    " ON CONFLICT (hour, session_id, source, model_id, price_id, spread) DO UPDATE SET"
+                    " quantity = hub.cost_hour.quantity + EXCLUDED.quantity,"
+                    " value_micro_usd = hub.cost_hour.value_micro_usd + EXCLUDED.value_micro_usd",
+                    (
+                        start,
+                        body["session_id"],
+                        task,
+                        org,
+                        wg,
+                        source,
+                        str(given.get("model_id", "")) if source == "tokens" else "",
+                        0 if price is None or source in ("tokens", "held") else int(price[0]),
+                        int(given["quantity"]),
+                        int(given.get("value_micro_usd", 0)) if source == "tokens" else 0,
+                    ),
+                )
+            seq = connection.execute(
+                "SELECT greatest(coalesce(max(origin_seq), 0), %s) FROM hub.charge WHERE device_id = %s",
+                (CHARGE_SEQ_BASE, device_id),
+            ).fetchone()
+            first = int(seq[0]) + 1 if seq is not None else CHARGE_SEQ_BASE + 1
+            for index, given in enumerate(body.get("charges", [])):
+                connection.execute(
+                    "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+                    " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1,"
+                    " %s)",
+                    (
+                        str(uuid.uuid4()),
+                        org,
+                        wg,
+                        task,
+                        body["session_id"],
+                        device_id,
+                        first + index,
+                        str(given["kind"]),
+                        at(given["age_h"]) + timedelta(minutes=10),
+                        int(given["amount_micro_usd"]),
+                        json.dumps(given.get("quantity", {})),
+                    ),
+                )
 
     def route(self, path: str, body: Json) -> Json | None:
         """The answer of a monitoring route, None for another path."""

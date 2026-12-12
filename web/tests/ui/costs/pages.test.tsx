@@ -1,0 +1,324 @@
+// U-WEB-ui-costs (ADR-1010, 06-web.md section 9.3): the sub-pages of the cost monitoring - every person
+// (`?people=all`) with a search by name, every task of the period (`?tasks=all`) with its responsible person, and one
+// person's page, the drill-down person -> tasks -> task consumption: the person's headline figures, split and course,
+// the tasks 50 per page with "Load more" through the hub's cursor, each linking to the task's tab "Consumption" where
+// readable. Each keeps the period of the overview in the address and its way back; loading, failure and the empty
+// period as on the overview.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { REFRESH_MS } from '../../../src/ui/screens/costs/useCosts';
+import { ADA, BOB, ORG, overview, personAnswer, personTask, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
+import { open, paramsOf } from './world';
+
+vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
+vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: 'missing' }) }));
+
+const COSTS = `/o/${ORG}/costs`;
+const task = (index: number) => `0190f000-0000-7000-8000-0000000002${String(index).padStart(2, '0')}`;
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('every person', () => {
+  it('lists every person of the hub in its order, searchable by name, with the period kept', async () => {
+    const { targets } = open(`${COSTS}/people?period=7d`, () => overview({ extra: { people_truncated: true } }));
+    await waitFor(() => expect(screen.getAllByTestId('costs.person.row')).toHaveLength(2));
+    expect(paramsOf(targets()[0]!)).toMatchObject({ period: '7d', people: 'all' });
+    expect(screen.getByTestId('costs.people.page.title')).toHaveTextContent('Costs per person');
+    expect(screen.getByTestId('costs.people.page.back')).toHaveAttribute('href', `${COSTS}?period=7d`);
+    expect(screen.getByTestId('costs.people.truncated')).toHaveTextContent(
+      'The list shows the first 10,000 in this order.',
+    );
+    expect(screen.getByTestId('costs.period.7d')).toHaveAttribute('aria-checked', 'true');
+    const links = screen.getAllByTestId('costs.person.link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['Ada Lovelace', `${COSTS}/people/${ADA}?period=7d`],
+      ['Bob Builder', `${COSTS}/people/${BOB}?period=7d`],
+    ]);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: 'bob' } });
+    await waitFor(() => expect(screen.getAllByTestId('costs.person.row')).toHaveLength(1));
+    expect(screen.getByTestId('costs.person.link')).toHaveTextContent('Bob Builder');
+  });
+
+  it('says when nobody has costs, and shows a failure in place of the list', async () => {
+    open(`${COSTS}/people`, () => overview({ people: [] }));
+    expect(await screen.findByTestId('costs.empty')).toHaveTextContent('No costs in this period.');
+    cleanup();
+    open(`${COSTS}/people`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(await screen.findByTestId('costs.failed')).toHaveAttribute('data-code', 'forbidden');
+  });
+});
+
+describe('every task', () => {
+  it('lists every task of the period with its responsible person and its link where readable', async () => {
+    // each list has its own cap: the hint names the one of the tasks
+    const limits = { people: 10_000, tasks: 1_000, models: 2_500 };
+    const { targets } = open(`${COSTS}/tasks?period=30d`, () => overview({ extra: { tasks_truncated: true, limits } }));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
+    expect(paramsOf(targets()[0]!)).toMatchObject({ period: '30d', tasks: 'all' });
+    expect(screen.getByTestId('costs.tasks.page.title')).toHaveTextContent('Costs per task');
+    expect(screen.getByTestId('costs.tasks.truncated')).toHaveTextContent(
+      'The list shows the first 1,000 in this order.',
+    );
+    const rows = screen.getAllByTestId('costs.task.row');
+    expect(within(rows[0]!).getByTestId('costs.task.link')).toHaveAttribute(
+      'href',
+      `/o/${ORG}/t/${TASK_A}?tab=consumption`,
+    );
+    expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveAttribute(
+      'href',
+      `${COSTS}/people/${ADA}?period=30d`,
+    );
+    expect(within(rows[1]!).queryByTestId('costs.task.link')).toBeNull();
+    expect(within(rows[1]!).getByTestId('costs.person.link')).toHaveTextContent('Bob Builder');
+  });
+
+  it('says when no task has costs', async () => {
+    open(`${COSTS}/tasks`, () => overview({ topTasks: [] }));
+    expect(await screen.findByTestId('costs.empty')).toBeVisible();
+    expect(screen.queryByTestId('costs.tasks.truncated')).toBeNull();
+  });
+
+  it('shows the loading line until the hub answers', async () => {
+    open(`${COSTS}/tasks`, () => new Promise(() => undefined));
+    expect(await screen.findByTestId('costs.loading')).toBeVisible();
+  });
+});
+
+describe("one person's page", () => {
+  it("shows the person's figures and tasks, each linking to its consumption", async () => {
+    const { targets } = open(`${COSTS}/people/${ADA}?period=7d`, () =>
+      personAnswer(ADA, [
+        personTask(TASK_A, 41, true, 'working'),
+        personTask(TASK_B, 42, false),
+        personTask(task(1), 43, true, 'odd'),
+        personTask(task(2), 44, true, 'idle'),
+        personTask(task(3), 45, true, 'scheduling'),
+      ]),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(5));
+    expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs/people/${ADA}?`)).toBe(true);
+    expect(paramsOf(targets()[0]!)).toMatchObject({ period: '7d' });
+    expect(screen.getByTestId('costs.person.page.title')).toHaveTextContent('Costs of Ada Lovelace');
+    expect(screen.getByTestId('costs.person.page.back')).toHaveAttribute('href', `${COSTS}?period=7d`);
+    expect(screen.getByTestId('costs.real.value')).toHaveTextContent('$1.00');
+    expect(screen.getByTestId('costs.computed.value')).toHaveTextContent('$2.00');
+    // one person's totals carry no charges without a task
+    expect(screen.queryByTestId('costs.without-task')).toBeNull();
+    // the split by type and the course closed until asked for (C6), each opened in the address
+    for (const detail of ['costs.types-detail', 'costs.course-detail'])
+      expect(screen.getByTestId(`${detail}.toggle`)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('costs.types')).toBeNull();
+    expect(screen.queryAllByTestId('monitoring.chart')).toEqual([]);
+    fireEvent.click(screen.getByTestId('costs.types-detail.toggle'));
+    expect(screen.getByTestId('costs.types')).toBeVisible();
+    expect(within(screen.getByTestId('costs.types')).queryByRole('heading', { level: 2 })).toBeNull();
+    fireEvent.click(screen.getByTestId('costs.course-detail.toggle'));
+    expect(screen.getByTestId('costs.course')).toBeVisible();
+    expect(targets()).toHaveLength(1);
+    // the page names no rates (they are the overview's): the formula alone
+    fireEvent.click(screen.getByTestId('costs.computed.info'));
+    const info = screen.getByTestId('costs.computed.info.text');
+    expect(within(info).getByTestId('costs.formula.computed')).toBeVisible();
+    expect(within(info).queryByTestId('costs.rates.none')).toBeNull();
+    expect(within(info).queryByTestId('costs.rates.bases')).toBeNull();
+    fireEvent.click(screen.getByTestId('costs.computed.info.close'));
+    fireEvent.click(screen.getByTestId('costs.real.info'));
+    expect(within(screen.getByTestId('costs.real.info.text')).queryByTestId('costs.rates.versions')).toBeNull();
+    fireEvent.click(screen.getByTestId('costs.real.info.close'));
+    const rows = screen.getAllByTestId('costs.task.row');
+    expect(within(rows[0]!).getByTestId('costs.task.link')).toHaveAttribute(
+      'href',
+      `/o/${ORG}/t/${TASK_A}?tab=consumption`,
+    );
+    expect(within(rows[0]!).getByTestId('costs.task.link')).toHaveTextContent('Task #41');
+    // the state as the task list writes it (`tasks.state.*`), as a state label with its dot (`StateLabel`)
+    const state = within(rows[0]!).getByTestId('costs.task.state');
+    expect(state).toHaveTextContent('Working');
+    expect(state).toHaveAttribute('data-state', 'working');
+    expect(state).toHaveAttribute('data-tone', 'neutral');
+    expect(state.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    expect(within(rows[0]!).getByTestId('costs.row.real')).toHaveTextContent('Real $2.00');
+    expect(within(rows[0]!).getByTestId('costs.row.computed')).toHaveTextContent('Computed $3.00');
+    // no responsible person on the person's own page
+    expect(within(rows[0]!).queryByTestId('costs.person.link')).toBeNull();
+    expect(within(rows[1]!).queryByTestId('costs.task.link')).toBeNull();
+    expect(within(rows[1]!).queryByTestId('costs.task.state')).toBeNull();
+    // a state this client has no word for is left out
+    expect(within(rows[2]!).queryByTestId('costs.task.state')).toBeNull();
+    // the task list's words: idle is "Idle", scheduling is "Waiting"
+    expect(within(rows[3]!).getByTestId('costs.task.state')).toHaveTextContent('Idle');
+    expect(within(rows[4]!).getByTestId('costs.task.state')).toHaveTextContent('Waiting');
+  });
+
+  it('writes the task states in German as the task list does', async () => {
+    open(
+      `${COSTS}/people/${ADA}`,
+      () => personAnswer(ADA, [personTask(TASK_A, 41, true, 'idle'), personTask(task(1), 42, true, 'scheduling')]),
+      'de',
+    );
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.state')).toHaveLength(2));
+    expect(screen.getAllByTestId('costs.task.state').map((item) => item.textContent)).toEqual(['Bereit', 'Wartet']);
+  });
+
+  it('renders every task of the first page, six of six', async () => {
+    const six = Array.from({ length: 6 }, (_, index) => personTask(task(index), 100 + index, index !== 3));
+    open(`${COSTS}/people/${ADA}`, () => personAnswer(ADA, six));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(6));
+    expect(screen.getByTestId('costs.person.page.count')).toHaveTextContent('6 entries');
+    expect(screen.getAllByTestId('costs.task.row').map((row) => row.parentElement!.dataset.task)).toEqual(
+      six.map((item) => item.task_id),
+    );
+  });
+
+  it('loads further tasks with the hub cursor and then reads no more by itself', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { targets } = open(`${COSTS}/people/${BOB}`, (target) =>
+      paramsOf(target).before === 'c2'
+        ? personAnswer(BOB, [personTask(task(2), 2, true)], null)
+        : personAnswer(BOB, [personTask(task(1), 1, true)], 'c2'),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
+    // the first page alone is read again every 60 s
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
+    expect(paramsOf(targets()[2]!).before).toBe('c2');
+    expect(screen.queryByTestId('costs.person.page.rows.load-more')).toBeNull();
+    // two pages shown: the page is not read again by itself
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    expect(targets()).toHaveLength(3);
+  });
+
+  it('shows a failed further page with "Reload", which starts again at the first page', async () => {
+    let failMore = true;
+    const { targets } = open(`${COSTS}/people/${BOB}`, (target) => {
+      if (paramsOf(target).before === 'c2') {
+        if (failMore) throw new HubError('unavailable', 503);
+        return personAnswer(BOB, [personTask(task(2), 2, true)], null);
+      }
+      return personAnswer(BOB, [personTask(task(1), 1, true)], 'c2');
+    });
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    expect(await screen.findByTestId('costs.failed')).toHaveAttribute('data-code', 'unavailable');
+    failMore = false;
+    fireEvent.click(screen.getByTestId('costs.reload'));
+    await waitFor(() => expect(targets()).toHaveLength(3));
+    expect(paramsOf(targets()[2]!).before).toBeUndefined();
+    await waitFor(() => expect(screen.queryByTestId('costs.failed')).toBeNull());
+    expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
+  });
+
+  it('drops a further page that arrives after the period changed', async () => {
+    let releaseMore: (value: unknown) => void = () => undefined;
+    open(`${COSTS}/people/${BOB}`, (target) => {
+      if (paramsOf(target).before === 'c2') return new Promise((resolve) => (releaseMore = resolve));
+      return personAnswer(BOB, [personTask(task(1), paramsOf(target).period === '7d' ? 7 : 1, true)], 'c2');
+    });
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    fireEvent.click(screen.getByTestId('costs.period.7d'));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #7'));
+    await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
+    expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
+  });
+
+  it('drops a further page whose first page was read again meanwhile', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let releaseMore: (value: unknown) => void = () => undefined;
+    let firsts = 0;
+    open(`${COSTS}/people/${BOB}`, (target) => {
+      if (paramsOf(target).before === 'c2') return new Promise((resolve) => (releaseMore = resolve));
+      firsts += 1;
+      // the second read of the first page names another cursor
+      return personAnswer(BOB, [personTask(task(1), firsts, true)], firsts === 1 ? 'c2' : 'c3');
+    });
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #2'));
+    await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 9, true)], null)));
+    expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
+  });
+
+  it('drops a further page that arrives after "Reload"', async () => {
+    let releaseMore: (value: unknown) => void = () => undefined;
+    let releaseFirst: (value: unknown) => void = () => undefined;
+    let calls = 0;
+    open(`${COSTS}/people/${BOB}`, (target) => {
+      calls += 1;
+      if (paramsOf(target).before === 'c2') {
+        // the first further page fails, the second one waits
+        if (calls === 2) throw new HubError('unavailable', 503);
+        return new Promise((resolve) => (releaseMore = resolve));
+      }
+      if (calls === 1) return personAnswer(BOB, [personTask(task(1), 1, true)], 'c2');
+      return new Promise((resolve) => (releaseFirst = resolve));
+    });
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    await screen.findByTestId('costs.failed');
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    fireEvent.click(screen.getByTestId('costs.reload'));
+    await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
+    expect(screen.queryAllByTestId('costs.task.row')).toHaveLength(0);
+    await act(async () => releaseFirst(personAnswer(BOB, [personTask(task(1), 5, true)], null)));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #5'));
+  });
+
+  it('drops a first page of a period that is no longer chosen', async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    open(`${COSTS}/people/${BOB}`, () => new Promise((resolve) => pending.push(resolve)));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.30d'));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[0]!(personAnswer(BOB, [personTask(task(1), 1, true)])));
+    expect(screen.queryByTestId('costs.headline')).toBeNull();
+    await act(async () => pending[1]!(personAnswer(BOB, [personTask(task(1), 30, true)])));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #30'));
+  });
+
+  it('answers zeros for a person without costs, and shows a failure of the first page', async () => {
+    open(`${COSTS}/people/${BOB}`, () => personAnswer(BOB, []));
+    expect(await screen.findByTestId('costs.person.none')).toHaveTextContent(
+      'No task of this person has costs in this period.',
+    );
+    cleanup();
+    open(`${COSTS}/people/${BOB}`, () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await screen.findByTestId('costs.failed')).toHaveAttribute('data-code', 'not_found');
+  });
+
+  it('asks nothing while the chosen span is no span', async () => {
+    const { targets } = open(`${COSTS}/people/${BOB}?period=range&from=x`, () => personAnswer(BOB, []));
+    expect(await screen.findByTestId('costs.range-invalid')).toBeVisible();
+    expect(targets()).toEqual([]);
+    expect(screen.queryByTestId('costs.person.page.rows.load-more')).toBeNull();
+  });
+
+  it('is reached from the overview and leads on to a task', async () => {
+    const { router } = open(COSTS, (target) =>
+      target.includes('/people/')
+        ? personAnswer(ADA, [personTask(TASK_A, 41, true)])
+        : overview({ topTasks: [topTask(TASK_A, 41, true, ADA)] }),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('costs.person.link').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTestId('costs.person.link')[0]!);
+    await waitFor(() =>
+      expect(screen.getByTestId('costs.person.page.title')).toHaveTextContent('Costs of Ada Lovelace'),
+    );
+    fireEvent.click(await screen.findByTestId('costs.task.link'));
+    await waitFor(() => expect(screen.getByTestId('task-page')).toBeVisible());
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(
+      `/o/${ORG}/t/${TASK_A}?tab=consumption`,
+    );
+  });
+});

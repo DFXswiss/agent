@@ -168,6 +168,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/catch-up": KEYS,
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
+    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
+    "/v1/orgs/{org}/costs": "capped:10000",
+    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
+    "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",

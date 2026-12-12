@@ -4,7 +4,7 @@
 // the stylesheet names none, the colours are those of the light theme (`LIGHT`), which are the tokens' light values.
 import { useMemo } from 'react';
 import { useRootLook } from '../theme/useTheme';
-import { NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT, SERIES_COLORS } from './types';
+import { NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT, SERIES_COLORS, type SeriesToken } from './types';
 
 export interface ChartColors {
   /** Stroke colours of the series, in their order. */
@@ -41,14 +41,27 @@ export function chartColors(style: Pick<CSSStyleDeclaration, 'getPropertyValue'>
   };
 }
 
+/** The colour of a theme token in `style`: a palette token is written as an RGB triple (`185 28 28`), a raw one as
+ *  it stands; its light value where the stylesheet names none. */
+export function tokenColor(style: Pick<CSSStyleDeclaration, 'getPropertyValue'>, token: SeriesToken): string {
+  const value = style.getPropertyValue(`--theme-${token.name}`).trim();
+  if (value === '') return token.light;
+  return /^\d+ \d+ \d+$/.test(value) ? `rgb(${value})` : value;
+}
+
 /** The colour of the series at `index`. */
 export const seriesColor = (colors: ChartColors, index: number): string => colors.series[index % colors.series.length]!;
 
-/** The chart colours the stylesheet answers for the page in `_look` (the look is why they are read again). */
-const pageColors = (_look: string): ChartColors => chartColors(getComputedStyle(document.documentElement));
+/** The chart colours the stylesheet answers for the page in `_look` (the look is why they are read again), the
+ *  series from `palette` where a chart names its own. */
+function pageColors(_look: string, palette: readonly SeriesToken[] | undefined): ChartColors {
+  const style = getComputedStyle(document.documentElement);
+  const colors = chartColors(style);
+  return palette === undefined ? colors : { ...colors, series: palette.map((token) => tokenColor(style, token)) };
+}
 
-/** The chart colours of the page, read again when its look changes. */
-export function useChartColors(): ChartColors {
+/** The chart colours of the page, read again when its look changes; `palette`: the series tokens of the chart. */
+export function useChartColors(palette?: readonly SeriesToken[]): ChartColors {
   const look = useRootLook();
-  return useMemo(() => pageColors(look), [look]);
+  return useMemo(() => pageColors(look, palette), [look, palette]);
 }
