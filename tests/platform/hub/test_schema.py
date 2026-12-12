@@ -340,6 +340,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("status_id", U),
         ("resolution_id", U),
         ("status_at", TS),
+        ("handling", T),  # ADR-1012, migration 20261212092241_task_handling: todo, session or orchestrator
+        ("model_by_role", BOOL),  # the same migration: the hub stored the role model as the task's model
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -927,6 +929,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reads", T),
         ("updated_by", U),
         ("updated_at", TS),
+    ],
+    # the organization's role models and preselected handling (ADR-1012 section 4, migration
+    # 20261212092241_task_handling): model IDs and a code, no row = DFX's defaults
+    "org_task_handling": [
+        ("org_id", U),
+        ("orchestrator_model", T),
+        ("executor_model", T),
+        ("session_model", T),
+        ("default_handling", T),
+        ("set_by", U),
+        ("set_at", TS),
     ],
     # the working modes of tasks (KOR-75, migration 0057, ADR-098)
     "task_mode": [
@@ -2287,7 +2300,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "host_bridge",
             "host_release",
             "host_request",
+            "org_task_handling",
         ):
+            # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,

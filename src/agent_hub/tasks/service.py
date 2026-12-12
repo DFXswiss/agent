@@ -82,6 +82,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
 from agent_hub.github import identities
+from agent_hub.handling import task as handling_task
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_model
@@ -188,6 +189,8 @@ class Given:
     """The task's model the request named (KONZEPT E-65, ADR-641 section 1): a repetition names the same."""
     imported: bool = False
     """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
+    handling: str | None = None
+    """The handling the request named (ADR-1012 section 1): a repetition that names one names the stored one."""
 
 
 IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
@@ -213,15 +216,15 @@ def _replayed_create(
     unchanged()
     found = connection.execute(
         "SELECT wg_id, owner_id, github_identity, placement_device_id, placement_vm_id, analysis, urgency,"
-        " assignee_id, topic_id, model_id FROM hub.task WHERE id = %s",
+        " assignee_id, topic_id, model_id, handling, model_by_role FROM hub.task WHERE id = %s",
         (task_id,),
     ).fetchone()
-    if found is None or (found[0], found[1], found[2], found[9]) != (
-        wg_id,
-        user,
-        given.github_identity,
-        given.model_id,
-    ):
+    if found is None or (found[0], found[1], found[2]) != (wg_id, user, given.github_identity):
+        raise HubError("id_conflict")
+    # a request without a model matches no model or the role model the hub stored for it, whatever the
+    # organization's setting says now (ADR-1012 section 4); a request with one matches only that model
+    same_model = found[9] == given.model_id if given.model_id is not None else found[9] is None or found[11]
+    if not same_model or given.handling not in (None, found[10]):
         raise HubError("id_conflict")
     if tuple(found[6:9]) != given.ticket.stored():
         raise HubError("id_conflict")
@@ -345,6 +348,37 @@ def _placed(
     return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
 
 
+def _handling(
+    context: HubContext,
+    connection: Connection,
+    org_id: UUID,
+    named: str | None,
+    model_id: str | None,
+    *,
+    captured: bool,
+    special: bool,
+) -> tuple[str, str | None, bool]:
+    """The handling a new task is stored with, its model and whether the hub chose that model (ADR-1012 sections 1
+    and 4): a task that gets its main session now (its prompt or `start`) and has no chosen model gets the
+    organization's role model of its handling - the one named or the organization's preselection; a captured task gets
+    it with its first agent (`handling_task.on_first_start`), the hosted orchestrator's task and an analysis never."""
+    switches = context.config.features
+    stored = handling_task.for_new_task(
+        connection, org_id, named, captured=captured, special=special, switches=switches
+    )
+    if captured or special:
+        return stored, model_id, False
+    model = handling_task.start_model(
+        connection,
+        org_id,
+        stored,
+        model_id,
+        switches=switches,
+        root_key=context.config.platform_root_key,
+    )
+    return stored, model, model != model_id
+
+
 def _captured(
     events: Sequence[dict[str, Any]],
     *,
@@ -385,6 +419,7 @@ def create_task(
     start: bool = False,
     model_id: str | None = None,
     imported: bool = False,
+    handling: str | None = None,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -403,7 +438,9 @@ def create_task(
     (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
     of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`). `imported` (ADR-455 section 7): a
     captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
-    for any other task)."""
+    for any other task). `handling` (ADR-1012 section 1, `agent_hub.handling.task`): how the task is handled, checked
+    for its form (`400 request_invalid` at `/handling`), stored by the rule of that section and named in the audit
+    row; a task with its prompt or `start` and no `model_id` stores the organization's role model."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -415,9 +452,12 @@ def create_task(
         start=start,
         model_id=model_id,
         imported=imported,
+        handling=handling,
     )
     actor = Actor("user", user)
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
+    special = orchestrator or analysis is not None
+    named = handling_task.requested(handling, captured=captured, special=special, switches=context.config.features)
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -457,10 +497,13 @@ def create_task(
                 raise HubError("id_conflict")
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
         state = IDLE if captured else SCHEDULING
+        stored_handling, model_id, by_role = _handling(
+            context, connection, org_id, named, model_id, captured=captured, special=special
+        )
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
-            " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id, handling,"
+            " model_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (id) DO NOTHING RETURNING id",
             (
                 task_id,
@@ -479,6 +522,8 @@ def create_task(
                 fields.TODO if captured else fields.IN_PROGRESS,
                 *fields_given.stored(),
                 model_id,
+                stored_handling,
+                by_role,
             ),
         ).fetchone()
         if inserted is None:  # a concurrent create of the same task_id with other events committed first
@@ -489,6 +534,8 @@ def create_task(
         )
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
+        if named is not None:
+            detail["handling"] = named  # the person's choice (ADR-1012 section 1)
         audit(connection, actor, "task.create", task, now, detail=detail)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
@@ -602,15 +649,32 @@ def _follow_up_placement(
 
 
 def _start_progress(
-    connection: Connection, task: TaskRow, actor: Actor, now: datetime, *, running_only: bool = False
+    connection: Connection,
+    task: TaskRow,
+    actor: Actor,
+    now: datetime,
+    *,
+    running_only: bool = False,
+    first: HubContext | None = None,
 ) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
     change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens. A prompt with
-    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
+    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706). `first` (the hub's
+    context) for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012 section 1,
+    `agent_hub.handling.task.on_first_start`)."""
     if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
+    if first is not None:
+        handling_task.on_first_start(
+            connection,
+            task,
+            actor=actor,
+            now=now,
+            switches=first.config.features,
+            root_key=first.config.platform_root_key,
+        )
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
@@ -675,7 +739,9 @@ def add_prompt(
             waiting = False
             refresh_task(connection, task, now, actor, outcome.effects)
         elif main is None or main.state in ENDING or task.state == "closed":
-            reopen = _start_progress(connection, task, actor, now, running_only=running_only)
+            reopen = _start_progress(
+                connection, task, actor, now, running_only=running_only, first=context if main is None else None
+            )
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)
             create_main_session(

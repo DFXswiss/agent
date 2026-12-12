@@ -206,6 +206,7 @@
   "column.workgroup": "Arbeitsgruppe",
   "column.created": "Erstellt",
   "column.activity": "Letzte Aktivität",
+  "column.handling": "Bearbeitung",
   "table.columns": "Spalten",
   "table.left": "←",
   "table.right": "→",

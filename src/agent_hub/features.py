@@ -50,7 +50,9 @@ ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
 DEVICE_RETIREMENT = "device_retirement"
 """A platform operator retires a device that will not return (ADR-1006): the route of `agent_hub.platform.retire`."""
-FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT)
+TASK_HANDLING = "task_handling"
+"""The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
+FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, TASK_HANDLING)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
     {"filter.profile": WORK_MANAGEMENT, "workflow.profile": WORK_MANAGEMENT, "resolution.profile": WORK_MANAGEMENT}

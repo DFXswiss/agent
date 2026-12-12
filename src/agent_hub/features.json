@@ -16,6 +16,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "task_handling": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

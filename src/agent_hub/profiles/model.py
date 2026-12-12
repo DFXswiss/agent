@@ -149,6 +149,34 @@ runner and guest refuse it every browser tool that acts in a page (the contract'
 refused: no GitHub write, merge, review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`,
 `web.request` with a vault item, subagent, question as an operation, task title or working mode."""
 
+TASK_ORCHESTRATOR = "task_orchestrator"
+"""The built-in profile of the main session of a task whose handling is `orchestrator` (ADR-1012 section 2): it
+coordinates and writes no code itself. Never assigned: the hub computes it for such a session
+(`agent_hub.profiles.store.effective_many`), and its children do not inherit it."""
+
+COORDINATION_WRITES = frozenset(
+    {
+        "browser.close",
+        "browser.open",
+        "github.comment",
+        "github.create_issue",
+        "github.rerun",
+        "github.update_issue",
+        "github.update_pull_request",
+        "task.mode",
+        "task.set_title",
+    }
+)
+"""The types of the classes `write` and `run` an orchestrator session keeps (ADR-1012 section 2): comments, issues, the
+text and draft state of a pull request, a re-run of checks, its task's title and modes, and the browser to read pages.
+Every other type of these classes - commit, push, rebase, merge base, branch, pull request, test run, work VM, Mac,
+`web.request`, `telegram.send` and every new one until it is named here - writes or runs code and stays refused, and so
+does the right `browser.input`."""
+
+DEPLOYS = frozenset({"cloudflare.pages_deploy", "cloudflare.pages_rollback"})
+"""The deploys of the class `merge`: an orchestrator session merges under the merge rule but deploys nothing (ADR-1012
+section 2; the order names merges, not deploys)."""
+
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 SCOPE_BUILTIN, SCOPE_ORG, SCOPE_WG = "builtin", "org", "wg"
 
@@ -179,8 +207,16 @@ BUILTIN: Mapping[str, Profile] = MappingProxyType(
     {
         **{name: Profile(name, of_classes(classes), REACH_ALL) for name, classes in ROLE_CLASSES.items()},
         ORCHESTRATOR: Profile(ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, REACH_ALL),
+        TASK_ORCHESTRATOR: Profile(
+            TASK_ORCHESTRATOR,
+            (of_classes((READ, DELEGATE, ASK, REVIEW, MERGE)) - DEPLOYS) | COORDINATION_WRITES,
+            REACH_ALL,
+        ),
     }
 )
+ASSIGNED_ONLY_BY_THE_PLATFORM = frozenset({ORCHESTRATOR, TASK_ORCHESTRATOR})
+"""The built-in profiles no person and no `subagent.request` assigns: the hosted orchestrator's (its creation gives it,
+ADR-320 section 3) and the orchestrator session's (its task's handling gives it, ADR-1012 section 2)."""
 
 
 def analysis(reads: str) -> Profile:

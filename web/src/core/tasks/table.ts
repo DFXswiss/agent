@@ -29,6 +29,7 @@ import {
   stripped,
 } from './fields';
 import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency, URGENCIES } from './tickets';
+import { HANDLING_COLUMN, taskHandling } from './handling';
 
 export const BUILTIN_COLUMNS = [
   'number',
@@ -101,6 +102,10 @@ export function cellValue(state: StoreState, row: TaskRow, column: string): Cell
       return row.wg_id;
     case 'created':
       return row.created_at;
+    // the handling (ADR-1012): a column and filter of the overview while the hub has the feature on, never one of a
+    // saved view (`handling.ts`)
+    case HANDLING_COLUMN:
+      return taskHandling(row);
     default:
       return row.last_activity_at;
   }

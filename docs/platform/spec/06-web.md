@@ -160,6 +160,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
 | `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
 | `/o/:org/skills` | the organization's skill source and the source of each workgroup (§8.2b, ADR-433) | org:member |
+| `/o/:org/settings/task-handling` | the organization's role models and preselected task handling (§8.6, ADR-1012); only while the feature `task_handling` is on | org:member (edit: admin) |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/platform/fleet` | the platform's devices and VMs: the figures and one row per device (§7.6) | platform:admin |
 | `/platform/fleet/all` | its full list: every platform and org device with search, order and filters (§7.6, ADR-796) | platform:admin |
@@ -853,7 +854,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
-  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  §8.2 (while the feature `task_handling` is on, the hub then stores the organization's role model of the task's
+  handling, §8.6, ADR-1012 §4). Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with
@@ -2673,6 +2675,35 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
 
 The user's agent does the same with `agent-platform vault list|add|rotate --merge|revoke|policy|vm|confirm`; "Show a
 value" has no command (no plain value in the tool's output, ADR-101 decision 5).
+
+### 8.6 Task handling (ADR-1012, rule E-81; feature switch `task_handling`)
+
+Shown only while `features.task_handling` of `GET /v1/config` is true; with it off (or a hub that does not name it)
+the client shows nothing of this section and sends no `handling`.
+
+- **The dialog "New task" / "Task erfassen"** (§4.1, and the capture dialog of the task overview): one group of three
+  options above the prompt field - "To-do only" / "Nur To-do" (just the task, nothing starts), "One session" / "Eine
+  Session" (one session works on it), "Orchestrator session" / "Orchestrator-Session" (coordinates subagents, reviews
+  and merges, writes no code itself) - each with its one sentence, preselected with the organization's
+  `default_handling` (`GET /v1/orgs/{org}/task-handling`). Before it is read, and when it cannot be read, no option is
+  chosen and the task goes with its prompt and without `handling`, so the hub applies the organization's preselection;
+  the capture dialog captures a plain to-do (only `task.meta`, no `handling`) while no option is chosen, so no agent
+  starts. A failed read is said below the options with "Try again", which reads it again. A choice of the person
+  always wins and is sent. "To-do only" (once chosen or preselected) sends the captured task (only `task.meta`), the
+  other two the task with its prompt and `handling`; a request repeated after a lost answer keeps its `handling`, or
+  its lack of one, until the person chooses. The model select (§4.1)
+  stays; without a chosen model the hub applies the organization's role model.
+- **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
+  main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
+  while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
+  session, as "a task whose agent has started cannot become a to-do again"). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
+  filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
+  filters).
+- **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):
+  four fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`)
+  and preselected handling (the three options) -, each with one sentence where it applies (ADR-1012 §4) and the
+  default next to it ("Default: claude-fable-5-2"); "Save" for an admin (`PUT`), read-only for a member; "Back to the
+  defaults" fills the defaults the hub answered. A calm page (§12.3c): four fields, no list.
 
 ## 9. Monitoring and audit
 

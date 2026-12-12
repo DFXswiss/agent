@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-handling-put.request.json",
+  "title": "PUT /v1/tasks/{task}/handling request",
+  "description": "Change how a task is handled (ADR-1012 section 1; task:write; feature task_handling): only while no main session of the task runs (409 conflict, detail.reason running) and the task is open (409 conflict, detail.reason closed); todo only for a task that never had a main session (409 conflict, detail.reason started); the hosted orchestrator's task and an analysis keep session (403 forbidden, detail.reason orchestrator or analysis).",
+  "type": "object",
+  "properties": {
+    "handling": {
+      "$ref": "../common.json#/$defs/task_handling"
+    }
+  },
+  "required": [
+    "handling"
+  ],
+  "additionalProperties": false
+}

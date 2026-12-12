@@ -38,6 +38,7 @@ from agent_platform import customfields, labels, whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
+from agent_platform.handling import change as change_handling
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
@@ -556,9 +557,13 @@ def capture_request(
     return answered_task(answer, task)
 
 
-def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None = None) -> dict[str, Any]:
+def task_capture(
+    account: Account, wg: str, ticket: Ticket, task_id: str | None = None, handling: str | None = None
+) -> dict[str, Any]:
     """`task capture`: a task without an agent (module docstring), with its custom field values and labels; `task_id`
-    the ID to use (`--id`, checked before anything is written), else a new one. A failure after which the task may
+    the ID to use (`--id`, checked before anything is written), else a new one; `handling` (`todo`, ADR-1012, checked
+    by the caller with `handling.chosen`) is sent and named in the answer, None sends none. A failure after which the
+    task may
     exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with `--id`, and
     so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its topic, or may
     have, names it (`topic_id`), so the repetition takes `--topic` instead."""
@@ -574,6 +579,8 @@ def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None 
     topic = _topic_choice(account, org, ticket.topic, ticket.new_topic)  # a lost write of it names it (`topic_create`)
     if topic is not None:
         plain["topic_id"] = topic
+    if handling is not None:
+        plain["handling"] = handling
     captured = False
     try:
         custom = custom_changes(account, org, topic, customfields.EMPTY, ticket)
@@ -595,6 +602,7 @@ def task_capture(account: Account, wg: str, ticket: Ticket, task_id: str | None 
             **{name: meta.get(name) for name in META_FIELDS},
             **row_fields(row, topics(account, org) if topic is not None else {}),
             **(custom_view(account, org, wg, task, topic) if custom is not None else {}),
+            **({"handling": handling} if handling is not None else {}),
         }
     except PlatformError as error:
         if captured:
@@ -696,9 +704,14 @@ def start_prompt(meta: Mapping[str, str], text: str | None) -> str:
     return prompt
 
 
-def task_start(account: Account, task: str, text: str | None = None, model: str | None = None) -> dict[str, Any]:
+def task_start(
+    account: Account, task: str, text: str | None = None, model: str | None = None, handling: str | None = None
+) -> dict[str, Any]:
     """`task start`: the task's agent starts with its first prompt (default `start_text`); with `model` the task's model
-    is chosen first (`PUT /v1/tasks/{task}/model`, ADR-641), so the main session starts on it."""
+    is chosen first (`PUT /v1/tasks/{task}/model`, ADR-641), so the main session starts on it; with `handling`
+    (`session` or `orchestrator`, ADR-1012, checked by the caller with `handling.chosen`) the task's handling is
+    changed before that (`PUT /v1/tasks/{task}/handling`). Without it nothing is sent: the hub starts a to-do as
+    `session` with its role model, and a handling chosen before stays."""
     from agent_platform.tasks import task_prompt  # noqa: PLC0415 - tasks imports this module
 
     chosen = model_choice(model)
@@ -706,10 +719,11 @@ def task_start(account: Account, task: str, text: str | None = None, model: str 
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     prompt = start_prompt(ticket_meta(account, org, wg, task).get(task, {}), text)
+    handled = {} if handling is None else {"handling": change_handling(account, task, handling)["handling"]}
     if chosen is not None:
         set_task_model(account, task, chosen)
     started = task_prompt(account, task, prompt)
-    return {**started, "status": status_of(_task_row(account, task)), "model_id": chosen}
+    return {**started, "status": status_of(_task_row(account, task)), "model_id": chosen, **handled}
 
 
 # --- agreements with people: the replies on a task captured for another person (ADR-351) ---

@@ -3,6 +3,10 @@
 Status: Accepted (2026-11-25, after a review of the draft with fresh context; its findings are worked in)
 §2 amended by [ADR-912](912-orchestrator-reads-code-and-web-pages.md) (2026-12-10): a profile may list the right
 `browser.input`, which the browser tools that act in a page need besides `browser.open`.
+§1 amended by [ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) (2026-12-12): the computed built-in
+`task_orchestrator` restricts the main session of a task whose handling is `orchestrator` only - it is computed from
+the task's handling, never stored and never inherited, so that session's children may have more than it (never more
+than the task's snapshot and the task owner's rights), and a child profile it names is checked against that ceiling.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the `summary`, the evidence and the findings of `review.verdict` and `security.report` are sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks these fields and writes them; the runner keeps the checks it can make on `repo`, `number`, `head_sha`, `outcome`, `run_id` and the profile (§4a). Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 42](../KONZEPT.md#k-idee-42), [§10 Punkt 7](../KONZEPT.md#k-10-b7), [A1](../KONZEPT.md#a-1), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
@@ -56,10 +60,12 @@ deviation "A1 mit Idee 26" of [part D](../KONZEPT.md#d-offen). Builds on [ADR-08
   the parent's effective rights: every type in the parent's list (a parent without a profile has every type) and a
   reach no wider (`task` ⊂ `workgroup` ⊂ `all`); otherwise the request is refused `rights_denied` ("The profile
   <name> allows more than this session may do."). Since every session's profile is the intersection along its
-  chain, a grandchild can never regain what a parent lost.
+  chain, a grandchild can never regain what a parent lost. (Since ADR-1012 §2 one exception: the computed
+  `task_orchestrator` of an orchestrator task's main session binds only that session; its children are bound by the
+  task's snapshot and their own chain without it.)
 - **Who assigns.** Only people (and their agents over the API, E-04) assign profiles: a writer of the workgroup sets
   or clears the profile of a task (`PUT /v1/tasks/{task}/agent-profile {profile: name|null}`); a session assigns one
-  only to its own child, and only a narrower one. No operation lets a session change its own profile or its parent's,
+  only to its own child, and only a narrower one (except the computed `task_orchestrator`, ADR-1012 §2). No operation lets a session change its own profile or its parent's,
   so no text in a prompt, file or tool result can widen it; the profile lives in hub rows and in the device's
   desired state, never in text the model controls.
 

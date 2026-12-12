@@ -1,0 +1,37 @@
+{
+  "description": "Endpoints added by ADR-1012 (KONZEPT E-81): how a task is handled and the organization's role models (03-api.md section 4.15a, feature switch task_handling).",
+  "rights": [
+    "task:write",
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/handling",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.15a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/task-handling",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.15a"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/task-handling",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.15a"
+    }
+  ]
+}

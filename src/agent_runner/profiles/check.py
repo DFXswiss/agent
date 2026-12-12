@@ -4,7 +4,9 @@
   effective profile (`rights_denied` with a sentence that names the profile, the type and who can change it). For
   `subagent.request` with the parameter `profile`, that profile must be known in the session's workgroup and within
   the session's effective profile (`rights_denied`); the checked name is returned for the registration
-  (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused.
+  (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused. A session
+  with the built-in profile `task_orchestrator` (ADR-1012 section 2) needs only a known name: its children are bound by
+  the task's ceiling without the computed profile, which the hub alone knows and checks bindingly (E-76).
 - `tool(conn, session, tool, target)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for
   (`mac.request` for a work VM tool with `target: "mac"`; the right `browser.input` for a browser tool that acts in a
   page, ADR-912); the sentence of a refusal, None when allowed.
@@ -50,7 +52,7 @@ async def operation(db: Any, op: Any, session: Any) -> dict[str, Any]:
         if not isinstance(name, str):
             return {}
         child = await state.named(conn, session.wg_id, name)
-    if child is None or not model.within(child, profile):
+    if child is None or not (model.ceiling_at_hub(profile) or model.within(child, profile)):
         raise CheckFailed(
             "rights_denied",
             message=f"The profile {name} is not known in this workgroup or allows more than this session may do.",

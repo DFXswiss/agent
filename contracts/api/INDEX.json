@@ -3660,6 +3660,63 @@
       "owner": "ADR-641"
     },
     {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/handling",
+      "name": "task-handling-put",
+      "section": "4.15a",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-handling-put.request.json",
+      "response": "api/task-handling-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1012"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/task-handling",
+      "name": "org-task-handling",
+      "section": "4.15a",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-task-handling.request.json",
+      "response": "api/org-task-handling.response.json",
+      "read_resource": "org.task_handling",
+      "streaming": false,
+      "owner": "ADR-1012"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/task-handling",
+      "name": "org-task-handling-put",
+      "section": "4.15a",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-task-handling-put.request.json",
+      "response": "api/org-task-handling-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1012"
+    },
+    {
       "method": "POST",
       "path": "/v1/telemetry/ui",
       "name": "telemetry-ui",

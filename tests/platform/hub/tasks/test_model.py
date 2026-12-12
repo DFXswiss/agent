@@ -1,7 +1,11 @@
 """U-HUB-tasks (KONZEPT E-65, ADR-641 sections 1 and 2): the model of a task. `POST /v1/tasks` takes `model_id` (also
 for a captured task and for a start without a first prompt), `PUT /v1/tasks/{task}/model` chooses or clears it, the
 task row and the `task` frame carry it, and the device state names it as the required model of every session of the
-task (`model_id_pref` with `model_required`), the owner's default otherwise."""
+task (`model_id_pref` with `model_required`), the owner's default otherwise.
+
+These tests run against a hub with the feature `task_handling` off: there a task without a chosen model keeps the
+owner's default, as ADR-641 says. With the feature on, the organization's role model is stored on such a task when its
+first main session starts (ADR-1012 section 4, tests/platform/hub/tasks/test_handling.py)."""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
@@ -18,6 +23,7 @@ from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 OPUS_48 = "claude-opus-4-8"
 FABLE = "claude-fable-5-2"
 NO_CONTRACT = {"extensions": {"contract": False}}
+pytestmark = switched_off
 
 
 def _announce(desk: Desk, *devices: Actor) -> None:

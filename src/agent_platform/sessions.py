@@ -47,6 +47,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull, rows_of, uuid_argument
+from agent_platform.handling import Shown
 from agent_platform.hub import segment
 from agent_platform.modelaccess import model_of
 from agent_platform.orgs import find_org
@@ -329,6 +330,7 @@ def _org_rows(
     # over several organizations a label or field another one lacks matches nothing here; for the one organization
     # asked for (`--org`) it is refused (`label_unknown`, `field_unknown`), as `task list --wg`
     custom = tickets.row_filter(account, org, query.filters, strict=query.org is not None)
+    shown = Shown(account)  # the task's handling while the hub has the switch on (ADR-1012)
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)
@@ -361,6 +363,7 @@ def _org_rows(
                 "title": title,
                 "owner_id": owner,
                 "model_id": model_of(row.get("model_id")),
+                **shown.of(row),
                 **tickets.row_fields(row, topics),
                 "created_at": row.get("created_at"),
                 "last_activity_at": row.get("last_activity_at"),

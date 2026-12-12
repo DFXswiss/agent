@@ -309,6 +309,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
         "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
+        # the org's role models and preselected handling, overwritten by an admin's change (ADR-1012 section 4)
+        "org_task_handling": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),

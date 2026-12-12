@@ -1,0 +1,216 @@
+"""U-HUB-profiles (ADR-1012 section 2): the orchestrator session writes no code itself - the platform refuses it.
+
+The main session of a task whose handling is `orchestrator` works with the built-in `task_orchestrator`, computed by
+the hub from the task's handling (`agent_hub.profiles.store.effective_many`): H2b of the registration accepts its
+coordination and denies every type that writes or runs code; its children are not bound by it (they execute the
+work), a child profile is checked against the ceiling without it, nobody assigns it, and the registration's answer
+always names the child's own profile and the executor model the child runs on (ADR-1012 section 4).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub.operations.types import OPERATION_TYPES
+from agent_hub.profiles import store
+from agent_hub.profiles.model import BUILTIN, COORDINATION_WRITES, TASK_ORCHESTRATOR
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
+
+SUBAGENT = "subagent.request"
+CODE = (
+    "github.commit",
+    "github.push",
+    "github.rebase",
+    "github.merge_base",
+    "github.create_branch",
+    "github.create_pull_request",
+    "test.run",
+    "workvm.request",
+    "workvm.release",
+    "mac.request",
+    "mac.release",
+    "security.report",
+    "web.request",
+    "host.exec",
+    "host.file",
+    "cloudflare.pages_deploy",
+    "cloudflare.pages_rollback",
+)
+"""The types that write or run code, and the deploys (ADR-1012 section 2): every one is denied to an orchestrator
+session, also the laptop bridge's commands and files (`host.exec`, `host.file`, ADR-904 stage S4a)."""
+COORDINATION = (
+    SUBAGENT,
+    "subagent.instruct",
+    "subagent.stop",
+    "review.verdict",
+    "github.comment",
+    "github.get_pull_request",
+    "github.list_reviews",
+    "github.checkout",
+    "github.merge",
+    "github.update_pull_request",
+    "human.question",
+    "task.complete",
+)
+"""Coordination an orchestrator session keeps (ADR-1012 section 2)."""
+EXECUTOR = "claude-opus-5-5"
+
+
+def _orchestrating(ops: Ops) -> tuple[str, str]:
+    """A task handled by `orchestrator` and its working main session."""
+    task, session = ops.session()
+    ops.desk.execute("UPDATE hub.task SET handling = 'orchestrator' WHERE id = %s", task)
+    return task, session
+
+
+def _child(ops: Ops, session: str, profile: str | None = None, model: str | None = None) -> dict[str, Any]:
+    body = ops.request(session, SUBAGENT)
+    if profile is not None:
+        body["child_profile"] = profile
+    if model is not None:
+        body["child_model"] = model
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    answer = dict(response.json())
+    if "child_session_id" in answer:
+        ops.scene.sessions[answer["child_session_id"]] = ops.scene.sessions[session]
+    return answer
+
+
+def _requested(ops: Ops, child: str) -> Any:
+    return ops.desk.rows("SELECT requested_model FROM hub.session WHERE id = %s", child)[0][0]
+
+
+def test_the_profile_holds_coordination_and_nothing_that_writes_code() -> None:
+    profile = BUILTIN[TASK_ORCHESTRATOR]
+    assert set(COORDINATION) <= profile.operations
+    assert not set(CODE) & profile.operations
+    assert profile.operations >= COORDINATION_WRITES
+    assert "browser.input" not in profile.operations
+    assert profile.reads == "all"
+
+
+def test_the_main_session_of_an_orchestrator_task_is_refused_every_code_operation(ops: Ops) -> None:
+    _task, session = _orchestrating(ops)
+    for op_type in CODE:
+        operation, answer = ops.decide(session, op_type)
+        assert answer == {"state": "denied", "error_code": "rights_denied"}, op_type
+        assert ops.audit(operation)[0][:2] == ("operation.denied", "denied"), op_type
+    allowed = BUILTIN[TASK_ORCHESTRATOR].operations
+    for op_type in sorted(OPERATION_TYPES - allowed):
+        assert ops.decide(session, op_type)[1] == {"state": "denied", "error_code": "rights_denied"}, op_type
+    for op_type in COORDINATION:
+        if op_type != SUBAGENT:  # a subagent: the tests below
+            assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    with ops.hub.pool.connection() as connection:
+        found = store.effective(connection, session)
+    assert found is not None
+    assert found.name == TASK_ORCHESTRATOR
+
+
+def test_a_session_task_keeps_every_right(ops: Ops) -> None:
+    _task, session = ops.session()
+    for op_type in ("github.commit", "github.push", "test.run"):
+        assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    plain = _child(ops, session)
+    assert "child_profile" not in plain  # an ordinary session's answer is as before
+    assert _requested(ops, plain["child_session_id"]) is None  # no executor model outside an orchestrator task
+
+
+def test_its_children_execute_the_work_with_the_rights_of_the_task(ops: Ops) -> None:
+    task, session = _orchestrating(ops)
+    child = _child(ops, session)
+    assert child["state"] == "accepted"
+    assert child["child_profile"] is None  # every right: the runner never falls back to the parent's profile
+    worker = child["child_session_id"]
+    for op_type in ("github.commit", "github.push", "test.run", "workvm.request"):
+        assert ops.decide(worker, op_type)[1] == {"state": "accepted"}, op_type
+    # a child profile is checked against the ceiling without the computed profile
+    developer = _child(ops, session, "development")
+    assert developer["child_profile"] == BUILTIN["development"].as_json()
+    assert ops.decide(developer["child_session_id"], "github.push")[1] == {"state": "accepted"}
+    # a person's narrower task profile still binds everybody, and the main session keeps the name
+    ops.desk.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", Jsonb(BUILTIN["review"].as_json()), task)
+    assert ops.decide(worker, "github.push")[1] == {"state": "denied", "error_code": "rights_denied"}
+    assert _child(ops, session, "development") == {"state": "denied", "error_code": "rights_denied"}
+    with ops.hub.pool.connection() as connection:
+        found = store.effective(connection, session)
+        ceiling = store.effective(connection, session, computed=False)
+    assert found is not None
+    assert ceiling is not None
+    assert found.name == TASK_ORCHESTRATOR
+    assert found.operations == BUILTIN[TASK_ORCHESTRATOR].operations & BUILTIN["review"].operations
+    assert ceiling == BUILTIN["review"]
+
+
+@pytest.mark.parametrize("name", [TASK_ORCHESTRATOR, "orchestrator"])
+def test_nobody_gives_the_platforms_own_profiles_to_a_child(ops: Ops, name: str) -> None:
+    _task, session = _orchestrating(ops)
+    assert _child(ops, session, name) == {"state": "denied", "error_code": "rights_denied"}
+
+
+def test_a_replay_names_the_child_profile_and_model_again(ops: Ops) -> None:
+    _task, session = _orchestrating(ops)
+    body = ops.request(session, SUBAGENT)
+    first = ops.register(body).json()
+    again = ops.register(body).json()
+    assert again == {**first, "replayed": True}
+    assert first["child_profile"] is None
+
+
+def test_a_child_without_a_model_runs_on_the_executor_model(ops: Ops) -> None:
+    _task, session = _orchestrating(ops)
+    default = _child(ops, session)["child_session_id"]
+    assert _requested(ops, default) == EXECUTOR  # DFX's default without a setting of the organization
+    ops.desk.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-opus-5-5',"
+        " 'session', %s, now())",
+        ops.desk.org,
+        ops.scene.admin.id,
+    )
+    team = _child(ops, session)["child_session_id"]
+    assert _requested(ops, team) == "claude-sonnet-5-5"
+    own = _child(ops, session, model="claude-haiku-4-5")["child_session_id"]
+    assert _requested(ops, own) == "claude-haiku-4-5"  # a model of the request wins
+    # a grandchild is no child of the orchestrator session: as before
+    grandchild = _child(ops, team)["child_session_id"]
+    assert _requested(ops, grandchild) is None
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
+    entries = {item["session_id"]: item for item in state["sessions"]}
+    assert (entries[team]["model_id_pref"], entries[team]["model_required"]) == ("claude-sonnet-5-5", True)
+
+
+def test_the_device_state_names_the_computed_profile_of_the_main_session_only(ops: Ops) -> None:
+    _task, session = _orchestrating(ops)
+    child = _child(ops, session)["child_session_id"]
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["orchestrator.lookups"], ops.device.id)
+    section = ops.fleet.client(ops.device).get("/v1/device/state").json()["agent_profiles"]
+    assert section["sessions"][session] == BUILTIN[TASK_ORCHESTRATOR].as_json()
+    assert section["sessions"][child] is None
+    assert section["workgroups"][ops.desk.wg][TASK_ORCHESTRATOR] == BUILTIN[TASK_ORCHESTRATOR].as_json()
+
+
+def test_orchestrating_names_only_the_main_session_of_an_orchestrator_task(ops: Ops) -> None:
+    _task, session = _orchestrating(ops)
+    child = _child(ops, session)["child_session_id"]
+    _other, plain = ops.session()
+    with ops.hub.pool.connection() as connection:
+        assert store.orchestrating(connection, session)
+        assert not store.orchestrating(connection, child)
+        assert not store.orchestrating(connection, plain)
+        assert not store.orchestrating(connection, new_id())
+
+
+def test_no_person_assigns_the_profile_to_a_task(ops: Ops) -> None:
+    task, _session = _orchestrating(ops)
+    response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/agent-profile", json={"profile": TASK_ORCHESTRATOR})
+    assert (response.status_code, response.json()) == (
+        403,
+        {"error": "forbidden", "detail": {"reason": TASK_ORCHESTRATOR}},
+    )
+    assert ops.desk.rows("SELECT agent_profile FROM hub.task WHERE id = %s", task) == [(None,)]

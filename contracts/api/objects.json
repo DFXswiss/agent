@@ -299,6 +299,10 @@
           ],
           "description": "the model chosen for the task (ADR-641); null: the owner's default (settings.model_id)"
         },
+        "handling": {
+          "$ref": "../common.json#/$defs/task_handling",
+          "description": "how the task is handled (ADR-1012 section 1); absent from older hubs"
+        },
         "agent_profile": {
           "anyOf": [
             {

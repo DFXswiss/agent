@@ -3,16 +3,18 @@
 // `PUT /v1/tasks/{task}/agent-profile` (it applies at once to the task's sessions and their subagents; `409
 // peer_outdated` when a device of the organization runs an older runner). The profile of an analysis task is never
 // widened (ADR-097 section 2): it shows no change button but the reason and a link to start an ordinary task. The
-// built-in `orchestrator` is never a choice: only the creation of a hosted orchestrator gives it, and a task with it
-// shows no change button, because its profile never changes (ADR-320 section 3). Whether the profile may be changed
+// built-in roles only the platform gives (`PLATFORM_ONLY`) are never a choice: `orchestrator` comes only with the
+// creation of a hosted orchestrator, and a task with it shows no change button, because its profile never changes
+// (ADR-320 section 3); `task_orchestrator` comes only with a task's handling, computed for its main session (ADR-1012
+// section 2). Whether the profile may be changed
 // (not for an analysis or an orchestrator task) and whether the task is still open are the hub's `actions`
 // (`set_profile`, `close`; contracts/changes/TASK-SESSION-FACTS.md); `writer` is the right the client verified itself.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import {
-  HOSTED_ONLY,
   listProfiles,
+  PLATFORM_ONLY,
   profileLabel,
   profileOf,
   setTaskProfile,
@@ -41,7 +43,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
     setFailed(null);
     setValue(current?.name ?? NONE);
     listProfiles(app.tasks, row.wg_id).then(
-      (found) => setChoices(found.profiles.filter((item) => item.name !== HOSTED_ONLY)),
+      (found) => setChoices(found.profiles.filter((item) => !PLATFORM_ONLY.has(item.name))),
       (caught: unknown) => setFailed(sendErrorCode(caught)),
     );
   };

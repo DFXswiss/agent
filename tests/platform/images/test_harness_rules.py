@@ -546,6 +546,44 @@ def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) ->
     assert "11. Your chat may also reach the user over Telegram" in section
 
 
+# ADR-1012 section 2: the orchestrator session of a task coordinates and writes no code itself.
+TASK_ORCHESTRATOR_SECTION = [
+    "When the context of this session says that it is the orchestrator session of its task",
+    "you coordinate the work and write no code yourself. The platform refuses it: you are not offered `Write`, `Edit`"
+    " and `NotebookEdit`, and `github.commit`, `github.push`, `test.run`, the work VM and every other operation that"
+    " writes or runs code are refused for this session.",
+    "start one executing subagent per piece with `subagent.request` and `profile` `development`",
+    "Without `model_id` the executor model of your organization applies.",
+    "A subagent you start does not have your restriction",
+    "Give a subagent its next step with `subagent.instruct`, read its answer with `get_subagent_result`",
+    "Have every result reviewed by review subagents (`profile` `review`)",
+    "you never fix them yourself.",
+    "Post review comments and give `review.verdict` as the repository's rules say",
+    "Merge only under the repository's merge rule and only when your instruction asks for it",
+    "with the working mode `auto_merge` the platform merges, never you.",
+    "Ask the person with `human.question` or `human.approval` when only a person can decide",
+    "A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.",
+]
+
+
+def task_orchestrator_section(text: str) -> str:
+    start = text.index("\n## Orchestrator session\n")
+    end = text.index("\n## ", start + 1)
+    return " ".join(text[start:end].split())
+
+
+@pytest.mark.parametrize("statement", TASK_ORCHESTRATOR_SECTION)
+def test_the_orchestrator_session_of_a_task_coordinates_only(text: str, statement: str) -> None:
+    assert statement in task_orchestrator_section(text)
+
+
+def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str) -> None:
+    """Its own section, so the hosted orchestrator's section (ADR-320, ADR-912) keeps its points unchanged."""
+    assert text.index("\n## Hosted orchestrator\n") < text.index("\n## Orchestrator session\n")
+    assert "Orchestrator session" not in orchestrator_section(text)
+    assert text.count("\n## Orchestrator session\n") == 1
+
+
 def test_the_guide_of_the_agent_tool_says_the_same() -> None:
     """The orchestrator reads the guide first (`run` with args `["guide"]`); it must not contradict the rules."""
     guide = " ".join((REPO_ROOT / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8").split())
