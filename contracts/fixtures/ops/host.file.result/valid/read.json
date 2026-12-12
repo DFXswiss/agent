@@ -1,0 +1,7 @@
+{
+  "action": "read",
+  "path": "~/notes/todo.txt",
+  "bytes": 5,
+  "content": "hello",
+  "encoding": "utf8"
+}

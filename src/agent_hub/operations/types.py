@@ -71,6 +71,8 @@ OPERATION_TYPES = frozenset(
         "monitor.result",
         "monitor.mute",
         "monitor.configure",
+        "host.exec",
+        "host.file",
         "telegram.find",
         "telegram.send",
     }

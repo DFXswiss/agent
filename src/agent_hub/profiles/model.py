@@ -63,6 +63,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.request_connection": READ,
         "github.update_issue": WRITE,
         "github.update_pull_request": WRITE,
+        "host.exec": RUN,
+        "host.file": RUN,
         "human.approval": ASK,
         "human.question": ASK,
         "loki.query": READ,

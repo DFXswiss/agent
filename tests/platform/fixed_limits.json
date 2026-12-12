@@ -1808,6 +1808,21 @@
   "src/agent_hub/monitorops/notices.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/hostbridge/routes.py": {
+   "MAX_ANSWER_BODY": "size"
+  },
+  "src/agent_hub/hostbridge/service.py": {
+   "MAX_OPEN_OWNER": "rate",
+   "MAX_WAIT_SECONDS": "time"
+  },
+  "src/agent_runner/hostbridge/answer.py": {
+   "CONTENT_MAX": "size",
+   "FILE_BYTES_MAX": "size",
+   "TEXT_MAX": "size"
+  },
+  "src/agent_runner/hostbridge/executors.py": {
+   "MAX_MESSAGE": "size"
+  },
   "src/agent_hub/tasks/days.py": {
    "DAY_MAX": "integer",
    "INSTANT_MAX": "integer"
@@ -3092,6 +3107,11 @@
    "/$defs/result_monitor_configure/properties/interval_s/maximum": "setting",
    "/$defs/result_monitor_result/properties/hits/maxItems": "answer",
    "/$defs/result_monitor_set_check/properties/size/maximum": "size",
+   "/$defs/params_host_exec/properties/timeout_seconds/maximum": "time",
+   "/$defs/params_host_exec/properties/wait_seconds/maximum": "time",
+   "/$defs/params_host_file/properties/wait_seconds/maximum": "time",
+   "/$defs/result_host_exec/properties/exit_code/anyOf/0/maximum": "integer",
+   "/$defs/result_host_file/properties/bytes/maximum": "size",
    "/$defs/params_telegram_find/properties/before_id/maximum": "external",
    "/$defs/params_telegram_find/properties/limit/maximum": "page",
    "/$defs/params_telegram_send/properties/reply_to/maximum": "external",
@@ -3352,6 +3372,20 @@
   },
   "contracts/monitor/run.json": {
    "/$defs/output/properties/hits/maxItems": "answer"
+  },
+  "contracts/api/device-host-request.request.json": {
+   "/properties/attempt/maximum": "retry",
+   "/properties/wait_seconds/maximum": "time"
+  },
+  "contracts/api/me-host-answer.request.json": {
+   "/properties/attempt/maximum": "retry"
+  },
+  "contracts/api/me-host-poll.response.json": {
+   "/properties/request/anyOf/0/properties/attempt/maximum": "retry"
+  },
+  "contracts/audit/host.use.json": {
+   "/properties/attempt/maximum": "retry",
+   "/properties/duration_ms/maximum": "integer"
   },
   "contracts/api/vault-confirmations-list.response.json": {
    "/properties/confirmations/maxItems": "page"

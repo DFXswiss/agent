@@ -233,6 +233,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
         "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),
+        "host_bridge": ("entity", "one per user who switched the laptop bridge on once (ADR-904 stage S4a)"),
+        "host_release": ("entity", "one per user and workgroup the laptop bridge was released to (ADR-904)"),
         "github_app": ("entity", "one per company GitHub account that holds a GitHub App"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
@@ -347,6 +349,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per brake, stale, recovery or told end of a turn of a monitor (ADR-940 section 7), never deleted;"
             " the device state lists at most 100 undelivered of an owner",
+        ),
+        "host_request": (
+            "record",
+            "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
         ),
         "ci_handover": (
             "record",

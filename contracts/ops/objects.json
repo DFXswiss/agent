@@ -2010,6 +2010,12 @@
           "$ref": "#/$defs/result_monitor_configure"
         },
         {
+          "$ref": "#/$defs/result_host_exec"
+        },
+        {
+          "$ref": "#/$defs/result_host_file"
+        },
+        {
           "$ref": "#/$defs/result_telegram_find"
         },
         {
@@ -5299,6 +5305,181 @@
       },
       "required": [
         "interval_s"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_exec": {
+      "type": "object",
+      "description": "host.exec (ADR-904 section 4, stage S4a): one command in the task owner's account on the owner's laptop, run by its laptop bridge (part of the owner's agent tool) with /bin/sh -c in the working directory, with a timeout and a bounded output; only for the owner's own tasks in a workgroup the owner released the bridge to (rule E-72 point 1B, ADR-904 decisions 5 and 13). The owner's confirmation on the laptop is on by default. Never for GitHub, model access or SSH to company hosts: the bridge refuses the known credential tools (a best-effort list).",
+      "properties": {
+        "command": {
+          "type": "string",
+          "description": "the shell command line, without NUL",
+          "pattern": "^[^\u0000]{1,8192}$",
+          "maxLength": 8192
+        },
+        "cwd": {
+          "type": "string",
+          "description": "the working directory (default ~/)",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
+          "maxLength": 1024
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "the command is stopped after this many seconds (default 60)",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "stdin": {
+          "type": "string",
+          "description": "text given on standard input (default none)",
+          "maxLength": 65536
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_file": {
+      "type": "object",
+      "description": "host.file (ADR-904 section 4, stage S4a): read or write one file the task owner's account may, on the owner's laptop, through its laptop bridge; the same access rules and confirmation as host.exec. read answers at most 128 KiB of content; write creates or replaces the file (not its directory) with content of at most 128 KiB. encoding utf8 (default) or base64 for other bytes.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "an absolute path on the laptop or one that starts with ~/ (the owner's home), printable, no NUL",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
+          "maxLength": 1024
+        },
+        "content": {
+          "type": "string",
+          "description": "write only: the new content",
+          "maxLength": 174764
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "action",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "result_host_exec": {
+      "type": "object",
+      "description": "the command's exit code (null when it was stopped by its timeout or a signal), its standard output and error as text (UTF-8, invalid bytes replaced), each within 64 KiB of the first bytes, their sizes in bytes, truncated when a stream was cut, timed_out when the timeout stopped it, and the duration",
+      "properties": {
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -255,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stdout": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "stderr": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "stdout_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stderr_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "exit_code",
+        "stdout",
+        "stderr",
+        "stdout_bytes",
+        "stderr_bytes",
+        "truncated",
+        "timed_out",
+        "duration_ms"
+      ],
+      "additionalProperties": false
+    },
+    "result_host_file": {
+      "type": "object",
+      "description": "read: the content (utf8: invalid bytes replaced; base64) and its size in bytes; write: the bytes written. The path is the one the session named.",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 131072
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 174764
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "path",
+        "bytes"
       ],
       "additionalProperties": false
     },
