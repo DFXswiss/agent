@@ -160,8 +160,9 @@ TASK_ORCHESTRATOR_OPERATIONS = [
     "task.mode",
     "task.set_title",
 ]
-"""A part of the built-in snapshot (`agent_hub.profiles.model.TASK_ORCHESTRATOR_OPERATIONS`, ADR-1012 section 2): the
-classes read, delegate, ask, review and merge and the coordinating types of write and run; no work VM, no commit."""
+"""A part of the built-in `task_orchestrator` (`agent_hub.profiles.model.BUILTIN`, ADR-1012 section 2): the classes
+read, delegate, ask, review and merge without the deploys, and the coordinating types of write and run
+(`agent_hub.profiles.model.COORDINATION_WRITES`); no work VM, no commit."""
 TASK_ORCHESTRATOR = {"name": "task_orchestrator", "operations": TASK_ORCHESTRATOR_OPERATIONS, "reads": "all"}
 
 

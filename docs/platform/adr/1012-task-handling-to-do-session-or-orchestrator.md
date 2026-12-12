@@ -78,7 +78,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
   order names merges, not deploys) - and, of the classes
   `write` and `run`, only those that coordinate: `github.comment`, `github.create_issue`, `github.update_issue`,
   `github.update_pull_request`, `github.rerun`, `task.mode`, `task.set_title`, `browser.open`, `browser.close`
-  (`agent_hub.profiles.model.TASK_ORCHESTRATOR_OPERATIONS`). It lacks everything that writes or runs code:
+  (`agent_hub.profiles.model.COORDINATION_WRITES`; the profile is built in `agent_hub.profiles.model.BUILTIN`). It lacks everything that writes or runs code:
   `github.commit`, `github.push`, `github.rebase`, `github.merge_base`, `github.create_branch`,
   `github.create_pull_request`, `test.run`, `workvm.request` and `workvm.release` (and with them every work VM tool:
   `workvm_exec`, the builds and runs, `workvm_sync`), `mac.request`, `mac.release`, `security.report`, `web.request`,

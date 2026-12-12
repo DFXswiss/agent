@@ -65,7 +65,7 @@ deviation "A1 mit Idee 26" of [part D](../KONZEPT.md#d-offen). Builds on [ADR-08
   task's snapshot and their own chain without it.)
 - **Who assigns.** Only people (and their agents over the API, E-04) assign profiles: a writer of the workgroup sets
   or clears the profile of a task (`PUT /v1/tasks/{task}/agent-profile {profile: name|null}`); a session assigns one
-  only to its own child, and only a narrower one. No operation lets a session change its own profile or its parent's,
+  only to its own child, and only a narrower one (except the computed `task_orchestrator`, ADR-1012 §2). No operation lets a session change its own profile or its parent's,
   so no text in a prompt, file or tool result can widen it; the profile lives in hub rows and in the device's
   desired state, never in text the model controls.
 
