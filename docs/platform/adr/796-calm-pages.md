@@ -339,12 +339,20 @@ For this page only, therefore:
    a record with its button, an unreadable token file of the operator without one (the operator replaces it on the
    device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
    fourth one that asks among them, and a further subscription that holds no token yet, with its "Log in now"), so
-   no row is shown twice. Three, not ten: the two open charts take most of the height of C2. The guard measures the
-   page without such a row (the volume data set has none: 1 310 px on the desktop, 1 552 px on the phone, measured
-   2026-12-11); each of the at most three adds its line (about 60 px on the desktop, 170 px on the phone), which this
-   amendment accepts as the price of point 3, a case that asks the owner to act.
+   no row is shown twice. Three, not ten: the two open charts take most of the height of C2, and the page keeps C2
+   with all three open (point 5).
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
    charts are always open, so an older link shows the page as it is.
+5. The owner's decision of 2026-12-11 on the height (asked because three open rows of point 3 made the desktop page
+   about 1 545 px, above C2): keep the open rows and shorten the rest of the page – option C of the question, in the
+   owner's choice „C". The table "When free again – without further use" (the milestones of ADR-091 §3d) below the
+   course of "net free" is folded behind its line (a disclosure, C6), and the switch "Fable" moves up into the head
+   of the page, on the row of "Who used how much". These two alone left the page at 1 421 px with three open rows,
+   so "Add subscription" moved onto the row of the closed list as well (nothing is removed). C2 holds with and
+   without rows that need an action; no overrun is accepted. Measured 2026-12-11 with the volume data set: 1 116 px
+   at 1470 × 923 and 1 446 px at 390 × 844 without such a row (the guard, no finding); with three of them open
+   1 361 px and 1 859 px (the page plus the open section with the three tallest real rows of the data set, 65 px and
+   121 px each, its heading and gaps).
 
 Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged. C2
 and C3 still hold and the guard still checks the route; its measurement now waits for the course of "net free".

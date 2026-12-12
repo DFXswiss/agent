@@ -1,0 +1,35 @@
+{
+  "description": "Endpoints of ADR-904 stage S2b (the owner's Telegram account as an agent vault item): the owner's confirmation per message of telegram.send switched on or off, the sends held for the caller's confirmation and the decision on one.",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/send",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/vault-confirmations",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/vault/items/{id}/confirmations/{operation}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.8"
+    }
+  ]
+}

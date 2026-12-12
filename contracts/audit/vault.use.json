@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/vault.use.json",
   "title": "audit detail vault.use",
-  "description": "detail of audit rows with action vault.use: a device asked for a vault item for the task of one of its sessions and one tool (ADR-101 decision 6; the row names the task and the session): result ok, or denied with the reason of the refusal; never content. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action vault.use: a device asked for a vault item for the task of one of its sessions and one tool (ADR-101 decision 6; the row names the task and the session): result ok, or denied with the reason of the refusal; for the tool telegram (ADR-904 stage S2b) the operation and, when the hub holds a telegram.send for the owner's confirmation, held true (written once, when it starts to hold it); never content. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "tool": {
@@ -19,8 +19,17 @@
         "owner",
         "vm",
         "kind",
-        "confirm"
+        "confirm",
+        "declined",
+        "unconfirmed",
+        "rate"
       ]
+    },
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "held": {
+      "type": "boolean"
     }
   },
   "required": [

@@ -314,6 +314,9 @@ test('"net free" over time stands at the top: a line per category and provider, 
   await expect(history.getByTestId('subscriptions.preview.note')).toContainText(
     '– every step is the reset of a window or a release.',
   );
+  // the milestones are folded behind their line (owner, 2026-12-11)
+  await expect(history.getByTestId('subscriptions.preview.line')).toHaveCount(0);
+  await history.getByTestId('subscriptions.preview.milestones.toggle').click();
   const line = history.getByTestId('subscriptions.preview.line');
   await expect(line).toHaveAttribute('data-line', 'workspace:claude');
   await expect(line.locator('[data-mark="50"]')).toHaveText(/^50% freefrom .+ \(in [23] hr( \d+ min)?\)$/);
@@ -338,7 +341,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     await expect(canvas).toBeVisible();
     await expect(canvas).toContainText('DFX Workspace · Claude · preview');
     const over = canvas.locator('.u-over');
-    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    // the charts stand above the list (owner, 2026-12-11), on a phone and a short window partly below the fold: the
+    // mouse reaches only what is in the window
     await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     const tooltip = history.getByTestId('monitoring.chart.tooltip');
@@ -369,7 +373,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
   await expect(history.getByTestId('subscriptions.preview.milestones')).toHaveCount(0);
   if (!phone) {
     const over = history.getByTestId('monitoring.chart.canvas').locator('.u-over');
-    // the charts stand below the list (ADR-796): the mouse reaches only what is in the window
+    // the charts stand above the list (owner, 2026-12-11), on a phone and a short window partly below the fold: the
+    // mouse reaches only what is in the window
     await over.scrollIntoViewIfNeeded();
     const box = (await over.boundingBox())!;
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
@@ -411,6 +416,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
   await page.getByTestId('subscriptions.rows.toggle').click();
   const listed = /net (.+%) free/.exec((await page.getByTestId('subscriptions.row.free').textContent())!)![1]!;
   await expect(history.locator('[data-testid="monitoring.chart.table.row"][data-kind="now"]')).toContainText(listed);
+  // switched off and on, the preview comes back with its milestones folded
+  await history.getByTestId('subscriptions.preview.milestones.toggle').click();
   await expect(history.getByTestId('subscriptions.preview.line')).toBeVisible();
   expect(await layoutProblems(page)).toEqual([]);
 });
