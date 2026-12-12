@@ -93,10 +93,11 @@ def params_of(account: Account, request: Mapping[str, Any]) -> dict[str, Any]:
         raise Refusal("unverified") from None
     for item in items:
         opened = eventio.open_item(account, org, ("wg", wg), item, str(request["device_id"]))
-        body = None if opened is None else opened.get("body")
+        if opened is None:
+            continue
+        body = opened.get("body")
         if (
             isinstance(body, dict)
-            and opened is not None
             and opened["task"] == request["task_id"]
             and body.get("operation_id") == request["operation_id"]
             and body.get("type") == request["type"]
@@ -222,9 +223,8 @@ def file_operation(params: Mapping[str, Any], user_home: Path) -> dict[str, Any]
         if action == "read":
             if "content" in params:
                 raise Refusal("invalid")
-            if path.stat().st_size > MAX_FILE:
-                raise Refusal("too_large")
-            data = path.read_bytes()[: MAX_FILE + 1]
+            with path.open("rb") as handle:
+                data = handle.read(MAX_FILE + 1)
             if len(data) > MAX_FILE:
                 raise Refusal("too_large")
             content = data.decode("utf-8", errors="replace") if encoding == "utf8" else base64.b64encode(data).decode()
