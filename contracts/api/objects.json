@@ -4196,6 +4196,9 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -4263,6 +4266,9 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
             }
@@ -4306,6 +4312,9 @@
             },
             "watch": {
               "$ref": "#/$defs/pr_watch"
+            },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
             },
             "outcome": {
               "type": "null",
@@ -5525,6 +5534,54 @@
             "conflict_since",
             "told_at",
             "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr_untold": {
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the first report of the current conflict key, the last report that read the link, or the link's creation without any report) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "unsealed",
+                "no_session",
+                "unplaced",
+                "device_away",
+                "session_ended",
+                "unreported",
+                "untold",
+                "unread",
+                "pending",
+                "unopened",
+                "owner_gone",
+                "no_owner",
+                "identity",
+                "not_connected",
+                "repo_not_allowed",
+                "quota",
+                "github",
+                "failed",
+                "handed",
+                "waiting",
+                "in_turn",
+                "keeper"
+              ]
+            }
+          },
+          "required": [
+            "since",
+            "reason"
           ],
           "additionalProperties": false
         },
@@ -6770,6 +6827,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "outcome": {
                   "type": "null",
                   "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -6829,6 +6889,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 }
@@ -6864,6 +6927,9 @@
                 },
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
                 },
                 "outcome": {
                   "type": "null",

@@ -1926,7 +1926,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.conflict": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["detected", "told", "started"]}],
+            "event": [{"type": "string", "enum": ["detected", "told", "started", "untold"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "unsealed",
+                        "no_session",
+                        "unplaced",
+                        "device_away",
+                        "session_ended",
+                        "unreported",
+                        "untold",
+                        "unread",
+                        "pending",
+                        "unopened",
+                        "owner_gone",
+                        "no_owner",
+                        "identity",
+                        "not_connected",
+                        "repo_not_allowed",
+                        "quota",
+                        "github",
+                        "failed",
+                        "handed",
+                        "waiting",
+                        "in_turn",
+                        "keeper",
+                    ],
+                }
+            ],
         },
         "required": ["epoch", "event"],
     },

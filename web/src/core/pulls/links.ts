@@ -17,7 +17,10 @@
 //   move a link to no other task, workgroup, origin or pull request. A row
 //   without a body (an older runner: `legacy`), without the epoch's key or whose body does not open keeps its
 //   metadata and shows "details unavailable" with its task. A row may carry the link's `auto_merge` as the hub decided
-//   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome.
+//   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome. A row may carry
+//   `untold` (ADR-608, the bound): since when and why the hub could not have the link's conflict told, or nobody read
+//   the link; kept as the hub sent it and shown on the situation view's line (`ui/screens/home/PullLine.tsx`); a
+//   malformed one or an unknown reason refuses the row like a malformed `watch`.
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
 //   each epoch, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`; `404` is none) – a pull request linked already is
 //   shown with its task, never moved silently (idea 40).
@@ -35,7 +38,7 @@ import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import { addLink, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
-import type { PullOutcome, PullWatch } from '../store/slices/pulls';
+import type { PullOutcome, PullUntold, PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -75,6 +78,8 @@ interface LinkRow {
   readonly auto_merge?: unknown;
   /** The merge state the platform keeps (ADR-608, `pr_watch`); null before the first report, absent from some forms. */
   readonly watch?: unknown;
+  /** Why the link is past the bound of ADR-608 (`pr_untold`); null within it, absent from an older hub. */
+  readonly untold?: unknown;
 }
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
@@ -99,6 +104,47 @@ function watchOf(value: unknown): PullWatch | null {
   };
 }
 
+/** The reasons of `pr_untold` (contracts/api/objects.json): the hub's own first, then the device's. */
+export const UNTOLD_REASONS: readonly string[] = [
+  'unsealed',
+  'no_session',
+  'unplaced',
+  'device_away',
+  'session_ended',
+  'unreported',
+  'untold',
+  'unread',
+  'pending',
+  'unopened',
+  'owner_gone',
+  'no_owner',
+  'identity',
+  'not_connected',
+  'repo_not_allowed',
+  'quota',
+  'github',
+  'failed',
+  'handed',
+  'waiting',
+  'in_turn',
+  'keeper',
+];
+
+/** `untold` of a row: absent, null, or a `pr_untold` (the time it counts from and a reason of `UNTOLD_REASONS`). */
+export const isUntoldField = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  (isRecord(value) &&
+    typeof value.since === 'string' &&
+    typeof value.reason === 'string' &&
+    UNTOLD_REASONS.includes(value.reason));
+
+/** The untold state of a row that carries one (`isUntoldField` checked it). */
+function untoldOf(value: unknown): PullUntold | null {
+  if (!isRecord(value)) return null;
+  return { since: value.since as string, reason: value.reason as string };
+}
+
 const nullableUuid = (value: unknown): boolean => value === null || value === undefined || isUuid7(value);
 
 /** The outcome of a row: both null, or `merged`/`closed` with its time (`pr_link_row`). */
@@ -120,7 +166,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     typeof value.created_at === 'string' &&
     isOutcome(value.outcome, value.outcome_at) &&
     isAutoMergeField(value.auto_merge) &&
-    isWatchField(value.watch)
+    isWatchField(value.watch) &&
+    isUntoldField(value.untold)
   );
 }
 
@@ -146,6 +193,7 @@ export async function openLink(
   const linkedBy = row.linked_by ?? null;
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
+  const untold = untoldOf(row.untold);
   const base = {
     wg,
     epoch,
@@ -158,6 +206,7 @@ export async function openLink(
     outcomeAt: row.outcome_at,
     ...(autoMerge === null ? {} : { autoMerge }),
     ...(watch === null ? {} : { watch }),
+    ...(untold === null ? {} : { untold }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

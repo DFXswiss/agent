@@ -18,6 +18,14 @@ request does not complete gets its `task` frame (`contexts.store.mark_frame`): t
 task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
 merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
+**Outcomes the watch settles** (`watched_outcomes`, `settle_watched`; ADR-608, amendment of 2026-12-12, point 6): a
+link a device made from its session's `github.merge_base` (`agent_hub.contexts.watch.HUB_OUTCOME`) is reported by no
+device here - a device reports only the links of its own `github.create_pull_request`. The job
+`contexts.pr_watch_outcomes` books its outcome from the conflict watch's kept state instead (`merged` or `closed` at the
+hub's time of the read, `open` again for a later `clean` or `conflict` read of a link it booked `closed`), audited
+`pr.outcome {epoch, outcome}` with the hub as actor, and applies the rule below to its task. An outcome recorded at or
+after the watch's read wins over that read.
+
 **The rule** (`complete_if_done`, for every task of the request after its items, under the task lock): the system books
 a task as completed when
 
@@ -76,6 +84,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.contexts.store import SessionRow, mark_frame, own_session
+from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -170,25 +179,32 @@ def _link(
     return None if found is None else (session.org_id, session.wg_id, cast(UUID, found[0]))
 
 
-def _record(connection: Connection, device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> bool:
-    """Store the item's outcome on its link (the task is locked); audited when it changed (module docstring). True
-    when it changed."""
-    org_id, wg_id, task_id = scope
-    final = item.outcome in FINAL_OUTCOMES
+def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at: datetime, now: datetime) -> bool:
+    """Store an outcome on the link `(wg, epoch, tag)` (its task is locked): `merged` or `closed` at `at`, or `open`
+    (none); True when it changed."""
+    wg_id, epoch, tag = link
+    final = outcome in FINAL_OUTCOMES
     changed = connection.execute(
         "UPDATE hub.pr_link SET outcome = %s, outcome_at = %s, outcome_seen_at = %s"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s AND outcome IS DISTINCT FROM %s RETURNING tag",
         (
-            item.outcome if final else None,
-            item.at if final else None,
+            outcome if final else None,
+            at if final else None,
             now if final else None,
             wg_id,
-            item.epoch,
-            item.tag,
-            item.outcome if final else None,
+            epoch,
+            tag,
+            outcome if final else None,
         ),
     ).fetchone()
-    if changed is None:
+    return changed is not None
+
+
+def _record(connection: Connection, device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: datetime) -> bool:
+    """Store the item's outcome on its link (the task is locked); audited when it changed (module docstring). True
+    when it changed."""
+    org_id, wg_id, task_id = scope
+    if not _store(connection, (wg_id, item.epoch, item.tag), item.outcome, item.at, now):
         return False
     append_audit(
         connection,
@@ -401,6 +417,68 @@ def report(
             answer["task"] = verdicts[scope[2]].json(scope[2])
         answers.append(answer)
     return {"items": answers}
+
+
+_WATCHED = (
+    "SELECT l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, t.org_id, w.state, w.checked_at FROM hub.pr_link l"
+    " JOIN hub.task t ON t.id = l.task_id"
+    " JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    f" WHERE {{scope}} AND t.state <> 'closed' AND {HUB_OUTCOME}"
+    " AND ((l.outcome IS NULL AND w.state IN ('merged', 'closed'))"
+    " OR (l.outcome = 'closed' AND w.state IN ('clean', 'conflict')))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = l.task_id AND a.action = 'pr.outcome'"
+    " AND a.target_id = l.tag AND (a.detail ->> 'epoch')::int = l.epoch AND a.at >= w.checked_at)"
+)
+"""The links of open tasks whose outcome the hub settles from the watch (`agent_hub.contexts.watch.HUB_OUTCOME`,
+module docstring "Outcomes the watch settles") and whose kept state says otherwise: reported `merged` or `closed`
+without an outcome, or read `clean` or `conflict` after it was booked `closed` (reopened). An outcome recorded at or
+after the watch's read wins over it (a device's report, or this job's own booking that the next read has not
+confirmed): the read is older than what the link knows."""
+
+
+def watched_outcomes(connection: Connection) -> list[tuple[UUID, int, str, UUID]]:
+    """`(wg, epoch, tag, task)` of every link `settle_watched` books now (`_WATCHED`)."""
+    rows = connection.execute(_WATCHED.format(scope="TRUE")).fetchall()
+    return [(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+def settle_watched(
+    connection: Connection, link: tuple[UUID, int, str, UUID], now: datetime, effects: Effects
+) -> Verdict | None:
+    """Book the outcome the watch read for one link of `watched_outcomes` (module docstring, "Outcomes the watch
+    settles") in the lock order of `report` - the task row, then the link, then the audit - and apply the rule to its
+    task: the verdict, None when the link no longer needs it (its task closed, or a report changed it meanwhile).
+    `merged` or `closed` is booked at the hub's time of the read that saw it (GitHub's time stays on the device),
+    `clean` or `conflict` makes it open again; audited `pr.outcome {epoch, outcome}` with the hub as actor."""
+    wg_id, epoch, tag, task_id = link
+    lock_task(connection, task_id)
+    scope = "l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
+    row = connection.execute(_WATCHED.format(scope=scope), (wg_id, epoch, tag)).fetchone()
+    if row is None:
+        return None
+    session_id, org_id, state, checked_at = row[4], row[5], row[6], row[7]
+    outcome = state if state in FINAL_OUTCOMES else "open"
+    _store(connection, (wg_id, epoch, tag), outcome, checked_at, now)
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="hub",
+            action=OUTCOME_AUDIT,
+            result="ok",
+            org_id=org_id,
+            wg_id=wg_id,
+            task_id=task_id,
+            session_id=session_id,
+            target_kind="pr_link",
+            target_id=tag,
+            detail={"epoch": epoch, "outcome": outcome},
+        ),
+    )
+    verdict = complete_if_done(connection, task_id, now, effects)
+    if verdict.state != COMPLETED:
+        mark_frame(connection, effects, task_id)  # new link counts (PR-LINKS); a completed task was framed
+    return verdict
 
 
 def pending_reports(connection: Connection) -> list[UUID]:

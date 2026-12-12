@@ -17,6 +17,7 @@ import {
   loadLinks,
   openLink,
   originOf,
+  UNTOLD_REASONS,
   unlinkPull,
 } from '../../../src/core/pulls/links';
 import { addKeys } from '../../../src/core/store/slices/orgs';
@@ -97,6 +98,13 @@ describe('isLinkRow', () => {
       expect(isLinkRow({ ...base, watch })).toBe(false);
     }
     expect(isLinkRow({ ...base, watch: { ...kept, current: 'yes' } })).toBe(false);
+    // the bound (`untold`, ADR-608 amendment of 2026-12-12): absent, null or a `pr_untold` with a reason of the list
+    expect(isLinkRow({ ...base, untold: null })).toBe(true);
+    for (const reason of UNTOLD_REASONS) expect(isLinkRow({ ...base, untold: { since: AT, reason } })).toBe(true);
+    for (const untold of [5, { since: AT }, { since: 1, reason: 'keeper' }, { since: AT, reason: 'nonsense' }]) {
+      expect(isLinkRow({ ...base, untold })).toBe(false);
+    }
+    expect(isLinkRow({ ...base, untold: { since: AT, reason: 7 } })).toBe(false);
     for (const bad of [
       null,
       { task_id: TASK, session_id: SESSION, linked_by: null, sealed: null, created_at: AT },
@@ -149,6 +157,12 @@ describe('openLink', () => {
       outcomeAt: ENDED,
       pull: REF,
     });
+    // the hub's `untold` (ADR-608, the bound) is kept as the hub sent it; null or absent keeps none
+    const untold = { since: AT, reason: 'device_away' };
+    expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold })).toMatchObject({ untold });
+    expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold: null })).not.toHaveProperty(
+      'untold',
+    );
     const person = await row(t, { linkedBy: t.me.id });
     const { session_id: _unused, ...withoutSession } = person;
     const opened = await openLink(t.store, t.org, t.wg, 1, person.tag, withoutSession as never);

@@ -176,6 +176,20 @@ HELD = frozenset({"working", "agent_starting", "prompt_delivering"})
 """States in which the guest holds a notice until the agent can take it (step 4)."""
 ENDED = records.FINAL
 CONFLICT, CLEAN, CHECKING, MERGED, CLOSED = "conflict", "clean", "checking", "merged", "closed"
+REASON_PENDING, REASON_UNOPENED, REASON_QUOTA, REASON_NOT_CONNECTED, REASON_GITHUB, REASON_FAILED = (
+    "pending",
+    "unopened",
+    "quota",
+    "not_connected",
+    "github",
+    "failed",
+)
+REASON_HANDED, REASON_WAITING, REASON_IN_TURN, REASON_KEEPER = "handed", "waiting", "in_turn", "keeper"
+"""Why a report did not read the link or did not tell its conflict (step 5, `Found.reason`): what happened this round,
+reported as it is; the hub decides what it means (`agent_hub.contexts.watch.DEVICE_REASONS`)."""
+SKIPPED = frozenset({"owner_gone", "no_owner", "identity", "repo_not_allowed", "not_connected"})
+"""The keeper's skips (`keeper.Skip`) the round reports by their own name; `quota_low` is `REASON_QUOTA`, any other
+`REASON_FAILED` (step 5, `_reason_of`)."""
 
 
 @dataclass(frozen=True)
@@ -207,6 +221,9 @@ class Link:
     """The item's `auto_merge` as the hub sent it (`automerge.order_of` reads it)."""
     merge_keys: automerge.Keys | None = None
     """`k_head` and `k_facts` of the link's workgroup epoch, for a link that is `merging`."""
+    tell: bool = False
+    """The hub orders this link's conflict told by the watch itself (`tell` of the assignment item, ADR-608 amendment
+    2026-12-12): also an idle or suspended session gets the round's notice, not only the keeper's (step 4)."""
 
     @property
     def candidate_key(self) -> tuple[str, str, int]:
@@ -236,6 +253,9 @@ class Found:
     `relayed` hands it under the row's prompt ID, so one ID carries one text."""
     untold: list[str] = field(default_factory=list)
     """The earlier merges `text` names (`keeper.notice_of`): told once `relayed` handed it (`keeper.told_earlier`)."""
+    reason: str | None = None
+    """Why the round did not read the link (`checking`) or did not tell its conflict (`conflict`), reported with it
+    (step 5; the hub's `DEVICE_REASONS`): what happened, never a choice of the device."""
 
 
 @dataclass
@@ -337,6 +357,7 @@ async def _open(env: SessionEnv, item: dict[str, Any]) -> Link | None:
         merging=merging,
         auto_merge=item.get("auto_merge"),
         merge_keys=automerge.keys_of(workgroup_key) if merging else None,
+        tell=item.get("tell") is True,
     )
 
 
@@ -778,9 +799,10 @@ def _seal(link: Link, *, actor: str | None, conflict: str, text: str, short: str
 
 def _watch_tells(link: Link, session: LocalSession) -> bool:
     """The watch tells the session itself (step 4): in `HELD` or ended, and an idle or suspended one the keeper does
-    not tell - of a pull request the task only continues (the keeper does not watch it, step 1a); the keeper tells
+    not tell - of a pull request the task only continues (the keeper does not watch it, step 1a) - or whose conflict
+    the hub orders told (`Link.tell`: untold for `TELL_AFTER_S` at the hub, or a notice waits for it); the keeper tells
     every other session, whoever started its last turn (it acts for the task owner, ADR-636)."""
-    active = session.state in keeper.ACTIVE and link.local_only
+    active = session.state in keeper.ACTIVE and (link.local_only or link.tell)
     return session.state in HELD | ENDED or active
 
 
@@ -908,6 +930,7 @@ async def _deliver(
     if row is None:
         found.state = CHECKING  # nothing to tell yet (`_conflict_row`): reported once there is
         found.conflict_key = None
+        found.reason = REASON_PENDING
         return
     _outcome, _head, paths, created, notified = row  # `_conflict_row` answers the row of this head
     notice = keeper.prompt_id(item, base_sha, created)
@@ -929,6 +952,7 @@ async def _deliver(
             # told once the session's agent took the notice; until then it was only handed over (the guest holds it
             # for the next step of a turn, #498) and is not handed again
             found.told, found.handed = taken, not taken
+            found.reason = None if taken or link.told_key == found.conflict_key else REASON_HANDED
             return
         # the agent will not take the notice any more (`_lost`): the conflict is untold again - handed once more to a
         # live session (also by the keeper, whose memory of the candidate is dropped so its next round reads it), sealed
@@ -948,6 +972,7 @@ async def _deliver(
     if not tells:
         # an idle or suspended session of an assigned link with an acting person is told by the keeper's round that
         # follows (step 4), or by a notice the hub relays for it (step 6)
+        found.reason = REASON_KEEPER
         return
     if session.state in ENDED:
         if not link.local_only:  # a local link has no row at the hub, which cannot keep its notice (step 1a)
@@ -968,29 +993,41 @@ async def _deliver(
         # a session in a turn that holds or took a notice of these very files for an older base tip is not asked to end
         # its turn once more for each new tip (it may be fixing them): the row stays untold and is told once the
         # session is idle - by the keeper or the round - if the pull request still conflicts then
+        found.reason = REASON_IN_TURN
         return
     if found.text is None:  # else built above for a relayed notice of this row: the same text, read once
         found.text, found.untold = await _notice(
             env, client, item, branch=head["ref"], base_ref=base_ref, base_sha=base_sha, row=row
         )
-    text, untold = found.text, found.untold
-    if await _hand(deliverer, session.id, notice, text, acts):
-        async with env.transaction() as conn:
-            await conn.execute(
-                f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
-                (*item.key(), base_sha),
-            )
-        await keeper.told_earlier(env, item, untold)
-        found.handed = True  # told once its agent takes it (a later round, `_accepted`)
-        _line(env, f"told session_id={session.id} state={session.state}")
+    await _hand_row(deliverer, session, item, found, notice=notice, acts=acts)
+
+
+async def _hand_row(
+    deliverer: Any, session: LocalSession, item: keeper.Candidate, found: Found, *, notice: str, acts: str | None
+) -> None:
+    """Hand the conflict row's notice (`found.text`, prompt ID `notice`) to a live session (`_hand`, step 4): handed,
+    or `waiting` when a person's prompt, a pause or the session's lock comes first (a later round hands it)."""
+    env: SessionEnv = deliverer.env
+    if not await _hand(deliverer, session.id, notice, str(found.text), acts):
+        found.reason = REASON_WAITING
+        return
+    async with env.transaction() as conn:
+        await conn.execute(
+            f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {keeper.ROW_WHERE}",
+            (*item.key(), found.base_sha),
+        )
+    await keeper.told_earlier(env, item, found.untold)
+    found.handed = True  # told once its agent takes it (a later round, `_accepted`)
+    found.reason = REASON_HANDED
+    _line(env, f"told session_id={session.id} state={session.state}")
 
 
 async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, Any] | None:
     """The link's session, the operation scoped to its repository, the identity's data and the workgroup's settings
-    (step 2); None for a session this device does not hold or a repository outside the workgroup's list. The read acts
-    for the task owner while the owner still writes in the session's workgroup (`acting.writing_owner`, as the keeper's
-    round, ADR-636: the person of the last turn plays no part); otherwise `Skip("owner_gone")`, or `Skip("no_owner")`
-    while the owner is not known, and no connection is used."""
+    (step 2); None for a session this device does not hold. The read acts for the task owner while the owner still
+    writes in the session's workgroup (`acting.writing_owner`, as the keeper's round, ADR-636: the person of the last
+    turn plays no part); otherwise `Skip("owner_gone")`, or `Skip("no_owner")` while the owner is not known, and no
+    connection is used; a repository outside the workgroup's list is `Skip("repo_not_allowed")`, as the keeper's."""
     async with env.transaction() as conn:
         session = await records.get(conn, link.session_id)
         owner = None if session is None else await acting.writing_owner(env.context, conn, session)
@@ -1000,7 +1037,7 @@ async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, A
         raise keeper.Skip("owner_gone" if acting.task_owner(session) is not None else "no_owner")
     operation, data, settings = await keeper._client_data(env, session, owner)
     if not settings.allows(link.repo):
-        return None
+        raise keeper.Skip("repo_not_allowed")
     # the watch only reads: a company App's token for exactly this repository with `contents: read` and
     # `pull_requests: read` (the pull request and a ref, ADR-681)
     return session, ops.on_repo(operation, link.repo, ops.READ_CONTENTS), data, settings
@@ -1024,21 +1061,22 @@ def _ended(pull: dict[str, Any]) -> Found | None:
     return Found(CLOSED) if pull.get("state") != "open" else None
 
 
-async def _link_round(
-    deliverer: Any, link: Link, relay_actor: str | None = None, *, relaying: bool = False
-) -> Found | None:
-    """Steps 2 to 4 for one link; None when nothing could be read this round. `relaying`: a notice the hub relays waits
-    for the link (step 6), so a conflict's round builds its row's notice text for it (`Found.text`)."""
+async def _link_round(deliverer: Any, link: Link, relay_actor: str | None = None, *, relaying: bool = False) -> Found:
+    """Steps 2 to 4 for one link; `checking` with its reason when nothing could be read this round. `relaying`: a
+    notice the hub relays waits for the link (step 6), so a conflict's round builds its row's notice text for it
+    (`Found.text`)."""
     env: SessionEnv = deliverer.env
     scope = await _scope(env, link)
     if scope is None:
-        return None
+        return Found(CHECKING, reason=REASON_UNOPENED)  # this device holds no record of the session
     session, scoped, data, settings = scope
     caller = quota.CALLER.set(("keeper", link.session_id))
     try:
         async with ops.identity_client(env.context, scoped, data) as client:
             if client.low():
-                return None  # steps a person waits for keep the rest of the account's quota (HOT-52)
+                return Found(
+                    CHECKING, reason=REASON_QUOTA
+                )  # steps a person waits for keep the account's quota (HOT-52)
             pull = await pulls.read_pull(client, link.repo, link.number)
             ended = _ended(pull)
             if ended is not None:
@@ -1054,6 +1092,8 @@ async def _link_round(
                 fork = kept.own_forks.get(link.candidate_key, fork)
             kept.forks[link.candidate_key] = fork
             found = Found(_mergeable(pull), fork=fork)
+            if found.state == CHECKING:
+                found.reason = REASON_PENDING  # GitHub has not computed whether it merges
             item = keeper.Candidate(link.session_id, link.repo, link.number, fork, link.task_id)
             if (
                 found.state == CONFLICT
@@ -1080,7 +1120,7 @@ async def _link_round(
                 )
             return found
     except ops.NotConnected:
-        return None
+        return Found(CHECKING, reason=REASON_NOT_CONNECTED)
     finally:
         quota.CALLER.reset(caller)
 
@@ -1089,8 +1129,9 @@ async def _link_round(
 
 
 def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
+    """The report item of a link (step 5); `reason` only for a link not read (`checking`) or a conflict not told."""
     conflict = found.state == CONFLICT
-    return {
+    item = {
         "wg_id": link.wg_id,
         "epoch": link.epoch,
         "tag": link.tag,
@@ -1099,6 +1140,17 @@ def _item(link: Link, found: Found, session_id: str) -> dict[str, Any]:
         "told_session_id": session_id if conflict and found.told else None,
         "notice": found.notice if conflict and not found.told else None,
     }
+    if found.reason is not None and found.state in (CHECKING, CONFLICT) and not found.told:
+        item["reason"] = found.reason
+    return item
+
+
+def _reason_of(skip: keeper.Skip) -> str:
+    """The reported reason of a keeper's skip that ended a link's round (`SKIPPED`)."""
+    name = str(skip)
+    if name in SKIPPED:
+        return name
+    return REASON_QUOTA if name == "quota_low" else REASON_FAILED
 
 
 async def report(deliverer: Any, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1167,6 +1219,7 @@ async def relayed(deliverer: Any, link: Link, notice: dict[str, Any], found: Fou
         )
     await keeper.told_earlier(env, item, found.untold)  # the earlier merges the row's text names, as the round's own
     found.handed = True  # told once its agent takes it (a later round, `_accepted`); the hub keeps it until then
+    found.reason = REASON_HANDED
     _line(env, f"told session_id={link.session_id} relayed=yes")
     return True
 
@@ -1191,19 +1244,22 @@ async def _one(deliverer: Any, link: Link, notice: dict[str, Any] | None = None)
     env: SessionEnv = deliverer.env
     relay_actor = None if notice is None else _sealed_actor(link, notice)
     found: Found | None = None
+    reason = REASON_FAILED
     try:
         found = await _link_round(deliverer, link, relay_actor, relaying=notice is not None)
-        if found is not None and notice is not None:
+        if notice is not None:
             await relayed(deliverer, link, notice, found)
     except keeper.Skip as skip:
         _line(env, f"skipped session_id={link.session_id} reason={skip}")
+        reason = _reason_of(skip)
     except (GitHubError, CheckFailed) as exc:
         _line(env, f"skipped session_id={link.session_id} reason=github_{getattr(exc, 'kind', 'check')}")
+        reason = REASON_GITHUB
     except Exception as exc:  # any other failure: this link only, the others go on
         _line(env, f"failed session_id={link.session_id} error={type(exc).__name__}")
     if link.local_only:
         return None
-    item = _item(link, found or Found(CHECKING), link.session_id)
+    item = _item(link, found or Found(CHECKING, reason=reason), link.session_id)
     if link.merging:
         item["auto_merge"] = await _auto_merge(env, link)
     return item
@@ -1314,7 +1370,14 @@ def _unread(item: dict[str, Any]) -> dict[str, Any] | None:
     if key is None:
         return None
     wg_id, epoch, tag = key
-    return {"wg_id": wg_id, "epoch": epoch, "tag": tag, "state": CHECKING, "conflict_key": None}
+    return {
+        "wg_id": wg_id,
+        "epoch": epoch,
+        "tag": tag,
+        "state": CHECKING,
+        "conflict_key": None,
+        "reason": REASON_UNOPENED,
+    }
 
 
 def _notice_key(item: dict[str, Any]) -> tuple[str, int, str] | None:

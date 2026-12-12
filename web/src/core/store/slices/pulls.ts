@@ -49,6 +49,16 @@ export interface PullLink {
   /** The merge state the platform keeps for the link (ADR-608, the row's `watch`); absent before the first report
    *  and from a form of the row without it. Shown at once; a device read replaces it when it arrives (PR-LIST-OPEN). */
   readonly watch?: PullWatch;
+  /** The hub's `untold` of the link (ADR-608, amendment of 2026-12-12): since when and why its conflict was not told
+   *  to the task's agent, or nobody read it, past the bound; absent within the bound, when told or settled. */
+  readonly untold?: PullUntold;
+}
+
+/** `pr_untold` of contracts/api/objects.json as a row shows it: the hub's time it counts from and its reason (one of
+ *  `UNTOLD_REASONS` of `core/pulls/links.ts`, shown in the catalog's words). */
+export interface PullUntold {
+  readonly since: string;
+  readonly reason: string;
 }
 
 /** `pr_watch` of contracts/api/objects.json as a row shows it: the kept state, the hub's time of the read, and the

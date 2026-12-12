@@ -75,6 +75,7 @@
   "reason.quota_wait": "Waiting for model quota",
   "reason.quota_wait.at": "Waiting for model quota – continues at {time}",
   "reason.skills_unavailable": "The organization's skills could not be loaded – the admins were notified",
+  "reason.conflict_untold": "A merge conflict of its pull request could not be told to the agent – see the pull request's reason",
   "reason.github_wait": "Waiting for GitHub quota",
   "reason.github_wait.at": "Waiting for GitHub quota – continues at {time}",
   "reason.model_retry": "Continues after a model provider error",
