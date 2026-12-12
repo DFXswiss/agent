@@ -11,7 +11,9 @@ change.
    and the navigation row. The phone's bottom bar already had "Tasks"; it now opens the overview instead of the list
    of one workgroup, and "Tasks" is not repeated in the "More" sheet. Label "Tasks" in both languages (the customer's
    own word and the existing bottom-bar label); the screen's intro uses "Aufgaben" once to bridge the German term used
-   elsewhere.
+   elsewhere. Amended by ADR-796: `/o/:org/tasks` is the landing page of the tasks (`TasksLandingScreen.tsx`: the
+   summary and the ten newest tasks), and the overview of this note is its full list `/o/:org/tasks/all`
+   (06-web.md section 5.1a).
 2. **Cross-workgroup loading (client merge, one additive hub option).** The hub has no cross-workgroup task query; the
    only browser list is `GET /v1/workgroups/{wg}/tasks` (`wg:read`). The client loads the list of every workgroup the
    user can read and merges them. The readable set comes from the verified membership log
@@ -38,19 +40,25 @@ change.
 6. **Filters.** State: hub side (per list). Workgroup: only that list is loaded. "Only mine": the signed owner (author
    of the first user-written `task.meta`, KOR-04), never the hub's `owner_id`. Title search: case-insensitive part of
    the decrypted title (NFKC), in the browser; titles of all merged rows are pulled for it. Filters live in the
-   screen's state, not in the URL: a search text in the address would reach the hub on a reload.
+   screen's state, not in the URL: a search text in the address would reach the hub on a reload. Superseded by
+   ADR-796 (C4, D-796-4): the filters with closed values or IDs and the order stand in the query of the address, the
+   search text in its fragment (`#q=`), which a browser never sends; sealed free texts stay in the screen's state
+   (06-web.md section 5.1a).
 7. **Shared building blocks.** `TaskTable` (loads, merge, paging, error, empty slot, rows) and `StateFilter` are used
    by the workgroup list, the home screen's recent tasks and the overview; `TaskItem` shows the workgroup column when
    a list spans several workgroups. Test IDs of the existing list are kept (`tasks.row`, `tasks.filter`, `tasks.more`,
    `tasks.end`, `tasks.empty`, `tasks.error`); new ones: `tasks.overview`, `tasks.row.wg`, `tasks.filter.wg`,
    `tasks.filter.mine`, `tasks.search`, `tasks.filter.reset`, `tasks.overview.create`, `tasks.list-loading`.
+   Superseded by ADR-796 for the search, "only mine" and the reset: they are the shared filter bar's
+   (`ui/calm/FilterBar.tsx`: `calm.filter.search`, the choice `mine` of `calm.filter.select`, `calm.filter.reset`).
 8. **Archived workgroups** are included (their tasks stay readable) and marked "(archived)" in the workgroup filter.
 9. **Navigation fixes (small, unambiguous).** Main navigation links are marked current only on their own path (Home
    was marked current on every page of the organization). In the desktop sidebar the entries come first (Home, Tasks
    at the top) and the workgroup list below them, so the main places are not pushed down by a long workgroup list.
    The `NavEntry` interface is unchanged.
 10. **Empty state.** Without tasks and filters: "There are no tasks yet." plus how to create one (Home, describe, Send)
-    and a button to Home. With filters and no match: a message and "Clear filters".
+    and a button to Home. With filters and no match: a message and "Clear filters". Superseded by ADR-796 for the
+    button: the message stays, and "Reset" of the filter bar above the list clears the filters.
 
 11. **Searching beyond the loaded pages.** The title search and "only mine" work on decrypted rows in the browser, so
     they only see loaded pages. While one of them is active, fewer than a page of rows match and a list has a further
