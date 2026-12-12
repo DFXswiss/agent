@@ -234,6 +234,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
+        milestone = new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -403,6 +404,40 @@ class Estate:
                 "INSERT INTO hub.operation_transition (operation_id, seq, state, at, by_id)"
                 " VALUES (%s, 1, 'accepted', %s, NULL)",
                 (operation, now),
+            ),
+            # a milestone of the org with a local target time, a linked pull request and task, a ticked item, its
+            # first state and the kept answer of a session's link (ADR-1049 sections 1, 4 and 8)
+            (
+                "INSERT INTO hub.milestone (id, org_id, wg_id, responsible_id, target_day, target_time, target_zone,"
+                " due_at, created_at, created_by, updated_at, updated_by)"
+                " VALUES (%s, %s, NULL, %s, '2027-01-15', '17:30', 'Europe/Zurich', '2027-01-15T16:30:00Z', %s, %s,"
+                " %s, %s)",
+                (milestone, org, writer.id, now, writer.id, now, writer.id),
+            ),
+            (
+                "INSERT INTO hub.milestone_pr (id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by,"
+                " session_id) VALUES (%s, %s, %s, 1, %s, %s, %s, %s, %s)",
+                (new_id(), milestone, wg, "A" * 43, self.task, now, writer.id, self.session),
+            ),
+            (
+                "INSERT INTO hub.milestone_task (id, milestone_id, task_id, added_at, added_by)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), milestone, self.task, now, writer.id),
+            ),
+            (
+                "INSERT INTO hub.milestone_item (id, milestone_id, org_id, position, created_at, created_by, done_at,"
+                " done_by) VALUES (%s, %s, %s, 1, %s, %s, %s, %s)",
+                (new_id(), milestone, org, now, writer.id, now, writer.id),
+            ),
+            (
+                "INSERT INTO hub.milestone_transition (milestone_id, seq, state, reasons, at, cause, notified)"
+                " VALUES (%s, 1, 'open', ARRAY['prs_open'], %s, 'write', NULL)",
+                (milestone, now),
+            ),
+            (
+                "INSERT INTO hub.milestone_operation (operation_id, milestone_id, link_id, created, state, at)"
+                " VALUES (%s, %s, %s, true, 'open', %s)",
+                (operation, milestone, new_id(), now),
             ),
             (
                 # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)

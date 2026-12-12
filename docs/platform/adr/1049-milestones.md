@@ -165,6 +165,12 @@ CREATE TABLE hub.milestone_transition (                   -- append-only (hub.re
   versions belong to the organization's export); the end and the tick columns are watched. `milestone_transition` is
   append-only (`hub.refuse_change()`, grants `SELECT, INSERT`): the notification is written before the transition
   row, so `notified` is set with its insert.
+- **Export and storage bounds** (02-data-model.md section 3, ADR-111): the org export (`agent_hub.backup.tables`)
+  carries `milestone` and `milestone_item` by their organization, `milestone_pr` by its workgroup, `milestone_task` by
+  its task, after the task rows, and the append-only `milestone_transition` by its milestone and `milestone_operation`
+  (section 8) by its operation; `target_time` is written as `HH:MM:SS`, the export's form of a `time`. In
+  `agent_hub.storage.bounds` the milestone, its links and items are entities with the bounds above, the transitions and
+  the kept operation answers records kept by decision (E-66).
 
 ### 2. Sealed names
 
