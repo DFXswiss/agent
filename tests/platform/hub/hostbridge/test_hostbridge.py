@@ -7,7 +7,6 @@ in time and never queues one; the audit names type, outcome and duration, never 
 from __future__ import annotations
 
 import base64
-import contextlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -768,8 +767,8 @@ def test_a_poll_that_fails_before_its_commit_keeps_the_parameters(
         original(*args, **kwargs)
 
     monkeypatch.setattr(service, "_audit", failing)
-    with contextlib.suppress(RuntimeError):  # raised through the test client, or answered 500
-        assert scene.bridge.post("/v1/me/host/poll", json={"relay": True}).status_code == 500
+    # the hub answers a route that failed 503 (`agent_hub.http.pipeline`)
+    assert scene.bridge.post("/v1/me/host/poll", json={"relay": True}).status_code == 503
     monkeypatch.setattr(service, "_audit", original)
     assert scene.requests() == [(operation, 1, "waiting", None, False)]  # rolled back
     taken = scene.poll()
