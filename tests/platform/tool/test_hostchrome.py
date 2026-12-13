@@ -805,9 +805,13 @@ def test_own_addresses_and_names_are_found_on_this_computer(monkeypatch: pytest.
     assert hostchrome.resolve("nowhere.invalid") == []
     assert hostchrome.resolve("a" * 300) == []  # a name the resolver refuses
     monkeypatch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
+    monkeypatch.setitem(hostchrome._own, "asking", None)
+    assert hostchrome.find_own(5.0) is True
     found = hostchrome.own_addresses()
+    assert found is not None
     assert all("%" not in address for address in found)
     assert hostchrome.own_addresses() == found  # kept
+    assert hostchrome.find_own(0.0) is True  # known: nothing to wait for
 
     def failing(*args: Any, **options: Any) -> Any:
         raise OSError("no network")
@@ -815,7 +819,37 @@ def test_own_addresses_and_names_are_found_on_this_computer(monkeypatch: pytest.
     monkeypatch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
     monkeypatch.setattr(socket, "getaddrinfo", failing)
     monkeypatch.setattr(socket.socket, "connect", failing)
+    assert hostchrome.find_own(5.0) is True
     assert hostchrome.own_addresses() == frozenset()
+
+
+def test_an_operation_finds_the_own_addresses_before_it_pauses_anything_and_fails_without_them(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 21 of #1044 at 0cb6abb: the first lookup of this computer's own addresses ran in place where the
+    bridge reads the browser's messages, while the owner's requests were paused. Now an operation waits for it before
+    it connects to the browser, at most `OWN_FIRST_SECONDS`; not found by then, the operation fails and nothing was
+    paused. While the own addresses were never found every address counts as this computer (fail closed)."""
+    gate = threading.Event()
+
+    def finding() -> None:
+        gate.wait(5)
+        hostchrome._own.update(at=time.monotonic(), found=frozenset({"192.0.2.9"}))
+
+    monkeypatch.setattr(hostchrome, "_find_own", finding)
+    monkeypatch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
+    monkeypatch.setitem(hostchrome._own, "asking", None)
+    monkeypatch.setattr(hostchrome, "OWN_FIRST_SECONDS", 0.2)
+    try:
+        assert hostchrome.local_address("203.0.113.34") is True  # unknown: this computer, as far as the bridge knows
+        assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+        assert chrome.calls == []  # never connected, nothing paused
+        gate.set()
+        hostchrome._own["asking"].join(5)
+        assert hostchrome.local_address("203.0.113.34") is False
+        assert operate(home, user_home, "host.browser.snapshot", {})["ok"] is True
+    finally:
+        gate.set()
 
 
 def test_a_response_or_websocket_of_this_computer_ends_the_operation_and_closes_the_tab(
@@ -1122,11 +1156,11 @@ def test_own_addresses_are_found_again_apart_while_the_last_ones_stay_in_use(mon
     monkeypatch.setitem(hostchrome._own, "found", frozenset({"192.0.2.8"}))
     monkeypatch.setitem(hostchrome._own, "at", max(time.monotonic() - hostchrome.OWN_SECONDS - 1, 0.001))
     monkeypatch.setitem(hostchrome._own, "asking", None)
-    assert hostchrome.own_addresses() == {"192.0.2.8"}  # at once: the last ones
-    assert hostchrome.own_addresses() == {"192.0.2.8"}  # still asking: no second lookup
+    assert hostchrome.own_addresses() == frozenset({"192.0.2.8"})  # at once: the last ones
+    assert hostchrome.own_addresses() == frozenset({"192.0.2.8"})  # still asking: no second lookup
     gate.set()
     hostchrome._own["asking"].join(5)
-    assert hostchrome.own_addresses() == {"192.0.2.9"}
+    assert hostchrome.own_addresses() == frozenset({"192.0.2.9"})
     assert asked == [1]
 
 
@@ -4079,7 +4113,7 @@ def test_a_page_takes_no_fullscreen_and_no_lock_in_a_windowed_chrome(
 
 OWNER_FIRST = 0.3
 """How soon an owner's tab opened while an operation runs must ask its site: the reviewer's target (Review 2 of #1044
-at 3ffb8b6, defect 1; measured: 0.03 s at most)."""
+at 3ffb8b6, defect 1; measured: 0.05 s at most)."""
 OWNER_GAP = 0.3
 """The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs."""
 
@@ -4097,9 +4131,24 @@ def _open_owner_tab(user_home: Path, url: str) -> float:
     return asked
 
 
+def _slow_first_own_lookup(patch: pytest.MonkeyPatch) -> float:
+    """This computer's own addresses never found yet, and their lookup takes 3 s (Review 1 pass 21 of #1044 at
+    0cb6abb); the owner's tab opens 0.5 s into the operation (answered)."""
+    finding = hostchrome._find_own
+
+    def slowly() -> None:
+        time.sleep(3.0)
+        finding()
+
+    patch.setattr(hostchrome, "_find_own", slowly)
+    patch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
+    patch.setitem(hostchrome._own, "asking", None)
+    return 0.5
+
+
 @pytest.mark.timing  # wall-clock bounds (CONTRIBUTING: `timing`)
 @pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
-@pytest.mark.parametrize("action", ["type", "navigate"])
+@pytest.mark.parametrize("action", ["type", "navigate", "first own lookup"])
 def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     home: Home, user_home: Path, request: pytest.FixtureRequest, kind: str, action: str
 ) -> None:
@@ -4111,15 +4160,22 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     names whose lookups take 3 s each for about 12 s, and a tab already open paused as long. Now the bridge keeps
     reading while it waits and resolves names in threads of its own, at most `RESOLVE_SECONDS` each (a name not resolved
     by then fails its request): the new tab asks its site within `OWNER_FIRST` of being opened, the open one never
-    pauses longer than `OWNER_GAP`, and the `navigate` ends without waiting for the four lookups."""
+    pauses longer than `OWNER_GAP`, and the `navigate` ends without waiting for the four lookups. Review 1 pass 21 at
+    0cb6abb: the first lookup of this computer's own addresses (`first own lookup`: 3 s, reached when the four names
+    resolve to a public address at once) ran in place while the requests were paused - an owner's tab opened 0.5 s into
+    that first operation waited for it; now the operation finds them before it pauses anything."""
     base = str(request.getfixturevalue(kind))
+    patch = cast(pytest.MonkeyPatch, request.getfixturevalue("monkeypatch"))
 
     def slow(host: str) -> list[str]:
+        if host.startswith("slow") and action == "first own lookup":
+            return ["203.0.113.40"]
         if host.startswith("slow"):
             time.sleep(3.0)
         return list(NAMES.get(host, []))
 
-    cast(pytest.MonkeyPatch, request.getfixturevalue("monkeypatch")).setattr(hostchrome, "resolve", slow)
+    patch.setattr(hostchrome, "resolve", slow)
+    delay = _slow_first_own_lookup(patch) if action == "first own lookup" else 0.15
     if action == "type":
         page = operate(home, user_home, "host.browser.navigate", {"url": base.replace("/start", "/handled")})
         params: Json = {"target": _ref(page["snapshot"], '- textbox "Alpha"'), "text": "x", "submit": True}
@@ -4134,7 +4190,7 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
         time.sleep(0.05)
     opened: list[float] = []
     fresh = base.replace("/start", "/beat?new")
-    later = threading.Timer(0.15, lambda: opened.append(_open_owner_tab(user_home, fresh)))
+    later = threading.Timer(delay, lambda: opened.append(_open_owner_tab(user_home, fresh)))
     _Pages.beats.clear()
     started = time.monotonic()
     later.start()

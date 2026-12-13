@@ -43,13 +43,16 @@ the owner's new pages (`Browser.opened`). They wait only for the bridge to read 
 operation runs the bridge never stops reading: it waits by reading (`Browser.wait`, also between the reads of a target's
 position and after a click or a typed Enter), and the names of its tab's requests are resolved in threads of its own
 (`Browser.known`), at most `RESOLVE_SECONDS` each - a request whose name is not resolved by then is failed - while
-such a request waits apart (`Browser.parked`); this computer's own addresses are found again in a thread as well
-(`own_addresses`; Review 2 of #1044 at 3ffb8b6, defect 1). Measured in a headless and a windowed Chromium 160 during a
-`type` with `submit` and during a `navigate` to a page with images of four names whose lookups take 3 s each: an
-owner's page opened 0.15 s into the operation asked its site 0.03 s at most after it was opened (0.9 s and 11.9 s
-before), and an owner's page already open that asks its site every 50 ms paused 0.061 s at most (so at 3ffb8b6 as well:
-the bridge's pauses never held its requests; Review 2 at d08ad41 measured 0.11 s). The responses are paused as well
-(defect 2 of Review 2 at d08ad41) and go on the same way.
+such a request waits apart (`Browser.parked`); this computer's own addresses are found before the operation pauses
+anything (`find_own`, at most `OWN_FIRST_SECONDS`; not found by then, the operation fails, and while they were never
+found every address counts as this computer) and found again later in a thread of their own (`own_addresses`; Review
+2 of #1044 at 3ffb8b6, defect 1; Review 1 pass 21 at 0cb6abb). Measured in a headless and a windowed Chromium 160
+during a `type` with `submit`, during a `navigate` to a page with images of four names whose lookups take 3 s each and
+during a first operation whose lookup of the own addresses takes 3 s: an owner's page opened 0.15 s (0.5 s) into the
+operation asked its site 0.05 s at most after it was opened (0.9 s, 11.9 s and 2.6 s before), and an owner's page
+already open that asks its site every 50 ms paused 0.061 s at most (so at 3ffb8b6 as well: the bridge's pauses never
+held its requests; Review 2 at d08ad41 measured 0.11 s). The responses are paused as well (defect 2 of Review 2 at
+d08ad41) and go on the same way.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -533,22 +536,42 @@ def local_host(host: str) -> bool:
 
 OWN_SECONDS = 30.0
 """How long `own_addresses` keeps what it found (a laptop changes networks)."""
+OWN_FIRST_SECONDS = 10.0
+"""How long an operation waits, before it pauses anything, for the first lookup of this computer's own addresses
+(`find_own`); not found by then, the operation fails (`failed`)."""
 _own: dict[str, Any] = {"at": -OWN_SECONDS, "found": frozenset(), "asking": None}
 
 
-def own_addresses() -> frozenset[str]:
+def own_addresses() -> frozenset[str] | None:
     """This computer's own addresses (best effort, kept `OWN_SECONDS`): those its name resolves to and those it would
-    send from towards the internet (IPv4 and IPv6, no packet is sent). Found in place the first time; after that found
-    again in a thread of its own while the last ones stay in use - a lookup of the computer's own name can take seconds,
-    and the bridge answers the browser's paused requests meanwhile (Review 2 of #1044 at 3ffb8b6, defect 1)."""
+    send from towards the internet (IPv4 and IPv6, no packet is sent); None while they were never found. Never looked up
+    in place: an operation finds them before it pauses anything (`find_own`), and later they are found again in a
+    thread of its own while the last ones stay in use - a lookup of the computer's own name can take seconds, and the
+    bridge answers the browser's paused requests meanwhile (Review 2 of #1044 at 3ffb8b6, defect 1; Review 1 pass 21 at
+    0cb6abb)."""
     if time.monotonic() - _own["at"] >= OWN_SECONDS:
-        asking = _own["asking"]
-        if _own["at"] < 0:
-            _find_own()
-        elif asking is None or not asking.is_alive():
-            _own["asking"] = threading.Thread(target=_find_own, daemon=True)
-            _own["asking"].start()
-    return frozenset(_own["found"])
+        _ask_own()
+    return None if _own["at"] < 0 else frozenset(_own["found"])
+
+
+def find_own(seconds: float | None = None) -> bool:
+    """This computer's own addresses are known: found once already, or found now within `seconds` (default
+    `OWN_FIRST_SECONDS`). `operate` asks before the browser's requests are paused, so the lookup never holds the
+    owner's tabs; False fails the operation (fail closed)."""
+    if _own["at"] < 0:
+        _ask_own().join(OWN_FIRST_SECONDS if seconds is None else seconds)
+    return bool(_own["at"] >= 0)
+
+
+def _ask_own() -> threading.Thread:
+    """The lookup of this computer's own addresses in a thread of its own (`_find_own`): the one that runs, or a new
+    one."""
+    asking: threading.Thread | None = _own["asking"]
+    if asking is None or not asking.is_alive():
+        asking = threading.Thread(target=_find_own, daemon=True)
+        _own["asking"] = asking
+        asking.start()
+    return asking
 
 
 def _find_own() -> None:
@@ -566,14 +589,18 @@ def _find_own() -> None:
 
 def local_address(text: str) -> bool:
     """The address is this computer (module docstring): loopback, unspecified, link-local, an IPv4 address mapped into
-    IPv6 that is one of those, or one of `own_addresses`; an address that does not parse counts as this computer."""
+    IPv6 that is one of those, or one of `own_addresses`; an address that does not parse counts as this computer, and so
+    does every address while this computer's own addresses were never found (fail closed)."""
     try:
         address: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(text.strip("[]").split("%")[0])
     except ValueError:
         return True
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    return address.is_loopback or address.is_unspecified or address.is_link_local or str(address) in own_addresses()
+    if address.is_loopback or address.is_unspecified or address.is_link_local:
+        return True
+    own = own_addresses()
+    return own is None or str(address) in own
 
 
 def public_address(text: str) -> bool:
@@ -1984,6 +2011,8 @@ def operate(
 ) -> dict[str, Any]:
     """Carry out one `host.browser.*` operation (module docstring): the page after it (`result_host_browser`), or
     `Unavailable`."""
+    if not find_own():  # before anything is paused: the lookup never holds the owner's tabs (Review 1 pass 21)
+        raise Unavailable("failed")
     check(op_type, params)
     if watch.off(now=True):
         raise Unavailable(hostgate.OFF)

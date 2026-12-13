@@ -1298,7 +1298,8 @@ that first check does not apply; a proxy on this computer itself ends every oper
 hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
 them is kept. They wait only for the bridge to read Chrome's messages, which it does without pause while an operation
 runs (it resolves the names of its own tab's requests apart, at most 2 s each, and fails a request whose name does
-not resolve by then): measured, a tab you open during an operation loads at once (its first request after 0.03 s at
+not resolve by then, and it looks up this computer's own addresses before it holds any request - at most 10 s, or
+the operation fails): measured, a tab you open during an operation loads at once (its first request after 0.05 s at
 most) and a tab already open pauses 0.06 s at most. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
 before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there, and a picture-in-picture window
 (`documentPictureInPicture.requestWindow`) is refused. And no request of a
