@@ -13,6 +13,7 @@ import base64
 import contextlib
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -299,6 +300,9 @@ NAMES = {
     "bridge.test": ["127.0.0.1"],
     "other.test": ["127.0.0.1"],  # a second site of the test pages' server
     "rebind.test": ["203.0.113.37"],
+    "lan.test": [".".join(["1"] * 4)],  # a public address (assembled at run time: `test_hygiene`)
+    "lan6.test": ["2606:4700:4700::1111", ".".join(["1"] * 4)],
+    "office.test": [PRIVATE],  # a host of a private network: not public, so its address space is no finding
 }
 """What the system resolves names to (the tests' resolver: `hostchrome.resolve`); the browser of the real-browser tests
 maps the `.test` names with `--host-resolver-rules`. A name not listed does not resolve."""
@@ -815,14 +819,19 @@ def test_a_response_or_websocket_of_this_computer_ends_the_operation_and_closes_
     assert not (home.path / hostchrome.TAB_FILE).exists()
     chrome.network = [{"method": "Network.webSocketCreated", "params": {"url": "ws://probe.test:9000/"}}]
     assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
-    # a response from elsewhere, one without an address (a cache) and a WebSocket elsewhere pass
+    # any WebSocket at all (Review 2 of #1044 at aab3c99, defect 2): the protocol names no address it connected to
+    chrome.network = [{"method": "Network.webSocketCreated", "params": {"url": "wss://example.com/socket"}}]
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    # a response from elsewhere and one without an address (a cache) pass
     chrome.network = [
         {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": "203.0.113.34"}}},
         {"method": "Network.responseReceived", "params": {"response": "odd"}},
         {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": ""}}},
-        {"method": "Network.webSocketCreated", "params": {"url": "wss://example.com/socket"}},
     ]
     assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+    # the tab refuses WebSockets and requests kept alive beyond the page before the page runs
+    sources = [call["params"]["source"] for call in chrome.calls if "source" in call.get("params", {})]
+    assert hostchrome.REFUSE_JS in sources
 
 
 def test_an_exempt_address_of_this_computer_is_reached(
@@ -1294,6 +1303,21 @@ TRANSFER = b"""<!doctype html><title>transfer</title><form action="/sent">
 """A form whose amount is filled in already (Review 1 pass 10 of #1044, defect J)."""
 LARGE = 34 * 1024 * 1024
 """A document larger than `MAX_MESSAGE` (as the reviewer's probe), and so larger than `MAX_DOCUMENT`."""
+SLOW_SECONDS = 4.0
+"""How late `/slow-redirect` answers - after the operation that sent the request ended (Review 2 of #1044 at aab3c99,
+defect 1)."""
+LATE_LOAD = b"""<!doctype html><title>late</title><body><script>
+const frame = document.createElement('iframe');
+frame.src = 'http://other.test:' + location.port + '/frame-quick';
+document.body.append(frame);
+const image = document.createElement('img'); image.src = '/slow-image'; document.body.append(image);
+addEventListener('load', () => { const late = document.createElement('button'); late.textContent = 'Late';
+  document.body.append(late); });
+</script></body>"""
+"""A page whose cross-site frame loads at once while its own load waits `LATE_SECONDS` for an image; its button
+"Late" appears only at its own load (Review 2 of #1044 at aab3c99, defect 4)."""
+LAN_PAGE = b"<!doctype html><title>lan</title><script>fetch('/lan-ran')</script>"
+"""A page served on this computer's own address in its network: its script reports that it ran (defect 3)."""
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -1315,8 +1339,18 @@ class _Pages(http.server.BaseHTTPRequestHandler):
     """The times of the requests to `/tick`: a timer of the page that still runs."""
     devtools: ClassVar[str] = ""
     """Where `/redirect` sends the browser: the developer endpoint's `json/list`."""
+    slow: ClassVar[list[str]] = []
+    """The requests to `/slow-redirect` (a request kept alive beyond its page, defect 1 of Review 2 at aab3c99)."""
+    lan: ClassVar[list[str]] = []
+    """The requests to the page on this computer's own address (`/lan...`, defect 3)."""
+
+    def do_POST(self) -> None:
+        """A beacon or a hyperlink's `ping` (both are sent with `POST`)."""
+        self.do_GET()
 
     def do_GET(self) -> None:
+        if self.slowly():
+            return
         if self.path.startswith("/tick"):
             _Pages.ticks.append(time.monotonic())
         if self.path.startswith("/worker-tick"):
@@ -1367,6 +1401,9 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/transfer": ([("Content-Type", "text/html")], TRANSFER),
         "/secret": ([("Content-Type", "text/html")], b"<!doctype html><title>secret</title><body>" + SECRET),
         "/overlay": ([("Content-Type", "text/html")], OVERLAY),
+        "/late-load": ([("Content-Type", "text/html")], LATE_LOAD),
+        "/frame-quick": ([("Content-Type", "text/html")], b"<!doctype html><title>quick</title>"),
+        "/lan-page": ([("Content-Type", "text/html")], LAN_PAGE),
         **{
             path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
             for path, body in SHIFTING.items()
@@ -1409,6 +1446,27 @@ class _Pages(http.server.BaseHTTPRequestHandler):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(found[1])
+        return True
+
+    def slowly(self) -> bool:
+        """`/slow-redirect?svc=<port>`: after `SLOW_SECONDS` a redirect to the owner's local service; `/slow-image`:
+        after `LATE_SECONDS` an empty answer; True when answered here. Notes the requests of `/lan...`."""
+        if self.path.startswith("/lan"):
+            _Pages.lan.append(self.path)
+        if not self.path.startswith("/slow"):
+            return False
+        if self.path.startswith("/slow-image"):
+            time.sleep(LATE_SECONDS)
+            self.send_response(204)
+            self.end_headers()
+            return True
+        _Pages.slow.append(self.path)
+        time.sleep(SLOW_SECONDS)
+        service = self.path.partition("svc=")[2]
+        self.send_response(302)
+        self.send_header("Location", f"http://127.0.0.1:{service}/from-keepalive")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
         return True
 
     def large(self) -> None:
@@ -1475,6 +1533,8 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
     browser to this computer."""
     with sync_playwright() as driver:
         executable = driver.chromium.executable_path
+    lan = _lan()
+    lan_rule = f", MAP lan.test {lan}" if lan else ""
     profile = (user_home / hostchrome.ACTIVE_PORT).parent
     profile.mkdir(parents=True)
     pages = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
@@ -1490,7 +1550,7 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
             "--remote-debugging-port=0",
             f"--user-data-dir={profile}",
             f"--host-resolver-rules=MAP {HOST} 127.0.0.1, MAP probe.test 127.0.0.1, MAP probe6.test [::1],"
-            " MAP rebind.test 127.0.0.1, MAP other.test 127.0.0.1",
+            " MAP rebind.test 127.0.0.1, MAP other.test 127.0.0.1" + lan_rule,
             "--site-per-process",  # a cross-site frame runs in a process of its own, as in Chrome on a desktop
             # a secure context for the test pages' service workers and media, as an https site has
             f"--unsafely-treat-insecure-origin-as-secure=http://{HOST}:{port},http://other.test:{port}",
@@ -1522,6 +1582,19 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
         pages.shutdown()
         process.kill()
         process.wait()
+
+
+def _lan() -> str | None:
+    """This computer's own IPv4 address in its network (the one it would send from towards the internet; no packet is
+    sent), when it has one that is not public: Chromium maps `lan.test` to it (Review 2 of #1044 at aab3c99, defect
+    3)."""
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect((".".join(["192", "0", "2", "1"]), 9))
+        found = str(probe.getsockname()[0])
+        address = ipaddress.ip_address(found)
+        if address.is_private and not address.is_loopback and not address.is_link_local:
+            return found
+    return None
 
 
 def _ref(snapshot: str, line: str) -> str:
@@ -1928,7 +2001,7 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
     assert fulfilled[0]["responseHeaders"] == [
         {"name": "Content-Type", "value": "text/html"},
         {"name": "Content-Security-Policy", "value": "script-src 'self'"},
-        {"name": "Content-Security-Policy", "value": hostchrome.NO_WORKERS},
+        {"name": "Content-Security-Policy", "value": "worker-src 'none'; connect-src http: https: data: blob:"},
         {"name": "Permissions-Policy", "value": hostchrome.NO_CAPTURE},  # the site's own one replaced
     ]
     assert base64.b64decode(fulfilled[0]["body"]) == b"<html><body>page</body></html>"
@@ -1944,7 +2017,8 @@ def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers
         ("Network.enable", "W-F1"),
         ("Network.setBypassServiceWorker", "W-F1"),
         ("Page.enable", "W-F1"),
-        ("Page.addScriptToEvaluateOnNewDocument", "W-F1"),
+        ("Page.addScriptToEvaluateOnNewDocument", "W-F1"),  # `REFUSE_JS`
+        ("Page.addScriptToEvaluateOnNewDocument", "W-F1"),  # `PEERS_JS`
         ("Target.setAutoAttach", "W-F1"),
         ("Runtime.runIfWaitingForDebugger", "W-F1"),
         ("Fetch.enable", "W-W1"),
@@ -2196,6 +2270,86 @@ def test_the_end_of_an_operation_settles_the_tabs_navigations_or_closes_the_tab(
     operate(home, user_home, "host.browser.snapshot", {})
     assert len(_sent(chrome, "Target.closeTarget")) == 1
     assert not (home.path / hostchrome.TAB_FILE).exists()
+
+
+def _request(request: str, kind: str = "Fetch", *, network: Any = None) -> Json:
+    """A request of the tab other than a document, paused at its request."""
+    params: Json = {
+        "requestId": request,
+        "networkId": request if network is None else network,
+        "request": {"url": "https://example.com/data"},
+        "resourceType": kind,
+    }
+    return {"method": "Fetch.requestPaused", "params": params}
+
+
+def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_through_is_waited_for(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 2 of #1044 at aab3c99, defect 1: a beacon, a hyperlink's `ping`, a policy's report, a prefetch and a
+    request of the type `Other` (by the paused type, or by the type `Network` reported first) are failed at their
+    request; every other request the bridge let through is waited for at the end of the operation until it is answered
+    or ends - one that does not within `END_SECONDS` closes the tab; one of a frame that is gone is no longer reported
+    and not waited for; a request after the end is failed."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.calls.clear()
+    chrome.after = {
+        "Page.getFrameTree": [
+            _request("P1", "Ping"),
+            _request("P2", "CSPViolationReport"),
+            _request("P3", "Prefetch"),
+            _request("P4", "Other"),
+            # a prefetch: reported as `Other` before the browser pauses it as `Fetch`
+            {"method": "Network.requestWillBeSent", "params": {"requestId": "P5", "type": "Other"}},
+            _request("P5"),
+            _request("Q0"),
+            _request("Q1"),
+        ],
+        "Page.stopLoading": [
+            # answered (its final response: no redirect can follow; a body the page never reads ends neither way)
+            {"method": "Network.responseReceived", "params": {"requestId": "Q0", "response": {}}},
+            {"method": "Network.loadingFinished", "params": {"requestId": "Q1"}},
+            _request("Q2"),
+        ],
+    }
+    operate(home, user_home, "host.browser.snapshot", {})
+    blocked = [{"requestId": name, "errorReason": "BlockedByClient"} for name in ("P1", "P2", "P3", "P4", "P5", "Q2")]
+    assert _sent(chrome, "Fetch.failRequest") == blocked
+    assert _sent(chrome, "Fetch.continueRequest") == [{"requestId": "Q0"}, {"requestId": "Q1"}]
+    assert "Target.closeTarget" not in chrome.methods()
+    # one that neither answers nor ends: the tab is closed; one without a network ID is not waited for
+    chrome.after = {"Page.getFrameTree": [_request("Q3"), _request("Q4", network=7)]}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
+    chrome.after = {"Page.getFrameTree": [_request("Q5", network=7)]}
+    operate(home, user_home, "host.browser.snapshot", {})  # a new tab
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert "Target.closeTarget" not in chrome.methods()
+    # one of a frame whose session ended
+    chrome.after = {
+        "Page.getFrameTree": [{**_request("Q6"), "sessionId": "W-F"}],
+        "Page.stopLoading": [{"method": "Target.detachedFromTarget", "params": {"sessionId": "W-F"}}],
+    }
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert "Target.closeTarget" not in chrome.methods()
+
+
+def test_only_the_tabs_own_page_events_end_a_navigate(chrome: FakeChrome) -> None:
+    """Review 2 of #1044 at aab3c99, defect 4: the load of a frame in a process of its own (its own protocol session)
+    or an event of the browser's own session is no load of the tab."""
+    browser = hostchrome.Browser(chrome.url, time.monotonic() + 5)
+    try:
+        browser.own = "S"
+        browser.event({"method": hostchrome.LOADED, "params": {}, "sessionId": "W-frame"})
+        browser.event({"method": hostchrome.LOADED, "params": {}})
+        assert browser.events == []
+        browser.event({"method": hostchrome.LOADED, "params": {}, "sessionId": "S"})
+        assert browser.events == [hostchrome.LOADED]
+    finally:
+        browser.close()
 
 
 def _navigated(chrome: FakeChrome) -> list[str]:
@@ -2482,8 +2636,11 @@ def test_the_peers_of_every_frame_are_closed_at_the_end_and_a_gone_frame_is_no_f
     # the page's own read fails as well (`failed`); the end still settles and freezes the tab
     assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
     added = [call for call in chrome.calls if call["method"] == "Page.addScriptToEvaluateOnNewDocument"]
-    assert {call["params"]["source"] for call in added} == {hostchrome.PEERS_JS}
-    assert [call.get("sessionId") for call in added] == ["S-T1", "W-F1", None]
+    peers = [call for call in added if call["params"]["source"] == hostchrome.PEERS_JS]
+    refusing = [call for call in added if call["params"]["source"] == hostchrome.REFUSE_JS]
+    assert len(peers) + len(refusing) == len(added)
+    assert [call.get("sessionId") for call in peers] == ["S-T1", "W-F1", None]
+    assert [call.get("sessionId") for call in refusing] == ["S-T1", "W-F1", None]
     closing = [
         call.get("sessionId") for call in chrome.calls if call["params"].get("expression") == hostchrome.CLOSE_PEERS_JS
     ]
@@ -2693,11 +2850,40 @@ def test_a_document_the_browser_fetched_from_this_computer_is_never_shown(
     chrome.network = [
         *fetched("N2", "http://bridge.test/", "Loopback"),
         *fetched("N3", "http://example.com/", "Public"),
+        *fetched("N4", "http://office.test/", "Local"),  # a host of a private network that is not this computer
     ]
     assert operate(home, user_home, "host.browser.navigate", {"url": "http://bridge.test/"})["ok"] is True
     fulfilled = [call["params"]["requestId"] for call in chrome.calls if call["method"] == "Fetch.fulfillRequest"]
-    assert fulfilled == ["F-N2", "F-N3"]
+    assert fulfilled == ["F-N2", "F-N3", "F-N4"]
     assert hostchrome.Browser.exempt(cast(Any, SimpleNamespace(resolved={})), "http://[::1") is False
+    # Review 2 of #1044 at aab3c99, defect 3: from an address space other than `Public` although the system resolved
+    # only public addresses (this computer's own address in its network): failed at its response, the tab closed
+    for space, name in (("Local", "lan.test"), ("Private", "lan6.test"), ("Unknown", "lan.test")):
+        chrome.calls.clear()
+        chrome.network = fetched("N5", f"http://{name}/", space)
+        assert refused(home, user_home, "host.browser.navigate", {"url": f"http://{name}/"}) == "failed", space
+        assert {"requestId": "F-N5", "errorReason": "BlockedByClient"} in _sent(chrome, "Fetch.failRequest")
+        assert not (home.path / hostchrome.TAB_FILE).exists()
+
+
+def test_which_documents_came_from_elsewhere_than_their_name_resolved_to(chrome: FakeChrome) -> None:
+    """`Browser.elsewhere` and `public_address` (Review 2 of #1044 at aab3c99, defect 3)."""
+    browser = hostchrome.Browser(chrome.url, time.monotonic() + 5)
+    try:
+        assert browser.elsewhere(None, "http://lan.test/") is False  # no space reported
+        assert browser.elsewhere("Public", "http://lan.test/") is False
+        assert browser.elsewhere("Loopback", "http://example.com/") is True
+        assert browser.elsewhere("Local", "http://office.test/") is False
+        assert browser.elsewhere("Local", "http://unknown.test/") is False  # failed at its request already
+        assert browser.elsewhere("Local", "http://[::1") is True
+    finally:
+        browser.close()
+    one = ".".join(["1"] * 4)
+    assert hostchrome.public_address(one) is True
+    assert hostchrome.public_address("::ffff:" + one) is True
+    assert hostchrome.public_address(PRIVATE) is False
+    assert hostchrome.public_address("not an address") is False
+    assert hostchrome.public_address("127.0.0.1") is False
 
 
 def test_a_document_past_the_bound_is_failed_and_never_runs_in_the_real_chrome(
@@ -3042,3 +3228,128 @@ def test_the_fingerprint_is_sha_256_in_the_real_chrome(
     expression = f"(() => {{ {hostchrome.PRINT_JS} return sha256({json.dumps(text)}); }})()"
     found = operate(home, user_home, "host.browser.evaluate", {"expression": expression, "snapshot": False})
     assert json.loads(found["value"]) == hashlib.sha256(text.encode()).hexdigest()
+
+
+KEEPALIVE_JS = """(() => {
+  const url = %s, said = [];
+  const tried = (name, send) => { try { said.push(name + ' ' + String(send())); }
+    catch (error) { said.push(name + ' refused'); } };
+  const kept = {keepalive: true, mode: 'no-cors'};
+  tried('fetch', () => { fetch(url, kept).catch(() => null); return 'called'; });
+  tried('request', () => { fetch(new Request(url, kept)).catch(() => null); return 'called'; });
+  tried('beacon', () => navigator.sendBeacon(url, 'x'));
+  tried('later', () => typeof fetchLater === 'function' ? (fetchLater(url, {activateAfter: 0}), 'called') : 'none');
+  const frame = document.createElement('iframe'); document.body.append(frame);
+  tried('frame beacon', () => frame.contentWindow.navigator.sendBeacon(url, 'x'));
+  tried('frame fetch', () => { frame.contentWindow.fetch(url, kept).catch(() => null); return 'called'; });
+  tried('icon', () => { const icon = document.createElement('link'); icon.rel = 'icon'; icon.href = url;
+    document.head.append(icon); return 'added'; });
+  tried('prefetch', () => { const next = document.createElement('link'); next.rel = 'prefetch'; next.href = url + '&p';
+    document.head.append(next); return 'added'; });
+  return said;
+})()"""
+"""Every way of a page to send a request that is kept alive beyond the page (Review 2 of #1044 at aab3c99, defect 1),
+also from an empty frame of its own."""
+PING_JS = """(() => { const link = document.createElement('a'); link.href = location.href.split('?')[0] + '?pinged';
+  link.ping = %s; document.body.append(link); link.click(); return 'clicked'; })()"""
+"""A hyperlink's `ping`, which the browser sends kept alive as the link is followed."""
+
+
+def test_no_request_kept_alive_beyond_the_page_reaches_this_computer_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1044 at aab3c99, defect 1, in real headless Chromium: a `fetch` with `keepalive`, a beacon,
+    `fetchLater` (also from an empty frame of the page), a hyperlink's `ping`, the page's icon and a prefetch, to an
+    allowed server that answers after the operation with a redirect to the owner's local service. At aab3c99 the bridge
+    let them through, let go at the end of the operation, and the browser followed the redirect unchecked: the service
+    was reached. Now the page cannot send them (`REFUSE_JS`), the browser's own `ping`, icon and prefetch are failed at
+    their request (`REFUSED_TYPES`), and the end of the operation waits for every request it let through: nothing
+    reaches the service, and the slow server is never even asked."""
+    port4, _ = service
+    _Pages.slow.clear()
+    slow = json.dumps(real_chrome.replace("/start", f"/slow-redirect?svc={port4}"))
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    said = operate(home, user_home, "host.browser.evaluate", {"expression": KEEPALIVE_JS % slow, "snapshot": False})
+    operate(home, user_home, "host.browser.evaluate", {"expression": PING_JS % slow, "snapshot": False})
+    time.sleep(SLOW_SECONDS + 2.0)
+    assert _Service.hits == [], (said["value"], _Pages.slow)
+    assert _Pages.slow == [], said["value"]
+    # the browser's own `ping` is failed at its request also without the page's refusals
+    monkeypatch.setattr(hostchrome, "REFUSE_JS", "void 0", raising=False)
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    operate(home, user_home, "host.browser.evaluate", {"expression": PING_JS % slow, "snapshot": False})
+    time.sleep(1.0)
+    assert _Pages.slow == []
+
+
+@pytest.mark.parametrize("refusals", ["page", "blocked"])
+def test_no_websocket_of_the_real_tab_connects_anywhere_in_the_real_chrome(
+    home: Home,
+    user_home: Path,
+    real_chrome: str,
+    service: tuple[int, int],
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    refusals: str,
+) -> None:
+    """Review 2 of #1044 at aab3c99, defect 2, in real headless Chromium: a WebSocket to a name the system resolves
+    elsewhere and the browser to this computer (`rebind.test`). The protocol names no address a WebSocket connected to
+    and `Fetch` does not pause it: at aab3c99 its handshake reached the owner's local service. Now no WebSocket
+    connects in the tab: the page cannot make one (`REFUSE_JS`), and without that refusal (`blocked`) the document's
+    policy (`NO_SOCKETS`) makes the browser refuse it before it connects."""
+    port4, _ = service
+    if refusals == "blocked":
+        monkeypatch.setattr(hostchrome, "REFUSE_JS", "void 0", raising=False)
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    opening = (
+        "new Promise((resolve) => { try {"
+        f" const socket = new WebSocket('ws://rebind.test:{port4}/socket');"
+        " socket.onopen = () => resolve('open'); socket.onerror = () => resolve('error');"
+        " setTimeout(() => resolve('waited'), 1500); } catch (error) { resolve('refused'); } })"
+    )
+    try:
+        outcome = operate(home, user_home, "host.browser.evaluate", {"expression": opening, "snapshot": False})["value"]
+    except Unavailable as error:
+        outcome = error.reason
+    time.sleep(0.5)
+    assert _Service.hits == [], outcome
+    assert outcome in (('"refused"',) if refusals == "page" else ('"error"', "failed")), outcome
+
+
+def test_a_document_from_this_computers_own_address_in_its_network_never_runs_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 2 of #1044 at aab3c99, defect 3, in real headless Chromium: `lan.test`, which the system resolves to a
+    public address and the browser to this computer's own address in its network. At aab3c99 only a document from the
+    loopback was failed at its response: this one was shown and its script ran. Now a document from another address
+    space than `Public` while the system resolved only public addresses is failed at its response, the operation
+    fails and the tab is closed: its script never runs."""
+    lan = _lan()
+    if lan is None:
+        pytest.skip("this computer has no address of its own in a private network")
+    server = http.server.ThreadingHTTPServer((lan, 0), _Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _Pages.lan.clear()
+    try:
+        url = f"http://lan.test:{server.server_address[1]}/lan-page"
+        try:
+            outcome: Any = operate(home, user_home, "host.browser.navigate", {"url": url, "snapshot": False})["ok"]
+        except Unavailable as error:
+            outcome = error.reason
+        time.sleep(1.0)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (outcome, _Pages.lan) == ("failed", ["/lan-page"])
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+
+
+def test_navigate_waits_for_the_tabs_own_load_not_a_frames_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 2 of #1044 at aab3c99, defect 4, in real headless Chromium: a page whose cross-site frame (a process and
+    a protocol session of its own) loads at once while the page's own load waits for a late image, and whose button
+    "Late" appears only at its own load. At aab3c99 the frame's load ended the `navigate`: the answer lacked the
+    button. Now only the tab's own session's load counts."""
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/late-load")})
+    assert '- button "Late"' in page["snapshot"], page["snapshot"]

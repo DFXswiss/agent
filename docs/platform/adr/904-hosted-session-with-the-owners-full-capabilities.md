@@ -241,17 +241,38 @@ that lists the row, or the question the row names); **no** – not possible, wit
   its own; a switch off ends a browser operation within a fraction of a second, also while a call waits for the
   browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
   running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network`, `ServiceWorker` and
-  `Browser` domains (`Network` only for the remote address of a response and of a WebSocket and to follow the tab's
-  navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel a download of the tab), never a
+  `Browser` domains (`Network` only for the remote address and address space of a response, to notice a WebSocket and
+  to follow the tab's requests and navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel
+  a download of the tab), never a
   cookie or password store, and a snapshot never shows a
   password field's value. The tab never reaches this computer - the browser's own developer endpoint, whose origin
   could read every cookie and tab, or the owner's local services: a `navigate` to an address of this computer
   (loopback, unspecified, link-local, its own addresses) or to the endpoint's port is refused, and while an operation
   runs every request of the tab is paused and failed when it goes to the endpoint's port, to such an address or to a
-  name that resolves to one (also a redirect, a `location` set by `evaluate` or a `fetch`); a response that arrives from
-  this computer all the same (a name the browser resolved otherwise) or a WebSocket to it ends the operation and closes
-  the tab - such a request may have reached the service once. A tab found at such an address is closed before the next
-  operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). Nothing of a page outlives
+  name that resolves to one (also a redirect, a `location` set by `evaluate` or a `fetch`); a document whose name the
+  browser resolved otherwise than the system is failed at its response, before it runs - when the browser reports the
+  loopback as its address space, or any space other than public while every address the system resolved for its host
+  is public, such as this computer's own address in its network (Review 2 of #1044 at aab3c99, defect 3) -, and any
+  other response that arrives from this computer all the same ends the operation (a document from an own address that
+  is public itself, or of a host the system resolved to a private address, is caught only so, after the browser
+  received it); both close the tab, and such a request may have reached the service once. The tab opens no WebSocket at all (defect 2): the protocol names no
+  address a WebSocket connected to and it is paused by no check, so every document of the tab and its frames gets,
+  before its own script and fixed against the page, a script that makes `WebSocket`, `WebSocketStream` and
+  `WebTransport` throw, every document is fulfilled with the policy `connect-src http: https: data: blob:`, under
+  which the browser refuses a WebSocket before it connects (frames without a response of their own inherit it), and a
+  WebSocket that appears all the same ends the operation and closes the tab - a page that needs a WebSocket cannot be
+  driven in the bridge's tab. No request outlives its page (defect 1): the same script rejects a `fetch` whose request
+  is `keepalive`, makes `navigator.sendBeacon` send nothing and `fetchLater` throw, a beacon, a hyperlink's `ping` or
+  a policy's report that comes all the same, a prefetch and a request of the type `Other` (the page's icon among them,
+  which the browser neither cancels with the page nor reports as ended) are failed at their request, a document's own
+  report endpoints are dropped,
+  and the end of an operation waits until every request the bridge let through was answered or ended, else it closes
+  the tab; the residual: a request kept alive from a document the script did not reach that is still open when the tab
+  is closed, or whose frame of another site was gone before it was answered, is no longer watched once the bridge let
+  go, and a redirect of it is then followed without the bridge's checks. `navigate` and the end of an operation wait
+  only for the load of the tab's own page, never a frame's (defect 4). A tab found at such an address is closed before
+  the next operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). Nothing of a page
+  outlives
   an operation - a frozen page would wake when the owner shows the tab, outside every check (Review 1 pass 9 of #1044,
   defect I): the end of an operation settles the tab - every further document request of it and its frames is failed,
   its peer connections and media streams are closed, the address of its page is kept in the bridge's memory and the
@@ -291,7 +312,7 @@ that lists the row, or the question the row names); **no** – not possible, wit
   connects again at once and closes its tab and popups before anything else; `host off` and the
   bridge's start and end close the tab and its popups,
   `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy (Review 1 of #1044 at
-  c68142f and its passes 2 to 9, Review 2 at 2eb6f0d). The script of `host.applescript`, the expression of `evaluate`, the typed text and
+  c68142f and its passes 2 to 9, Review 2 at 2eb6f0d and at aab3c99). The script of `host.applescript`, the expression of `evaluate`, the typed text and
   the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
   decision of 2026-12-12). Residual, accepted with this section: the tab has the owner's
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script

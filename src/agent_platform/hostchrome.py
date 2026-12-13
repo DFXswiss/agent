@@ -19,8 +19,9 @@ sign-ins (one profile), which is the purpose: a signed-in browser acts as the ow
 operation is the gate, ADR-904 section 4).
 
 **What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`,
-`Network`, `ServiceWorker` and `Browser` domains - `Network` only for the remote address of a response and the address
-of a WebSocket, to follow the tab's navigations and to bypass a site's service workers (`event`; its events also carry
+`Network`, `ServiceWorker` and `Browser` domains - `Network` only for the remote address and address space of a
+response, to notice a WebSocket, to follow the tab's requests and navigations and to bypass a site's service workers
+(`event`; its events also carry
 headers, which the bridge reads past and keeps nothing of), `Fetch` and `IO` also to read and fulfill the tab's
 documents with `NO_WORKERS` and `NO_CAPTURE` (the body passes through, nothing is kept), `ServiceWorker` for the
 registrations an operation made, `Browser` only to cancel a download of the tab - never a call that reads cookies,
@@ -35,12 +36,36 @@ while an operation runs every request of the tab is paused (`PATTERNS`) and cont
 computer (`Browser.reaches_here`: the endpoint's port, a host of this computer, or a name that resolves - as the
 browser resolves it, through the system - to an address of this computer or not at all are failed with
 `Fetch.failRequest`), so a redirect, a `location` set by `evaluate`, a `fetch`, a frame or a DNS name of this computer
-cannot reach it. A response that arrives from an address of this computer all the same (a name the browser resolved
-otherwise, `Network.responseReceived`'s `remoteIPAddress`) or a WebSocket to this computer (`Network.webSocketCreated`,
-which `Fetch` does not pause) ends the operation and closes the tab (`violation`); such a request may have reached the
-service once. A tab found at such an address before an operation is closed (`tab`, after its requests are paused). A
-WebSocket of a page of another origin to the endpoint is refused by Chrome's own origin check. `evaluate` runs without
-a user gesture. The connections to the endpoint never use a proxy (`trust_env=False`, `proxy=None`, defect 3).
+cannot reach it. A name the browser resolves otherwise than the system is caught at the document's response, before it
+runs (`Browser.elsewhere`, from the address space the browser reports in `Network.responseReceivedExtraInfo`, which
+comes before the pause; Review 2 at aab3c99, defect 3): a document from the loopback (`Loopback`), or from any other
+space than `Public` while every address the system resolved for its host is public - such as this computer's own
+address in its network -, is failed, the operation ends and the tab is closed (`violation`); such a request reached
+the service once. A response of any other kind that arrives from an address of this computer all the same
+(`Network.responseReceived`'s `remoteIPAddress`, after the response) ends the operation and closes the tab as well -
+a document from an own address that is public itself, or of a host the system resolved to a private address, is caught
+only so, after the browser received it. A
+tab found at such an address before an operation is closed (`tab`, after its requests are paused). `evaluate` runs
+without a user gesture. The connections to the endpoint never use a proxy (`trust_env=False`, `proxy=None`, defect 3).
+
+**No WebSocket, no request that outlives its page (Review 2 of #1044 at aab3c99, defects 1 and 2).** The protocol names
+no address a WebSocket connected to and `Fetch` does not pause it, so the tab opens none: every document of the tab
+and its frames gets `REFUSE_JS` before its own script, in its own world and fixed so the page can neither change nor
+remove it - `WebSocket`, `WebSocketStream` and `WebTransport` throw -, every document is fulfilled with a policy that
+lets its connections go to web addresses only (`NO_SOCKETS`, in `POLICY`; frames without a response of their own
+inherit it), so the browser refuses a WebSocket before it connects also where `REFUSE_JS` did not run, and a WebSocket
+that appears all the same ends the operation and closes the tab (`network`). A page that needs a WebSocket cannot be
+driven in the bridge's tab. A request the browser keeps alive beyond its page would follow a redirect after the bridge
+let go, unchecked: `REFUSE_JS` rejects a `fetch` whose
+request is `keepalive` (read with the browser's own getter), makes `navigator.sendBeacon` send nothing and
+`fetchLater` throw; a beacon, a hyperlink's `ping` and a policy's report that come all the same, a prefetch and a
+request of the type `Other` (the page's icon among them, which the browser neither cancels with the page nor reports
+as ended) are failed at their request (`REFUSED_TYPES`); a document's own report endpoints are dropped
+(`DROPPED_HEADERS`). And the end of an
+operation waits until every request the bridge let through was answered or ended (`continued`, `_settle`), failing
+every new one; one still open after `END_SECONDS` closes the tab. The residual: a request kept alive from a document
+`REFUSE_JS` did not reach that is still open when the tab is closed, or whose frame of another site was gone before it
+was answered, is no longer watched once the bridge let go - its redirect is then followed without the bridge's checks.
 
 **No window of its own (pass 5 at 0f275f9, defect F).** A popup is a page of its own, outside the tab's paused requests,
 its policy and its freeze. So the tab opens none that runs: while an operation runs every new page of the browser is
@@ -335,7 +360,8 @@ WORLD = "agentDfxSwissBridge"
 fingerprints run there, out of reach of the page's script (its getters, prototypes and globals)."""
 PAGE_JS = "[String(location.href), String(document.title)]"
 LOADED, INTERACTIVE = "Page.loadEventFired", "Page.domContentEventFired"
-"""The events of the tab's new document that end a `navigate` (`wait_until` `load` or `domcontentloaded`)."""
+"""The events of the tab's new document that end a `navigate` (`wait_until` `load` or `domcontentloaded`) - only from
+the tab's own protocol session, never a frame's (`Browser.own`; Review 2 of #1044 at aab3c99, defect 4)."""
 
 
 class Unavailable(Exception):
@@ -440,6 +466,18 @@ def local_address(text: str) -> bool:
     return address.is_loopback or address.is_unspecified or address.is_link_local or str(address) in own_addresses()
 
 
+def public_address(text: str) -> bool:
+    """The address is one of the public internet (`is_global`; an IPv4 address mapped into IPv6 as that address) and
+    none of this computer (`local_address`); one that does not parse is not."""
+    try:
+        address: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(text.strip("[]").split("%")[0])
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_global and not local_address(str(address))
+
+
 def resolve(host: str) -> list[str]:
     """The addresses `host` resolves to on this computer, as the browser resolves it (the system's resolver); none when
     it does not resolve."""
@@ -485,9 +523,14 @@ DROPPED_HEADERS = (
     "content-security-policy-report-only",
     "permissions-policy",
     "feature-policy",
+    "report-to",
+    "reporting-endpoints",
+    "nel",
 )
-"""Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`), and the document's own
-permissions policy, which `NO_CAPTURE` replaces (a malformed one would void the whole combined header)."""
+"""Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`), the document's own
+permissions policy, which `NO_CAPTURE` replaces (a malformed one would void the whole combined header), and the
+endpoints of the browser's own reports, which the browser sends apart from the tab, after the operation and unpaused
+(Review 2 of #1044 at aab3c99, defect 1)."""
 NO_CAPTURE = "camera=(), microphone=(), display-capture=(), speaker-selection=()"
 """The permissions policy every document of the bridge's tab gets (Review 2 of #1044 at 2eb6f0d, defect 2): no camera,
 microphone or screen capture starts in the tab or its frames - the browser refuses a camera, microphone or screen
@@ -519,6 +562,55 @@ browser's original constructor only if it ran before this script, which it canno
 CLOSE_PEERS_JS = (
     "(() => { const close = window[Symbol.for('agentDfxSwissPeers')]; if (typeof close === 'function') close(); })()"
 )
+REFUSE_JS = r"""(() => {
+  const KEY = Symbol.for('agentDfxSwissRefused');
+  if (Object.prototype.hasOwnProperty.call(window, KEY)) return;
+  Object.defineProperty(window, KEY, {value: true});
+  const apply = Reflect.apply, reject = Promise.reject.bind(Promise), Native = window.fetch, Made = window.Request;
+  const alive = Made && Object.getOwnPropertyDescriptor(Made.prototype, 'keepalive');
+  const refused = (what) => new TypeError(what + ' is refused in the bridge\'s tab');
+  const fix = (owner, name, value) => { if (!owner || !(name in owner)) return;
+    try { Object.defineProperty(owner, name, {value: value, writable: false, configurable: false}); }
+    catch (error) {} };
+  if (typeof Native === 'function' && alive && typeof alive.get === 'function') {
+    fix(window, 'fetch', function fetch(input, init) {
+      let request;
+      try { request = new Made(input, init); if (apply(alive.get, request, [])) throw refused('a keepalive request'); }
+      catch (error) { return reject(error); }
+      return apply(Native, window, [request]);
+    });
+  }
+  fix(window.Navigator && Navigator.prototype, 'sendBeacon', function sendBeacon() { return false; });
+  for (const name of ['fetchLater', 'WebSocket', 'WebSocketStream', 'WebTransport'])
+    fix(window, name, function () { throw refused(name); });
+})()"""
+"""Run in every document of the tab and its frames before its own script (`Page.addScriptToEvaluateOnNewDocument`, the
+page's own world; Review 2 of #1044 at aab3c99, defects 1 and 2), fixed so the page can neither change nor remove it:
+a `fetch` whose request is `keepalive` is rejected, `navigator.sendBeacon` sends nothing (`false`), and `fetchLater`,
+`WebSocket`, `WebSocketStream` and `WebTransport` throw - a request kept alive beyond its page outlives the operation,
+and a WebSocket is paused by no check. The request's `keepalive` is read with the browser's own getter, kept before
+the page runs."""
+NO_SOCKETS = "connect-src http: https: data: blob:"
+"""The policy that keeps every WebSocket of the tab from connecting (Review 2 of #1044 at aab3c99, defect 2): a page's
+connections may go to web addresses only - `http:` and `https:` match no `ws:` or `wss:` address -, so the browser
+refuses a WebSocket (and a `WebTransport`) before it connects, also in a frame that inherits the policy. The protocol
+names no address a WebSocket connected to and `Fetch` does not pause it. (`Network.setBlockedURLs` does not stop a
+WebSocket in Chromium 160, also not with `urlPatterns`; the bridge does not use it.)"""
+POLICY = f"{NO_WORKERS}; {NO_SOCKETS}"
+"""The `Content-Security-Policy` every document of the tab is fulfilled with, in addition to its own (`fulfill`)."""
+NETWORK = (
+    "Network.responseReceived",
+    "Network.responseReceivedExtraInfo",
+    "Network.webSocketCreated",
+    "Network.requestWillBeSent",
+    "Network.loadingFinished",
+    "Network.loadingFailed",
+)
+"""The `Network` events the bridge reads (`Browser.network`)."""
+REFUSED_TYPES = ("Ping", "CSPViolationReport", "Prefetch", "Other")
+"""Requests of the tab the browser carries on beyond their page - a beacon, a hyperlink's `ping`, a policy's report, a
+prefetch, and a request of the type `Other` (the page's icon among them, which Chromium 160 neither cancels with the
+page nor reports as ended): failed at their request (`Browser.paused`; Review 2 of #1044 at aab3c99, defect 1)."""
 END_SECONDS = 2.0
 """How long the end of an operation waits for a navigation in flight to be answered or to end (`_settle`) before the
 bridge closes its tab instead."""
@@ -594,6 +686,16 @@ class Browser:
         self.spaces: dict[str, str] = {}
         """The address space the browser connected to per request (`Network.responseReceivedExtraInfo`, which comes
         before a document's response is paused): `Loopback` for this computer."""
+        self.own: str | None = None
+        """The protocol session of the bridge's tab (`_attach`): only its own page events end a `navigate` or the
+        end of an operation (`events`; Review 2 of #1044 at aab3c99, defect 4)."""
+        self.types: dict[str, str] = {}
+        """The type `Network.requestWillBeSent` reported per request, before the browser pauses it (a prefetch is
+        paused as `Fetch` but reported as `Other`): judged with the paused type (`paused`, `REFUSED_TYPES`)."""
+        self.continued: dict[str, Any] = {}
+        """The requests other than documents the bridge let through and that were not yet answered (their final
+        response, `Network.responseReceived`) or ended (`Network` request ID: the session they came from): the end of an
+        operation waits for them (`_settle`; Review 2 of #1044 at aab3c99, defect 1)."""
         self.port = urlsplit(url).port or 0
         self.stack = contextlib.ExitStack()
         try:
@@ -663,7 +765,7 @@ class Browser:
         if self.closing:  # the operation is over: no document commits any more (`_settle`)
             self.send("Fetch.failRequest", {"requestId": request, "errorReason": "Aborted"}, session)
             return
-        if self.spaces.get(str(params.get("networkId"))) == "Loopback" and not self.exempt(url):
+        if self.elsewhere(self.spaces.get(str(params.get("networkId"))), url):
             # a name the browser resolved to this computer although the system did not: never shown, tab closed
             self.violation = url[:MAX_URL]
             self.send("Fetch.failRequest", {"requestId": request, "errorReason": "BlockedByClient"}, session)
@@ -730,7 +832,7 @@ class Browser:
             for header in document.headers
             if isinstance(header, dict) and str(header.get("name", "")).lower() not in DROPPED_HEADERS
         ]
-        kept.append({"name": "Content-Security-Policy", "value": NO_WORKERS})
+        kept.append({"name": "Content-Security-Policy", "value": POLICY})
         kept.append({"name": "Permissions-Policy", "value": NO_CAPTURE})
         data = base64.b64encode(b"".join(document.parts)).decode()
         fulfilled = {
@@ -760,6 +862,7 @@ class Browser:
                 self.sessions.append(session)
             self.send("Network.setBypassServiceWorker", {"bypass": True}, session)
             self.send("Page.enable", {}, session)
+            self.send("Page.addScriptToEvaluateOnNewDocument", {"source": REFUSE_JS, "runImmediately": True}, session)
             self.send("Page.addScriptToEvaluateOnNewDocument", {"source": PEERS_JS, "runImmediately": True}, session)
             self.send("Target.setAutoAttach", CHILD, session)
         self.send("Runtime.runIfWaitingForDebugger", {}, session)
@@ -832,6 +935,23 @@ class Browser:
         addresses = self.resolved[host]
         return not addresses or any(local_address(a) and (a, port) not in EXEMPT for a in addresses)
 
+    def elsewhere(self, space: str | None, url: str) -> bool:
+        """A document came from another address than the system resolved its name to (Review 2 of #1044 at aab3c99,
+        defect 3): the browser connected to this computer (`Loopback`), or to an address space other than `Public`
+        although every address the system resolved for its host is public (such as this computer's own address in
+        its network) - unless the address and port are `EXEMPT`. No space reported: nothing to judge here (the
+        response's own address is judged when it arrives, `network`)."""
+        if space is None or space == "Public" or self.exempt(url):
+            return False
+        if space == "Loopback":
+            return True
+        try:
+            host = (urlsplit(url).hostname or "").strip("[]")
+        except ValueError:
+            return True
+        addresses = self.resolved.get(host, [])  # resolved by `exempt` just now
+        return bool(addresses) and all(public_address(address) for address in addresses)
+
     def exempt(self, url: str) -> bool:
         """The address goes to an `EXEMPT` address and port (as `reaches_here` resolved its name)."""
         try:
@@ -845,17 +965,28 @@ class Browser:
         return any((address, port) in EXEMPT for address in [host, *self.resolved[host]])
 
     def network(self, method: str, params: Mapping[str, Any]) -> None:
-        """A `Network` event: a response or a WebSocket that reached this computer all the same is a `violation`; the
-        address space of a request is kept (`spaces`)."""
+        """A `Network` event (`NETWORK`): a response that reached this computer all the same, and any WebSocket at all
+        (refused in the tab, `REFUSE_JS` and `NO_SOCKETS`: the protocol names no address it connected to; Review 2 of
+        #1044 at aab3c99, defect 2), is a `violation`; the address space and the reported type of a request are kept
+        (`spaces`, `types`); a request answered or ended is no longer waited for (`pending`, `continued`)."""
+        request = str(params.get("requestId"))
         if method == "Network.responseReceivedExtraInfo":
-            self.spaces[str(params.get("requestId"))] = str(params.get("resourceIPAddressSpace"))
+            self.spaces[request] = str(params.get("resourceIPAddressSpace"))
+        elif method == "Network.requestWillBeSent":
+            self.types[request] = str(params.get("type"))
+        elif method in ("Network.loadingFinished", "Network.loadingFailed"):
+            self.pending.discard(request)
+            self.continued.pop(request, None)
+            self.types.pop(request, None)
         elif method == "Network.responseReceived":
+            # answered: it can follow no redirect any more (a body the page never reads ends neither way)
+            self.continued.pop(request, None)
             raw = params.get("response")
             response: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
             address, port = str(response.get("remoteIPAddress") or ""), response.get("remotePort")
             if address and local_address(address) and (address.strip("[]"), port) not in EXEMPT:
                 self.violation = str(response.get("url"))[:MAX_URL]
-        elif self.reaches_here(str(params.get("url"))):  # Network.webSocketCreated
+        else:  # Network.webSocketCreated
             self.violation = str(params.get("url"))[:MAX_URL]
 
     def pump(self) -> None:
@@ -887,7 +1018,7 @@ class Browser:
         session = found.get("sessionId")
         if method == "Fetch.requestPaused":
             self.paused(params, session)
-        elif method in ("Network.responseReceived", "Network.responseReceivedExtraInfo", "Network.webSocketCreated"):
+        elif method in NETWORK:
             self.network(method, params)
         elif method == "Target.attachedToTarget":
             if isinstance(session, str):  # attached below one of the bridge's sessions: a frame or worker of the tab
@@ -896,37 +1027,44 @@ class Browser:
                 self.opened(params)
         elif method == "ServiceWorker.workerRegistrationUpdated":
             self.service_worker(params)
-        elif method in ("Network.loadingFinished", "Network.loadingFailed"):
-            self.pending.discard(str(params.get("requestId")))
         elif method == "Browser.downloadWillBegin":
             self.download(params)
         elif method == "Page.frameAttached":
             self.frames.add(str(params.get("frameId")))
-        else:
+        elif method == "Target.detachedFromTarget":  # a frame gone: its requests are no longer reported
+            gone = params.get("sessionId")
+            self.continued = {key: kept for key, kept in self.continued.items() if kept != gone}
+        elif session == self.own:  # a frame's load is no load of the tab (defect 4)
             self.events.append(method)
             del self.events[1000:]  # the first 1000 names are kept
 
     def paused(self, params: Mapping[str, Any], session: Any) -> None:
         """A paused request of the tab or a frame: at its response a document (`response`); else failed when it
-        reaches this computer (`reaches_here`), continued otherwise."""
+        reaches this computer (`reaches_here`), is kept alive beyond its page (`REFUSED_TYPES`) or comes after the end
+        of the operation (`closing`), continued otherwise - and then waited for at the end (`pending`, `continued`)."""
         raw = params.get("request")
         request: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
         url = str(request.get("url"))
-        document = params.get("resourceType") == "Document"
+        kind = params.get("resourceType")
+        document = kind == "Document"
         if document:
             self.origins.add(_origin(url))
             self.last_document = time.monotonic()
+        refused = kind in REFUSED_TYPES or self.types.get(str(params.get("networkId"))) in REFUSED_TYPES
         if "responseStatusCode" in params or "responseErrorReason" in params:
             self.response(params, session)
-        elif self.reaches_here(url) or (document and self.closing):
+        elif self.reaches_here(url) or refused or self.closing:
             self.failed = [*self.failed[-99:], url[:MAX_URL]]
             self.send(
                 "Fetch.failRequest", {"requestId": params.get("requestId"), "errorReason": "BlockedByClient"}, session
             )
         else:
             self.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, session)
+            network = params.get("networkId")
             if document:  # a navigation in flight until its response is paused or it ends (`_settle`)
-                self.pending.add(str(params.get("networkId")))
+                self.pending.add(str(network))
+            elif isinstance(network, str):  # any other request: until it is answered or ends (`_settle`)
+                self.continued[network] = session
 
     def download(self, params: Mapping[str, Any]) -> None:
         """A download the browser begins (`Browser.downloadWillBegin`): one of a frame of the bridge's tab is cancelled
@@ -1075,12 +1213,15 @@ def _attach(browser: Browser, target: str) -> str:
     (`Network`), every new page attached paused (`POPUPS`), and the page woken from its freeze (`close_tab`)."""
     browser.family, browser.frames = {target}, {target}
     session = str(browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"])
+    browser.own = session
     browser.call("Fetch.enable", {"patterns": PATTERNS}, session)
     browser.call("Network.enable", None, session)
     # the tab's requests never go through a service worker of the site, whose own requests no check of the tab sees
     browser.call("Network.setBypassServiceWorker", {"bypass": True}, session)
-    # its frames (`Page.frameAttached`, for `Browser.download`) and its peer connections (`PEERS_JS`)
+    # its frames (`Page.frameAttached`, for `Browser.download`), the refusals of requests that outlive the page and of
+    # WebSockets (`REFUSE_JS`), and its peer connections (`PEERS_JS`)
     browser.call("Page.enable", None, session)
+    browser.call("Page.addScriptToEvaluateOnNewDocument", {"source": REFUSE_JS, "runImmediately": True}, session)
     browser.call("Page.addScriptToEvaluateOnNewDocument", {"source": PEERS_JS, "runImmediately": True}, session)
     # frames in processes of their own and workers: attached paused, given the same checks (`Browser.child`)
     browser.call("Target.setAutoAttach", CHILD, session)
@@ -1247,8 +1388,9 @@ class Operation:
         return {**self.page(snapshot), "ok": False, "error": error[:MAX_ERROR]}
 
     def navigate(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        """Open the address and wait for the new document's event (`load`, or `domcontentloaded`), never past the
-        operation's time or a switch off. The browser's own endpoint is never opened (module docstring)."""
+        """Open the address and wait for the new document's event (`load`, or `domcontentloaded`) of the tab's own
+        session (`LOADED`), never past the operation's time or a switch off. The browser's own endpoint is never opened
+        (module docstring)."""
         self.step()
         snapshot = params.get("snapshot", True) is True
         if refused_address(params["url"], self.browser.port):
@@ -1584,9 +1726,11 @@ def _settle(browser: Browser, session: str, target: str) -> bool:
     document request is failed (`Browser.closing`); the page's peer connections and media are closed
     (`CLOSE_PEERS_JS`); its address is kept (`_keep`) and the tab is sent to `BLANK`, so no page of a site is left in
     it; the tab is frozen and its loading stopped (`Page.stopLoading`); and the bridge waits until every document
-    request it let through was answered at its response (and failed there) or ended, and no new one came for
-    `QUIET_SECONDS`. True when the tab was shown settled within `END_SECONDS`; False - the tab is to be closed -
-    otherwise, also when the browser refused or did not answer a step or `BLANK` did not open."""
+    request it let through was answered at its response (and failed there) or ended, every other request it let
+    through was answered or ended (`continued`: one kept alive beyond its page would follow a redirect after the bridge
+    let go; Review 2 of #1044 at aab3c99, defect 1) - every new request is failed meanwhile -, and no new document
+    request came for `QUIET_SECONDS`. True when the tab was shown settled within `END_SECONDS`; False - the tab is to
+    be closed - otherwise, also when the browser refused or did not answer a step or `BLANK` did not open."""
     browser.closing = True
     try:
         for each in [session, *browser.sessions]:
@@ -1605,7 +1749,7 @@ def _settle(browser: Browser, session: str, target: str) -> bool:
         browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
         browser.call("Page.stopLoading", None, session)
         browser.last_document = max(browser.last_document, started)
-        while browser.pending or time.monotonic() - browser.last_document < QUIET_SECONDS:
+        while browser.pending or browser.continued or time.monotonic() - browser.last_document < QUIET_SECONDS:
             if time.monotonic() > until:
                 return False
             browser.pump()
