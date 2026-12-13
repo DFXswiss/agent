@@ -64,13 +64,19 @@ DISABLED_FEATURES: tuple[str, ...] = (
     "view_image",
     "goals",
     "default_mode_request_user_input",
+    "guardian_approval",
+    "guardianv2",
+    "guardianv3",
 )
 """``[features]`` switched off (the pinned version's feature table): the program's command execution tools, its
 subagents, apps, plugins, memories and its own permission requests - layer 1 of ADR-008 as ADR-021 requires it (the
 program restricted to the platform's tools and its file edits in the workspace) - and, ADR-1027 amendment of
 2026-12-13, its built-in tools beyond that contract: the image viewer (a read of any file the sandbox lets it read),
 the persisted thread goals (``get_goal``, ``create_goal``, ``update_goal``) and the question to the user in the default
-mode (``request_user_input``, also off by ``[tools.experimental_request_user_input]``)."""
+mode (``request_user_input``, also off by ``[tools.experimental_request_user_input]``) - and its risk reviewers
+(``guardian_approval``, ``guardianv2``, ``guardianv3``), which run a side model of the program's own catalog that the
+family's list does not hold; approvals go to the guest (``approvals_reviewer`` ``user``) and a review runs the session's
+model (``review_model``)."""
 MCP_SERVER = settings.MCP_SERVER
 MCP_URL = "http://127.0.0.1:7700/mcp"
 MCP_STARTUP_SECONDS = 30
@@ -124,7 +130,7 @@ def catalog_text(model_id: str) -> str:
     return json.dumps({"models": [entry]}, indent=1) + "\n"
 
 
-def config_text(catalog: str | None = None) -> str:
+def config_text(catalog: str | None = None, model_id: str | None = None) -> str:
     """Fixed app-server configuration; contains no credential or request input.
 
     The platform's tools come from the guest's MCP server ``platform`` exactly as Claude Code gets them
@@ -138,14 +144,18 @@ def config_text(catalog: str | None = None) -> str:
     developer instructions); no project is trusted, so a workspace's own ``.codex/config.toml`` is never loaded. The
     program's bundled skills and its skills block in every turn are off (``[skills]``, ATK-07; ADR-1027 amendment of
     2026-12-13). ``catalog``: the read-only path of the session's model catalog (``catalog_text``), None for a session
-    without a model of the hub (the program then offers no file edit).
+    without a model of the hub (the program then offers no file edit); ``model_id``: the session's model, also the
+    model of a review (``review_model``) - no side model of the program's own catalog reaches the gateway.
     """
 
     features = "".join(f"{name} = false\n" for name in DISABLED_FEATURES)
     catalog_line = "" if catalog is None else f"model_catalog_json = {json.dumps(catalog)}\n"
+    review_line = "" if model_id is None else f"review_model = {json.dumps(model_id)}\n"
     return (
         'model_provider = "agent-gateway"\n'
         f"{catalog_line}"
+        f"{review_line}"
+        'approvals_reviewer = "user"\n'
         'web_search = "disabled"\n'
         "check_for_update_on_startup = false\n"
         "project_doc_max_bytes = 0\n"

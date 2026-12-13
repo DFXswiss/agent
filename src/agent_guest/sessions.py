@@ -809,7 +809,7 @@ class SessionManager:
         # targets. The catalog names the hub's model (`codex_runtime.catalog_text`); a start without one gets an
         # empty catalog the configuration does not name (the program then offers no file edit).
         catalog = None if model_id is None else catalog_target
-        Path(source).write_text(codex_runtime.config_text(catalog), encoding="utf-8")
+        Path(source).write_text(codex_runtime.config_text(catalog, model_id), encoding="utf-8")
         listed = '{"models": []}\n' if model_id is None else codex_runtime.catalog_text(model_id)
         Path(catalog_source).write_text(listed, encoding="utf-8")
         for placeholder in (target, catalog_target):
@@ -1090,11 +1090,15 @@ class SessionManager:
                 ),
             )
         else:
-            # no model: the program's own default (ADR-1027 section 12 e; the hub named none)
+            # no model: the program's own default (a hub without the family's named default); every file change is
+            # decided by the session's policy, as the third program's permission requests (ADR-1027 amendment of
+            # 2026-12-13)
+            rules = Policy(session.workspace, self.paths.harness_file(session_id))
             protocol = CodexStdioSession(
                 process.transport,
                 ThreadConfig(model_id, session.workspace, instructions),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
+                paths=antigravity_runtime.path_check(rules),
             )
         running.protocol = protocol
         if protocol.start().failure is not None:

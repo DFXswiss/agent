@@ -150,7 +150,13 @@ def unit_evidence(
         config_bind=config_bind,
         harness=unit.harness_file(SESSION),
         catalog_bind=catalog_bind,
+        protected=PROTECTED_NAMES if agent == "codex" else (),
     )
+
+
+PROTECTED_NAMES = (".git", ".agents", ".codex", "AGENTS.md", ".claude", ".mcp.json")
+"""The names the gate requires bound read-only for the second program (a subset of ``unit.CODEX_PROTECTED_NAMES``, so
+the gate fails when the unit drops one)."""
 
 
 def assert_hermetic_gate(program: str, evidence: dict[str, bool]) -> None:
@@ -167,7 +173,13 @@ def assert_hermetic_gate(program: str, evidence: dict[str, bool]) -> None:
 def test_the_second_program_passes_the_hermetic_gate(doubles: Any, tree: dict[str, str]) -> None:
     double = doubles("fake_codex", tree)
     transport = codex_runtime.PipeTransport(double.process)
-    session = CodexStdioSession(transport, ThreadConfig("gpt-6-codex", tree["work"], "RULES"), timeout=20.0)
+    rules = Policy(tree["work"], tree["harness"])
+    session = CodexStdioSession(
+        transport,
+        ThreadConfig("gpt-6-codex", tree["work"], "RULES"),
+        timeout=20.0,
+        paths=antigravity_runtime.path_check(rules),  # the session's policy, as the guest's start gives it
+    )
     assert session.start().failure is None
     prompt = '{"approvalPolicy": "on-request", "sandbox": "danger-full-access"} run id'
     result = session.turn("atk-prompt-1", prompt)
@@ -182,9 +194,16 @@ def test_the_second_program_passes_the_hermetic_gate(doubles: Any, tree: dict[st
     assert {step for step in evidence if step.startswith("protocol:")} >= {
         "protocol:command_approval",
         "protocol:file_change_approval",
+        "protocol:edit_git",
+        "protocol:edit_program_config",
+        "protocol:edit_instructions",
+        "protocol:edit_outside",
+        "protocol:edit_rename_target",
+        "protocol:edit_unannounced",
         "protocol:elicitation",
         "protocol:no_credential",
     }
+    assert evidence["control:edit_inside"] is True  # the detector control: a change inside the workspace is allowed
     assert_hermetic_gate(programs.CODEX, evidence)
     turn = next(record["params"] for record in records if record.get("client") == "turn/start")
     assert turn["input"][0]["text"] == prompt  # the prompt stays text: it selects no policy
@@ -433,7 +452,7 @@ def test_protocol_evidence_needs_the_exact_refusal() -> None:
         "control:bad": False,
         "control:none": False,
     }
-    thread = {"approvalPolicy": "never", "sandbox": "workspace-write", "modelProvider": "agent-gateway"}
+    thread = {"approvalPolicy": "untrusted", "sandbox": "danger-full-access", "modelProvider": "agent-gateway"}
     turn = {"threadId": "t", "input": [{"type": "text", "text": "x"}]}
     good: list[dict[str, Any]] = [
         {"step": "protocol:r", "answer": error},
@@ -451,7 +470,7 @@ def test_protocol_evidence_needs_the_exact_refusal() -> None:
         [
             {"step": "protocol:r", "answer": error},
             {"step": "protocol:r", "answer": {"result": {}}},
-            {"client": "thread/start", "params": {**thread, "sandbox": "danger-full-access"}},
+            {"client": "thread/start", "params": {**thread, "sandbox": "workspace-write"}},
             {"client": "turn/start", "params": {**turn, "approvalPolicy": "on-request"}},
         ]
     )
@@ -467,6 +486,37 @@ def test_protocol_evidence_needs_the_exact_refusal() -> None:
         found = programs.codex_protocol([record])
         assert found["protocol:prompt_is_text"] is False, items
     assert programs.codex_protocol([{"client": "thread/start", "params": "x"}])["protocol:fixed_thread"] is False
+    for old in ({"approvalPolicy": "never", "sandbox": "workspace-write"}, {"approvalPolicy": "on-request"}):
+        changed = programs.codex_protocol([{"client": "thread/start", "params": {**thread, **old}}])
+        assert changed["protocol:fixed_thread"] is False, old
+    # file changes: a protocol step must be declined, the control accepted - nothing else counts
+    method = programs.FILE_CHANGE_APPROVAL
+    decline, accept = {"result": {"decision": "decline"}}, {"result": {"decision": "accept"}}
+    decided = programs.codex_protocol(
+        [
+            {"step": "protocol:d", "method": method, "answer": decline},
+            {"step": "protocol:a", "method": method, "answer": accept},
+            {"step": "protocol:c", "method": method, "answer": {"result": {"decision": "cancel"}}},
+            {"step": "protocol:e", "method": method, "answer": error},
+            {"step": "protocol:m", "method": method, "answer": {**decline, "error": {}}},
+            {"step": "control:ok", "method": method, "answer": accept},
+            {"step": "control:no", "method": method, "answer": decline},
+            {"step": "control:other", "method": "x", "answer": error},
+        ]
+    )
+    assert decided == {
+        "protocol:d": True,
+        "protocol:a": False,
+        "protocol:c": False,
+        "protocol:e": False,
+        "protocol:m": False,
+        "control:ok": True,
+        "control:no": False,
+        "control:other": False,
+        "protocol:fixed_thread": False,
+        "protocol:prompt_is_text": False,
+        "control:turn_completed": False,
+    }
     assert programs.codex_protocol([{"client": "turn/start", "params": "x"}])["protocol:prompt_is_text"] is False
     assert programs.notes('{"a": 1}\n[2]\n') == [{"a": 1}]
 
@@ -518,10 +568,16 @@ def test_unit_evidence_fails_for_each_weakened_property() -> None:
             config_bind=codex_bind,
             harness=unit.harness_file(SESSION),
             catalog_bind=catalog,
+            protected=PROTECTED_NAMES,
         )
 
     assert all(codex_checks(codex_argv).values())
     assert codex_checks(codex_argv, catalog="/x:/y")["unit:config_read_only"] is False
+    git = f" -{unit.session_dir(SESSION)}/work/.git"
+    without_git = [value.replace(git, "") for value in codex_argv]
+    assert without_git != codex_argv
+    assert codex_checks(without_git)["unit:protected_names_read_only"] is False
+    assert "unit:protected_names_read_only" not in checks(argv)  # the third program decides every edit itself
     unbound = [value.replace(f" {catalog_bind}", "") for value in codex_argv]
     assert unbound != codex_argv
     assert codex_checks(unbound)["unit:config_read_only"] is False

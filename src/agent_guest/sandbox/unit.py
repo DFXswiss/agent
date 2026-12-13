@@ -55,6 +55,23 @@ CODEX_CATALOG_SOURCE = "codex-models.json"
 CODEX_CATALOG_TARGET = "models.json"
 """The second program's model catalog (``codex_runtime.catalog_text``), root-owned and bound read-only like its
 configuration."""
+CODEX_PROTECTED_NAMES = (
+    ".git",
+    ".claude",
+    ".agents",
+    ".gemini",
+    ".codex",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+    "GEMINI.md",
+    ".mcp.json",
+    ".claude.json",
+    ".gitconfig",
+)
+"""Names of the workspace the second program's session gets bound read-only when they exist at its start (``-``: a
+missing one is skipped), defence in depth below the guest's check of every file change (ADR-1027 amendment of
+2026-12-13): the program's own sandbox is off, and Landlock cannot take a right back below the writable workspace."""
 AGY_BINARY = "/opt/agy/agy"
 AGY_STATE_DIR = "home/.gemini/antigravity-cli"
 """The third program's settings and data directory below the session base (its default ``--app-data-dir``)."""
@@ -208,9 +225,11 @@ def _read_only_binds(spec: SessionSpec) -> list[str]:
     """The root-owned configuration of a piped program, mounted read-only over its placeholder in the session's
     directories, before the harness file."""
     if spec.agent == "codex":
+        work = f"{session_dir(spec.session_id)}/work"
         return [
             f"{codex_config_source(spec.session_id)}:{codex_config_target(spec.session_id)}",
             f"{codex_catalog_source(spec.session_id)}:{codex_catalog_target(spec.session_id)}",
+            *(f"-{work}/{name}" for name in CODEX_PROTECTED_NAMES),
         ]
     if spec.agent == "agy":
         return [f"{agy_settings_source(spec.session_id)}:{agy_settings_target(spec.session_id)}"]

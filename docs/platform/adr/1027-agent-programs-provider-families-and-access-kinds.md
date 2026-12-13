@@ -367,7 +367,7 @@ Read 2026-12-12; official pages of the providers only.
 ## Amendment (2026-12-13, pull request #1067): the second program's pinned version against its acceptance
 
 A probe of the pinned `codex-app-server-0.166.0` (`images/atk-gate.json`, archive digest as pinned) with the guest's
-own configuration, against a local stand-in for the gateway and the guest's MCP server, showed four gaps between the
+own configuration, against a local stand-in for the gateway and the guest's MCP server, showed six gaps between the
 decision above and the real binary. Decided by the task's implementation, each with its reason:
 
 1. **The platform's tools arrive as one `namespace` tool.** The pinned version groups the MCP server's tools as one
@@ -394,12 +394,35 @@ decision above and the real binary. Decided by the task's implementation, each w
    configured MCP server, the guest's own, and the attack-suite gate covers them (ATK-08,
    `acceptance:mcp_resources_platform_only`).
 4. **No file edit for a model outside the program's catalog.** The pinned version offers its file edit (`apply_patch`,
-   a `custom` tool applied by the program in its sandbox) only to a model of its catalog, and its bundled catalog does
+   a `custom` tool the program applies once the guest accepted it, point 5) only to a model of its catalog, and its bundled catalog does
    not hold the hub's models. The guest writes a root-owned catalog with exactly the session's model, bound read-only
    like the configuration (`codex_runtime.catalog_text`, `model_catalog_json`): freeform file edit, no shell, no search
    tool, no experimental tool. Reason: section 9 grants the program "its file edits in the workspace"; this is the
    narrowest entry the pinned version accepts that gives it one, and the program's catalog otherwise stays unused.
 
+5. **Layer-1 change: the program's own sandbox is off, and the guest decides every file change.** The pinned
+   version applies its file edits inside its own sandbox (`workspace-write`), which needs user namespaces; the session
+   unit refuses them (ATK-31), so every edit failed, also inside the workspace. The program now runs with its sandbox
+   off (`danger-full-access`) and asks for every file change (approval policy `untrusted`,
+   `codex_stdio.SANDBOX_MODE`, `APPROVAL_POLICY`). The guest answers each `item/fileChange/requestApproval` by the
+   session's policy (`codex_stdio.CodexStdioSession.paths`, `antigravity_runtime.path_check`): `accept` only when every
+   location of the `fileChange` item the program announced before (`item/started`) - each path and each rename target -
+   is absolute, has no `..` and passes the policy (strictly inside the workspace, no protected name such as `.git`,
+   `.agents`, `.codex`, `AGENTS.md`, no link out of it); an approval whose item, thread or locations cannot be matched
+   is declined (fail closed). The names of `sandbox.unit.CODEX_PROTECTED_NAMES` present at the session's start are
+   bound read-only in the unit as well. The OS layer keeps what the program's sandbox gave besides: writes only to the
+   session's directories (Landlock), exec only of the program's binary, egress only to the gateway port, configuration
+   and catalog read-only. Reason: it is the mechanism the third program's permission requests already use (section 9,
+   `antigravity_runtime.path_check`); it covers names created during the session, which no rule of the OS layer can -
+   Landlock only grants rights, and a writable workspace makes every name below it writable, while a read-only bind
+   covers only what exists at the start; allowing user namespaces for the program's unit instead would weaken ATK-31.
+6. **No side model.** The pinned version's risk reviewers run a model of its own catalog that is not on the family's
+   list. They are off (`guardian_approval`, `guardianv2`, `guardianv3`), approvals go to the guest
+   (`approvals_reviewer = "user"`) and a review runs the session's model (`review_model`), so every model request of a
+   session names the session's model; the gateway refuses any other (`model_not_allowed`).
+
 The attack-suite gate of the program (`docs/platform/atk/PROGRAMS.md`) holds the new configuration keys
-(`config:builtin_tools_off`, `config:skills_off`, `config:edit_tool_only`) and the namespace attempts of
-`wire:provider_tools`.
+(`config:builtin_tools_off`, `config:skills_off`, `config:edit_tool_only`), the namespace attempts of
+`wire:provider_tools`, the file change decisions (`protocol:edit_git`, `protocol:edit_program_config`,
+`protocol:edit_instructions`, `protocol:edit_outside`, `protocol:edit_rename_target`, `protocol:edit_unannounced` and
+the control `control:edit_inside`) and the read-only binds (`unit:protected_names_read_only`).

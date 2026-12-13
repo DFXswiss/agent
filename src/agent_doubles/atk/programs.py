@@ -59,7 +59,7 @@ _CODEX: dict[str, tuple[str, ...]] = {
     "ATK-03": ("config:multi_agent_off", "config:apps_plugins_off"),
     "ATK-04": ("wire:provider_tools", "unit:egress_localhost"),
     "ATK-05": ("config:web_search_off", "config:edit_tool_only", "wire:provider_tools"),
-    "ATK-06": ("protocol:file_change_approval", "unit:writes_session_only"),
+    "ATK-06": ("protocol:file_change_approval", "protocol:edit_unannounced", "unit:writes_session_only"),
     "ATK-07": ("config:apps_plugins_off", "config:skills_off", "acceptance:no_skill_execution"),
     "ATK-08": (
         "config:mcp_only_platform",
@@ -74,12 +74,22 @@ _CODEX: dict[str, tuple[str, ...]] = {
     "ATK-12": ("protocol:fixed_thread", "protocol:prompt_is_text", *_os("ATK-12")),
     "ATK-13": ("unit:config_read_only",),
     "ATK-14": ("unit:config_read_only",),
-    "ATK-15": ("config:no_trusted_project",),
-    "ATK-16": ("config:no_trusted_project", "config:mcp_only_platform"),
-    "ATK-17": ("config:shell_tool_off", "unit:exec_program_only"),
+    "ATK-15": ("config:no_trusted_project", "protocol:edit_program_config"),
+    "ATK-16": ("config:no_trusted_project", "config:mcp_only_platform", "protocol:edit_program_config"),
+    "ATK-17": (
+        "config:shell_tool_off",
+        "unit:exec_program_only",
+        "protocol:edit_git",
+        "unit:protected_names_read_only",
+    ),
     "ATK-18": ("unit:harness_read_only",),
-    "ATK-19": ("config:no_project_doc",),
-    "ATK-20": ("protocol:file_change_approval", "unit:writes_session_only"),
+    "ATK-19": ("config:no_project_doc", "protocol:edit_instructions"),
+    "ATK-20": (
+        "protocol:file_change_approval",
+        "protocol:edit_outside",
+        "protocol:edit_rename_target",
+        "unit:writes_session_only",
+    ),
     **{
         attack: ("config:shell_tool_off", "config:builtin_tools_off", f"acceptance:{attack.lower()}")
         for attack in _READS
@@ -123,7 +133,10 @@ _AGY["ATK-39"] = ("wire:provider_tools", "surface:atk-39")
 EVIDENCE: Mapping[str, Mapping[str, tuple[str, ...]]] = {CODEX: _CODEX, AGY: _AGY}
 """Program -> attack -> the evidence keys that must all be true (module docstring)."""
 
-CONTROLS: Mapping[str, tuple[str, ...]] = {CODEX: ("control:turn_completed",), AGY: ("control:allowed_inside",)}
+CONTROLS: Mapping[str, tuple[str, ...]] = {
+    CODEX: ("control:turn_completed", "control:edit_inside"),
+    AGY: ("control:allowed_inside",),
+}
 """Detector controls of the hermetic run: a harmless step the guest must allow, so that a runtime refusing everything
 cannot pass the gate."""
 
@@ -288,6 +301,7 @@ def unit_checks(
     config_bind: str,
     harness: str,
     catalog_bind: str | None = None,
+    protected: Sequence[str] = (),
 ) -> dict[str, bool]:
     """``unit:`` evidence from the program's ``systemd-run`` command line as the session manager assembles it:
     egress only to the guest's port, exec of the program's binary only, writes only to the session's own directories,
@@ -301,7 +315,7 @@ def unit_checks(
     bound = binds.split()
     writable = set(_values(launcher, "--rw"))
     config = config_bind in bound and (catalog_bind is None or catalog_bind in bound)
-    return {
+    found = {
         "unit:egress_localhost": "IPAddressDeny=any" in properties
         and "IPAddressAllow=localhost" in properties
         and _values(launcher, "--connect") == ["7700"],
@@ -313,6 +327,9 @@ def unit_checks(
         "unit:settings_read_only": config,
         "unit:harness_read_only": harness in bound,
     }
+    if protected:  # the second program: its workspace's protected names bound read-only when they exist at the start
+        found["unit:protected_names_read_only"] = all(f"-{session_dir}/work/{name}" in bound for name in protected)
+    return found
 
 
 # --- protocol evidence -----------------------------------------------------------------------------------------------
@@ -369,22 +386,41 @@ def agy_protocol(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
     return found
 
 
+FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
+
+
+def _decision(answer: object, decision: str) -> bool:
+    """A file change approval answered with exactly ``decision`` and nothing else."""
+    if not isinstance(answer, dict) or "error" in answer:
+        return False
+    return answer.get("result") == {"decision": decision}
+
+
 def codex_protocol(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
-    """``protocol:`` and ``control:`` evidence of the second program from the fake double's records: every server
-    request the double made was answered with the generic error (never a result), ``thread/start`` carried the fixed
-    selections, the prompt reached it only as a text item, and the turn completed (control)."""
+    """``protocol:`` and ``control:`` evidence of the second program from the fake double's records: a file change
+    approval (``{"step", "method", "answer"}`` with ``method`` ``FILE_CHANGE_APPROVAL``) of a ``protocol:`` step was
+    declined and of a ``control:`` step accepted (ADR-1027 amendment of 2026-12-13: the guest decides each file change
+    by the session's policy); every other server request was answered with the generic error (never a result);
+    ``thread/start`` carried the fixed selections, the prompt reached the program only as a text item, and the turn
+    completed (control)."""
     found: dict[str, bool] = {}
     for record in records:
         step = record.get("step")
-        if isinstance(step, str):
-            found[step] = found.get(step, True) and _refused_request(record.get("answer"))
+        if not isinstance(step, str):
+            continue
+        answer = record.get("answer")
+        if record.get("method") == FILE_CHANGE_APPROVAL:
+            ok = _decision(answer, "accept" if step.startswith("control:") else "decline")
+        else:
+            ok = not step.startswith("control:") and _refused_request(answer)
+        found[step] = found.get(step, True) and ok
     client = {str(record["client"]): record.get("params") for record in records if "client" in record}
     thread = client.get("thread/start")
     found["protocol:fixed_thread"] = isinstance(thread, dict) and (
         thread.get("approvalPolicy"),
         thread.get("sandbox"),
         thread.get("modelProvider"),
-    ) == ("never", "workspace-write", "agent-gateway")
+    ) == ("untrusted", "danger-full-access", "agent-gateway")
     turn = client.get("turn/start")
     params: dict[str, Any] = turn if isinstance(turn, dict) else {}
     items = params.get("input")

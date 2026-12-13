@@ -80,11 +80,19 @@ The next golden built from the merged release carries the program in `atk_passed
 - the platform's tools exactly as Claude Code gets them: `[mcp_servers.platform]` with the guest's `/mcp`, the session
   token as bearer from `PLATFORM_SESSION_TOKEN`, `enabled_tools` = the managed settings' `mcp__platform__*` list,
   `required = true`, approved without asking like Claude Code's allow rules; no other MCP server;
-- `[features]` `shell_tool`, `multi_agent`, `apps`, `plugins`, `memories`, `request_permissions_tool` off,
+- `[features]` `shell_tool`, `multi_agent`, `apps`, `plugins`, `memories`, `request_permissions_tool`, `view_image`,
+  `goals`, `default_mode_request_user_input` and the reviewers `guardian_approval`, `guardianv2`, `guardianv3` off,
+  `[tools.experimental_request_user_input]` and the bundled skills and skills block (`[skills]`) off,
   `web_search = "disabled"`, no update check, `project_doc_max_bytes = 0` (no workspace `AGENTS.md` as instructions),
-  no trusted project (a workspace `.codex/config.toml` is never loaded);
-- every server request of the program (command and file-change approvals, elicitation, token refresh) answered with
-  the generic error; the thread's approval policy, sandbox and provider fixed; a prompt is only a text item.
+  no trusted project (a workspace `.codex/config.toml` is never loaded), `approvals_reviewer = "user"` and
+  `review_model` the session's model;
+- the session's model alone in a root-owned, read-only model catalog (`model_catalog_json`): the program's file edit
+  (`apply_patch`), no shell, no search tool (ADR-1027 amendment of 2026-12-13, point 4);
+- the thread's provider fixed, its sandbox off (`danger-full-access`) and every file change asked (`untrusted`); the
+  guest accepts a file change only when every location of the announced `fileChange` item passes the session's policy
+  (`antigravity_runtime.path_check`) and declines everything it cannot match (amendment point 5); every other server
+  request of the program (command approvals, elicitation, token refresh) is answered with the generic error; a prompt
+  is only a text item; the protected names present at the start are bound read-only in the unit.
 
 `antigravity-cli` (`antigravity_runtime`):
 

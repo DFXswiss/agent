@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from agent_guest import codex_runtime, relay, sessions, toolsready
+from agent_guest.codex_stdio import CodexStdioSession
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import settings, unit
@@ -253,7 +254,11 @@ def test_codex_uses_one_confined_process_and_thread_for_sequential_prompts(
     turns = [value for value in requests if value.get("method") == "turn/start"]
     assert turns[1]["params"]["input"][0]["text"] == f"Follo\u1e83 up\n\n{SPEAKER}"
     thread = next(value for value in requests if value.get("method") == "thread/start")
-    assert thread["params"]["modelProvider"] == "agent-gateway"
+    assert (thread["params"]["modelProvider"], thread["params"]["approvalPolicy"], thread["params"]["sandbox"]) == (
+        "agent-gateway",
+        "untrusted",
+        "danger-full-access",
+    )
     assert thread["params"]["developerInstructions"].startswith(RULES.rstrip("\n"))
 
     argv, env = launcher.calls[0]
@@ -265,7 +270,8 @@ def test_codex_uses_one_confined_process_and_thread_for_sequential_prompts(
     properties = [argv[index + 1] for index, value in enumerate(argv) if value == "-p"]
     bind_config = f"{unit.codex_config_source(SESSION)}:{unit.codex_config_target(SESSION)}"
     bind_catalog = f"{unit.codex_catalog_source(SESSION)}:{unit.codex_catalog_target(SESSION)}"
-    assert f"BindReadOnlyPaths={bind_config} {bind_catalog} {unit.harness_file(SESSION)}" in properties
+    protected = " ".join(f"-{unit.session_dir(SESSION)}/work/{name}" for name in unit.CODEX_PROTECTED_NAMES)
+    assert f"BindReadOnlyPaths={bind_config} {bind_catalog} {protected} {unit.harness_file(SESSION)}" in properties
     launcher_argv = argv[argv.index("--") + 1 :]
     assert launcher_argv[launcher_argv.index("--session-read-only") + 1 : launcher_argv.index("--exec")] == [
         "--rw",
@@ -293,12 +299,30 @@ def test_codex_gets_the_catalog_of_the_hubs_model_root_owned_and_read_only(
     target = base / unit.CODEX_STATE_DIR / unit.CODEX_CATALOG_TARGET
     assert source.read_text() == codex_runtime.catalog_text("gpt-5.2-codex")
     config = (base / unit.CODEX_CONFIG_SOURCE).read_text()
-    assert config == codex_runtime.config_text(str(target))  # the bind target the program reads
+    assert config == codex_runtime.config_text(str(target), "gpt-5.2-codex")  # the bind target the program reads
     assert target.read_text() == ""
     assert not source.is_symlink()
     assert not target.is_symlink()
     assert stat_mode(source) == stat_mode(target) == 0o444
     assert not {str(source), str(target)} & {path for path, _ in fake_system.chowned}
+
+
+def test_codex_decides_every_file_change_by_the_sessions_policy(
+    manager: sessions.SessionManager, context: ControlContext, session_paths: sessions.Paths
+) -> None:
+    enable(manager, FakeLauncher())
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "idle")
+    protocol = manager._codex[SESSION].protocol
+    assert isinstance(protocol, CodexStdioSession)
+    assert protocol.paths is not None
+    work = f"{session_paths.sessions_root}/{SESSION}/work"
+    assert protocol.paths("edit", f"{work}/notes.md") is True
+    assert protocol.paths("edit", f"{work}/.git/config") is False
+    assert protocol.paths("edit", f"{work}/.codex/config.toml") is False
+    assert protocol.paths("edit", "/etc/passwd") is False
+    manager.stop(SESSION)
 
 
 def test_codex_without_a_model_of_the_hub_gets_an_empty_catalog_its_configuration_does_not_name(
