@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import codex_runtime, relay, sessions, toolsready
+from agent_guest import codex_runtime, profiles, relay, sessions, toolsready
 from agent_guest.codex_stdio import CodexStdioSession
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
@@ -322,6 +322,26 @@ def test_codex_decides_every_file_change_by_the_sessions_policy(
     assert protocol.paths("edit", f"{work}/.git/config") is False
     assert protocol.paths("edit", f"{work}/.codex/config.toml") is False
     assert protocol.paths("edit", "/etc/passwd") is False
+    manager.stop(SESSION)
+
+
+def test_codex_decides_file_changes_with_the_rights_profiles_write_right(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    session_paths: sessions.Paths,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session whose rights profile does not write files (``profiles.writes_files``) declines every file change,
+    also inside the workspace - the same right as the third program's (Review 2 of #1067)."""
+    enable(manager, FakeLauncher())
+    manager.create(codex_request())
+    monkeypatch.setattr(manager, "profile", lambda _sid: {"name": profiles.ORCHESTRATOR, "operations": []})
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "idle")
+    protocol = manager._codex[SESSION].protocol
+    assert isinstance(protocol, CodexStdioSession)
+    assert protocol.paths is not None
+    assert protocol.paths("edit", f"{session_paths.sessions_root}/{SESSION}/work/notes.md") is False
     manager.stop(SESSION)
 
 
