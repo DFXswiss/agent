@@ -249,8 +249,9 @@ that lists the row, or the question the row names); **no** – not possible, wit
   to follow the tab's requests and navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel
   a download of the tab), never a cookie or password store, and a snapshot never shows a password field's value; while
   an operation runs the browser hands every one of its requests to the bridge at its start, and one of a frame that is
-  not the tab's - the owner's other tabs - goes on at once, untouched and unkept (Review 2 of #1044 at a349734, defect
-  1). The tab never reaches this computer - the browser's own developer endpoint, whose origin
+  not the tab's - the owner's other tabs - goes on at once, untouched and unkept, after the bridge's next read of the
+  browser's messages (about 0.1 s at most; its responses alike) (Review 2 of #1044 at a349734, defect 1, and at d08ad41,
+  defect 2). The tab never reaches this computer - the browser's own developer endpoint, whose origin
   could read every cookie and tab, or the owner's local services: a `navigate` to an address of this computer
   (loopback, unspecified, link-local, its own addresses) or to the endpoint's port is refused, and while an operation
   runs every request of the tab is paused and failed when it goes to the endpoint's port, to such an address or to a
@@ -282,7 +283,10 @@ that lists the row, or the question the row names); **no** – not possible, wit
   response, a document's and a subresource's (defect 6); a frame the browser starts in a process of its own without
   waiting for the bridge (a sandboxed `srcdoc` frame) runs before its own checks and the script stand - its requests
   are seen through the browser's own session and every one of them is failed (every request of the tab's frames that
-  session sees without the frame's own session having paused it first), so such a frame shows but reaches
+  session sees without the frame's own session having paused it first, unless the frame was attached waiting for the
+  bridge once: such a frame that moved back into the tab's process - a cross-site frame navigating to the tab's
+  site - is paused by the browser's session only, and its requests and
+  responses are judged there with every check; Review 2 at d08ad41, defect 2), so such a frame shows but reaches
   nothing (defect 1), and so are the requests the browser attributes to a window the tab opened, which gets the script
   and is closed; and the end of an operation waits until every `fetch` the bridge let through was answered or ended,
   also one of a window or frame gone meanwhile (an image, a script, an `XMLHttpRequest` or another subresource ends
@@ -316,7 +320,10 @@ that lists the row, or the question the row names); **no** – not possible, wit
   (defect P) or arrived, undefended, in a text-like `<input>` (text, search, tel, url, email, password, date, month,
   week, time, datetime-local, number) whose form an Enter sends - a submit button, or its only such field - and the
   form was not sent, each with its own text; an Enter in a `<textarea>` or a contenteditable element adds a line and,
-  delivered, is `ok` (Review 1 pass 18 at 07e8a55, defect Q); the bridge's reads, refs and
+  delivered, is `ok` (Review 1 pass 18 at 07e8a55, defect Q), and so is an Enter the page took over itself - its
+  `keydown` or `keypress` prevented, or the click the Enter makes on the form's submit button prevented or stopped -,
+  while a form the browser does not send (a required field empty, an invalid value, a disabled submit button) is still
+  refused (Review 2 at d08ad41, defect 1); the bridge's reads, refs and
   fingerprints run in a world of its own, out of reach of the page's script - the cost: what a page held only in
   itself (text typed but not sent, the scroll position, a page that answered a form) is gone between operations, a
   form of several fields is filled and sent in one `evaluate` (or by a `type` that also sends it), and a page that
@@ -324,7 +331,11 @@ that lists the row, or the question the row names); **no** – not possible, wit
   `evaluate`; the residual: behaviour that depends on nothing in the page's markup or form state (a listener that
   chooses at random or by the server's time) can differ between the load the session saw and the reopened one; the
   sign-ins stay; no camera, microphone or screen capture starts
-  in the tab (every document gets a permissions policy denying them, defect 2); the tab saves no file - an attachment
+  in the tab (every document gets a permissions policy denying them, defect 2), and the page takes nothing of the
+  owner's screen or keys - the same policy denies fullscreen, a picture-in-picture window, a keyboard lock and a
+  pointer lock (the document's own policy is dropped, and a frame's `allow` cannot grant more than its parent), and the
+  script rejects `requestFullscreen`, a pointer lock, a video's picture-in-picture window and `navigator.keyboard.lock`
+  (`webkitRequestFullscreen` does nothing; Review 2 at d08ad41, defect 3); the tab saves no file - an attachment
   or a document the browser would not show is failed at its response, any other download of the tab cancelled as it
   begins (defect 3); the tab opens no window
   that runs: while an operation runs every new page of the browser is attached paused before its first request, and

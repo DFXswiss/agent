@@ -1351,6 +1351,30 @@ EDITORS = b"""<!doctype html><title>editors</title><body>
 </body>"""
 """A `<textarea>` and a contenteditable element, each in a form with a submit button: an Enter there adds a line and
 sends no form; each counts its input in the page's title (Review 1 pass 18 at 07e8a55, defect Q)."""
+FRAME_BACK = b"""<!doctype html><title>back</title><img src="/act?what=image">
+<script>fetch('/act?what=fetch')</script>"""
+"""A frame's page whose image and `fetch` the site sees (Review 2 of #1044 at d08ad41, defect 2)."""
+HANDLED = b"""<!doctype html><title>handled</title><body>
+<form action="/sent"><input name="a" aria-label="Alpha">
+  <button type="submit" onclick="fetch('/chosen?buttonclick'); return false">Go</button></form>
+<form action="/sent"><input name="b" aria-label="Beta"
+  onkeypress="if (event.key === 'Enter') { fetch('/chosen?keypress'); return false; }"><button>Go</button></form>
+<form action="/sent"><input name="c" aria-label="Gamma"><input name="d" required aria-label="Delta">
+  <button>Go</button></form>
+<form action="/sent"><input name="e" type="email" aria-label="Mail"><button>Go</button></form>
+<form action="/sent"><input name="f" aria-label="Phi"><button disabled>Go</button></form>
+</body>"""
+"""Forms whose page takes the Enter over itself - the submit button's click (`Alpha`) or the field's `keypress`
+(`Beta`) - and forms the browser does not send: a required field left empty (`Gamma`), an invalid address (`Mail`), a
+disabled submit button (`Phi`) (Review 2 of #1044 at d08ad41, defect 1)."""
+FULLSCREEN = b"""<!doctype html><title>screen</title><body><button onclick="
+const said = (promise) => Promise.resolve(promise).then(() => 'granted', (error) => 'refused');
+Promise.all([said(document.documentElement.requestFullscreen()),
+  said(navigator.keyboard ? navigator.keyboard.lock() : Promise.reject(new Error('none'))),
+  said(document.body.requestPointerLock())]).then((all) => { document.title = all.join(','); });
+">Big</button></body>"""
+"""A button whose click asks for fullscreen, a keyboard lock and a pointer lock, and names the answers in the page's
+title (Review 2 of #1044 at d08ad41, defect 3)."""
 POLL_SECONDS = 8.0
 """How long `/poll` holds its answer (a long poll)."""
 LATE_REQUESTS = b"""<!doctype html><title>late requests</title><body>
@@ -1457,6 +1481,9 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/late-requests": ([("Content-Type", "text/html")], LATE_REQUESTS),
         "/windowed": ([("Content-Type", "text/html")], WINDOWED),
         "/editors": ([("Content-Type", "text/html")], EDITORS),
+        "/frame-back": ([("Content-Type", "text/html")], FRAME_BACK),
+        "/handled": ([("Content-Type", "text/html")], HANDLED),
+        "/fullscreen": ([("Content-Type", "text/html")], FULLSCREEN),
         **{
             path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
             for path, body in SHIFTING.items()
@@ -3839,3 +3866,92 @@ def test_the_pages_assignments_in_strict_mode_work_and_the_refusals_hold_in_the_
     assert (found["ok"], found.get("value")) == (True, "[false, false]"), found
     time.sleep(1.0)
     assert _Pages.slow == []
+
+
+@pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("Alpha", "x", ["/chosen?buttonclick"]),
+        ("Beta", "x", ["/chosen?keypress"]),
+        ("Gamma", "x", None),
+        ("Mail", "not an address", None),
+        ("Phi", "x", None),
+    ],
+    ids=["Alpha", "Beta", "Gamma", "Mail", "Phi"],
+)
+def test_an_enter_the_page_takes_over_is_ok_and_one_the_browser_refuses_is_not(
+    home: Home, user_home: Path, request: pytest.FixtureRequest, kind: str, case: tuple[str, str, Any]
+) -> None:
+    """Review 2 of #1044 at d08ad41, defect 1, in a headless and a windowed Chromium: the page takes the Enter over
+    itself - in the click the Enter makes on the form's submit button (`Alpha`) or in the field's `keypress`
+    (`Beta`) - and acts. At d08ad41 the bridge answered `the form was not sent although the Enter arrived`, and a
+    session would type again and send twice. Now such an Enter is `ok`; a form the browser does not send - a required
+    field empty (`Gamma`), an invalid address (`Mail`), a disabled submit button (`Phi`) - is still refused."""
+    field, text, sent = case
+    url = str(request.getfixturevalue(kind)).replace("/start", "/handled")
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": url})
+    typing = {"target": _ref(page["snapshot"], f'- textbox "{field}"'), "text": text, "submit": True}
+    typed = operate(home, user_home, "host.browser.type", typing)
+    time.sleep(0.5)
+    if sent is None:
+        assert (typed["ok"], typed.get("error"), _Pages.chosen) == (False, hostchrome.UNSUBMITTED, []), typed
+    else:
+        assert (typed["ok"], typed.get("error"), _Pages.chosen) == (True, None, sent), typed
+
+
+FRAMES_JS = """new Promise((resolve) => {
+  const port = location.port, made = (src) => { const f = document.createElement('iframe'); f.src = src;
+    document.body.append(f); return f; };
+  const moving = made(%s), other = made('http://other.test:' + port + '/frame-quick');
+  moving.onload = () => { moving.onload = () => setTimeout(() => resolve('moved'), 800); moving.src = %s; };
+})"""
+"""Two frames of the tab; once the first has loaded it navigates to another site (Review 2 of #1044 at d08ad41,
+defect 2)."""
+
+
+@pytest.mark.parametrize("move", ["back to the tab's site", "to another frame's site"])
+def test_a_frame_that_moves_to_a_site_the_tab_shows_loads_its_page_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, move: str
+) -> None:
+    """Review 2 of #1044 at d08ad41, defect 2, in real headless Chromium: a cross-site frame that navigates back to the
+    tab's own site moves back into the tab's process; the requests of the page it loads are then paused by the
+    browser's own session only. At d08ad41 every one of them was failed - the image and the `fetch` of the frame's page
+    never reached the site. Now a request of a frame the bridge attached waiting is judged with every check: they reach
+    the site. A same-site frame that navigates to another site gets a process and a session of its own; it loaded at
+    d08ad41 already and stays a guard here."""
+    port = real_chrome.split(":")[2].split("/", maxsplit=1)[0]
+    first, then = (
+        (f"http://other.test:{port}/frame-quick", f"http://{HOST}:{port}/frame-back")
+        if move == "back to the tab's site"
+        else (f"http://{HOST}:{port}/frame-quick", f"http://other.test:{port}/frame-back")
+    )
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    _Pages.chosen.clear()
+    moving = FRAMES_JS % (json.dumps(first), json.dumps(then))
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": moving, "snapshot": False})["ok"] is True
+    assert {"/act?what=image", "/act?what=fetch"} <= set(_Pages.chosen), _Pages.chosen
+
+
+def _window_state(user_home: Path, target: str) -> str:
+    """The state of the window of a tab of the real Chromium (`normal`, `fullscreen`, ...), from its own endpoint."""
+    port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+        owner.send(json.dumps({"id": 1, "method": "Browser.getWindowForTarget", "params": {"targetId": target}}))
+        return str(json.loads(owner.recv(timeout=5.0))["result"]["bounds"]["windowState"])
+
+
+def test_a_page_takes_no_fullscreen_and_no_lock_in_a_windowed_chrome(
+    home: Home, user_home: Path, windowed_chrome: str
+) -> None:
+    """Review 2 of #1044 at d08ad41, defect 3, in a windowed Chromium: a clicked button asks for fullscreen, a keyboard
+    lock and a pointer lock. At d08ad41 the bridge's window went fullscreen. Now the permissions policy denies all three
+    and `REFUSE_JS` rejects them: the window stays as it was."""
+    page = operate(home, user_home, "host.browser.navigate", {"url": windowed_chrome.replace("/start", "/fullscreen")})
+    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Big"')})
+    time.sleep(1.0)
+    assert clicked["ok"] is True, clicked
+    assert clicked["title"] == "refused,refused,refused", clicked
+    assert _window_state(user_home, target) == "normal"

@@ -21,7 +21,10 @@ every page once frozen - so while an operation's session lasts the bridge has th
 an Enter whose input did not reach the page all the same is refused (`UNDELIVERED`, `UNREACHED`), as is an Enter that
 arrived in a text-like `<input>` whose form it should have sent and did not (`UNSUBMITTED`) - never answered `ok`
 (Review 1 pass 17 of #1044 at 8dea77d, defect P, and pass 18 at 07e8a55, defect Q; a headless Chrome delivers either
-way). An Enter in a `<textarea>` or a contenteditable element adds a line: delivered, it is `ok`. The tab has the
+way). An Enter in a `<textarea>` or a contenteditable element adds a line: delivered, it is `ok`; so is one the page
+took over itself - its `keydown` or `keypress` prevented, or the click it makes on the form's submit button prevented
+or stopped (Review 2 at d08ad41, defect 1); a form the browser does not send (a required field empty, an invalid
+value, a disabled submit button) is still `UNSUBMITTED`. The tab has the
 owner's sign-ins (one profile), which is the purpose: a signed-in browser acts as the owner (the owner's confirmation
 per operation is the gate, ADR-904 section 4).
 
@@ -35,8 +38,9 @@ documents with `NO_WORKERS` and `NO_CAPTURE` (the body passes through, nothing i
 registrations an operation made, `Browser` only to cancel a download of the tab - never a call that reads cookies,
 storage or other data, and never the password store. While an operation runs the browser hands every one of its
 requests to the bridge at its start (`BROWSER_PATTERNS`, defect 1 of Review 2 at a349734): one of a frame that is not
-the tab's - the owner's other tabs - goes on at once, untouched, and nothing of it is kept (it may wait for the bridge's
-next look, a fraction of a second).
+the tab's - the owner's other tabs - goes on at once, untouched, and nothing of it is kept; it waits only for the
+bridge's next read of the browser's messages (about 0.1 s at most, measured by Review 2 at d08ad41). Its responses are
+paused as well (defect 2 of that review) and go on the same way.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -84,8 +88,10 @@ browser's own reports (`NEL`, `Report-To`, `Reporting-Endpoints`) are dropped fr
 own without waiting for the bridge (a sandboxed `srcdoc` frame) runs before its own session's checks and `REFUSE_JS`
 stand: its requests are seen through the browser's own session (`BROWSER_PATTERNS`) and every one of them is failed
 (`unguarded`; also before the bridge saw that frame attach - a request of the tab's frames the browser's session
-pauses without a session of the tab having paused it first is failed, `checked`) - such a frame shows, but reaches
-nothing; the same holds for the requests the browser attributes to a
+pauses without a session of the tab having paused it first is failed, `checked`, unless the frame was attached waiting
+for the bridge once, `guarded`: such a frame that moved back into the tab's process is paused by the browser's session
+only, and its requests and responses are judged there with every check - Review 2 at d08ad41, defect 2) - such a
+frame shows, but reaches nothing; the same holds for the requests the browser attributes to a
 window the tab opened, which gets `REFUSE_JS` and is closed (`opened`). And the
 end of an operation waits until every `fetch` the bridge let through was answered (its response) or ended (`continued`,
 `_settle`), also one of a window or frame gone meanwhile, failing every new request; an image, a script, an
@@ -402,17 +408,27 @@ KEYS_JS = r"""((KEYS) => {
   const button = owned.some((c) => (c.tagName === 'BUTTON' && c.type === 'submit')
     || (c.tagName === 'INPUT' && (c.type === 'submit' || c.type === 'image')));
   const state = {down: false, seen: false, prevented: false, submitted: false,
-    implicit: !!form && (button || owned.filter(blocking).length === 1)};
-  const down = (event) => { if (event.isTrusted && event.key === 'Enter') state.down = true; };
-  const after = (event) => { if (event.isTrusted && event.key === 'Enter') { state.seen = true;
-    state.prevented = event.defaultPrevented; } };
-  const sent = () => { state.submitted = true; };
+    implicit: !!form && (button || owned.filter(blocking).length === 1),
+    press: {seen: false, after: false, prevented: false}, click: {seen: false, after: false, prevented: false}};
+  const enter = (event) => event.isTrusted && event.key === 'Enter';
+  const submitter = (event) => !!form && event.target instanceof Element && event.target.form === form
+    && ((event.target.tagName === 'BUTTON' && event.target.type === 'submit')
+      || (event.target.tagName === 'INPUT' && (event.target.type === 'submit' || event.target.type === 'image')));
+  const noted = (watched, test) => [
+    (event) => { if (test(event)) watched.seen = true; },
+    (event) => { if (test(event)) { watched.after = true; watched.prevented = event.defaultPrevented; } }];
+  const [pressing, pressed] = noted(state.press, enter), [clicking, clicked] = noted(state.click, submitter);
+  const listeners = [
+    ['keydown', (event) => { if (enter(event)) state.down = true; }, true],
+    ['keydown', (event) => {
+      if (enter(event)) { state.seen = true; state.prevented = event.defaultPrevented; } }, false],
+    ['keypress', pressing, true], ['keypress', pressed, false],
+    ['click', clicking, true], ['click', clicked, false],
+    ['submit', () => { state.submitted = true; }, true]];
   if (typeof window[KEYS] === 'function') window[KEYS]();
-  window.addEventListener('keydown', down, true); window.addEventListener('keydown', after, false);
-  window.addEventListener('submit', sent, true);
-  window[KEYS] = () => { window.removeEventListener('keydown', down, true);
-    window.removeEventListener('keydown', after, false); window.removeEventListener('submit', sent, true);
-    delete window[KEYS]; return state; };
+  for (const [type, listener, capture] of listeners) window.addEventListener(type, listener, capture);
+  window[KEYS] = () => { for (const [type, listener, capture] of listeners) window.removeEventListener(type, listener,
+    capture); delete window[KEYS]; return state; };
   return true;
 })(%s)"""
 """Before the Enter of a `type` that submits (Review 1 pass 17 of #1044 at 8dea77d, defect P), in the bridge's own
@@ -421,7 +437,10 @@ world: whether a trusted Enter reaches the page (`down`), whether it was let to 
 at all (`implicit`, the HTML standard's implicit submission: only an `<input>` of a text-like type - text, search,
 tel, url, email, password, date, month, week, time, datetime-local, number - whose form has a submit button or that is
 its only such field; an Enter in a `<textarea>`, a contenteditable element or anything else adds a line or does what
-the page makes of it; Review 1 pass 18 at 07e8a55, defect Q) - until `RELEASE_KEYS_JS` ends it."""
+the page makes of it; Review 1 pass 18 at 07e8a55, defect Q) - and whether the page took the Enter over itself
+(Review 2 at d08ad41, defect 1): its `keypress` (`press`) or the click the Enter makes on the form's submit button
+(`click`) reached the page and was prevented or stopped on its way (seen at the window's capture, not at its end, or
+prevented there) - until `RELEASE_KEYS_JS` ends it."""
 RELEASE_KEYS_JS = r"""(() => { const done = window[%s]; return typeof done === 'function' ? done() : null; })()"""
 """End the watch of a typed Enter: what it noted; null when the document changed meanwhile (the form was sent)."""
 WORLD = "agentDfxSwissBridge"
@@ -567,12 +586,13 @@ PATTERNS = [
 does not reach this computer (`Browser.reaches_here`); every response is paused once more: a document's, which the
 bridge fulfills with `POLICY` added, and any other's, which goes on without the browser's report endpoints
 (`Browser.response`)."""
-BROWSER_PATTERNS = [{"urlPattern": "*", "requestStage": "Request"}]
-"""Every request of the whole browser, paused at its request while an operation runs (`Fetch.enable` of the browser's
+BROWSER_PATTERNS = [{"urlPattern": "*", "requestStage": "Request"}, {"urlPattern": "*", "requestStage": "Response"}]
+"""Every request and response of the whole browser, paused while an operation runs (`Fetch.enable` of the browser's
 own session; Review 2 of #1044 at a349734, defect 1): a frame the browser starts in a process of its own without waiting
-for the bridge (a sandboxed `srcdoc` frame) runs before its own session's checks stand - its requests are seen here. A
-request of a frame of the bridge's tab is judged (`Browser.paused`), every other one - the owner's - goes on at once,
-untouched and unkept."""
+for the bridge (a sandboxed `srcdoc` frame) runs before its own session's checks stand - its requests are seen here -,
+and a frame that moved back into the tab's process from a process of its own is paused by no session of the tab at all
+(Review 2 at d08ad41, defect 2). A request of a frame of the bridge's tab is judged (`Browser.paused`), every other
+one - the owner's - goes on at once, untouched and unkept."""
 NO_WORKERS = "worker-src 'none'"
 """The policy every document of the bridge's tab gets (Review 1 pass 4 of #1044 at ee5bd9b, defects C and D): no
 dedicated, shared or service worker can start from it - the browser refuses their scripts (also a `blob:` one) and
@@ -620,10 +640,16 @@ REPORTS = ("report-to", "reporting-endpoints", "nel")
 permissions policy, which `NO_CAPTURE` replaces (a malformed one would void the whole combined header), and the
 endpoints of the browser's own reports, which the browser sends apart from the tab, after the operation and unpaused
 (Review 2 of #1044 at aab3c99, defect 1)."""
-NO_CAPTURE = "camera=(), microphone=(), display-capture=(), speaker-selection=()"
+NO_CAPTURE = (
+    "camera=(), microphone=(), display-capture=(), speaker-selection=(), fullscreen=(), picture-in-picture=(),"
+    " keyboard-lock=(), pointer-lock=()"
+)
 """The permissions policy every document of the bridge's tab gets (Review 2 of #1044 at 2eb6f0d, defect 2): no camera,
 microphone or screen capture starts in the tab or its frames - the browser refuses a camera, microphone or screen
-stream before asking."""
+stream before asking; and the page takes nothing of the owner's screen or keys (Review 2 at d08ad41, defect 3): no
+fullscreen, no picture-in-picture window, no keyboard or pointer lock. The document's own `Permissions-Policy` is
+dropped (`DROPPED_HEADERS`), and a frame's `allow` attribute cannot grant a feature its parent's policy denies (`()`:
+no origin). A name the browser does not know is ignored by it alone, the others hold."""
 PEERS_JS = r"""(() => {
   const KEY = Symbol.for('agentDfxSwissPeers');
   if (Object.prototype.hasOwnProperty.call(window, KEY)) return;
@@ -673,6 +699,14 @@ REFUSE_JS = r"""(() => {
   fix(window, 'open', function open() { return null; });
   fix(window.DocumentPictureInPicture && DocumentPictureInPicture.prototype, 'requestWindow',
     function requestWindow() { return reject(refused('a picture-in-picture window')); });
+  const element = window.Element && Element.prototype;
+  fix(element, 'requestFullscreen', function requestFullscreen() { return reject(refused('fullscreen')); });
+  fix(element, 'webkitRequestFullscreen', function webkitRequestFullscreen() { return undefined; });
+  fix(element, 'webkitRequestFullScreen', function webkitRequestFullScreen() { return undefined; });
+  fix(element, 'requestPointerLock', function requestPointerLock() { return reject(refused('a pointer lock')); });
+  fix(window.HTMLVideoElement && HTMLVideoElement.prototype, 'requestPictureInPicture',
+    function requestPictureInPicture() { return reject(refused('a picture-in-picture window')); });
+  fix(window.Keyboard && Keyboard.prototype, 'lock', function lock() { return reject(refused('a keyboard lock')); });
   const write = window.Document && Document.prototype.open;
   if (typeof write === 'function')  // `document.open(url, name, features)` opens a window as `window.open` does
     fix(Document.prototype, 'open', function open(...args) {
@@ -683,8 +717,10 @@ REFUSE_JS = r"""(() => {
 """Run in every document of the tab and its frames before its own script (`Page.addScriptToEvaluateOnNewDocument`, the
 page's own world; Review 2 of #1044 at aab3c99, defects 1 and 2, and at a349734, defects 2 and 5): a `fetch` whose
 request is `keepalive` is rejected, `navigator.sendBeacon` sends nothing (`false`), `window.open` and
-`document.open(url, name, features)` open nothing and answer `null`, and `documentPictureInPicture.requestWindow` is
-rejected (a window of the page would be a document without this script, which the page could still script: the
+`document.open(url, name, features)` open nothing and answer `null`, `documentPictureInPicture.requestWindow` is
+rejected, and so are a fullscreen (`requestFullscreen`; `webkitRequestFullscreen` does nothing), a pointer lock, a
+video's picture-in-picture window and a keyboard lock (Review 2 at d08ad41, defect 3; `NO_CAPTURE` denies them as
+well) (a window of the page would be a document without this script, which the page could still script: the
 browser attributes such a window's `fetch` to the tab's frame; Review 1 pass 17 at 8dea77d for the last),
 and `fetchLater`, `WebSocket`, `WebSocketStream` and `WebTransport` throw - a request kept alive beyond its page
 outlives the operation, and a WebSocket is paused by no check. Each replacement is not configurable (the page can
@@ -824,7 +860,11 @@ class Browser:
         self.checked: set[str] = set()
         """The requests a session of the tab or of one of its frames paused (`Network` request IDs): the browser's own
         session pauses each of them after that one; a request of the tab's frames it pauses without that comes from a
-        frame whose own session's checks do not stand (yet) - failed (`paused`)."""
+        frame whose own session's checks do not stand (yet) - failed (`paused`), unless the frame is `guarded`."""
+        self.guarded: set[str] = set()
+        """Frames of the tab the browser attached waiting for the bridge (`child`): `REFUSE_JS` and the checks stood
+        before they ran. Once such a frame moves back into the tab's process, no session of the tab pauses its requests
+        any more - the browser's own session judges them with every check (Review 2 of #1044 at d08ad41, defect 2)."""
         self.unguarded: set[str] = set()
         """Frames the browser started in a process of their own without waiting for the bridge (`child`: a sandboxed
         `srcdoc` frame) and windows the tab opened (`opened`): their documents ran without `REFUSE_JS`, so every request
@@ -1010,6 +1050,8 @@ class Browser:
             self.frames.add(str(info.get("targetId")))
             if params.get("waitingForDebugger") is not True:
                 self.unguarded.add(str(info.get("targetId")))
+            else:
+                self.guarded.add(str(info.get("targetId")))
             self.origins.add(_origin(str(info.get("url"))))
             if isinstance(session, str):
                 self.sessions.append(session)
@@ -1217,9 +1259,10 @@ class Browser:
         if document:
             self.origins.add(_origin(url))
             self.last_document = time.monotonic()
-        if session is not None:
-            self.checked.add(str(network))
-        unchecked = session is None and str(network) not in self.checked  # its frame's own checks do not stand
+        if self.judged(session, str(network), params):
+            return
+        # paused by the browser's session only, for a frame never attached waiting: its own checks do not stand
+        unchecked = session is None and str(network) not in self.checked and frame not in self.guarded
         refused = kind in REFUSED_TYPES or reported in REFUSED_TYPES or frame in self.unguarded or unchecked
         if "responseStatusCode" in params or "responseErrorReason" in params:
             self.response(params, session)
@@ -1235,11 +1278,29 @@ class Browser:
             elif isinstance(network, str) and (reported in KEEPALIVE if reported else kind in UNREPORTED):
                 self.continued[network] = session  # until answered or ended (`_settle`)
 
+    def judged(self, session: Any, network: str, params: Mapping[str, Any]) -> bool:
+        """Note a request a session of the tab paused (`checked`); a response the browser's own session pauses for a
+        request a session of the tab paused as well is that session's to judge: it goes on here (True)."""
+        if session is not None:
+            self.checked.add(network)
+            return False
+        if network in self.checked and ("responseStatusCode" in params or "responseErrorReason" in params):
+            self.send("Fetch.continueRequest", {"requestId": params.get("requestId")})
+            return True
+        return False
+
     def download(self, params: Mapping[str, Any]) -> None:
         """A download the browser begins (`Browser.downloadWillBegin`): one of a frame of the bridge's tab is cancelled
         (Review 2 of #1044 at 2eb6f0d, defect 3); the owner's downloads go on."""
         if str(params.get("frameId")) in self.frames:
             self.send("Browser.cancelDownload", {"guid": params.get("guid")})
+
+
+def _taken(watched: Any) -> bool:
+    """An event of a typed Enter (`KEYS_JS`: its `keypress`, or the click it makes on the form's submit button) reached
+    the page and the page took it over: prevented it, or stopped it before the window's end of its way."""
+    noted: Mapping[str, Any] = watched if isinstance(watched, dict) else {}
+    return noted.get("seen") is True and (noted.get("after") is not True or noted.get("prevented") is True)
 
 
 def _header(headers: Iterable[Any], name: str) -> str | None:
@@ -1722,7 +1783,8 @@ class Operation:
         if noted.get("down") is not True:
             return UNREACHED
         expected = noted.get("implicit") is True and noted.get("seen") is True and noted.get("prevented") is not True
-        return UNSUBMITTED if expected and noted.get("submitted") is not True else None
+        handled = _taken(noted.get("press")) or _taken(noted.get("click"))  # the page took the Enter over itself
+        return UNSUBMITTED if expected and not handled and noted.get("submitted") is not True else None
 
     def evaluate(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True

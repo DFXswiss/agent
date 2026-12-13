@@ -1283,7 +1283,9 @@ runs, Chrome treats that window as shown and focused, so a click or a typed Ente
 reach it all the same, the operation says so (`the click did not reach the page...`, `the Enter did not reach the
 page...`) instead of answering `ok`; so does an Enter in a one-line field whose form it should have sent and did not
 (`the form was not sent although the Enter arrived`). An Enter in a multi-line field or an editable area adds a line
-and is `ok`. That tab has your sign-ins - it acts as you, which is its purpose; the question per
+and is `ok`, and so is an Enter the page takes over itself (its key or the click on the form's button handled by the
+page's own script); a form Chrome does not send - a required field empty, an invalid value, a disabled button - is
+refused. That tab has your sign-ins - it acts as you, which is its purpose; the question per
 operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
 password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
 `HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
@@ -1294,13 +1296,13 @@ addresses - is refused when it arrives, before the page gets it, and the operati
 other answer that comes from this computer all the same. If your Chrome uses a proxy, Chrome connects to the proxy and
 that first check does not apply; a proxy on this computer itself ends every operation. While an operation runs Chrome
 hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
-them is kept. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
+them is kept (they wait at most for the bridge's next read of Chrome's messages, about 0.1 s). The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
 before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there, and a picture-in-picture window
 (`documentPictureInPicture.requestWindow`) is refused. And no request of a
 page outlives it: a request kept alive beyond the page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch,
 and the page's icon, which Chrome would fetch on past the page) is refused, the report addresses a site names (`NEL`,
 `Report-To`) are removed, and a frame Chrome starts before the bridge can check it (a sandboxed `srcdoc` frame) shows
-but reaches nothing. At the end of an operation the bridge waits until every `fetch` of the page was answered; if one
+but reaches nothing; a checked frame that moves to a site the tab already shows loads with every check. At the end of an operation the bridge waits until every `fetch` of the page was answered; if one
 is not - a late answer, a long poll - it closes the tab, keeps the address and opens the page again with the next
 operation. What stays possible: such a request from a page the bridge's refusals did not reach that is still open then
 is no longer watched. Operations wait for the load of the page itself, never only of a frame in it. Between operations the tab shows an empty page of the
@@ -1318,7 +1320,9 @@ it would reach another element. A page that changes with every load (a varying o
 often; a session drives it with `evaluate`, which you see in full. What stays possible: a page whose behaviour depends
 on nothing in its markup or form state (for example a choice at random) can still act differently on the reopened
 page. No camera, microphone or
-screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), and the tab saves no
+screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), the page takes no
+fullscreen, picture-in-picture window, keyboard lock or pointer lock (the same policy, and the bridge's script refuses
+them), and the tab saves no
 file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
 opens during an operation (a link or form with `target=_blank`, `window.open`) is closed
 before it loads anything, while windows you open yourself are left alone, and `host off` (also the bridge's start and
