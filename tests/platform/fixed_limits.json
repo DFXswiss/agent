@@ -1948,7 +1948,7 @@
   },
   "src/agent_guest/codex_stdio.py": {
    "MAX_LINE": "size",
-   "MAX_MESSAGES": "answer",
+   "MAX_MESSAGES": "open",
    "MAX_PROMPT": "size",
    "MAX_REQUEST_ID": "integer"
   },

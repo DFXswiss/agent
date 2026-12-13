@@ -218,8 +218,29 @@ def test_keys_and_answers_that_are_refused(tool: Tool, hub: HubFake, account: Us
     ):
         hub.hooks[("GET", "/v1/me/model-credentials")] = answering({"credentials": [item], "executors": []})
         assert tool.run("credentials", "provider", "list")[1]["reason"] == "response_invalid"
-    hub.hooks[("GET", "/v1/me/model-credentials")] = answering({"credentials": {}, "executors": []})
-    assert tool.run("credentials", "provider", "list")[1]["reason"] == "response_invalid"
+    good = {"device": uuid7(), "kem": "k", "certificate": {"cert": {}, "sig": "s"}}
+    for answer in (
+        {"credentials": {}, "executors": []},
+        {"executors": []},
+        {"credentials": ["x"], "executors": []},
+        {"credentials": []},
+        {"credentials": [], "executors": {}},
+        {"credentials": [], "executors": [good, "x"]},
+        # the shape of `isListedExecutor` of the web client: device and kem texts, a certificate object
+        {"credentials": [], "executors": [{"kem": "k", "certificate": {}}]},
+        {"credentials": [], "executors": [{**good, "device": 7}]},
+        {"credentials": [], "executors": [{"device": good["device"], "certificate": {}}]},
+        {"credentials": [], "executors": [{**good, "kem": None}]},
+        {"credentials": [], "executors": [{"device": good["device"], "kem": "k"}]},
+        {"credentials": [], "executors": [{**good, "certificate": "c"}]},
+    ):
+        hub.hooks[("GET", "/v1/me/model-credentials")] = answering(answer)
+        assert tool.run("credentials", "provider", "list")[1]["reason"] == "response_invalid", answer
+        # nothing is sealed or sent on such an answer
+        refused = tool.run("credentials", "provider", "set", "--kind", "openai_api_key", stdin="sk-x")[1]
+        assert refused["reason"] == "response_invalid", answer
+    hub.hooks[("GET", "/v1/me/model-credentials")] = answering({"credentials": [], "executors": [good]})
+    assert tool.run("credentials", "provider", "list")[1]["central_executors"] == 1
 
 
 def test_every_central_executor_is_verified_before_anything_is_sealed(tool: Tool, hub: HubFake, account: User) -> None:

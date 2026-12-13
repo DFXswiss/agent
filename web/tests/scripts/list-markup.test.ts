@@ -597,6 +597,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
   },
+  'src/ui/composer/AgentChoice.tsx': {
+    count: 2,
+    reason:
+      "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027) and one note per " +
+      'distinct reason a combination is held (a closed list of the hub)',
+  },
+  'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
+    count: 1,
+    reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+  },
+  'src/ui/screens/repos/ManageScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
+  },
+  'src/ui/screens/repos/parts.tsx': {
+    count: 1,
+    reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
+  },
 };
 
 const SKIP = 'src/ui/lists/';

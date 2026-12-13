@@ -33,7 +33,6 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import finish, preferred_device, resume, submit, wait
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import rows_of
 from agent_runner.crypto import central, central_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time
 from agent_runner.crypto.errors import CryptoError
@@ -55,21 +54,44 @@ DEFAULT_WAIT_S = 60
 LIST_PATH = "/v1/me/model-credentials"
 
 
+def _rows(answer: dict[str, Any], name: str) -> list[dict[str, Any]]:
+    """The list `name` of an answer whose every item is an object, else `response_invalid` (nothing is left out)."""
+    items = answer.get(name)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise unverified("response_invalid")
+    return items
+
+
+def _credential(item: dict[str, Any]) -> bool:
+    """An item of `credentials` as the web client's `isListed` takes it."""
+    version = item.get("version")
+    return (
+        isinstance(item.get("id"), str)
+        and item.get("kind") in KINDS
+        and isinstance(version, int)
+        and not isinstance(version, bool)
+        and version >= 1
+        and isinstance(item.get("usable"), bool)
+    )
+
+
+def _executor(item: dict[str, Any]) -> bool:
+    """An item of `executors` as the web client's `isListedExecutor` takes it: `device` and `kem` texts and a
+    `certificate` object (verified later, `executor_key`)."""
+    return (
+        isinstance(item.get("device"), str)
+        and isinstance(item.get("kem"), str)
+        and isinstance(item.get("certificate"), dict)
+    )
+
+
 def listed(account: Account) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """`(credentials, executors)` of `GET /v1/me/model-credentials`; `response_invalid` for a malformed answer."""
+    """`(credentials, executors)` of `GET /v1/me/model-credentials`; `response_invalid` for a malformed answer (the
+    web client's `unavailable`): a list missing or not a list, or any item of it not of its shape."""
     answer = account.call("GET", LIST_PATH)
-    credentials, executors = rows_of(answer, "credentials"), rows_of(answer, "executors")
-    for item in credentials:
-        version = item.get("version")
-        if (
-            not isinstance(item.get("id"), str)
-            or item.get("kind") not in KINDS
-            or not isinstance(version, int)
-            or isinstance(version, bool)
-            or version < 1
-            or not isinstance(item.get("usable"), bool)
-        ):
-            raise unverified("response_invalid")
+    credentials, executors = _rows(answer, "credentials"), _rows(answer, "executors")
+    if not all(_credential(item) for item in credentials) or not all(_executor(item) for item in executors):
+        raise unverified("response_invalid")
     return credentials, executors
 
 
