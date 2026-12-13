@@ -91,8 +91,9 @@ LISTED_TOOLS: frozenset[str] = frozenset(
 )
 """The program's own tools of the pinned version that remain with this configuration besides the platform's namespace
 (``mcp__platform``), as the acceptance probe of the real binary listed them: the file edit (``custom``, applied by the
-program in its sandbox) and the three MCP resource readers, which no switch of the pinned version removes and which
-reach only the configured MCP server, the guest's own (``[mcp_servers.platform]``)."""
+program once the guest accepted the file change, ADR-1027 amendment point 5) and the three MCP resource readers,
+which no switch of the pinned version removes and which reach only the configured MCP server, the guest's own
+(``[mcp_servers.platform]``)."""
 
 
 def _toml_list(values: tuple[str, ...]) -> str:
