@@ -1292,8 +1292,10 @@ operation opens the address again (the question says so and names the address). 
 typed but not sent, the scroll position, a page that answered a form - is gone between operations; your sign-ins stay.
 A click or typed text after such a reopen goes on only when the whole page - its markup and the state of every form
 field - is exactly the one the session saw, and the element is the one the session saw; otherwise it is refused and
-the session gets the page as it is now. A click is also refused when another element covers the target where it would
-be clicked. A page that changes with every load (a varying order, a token of each load) is therefore refused more
+the session gets the page as it is now. A click first waits until the target holds still on the page (at most 1.5
+s) and is refused when another element covers the target's middle; with the pointer on the target the bridge looks
+again right before it presses - the same point, the target there, the same page - and the press itself is stopped if
+it would reach another element. A page that changes with every load (a varying order, a token of each load) is therefore refused more
 often; a session drives it with `evaluate`, which you see in full. What stays possible: a page whose behaviour depends
 on nothing in its markup or form state (for example a choice at random) can still act differently on the reopened
 page. No camera, microphone or

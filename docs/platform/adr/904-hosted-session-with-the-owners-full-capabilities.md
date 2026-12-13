@@ -262,8 +262,12 @@ that lists the row, or the question the row names); **no** – not possible, wit
   when the whole page is the one the session saw - the same snapshot text, neither snapshot cut, the same fingerprint
   of the whole page (SHA-256 of its markup and every form control's value and checked state) and the target's element
   with the fingerprint seen behind that ref (or, for a selector, one of the seen ones) - else it is refused and its
-  answer carries the reopened page (Review 1 passes 10 to 12, defects J, K and L); before every click the element at
-  the click's point must be the target or inside it, else an overlay is refused; the bridge's reads, refs and
+  answer carries the reopened page (Review 1 passes 10 to 12, defects J, K and L); every click waits until the target's
+  position holds still (two reads 100 ms apart agree, at most 1.5 s, else refused), requires the element at its middle
+  to be the target or inside it, and right before the press - with the pointer on it - reads again the target's middle,
+  the element there and, after a reopen, the whole page's fingerprint: a moved point, another element (an overlay, a
+  layer that appears on hover) or a changed page refuse it; the press itself is guarded - an event of it that reaches
+  another element is stopped and the click refused (Review 1 passes 12 and 13, defect N); the bridge's reads, refs and
   fingerprints run in a world of its own, out of reach of the page's script - the cost: what a page held only in
   itself (text typed but not sent, the scroll position, a page that answered a form) is gone between operations, a
   form of several fields is filled and sent in one `evaluate` (or by a `type` that also sends it), and a page that

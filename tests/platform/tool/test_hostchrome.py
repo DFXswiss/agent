@@ -85,6 +85,10 @@ class FakeChrome:
             "prints": {"e1": "P1"},
             "page": "PAGE1",
         }
+        self.guarded: Any = None
+        """What the page reads right before a press (`GUARD_JS`); None: the located point, free (`guard`)."""
+        self.blocked: Any = False
+        """Whether the guard of a click stopped an event (`RELEASE_JS`)."""
         self.world: Any = {"executionContextId": 7}
         """The answer of `Page.createIsolatedWorld` (the bridge's own world)."""
         self.navigated: Json = {"frameId": "F"}
@@ -219,6 +223,13 @@ class FakeChrome:
         }
         return answers.get(method, dict)()
 
+    def guard(self) -> Any:
+        """What the page reads right before a press: by default the located point, free, on the snapshot's page."""
+        if self.guarded is not None or not isinstance(self.located, dict):
+            return self.guarded
+        page = self.snapshot.get("page") if isinstance(self.snapshot, dict) else None
+        return {"x": self.located.get("x"), "y": self.located.get("y"), "covered": False, "page": page}
+
     def take(self) -> Json:
         if self.body is None:
             return {}
@@ -243,6 +254,10 @@ class FakeChrome:
     def evaluate(self, expression: str) -> Json:
         if expression == hostchrome.PAGE_JS:
             return {"result": {"value": self.page}}
+        if hostchrome.GUARD in expression and "addEventListener" in expression:  # right before a press
+            return {"result": {"value": self.guard()}}
+        if hostchrome.GUARD in expression:  # the guard's end: whether it stopped an event
+            return {"result": {"value": self.blocked}}
         if hostchrome.REFS in expression and "walk" in expression:
             return {"result": {"value": self.snapshot}}
         if hostchrome.REFS in expression:
@@ -259,6 +274,7 @@ def chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeChr
     active.write_text(f"{found.port}\n{BROWSER_PATH}\n")
     monkeypatch.setattr(hostchrome, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(hostchrome, "QUIET_SECONDS", 0.0)
+    monkeypatch.setattr(hostchrome, "STILL_SECONDS", 0.0)
     monkeypatch.setattr(hostchrome, "END_SECONDS", 0.3)
     monkeypatch.setattr(hostchrome, "KEPT", {})
     monkeypatch.setattr(hostchrome, "SEEN", {})
@@ -489,7 +505,8 @@ def test_click_presses_the_middle_of_the_target(home: Home, user_home: Path, chr
     injected = '"); alert(1); ("'
     operate(home, user_home, "host.browser.click", {"target": injected})
     expressions = [call["params"]["expression"] for call in chrome.calls if call["method"] == "Runtime.evaluate"]
-    assert json.dumps(injected) in expressions[-4]  # before the page's read and the closing of its peers
+    # the target as JSON in the guard right before the press, before its end, the page's read and the closing of peers
+    assert json.dumps(injected) in expressions[-5]
     assert expressions[-1] == hostchrome.CLOSE_PEERS_JS
 
 
@@ -1247,6 +1264,31 @@ OVERLAY = b"""<!doctype html><title>overlay</title><body>
 <button onclick="fetch('/act?what=go')">Go</button>
 <div style="position:fixed;left:0;top:0;width:100%;height:100%" onclick="fetch('/act?what=overlay')"></div></body>"""
 """A page whose button lies under a transparent layer that takes every click (Review 1 pass 12 of #1044)."""
+STACKED = (
+    b'<button style="display:block;height:40px;width:200px" onclick="fetch(\'/act?what=keep\')">Keep</button>'
+    b'<button style="display:block;height:40px;width:200px" onclick="fetch(\'/act?what=delete\')">Delete</button>'
+)
+PLACEHOLDER = b'<div id="ph" style="height:40px"></div>'
+BANNER_JS = (
+    b"const banner = document.createElement('div'); banner.style.cssText = 'height:40px;width:200px';"
+    b" banner.onclick = () => fetch('/act?what=banner'); document.body.insertBefore(banner, document.body.firstChild);"
+)
+SHIFTING: dict[str, bytes] = {
+    "/shift": PLACEHOLDER + STACKED + b"<script>setTimeout(() => document.getElementById('ph').remove(), 300)</script>",
+    "/banner": STACKED + b"<script>setTimeout(() => { " + BANNER_JS + b" }, 300)</script>",
+    "/pointer": PLACEHOLDER
+    + STACKED
+    + b"<script>document.addEventListener('mousemove', () => document.getElementById('ph').remove(),"
+    b" {once: true})</script>",
+    "/hover": b"<style>.wrap{position:relative;width:200px} .trap{display:none;position:absolute;inset:0}"
+    b' .wrap:hover .trap{display:block}</style><div class="wrap">'
+    b'<button style="display:block;height:40px;width:200px" onclick="fetch(\'/act?what=keep\')">Keep</button>'
+    b'<div class="trap" onclick="fetch(\'/act?what=delete\')"></div></div>',
+}
+"""Pages whose layout changes after the bridge looked (Review 1 pass 13 of #1044, defect N): a placeholder above "Keep"
+and "Delete" removed 300 ms after the load (`/shift`) or when the pointer arrives (`/pointer`), a banner inserted
+above them after 300 ms (`/banner`), and a transparent layer that appears over "Keep" only while it is hovered
+(`/hover`)."""
 TRANSFER = b"""<!doctype html><title>transfer</title><form action="/sent">
 <input name="amount" value="1000" aria-label="Amount"><button>Transfer</button></form>"""
 """A form whose amount is filled in already (Review 1 pass 10 of #1044, defect J)."""
@@ -1325,6 +1367,10 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/transfer": ([("Content-Type", "text/html")], TRANSFER),
         "/secret": ([("Content-Type", "text/html")], b"<!doctype html><title>secret</title><body>" + SECRET),
         "/overlay": ([("Content-Type", "text/html")], OVERLAY),
+        **{
+            path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
+            for path, body in SHIFTING.items()
+        },
         "/attachment": (
             [("Content-Type", "text/plain"), ("Content-Disposition", 'attachment; filename="secret.txt"')],
             DOWNLOAD_BODY,
@@ -2309,6 +2355,65 @@ def test_after_a_reopen_only_an_element_the_session_saw_is_acted_on(
     assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
 
 
+def test_a_click_presses_only_a_target_that_held_still_and_is_free_at_the_press(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 13 of #1044 at 251ca05, defect N: the target's position must hold still before the pointer moves
+    (`MOVING` after `HOLD_SECONDS`); with the pointer on it the bridge reads again - another element at the point
+    (`COVERED`), a point that moved (`MOVING`) or after a reopen a page other than the one seen (`REOPENED`) refuse
+    the press; a press the guard stopped is `COVERED`; the guard is ended in every path."""
+
+    def clicked(**changes: Any) -> Json:
+        for name, value in changes.items():
+            setattr(chrome, name, value)
+        chrome.calls.clear()
+        return operate(home, user_home, "host.browser.click", {"target": "e1"})
+
+    def pressed() -> bool:
+        kinds = [call["params"]["type"] for call in chrome.calls if call["method"] == "Input.dispatchMouseEvent"]
+        return "mousePressed" in kinds
+
+    def released() -> bool:  # the guard's end was asked for
+        return any(
+            hostchrome.GUARD in call["params"].get("expression", "")
+            and "addEventListener" not in call["params"]["expression"]
+            for call in chrome.calls
+            if call["method"] == "Runtime.evaluate"
+        )
+
+    assert clicked()["ok"] is True
+    assert (pressed(), released()) == (True, True)
+    for guarded, error in (
+        ("odd", hostchrome.COVERED),
+        ({"x": 10, "y": 20.5, "covered": True, "page": "PAGE1"}, hostchrome.COVERED),
+        ({"x": 10, "y": 60.5, "covered": False, "page": "PAGE1"}, hostchrome.MOVING),
+    ):
+        found = clicked(guarded=guarded)
+        assert (found["ok"], found["error"], pressed(), released()) == (False, error, False, True)
+    found = clicked(guarded=None, blocked=True)
+    assert (found["ok"], found["error"], pressed(), released()) == (False, hostchrome.COVERED, True, True)
+    # after a reopen: the page at the press must be the one seen
+    chrome.blocked = False
+    chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert clicked()["ok"] is True
+    operate(home, user_home, "host.browser.snapshot", {})
+    found = clicked(guarded={"x": 10, "y": 20.5, "covered": False, "page": "CHANGED"})
+    assert (found["ok"], found["error"], pressed()) == (False, hostchrome.REOPENED, False)
+    # a target that never holds still within `HOLD_SECONDS`
+    monkeypatch.setattr(hostchrome, "HOLD_SECONDS", -1.0)
+    found = clicked(guarded=None)
+    assert (found["ok"], found["error"], pressed()) == (False, hostchrome.MOVING, False)
+    # a guard whose end cannot be read counts as one that stopped the press
+    operation = hostchrome.Operation(cast(Any, None), "S-T1", cast(Any, Watch()))
+
+    def failing(expression: str) -> Any:
+        raise hostchrome.ProtocolError("gone")
+
+    monkeypatch.setattr(operation, "value", failing)
+    assert operation.release() is True
+
+
 def test_a_download_of_the_tab_is_failed_or_cancelled_and_the_owners_go_on(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
@@ -2904,6 +3009,27 @@ def test_a_layer_over_the_target_takes_no_click_of_the_bridge_in_the_real_chrome
     assert (clicked["ok"], clicked["error"]) == (False, hostchrome.COVERED)
     time.sleep(0.5)
     assert _Pages.chosen == []
+
+
+@pytest.mark.parametrize("path", ["/shift", "/banner", "/pointer", "/hover"])
+def test_a_page_that_moves_after_the_bridge_looked_never_gets_the_click_elsewhere_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, path: str
+) -> None:
+    """Review 1 pass 13 of #1044 at 251ca05, defect N, in real headless Chromium: the layout changes after the bridge
+    looked - a placeholder above "Keep" and "Delete" removed 300 ms after the load (`/shift`) or as the pointer arrives
+    (`/pointer`), a banner inserted above them after 300 ms (`/banner`), a layer over "Keep" that appears only while
+    it is hovered (`/hover`). At 251ca05 the press went to the old point and reached "Delete" or the banner. Now the
+    target must hold still, the point, the element there and the page are read again with the pointer on it, and the
+    press is guarded: the click is refused, or it reaches "Keep" - never another element."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", path)})
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Keep"')})
+    time.sleep(0.8)
+    if clicked["ok"] is False:
+        assert clicked["error"] in (hostchrome.COVERED, hostchrome.MOVING, hostchrome.REOPENED), clicked
+        assert _Pages.chosen == []
+    else:
+        assert _Pages.chosen == ["/act?what=keep"]
 
 
 @pytest.mark.parametrize("text", ["", "abc", "x" * 55, "y" * 56, "z" * 64, "Grüße, 東京 " * 40])

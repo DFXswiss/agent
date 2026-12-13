@@ -68,9 +68,16 @@ every form control's value and checked state, in document order), and the target
 selector one of the fingerprints of that snapshot's refs; else - any difference of the page between its loads (the
 order of a list, a hidden field of a form, data of a list item, a token that changes with every load), text typed
 earlier and gone with the reopen, an element outside the snapshot, or no snapshot seen - it is refused with
-`REOPENED`, and its answer carries the reopened page's snapshot. Before every click the bridge looks whether the
-element at the click's point is the target or inside it (`document.elementFromPoint`); an overlay there refuses it
-(`COVERED`). The bridge's own reads of the page, its refs and the fingerprints run in a world of its own (`WORLD`), out
+`REOPENED`, and its answer carries the reopened page's snapshot. Every click (Review 1 pass 12 at 7933110 and pass 13 at
+251ca05, defect N; `Operation.click`): first the target's middle is read again every `STILL_SECONDS` until two reads
+in a row agree - the layout holds still - else after `HOLD_SECONDS` it is refused (`MOVING`); at that point the element
+there must be the target or inside it (`document.elementFromPoint`), else `COVERED`; then the pointer moves there, and
+right before the press the bridge reads again, in its own world: the target's middle must be the same point (`MOVING`),
+the element there the target or inside it (`COVERED`, also a layer that appears on hover), and after a reopen the whole
+page's fingerprint still the one seen (`REOPENED`); the press itself is guarded - a listener of the bridge's world on
+the window stops every trusted press, release and click whose target is not the element or inside it and the click is
+answered `COVERED` (`GUARD_JS`, ended in every path). A listener the page put on the window before the bridge's runs
+before it. The bridge's own reads of the page, its refs and the fingerprints run in a world of its own (`WORLD`), out
 of reach of the page's script. The residual: behaviour that depends on nothing in the page's markup or form state -
 a listener that chooses at random or by the server's time - can still differ between the load the session saw and the
 reopened one. `snapshot`, `screenshot`, `evaluate` and `navigate` go on directly. A form of several fields is
@@ -222,6 +229,9 @@ PRINT_JS = r"""
       path.push(Array.prototype.indexOf.call(node.parentElement.children, node));
     const state = ('value' in el ? String(el.value) : '') + '|' + (el.checked ? 'checked' : '');
     return sha256(path.reverse().join('.') + '\n' + state + '\n' + el.outerHTML); };
+  const pagePrint = () => sha256(document.documentElement.outerHTML + '\n'
+    + Array.from(document.querySelectorAll('input, textarea, select'))
+      .map((c) => String(c.value) + '|' + (c.checked ? 'checked' : '')).join('\n'));
 """
 """The fingerprint of an element (Review 1 pass 11 of #1044 at 9017e52, defect K): SHA-256 of its index path in the
 document, its current value and checked state, and its whole `outerHTML` (attributes such as `href`, `action`, `src`,
@@ -275,10 +285,7 @@ SNAPSHOT_JS = r"""(() => {
     for (const child of el.children) walk(child);
   };
   if (document.body) walk(document.body);
-  const controls = Array.from(document.querySelectorAll('input, textarea, select'))
-    .map((c) => String(c.value) + '|' + (c.checked ? 'checked' : '')).join('\n');
-  const page = sha256(document.documentElement.outerHTML + '\n' + controls);
-  return {text: out.join('\n'), truncated: cut, prints: prints, partial: partial || cut, page: page};
+  return {text: out.join('\n'), truncated: cut, prints: prints, partial: partial || cut, page: pagePrint()};
 })()"""
 LOCATE_JS = r"""((target, focus, clear, peek) => {
   %s
@@ -295,6 +302,34 @@ LOCATE_JS = r"""((target, focus, clear, peek) => {
   const hit = document.elementFromPoint(x, y);
   return {x: x, y: y, covered: !(hit && (hit === el || el.contains(hit)))};
 })(%s, %s, %s, %s)"""
+GUARD = "__agentDfxSwissGuard"
+"""The bridge's own world's property that ends the guard of a click (`GUARD_JS`, `RELEASE_JS`)."""
+GUARD_JS = r"""((target) => {
+  %s
+  const KEY = %s, GUARD = %s;
+  let el = null;
+  if (/^e[1-9][0-9]{0,5}$/.test(target)) { const refs = window[KEY]; el = refs ? refs.get(target) || null : null; }
+  else { try { el = document.querySelector(target); } catch (error) { el = null; } }
+  if (!el || !el.isConnected) return null;
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const hit = document.elementFromPoint(x, y);
+  const state = {blocked: false};
+  const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  const guard = (event) => { if (event.isTrusted && !(event.target instanceof Node
+      && (event.target === el || el.contains(event.target)))) {
+    event.preventDefault(); event.stopImmediatePropagation(); state.blocked = true; } };
+  if (typeof window[GUARD] === 'function') window[GUARD]();
+  for (const type of types) window.addEventListener(type, guard, true);
+  window[GUARD] = () => { for (const type of types) window.removeEventListener(type, guard, true);
+    delete window[GUARD]; return state.blocked; };
+  return {x: x, y: y, covered: !(hit && (hit === el || el.contains(hit))), page: pagePrint()};
+})(%s)"""
+"""Right before the press of a click (Review 1 pass 13 of #1044 at 251ca05, defect N): the target's middle, whether
+another element is there, and the whole page's fingerprint, read again after the pointer arrived; and a guard on the
+window, in the bridge's own world, that stops every trusted press, release and click whose target is not the element
+or inside it (`preventDefault`, `stopImmediatePropagation`) and notes it - until `RELEASE_JS` ends it."""
+RELEASE_JS = r"""(() => { const done = window[%s]; return typeof done === 'function' ? done() : false; })()"""
+"""End the guard of a click: whether it stopped an event (none when the document changed - it was let through)."""
 WORLD = "agentDfxSwissBridge"
 """The bridge's own world in the tab's page (`Page.createIsolatedWorld`): its reads of the page, its refs and the
 fingerprints run there, out of reach of the page's script (its getters, prototypes and globals)."""
@@ -1258,20 +1293,71 @@ class Operation:
             return COVERED
         return float(found["x"]), float(found["y"])
 
+    def still(self, params: Mapping[str, Any]) -> tuple[float, float] | str:
+        """The target's middle once the layout holds still (Review 1 pass 13 of #1044 at 251ca05, defect N): read
+        again every `STILL_SECONDS` - by the bridge, not by the page's timers, which a background tab slows - until two
+        reads in a row agree; `MOVING` after `HOLD_SECONDS`, or the error of `locate`."""
+        until = time.monotonic() + HOLD_SECONDS
+        last: tuple[float, float] | None = None
+        while True:
+            found = self.locate(params)
+            if isinstance(found, str) or found == last:
+                return found
+            if time.monotonic() > until:
+                return MOVING
+            last = found
+            time.sleep(STILL_SECONDS)
+
     def click(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Press the middle of the target (module docstring): only once its position holds still (`still`), and only
+        when, with the pointer on it, that point still is the target's middle, the element there is the target or in
+        it and the page is the one seen; the press itself is guarded (`GUARD_JS`): an event that reaches another
+        element is stopped and the click answered `COVERED`."""
         snapshot = params.get("snapshot", True) is True
         if self.refused(params):  # an element the session did not see behind that target: never acted on
             return self.failed(REOPENED, True)
-        found = self.locate(params)
+        found = self.still(params)
         if isinstance(found, str):
             return self.failed(found, snapshot)
         x, y = found
-        for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
-            self.step()
-            event = {"type": kind, "x": x, "y": y, "button": "left" if kind != "mouseMoved" else "none"}
-            self.browser.call("Input.dispatchMouseEvent", {**event, "clickCount": 1}, self.session)
+        self.step()
+        moved = {"type": "mouseMoved", "x": x, "y": y, "button": "none", "clickCount": 1}
+        self.browser.call("Input.dispatchMouseEvent", moved, self.session)
+        refusal: str | None = None
+        try:
+            target = json.dumps(params["target"])
+            refusal = self.unsafe(self.value(GUARD_JS % (PRINT_JS, json.dumps(REFS), json.dumps(GUARD), target)), x, y)
+            for kind in () if refusal is not None else ("mousePressed", "mouseReleased"):
+                self.step()
+                pressed = {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}
+                self.browser.call("Input.dispatchMouseEvent", pressed, self.session)
+        finally:
+            blocked = self.release()
+        if refusal is None and blocked:
+            refusal = COVERED
+        if refusal is not None:
+            return self.failed(refusal, snapshot)
         time.sleep(SETTLE_SECONDS)
         return self.page(snapshot)
+
+    def unsafe(self, found: Any, x: float, y: float) -> str | None:
+        """Why the press must not happen, read right before it (`GUARD_JS`): another element at the point
+        (`COVERED`), the target moved (`MOVING`), or after a reopen a page other than the one seen (`REOPENED`)."""
+        if not isinstance(found, dict) or found.get("covered") is not False:
+            return COVERED
+        if (found.get("x"), found.get("y")) != (x, y):
+            return MOVING
+        if self.reopened and (self.seen is None or found.get("page") != self.seen.page):
+            return REOPENED
+        return None
+
+    def release(self) -> bool:
+        """End the guard of a click (`RELEASE_JS`): whether it stopped an event; one whose end cannot be read counts as
+        stopped."""
+        try:
+            return self.value(RELEASE_JS % json.dumps(GUARD)) is not False
+        except (ProtocolError, Unavailable):
+            return True
 
     def type(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
@@ -1459,6 +1545,13 @@ J, and pass 11 at 9017e52, defect K)."""
 COVERED = "another element covers the target where it would be clicked: take a new snapshot"
 """The error of a `click` whose point (the middle of the target) belongs to another element - an overlay
 (`document.elementFromPoint` in the bridge's own world; Review 1 pass 12 of #1044 at 7933110)."""
+MOVING = "the target did not hold still: take a new snapshot"
+"""The error of a `click` whose target kept moving for `HOLD_SECONDS`, or moved after the pointer arrived (Review 1
+pass 13 of #1044 at 251ca05, defect N)."""
+STILL_SECONDS = 0.1
+"""The time between two reads of a target's position before a click: two alike in a row, and it holds still."""
+HOLD_SECONDS = 1.5
+"""How long a click waits for its target to hold still before it is refused (`MOVING`)."""
 REOPENED = "the page was opened again; text typed earlier is gone: take a new snapshot"
 """The error of a `click` or `type` after a reopen whose page does not read as the session last saw it; the answer
 carries the reopened page's snapshot, so the session has read it again."""
