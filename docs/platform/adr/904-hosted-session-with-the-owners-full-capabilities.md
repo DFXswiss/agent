@@ -251,12 +251,16 @@ that lists the row, or the question the row names); **no** – not possible, wit
   name that resolves to one (also a redirect, a `location` set by `evaluate` or a `fetch`); a response that arrives from
   this computer all the same (a name the browser resolved otherwise) or a WebSocket to it ends the operation and closes
   the tab - such a request may have reached the service once. A tab found at such an address is closed before the next
-  operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). After every operation the tab
-  is frozen, so no timer, request or delayed popup of its page runs until the next operation - the freeze holds the
-  page's script, not what the browser already does for it, so the end of an operation first settles the tab: every
-  further document request of it and its frames is failed, its peer connections and media streams are closed, the page
-  is frozen and its loading stopped, and the bridge waits until every navigation it let through was answered under its
-  checks or ended, else it closes the tab (Review 2 of #1044, defect 1); no camera, microphone or screen capture starts
+  operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). Nothing of a page outlives
+  an operation - a frozen page would wake when the owner shows the tab, outside every check (Review 1 pass 9 of #1044,
+  defect I): the end of an operation settles the tab - every further document request of it and its frames is failed,
+  its peer connections and media streams are closed, the address of its page is kept in the bridge's memory and the
+  tab is sent to the bridge's empty page (no script, the same worker policy), frozen and its loading stopped, and the
+  bridge waits until every navigation it let through was answered under its checks or ended, else it closes the tab
+  (Review 2 of #1044, defect 1); the next operation that is no `navigate` opens the kept address again under every
+  check and takes its snapshot again (its refs name the same elements of a page that renders the same) - the cost:
+  what a page held only in itself (text typed but not sent, the scroll position, a page that answered a form) is gone
+  between operations, the sign-ins stay; no camera, microphone or screen capture starts
   in the tab (every document gets a permissions policy denying them, defect 2); the tab saves no file - an attachment
   or a document the browser would not show is failed at its response, any other download of the tab cancelled as it
   begins (defect 3); the tab opens no window
@@ -273,12 +277,11 @@ that lists the row, or the question the row names); **no** – not possible, wit
   connects again at once and closes its tab and popups before anything else; `host off` and the
   bridge's start and end close the tab and its popups,
   `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy (Review 1 of #1044 at
-  c68142f and its passes 2 to 5, Review 2 at 2eb6f0d). The script of `host.applescript`, the expression of `evaluate`, the typed text and
+  c68142f and its passes 2 to 9, Review 2 at 2eb6f0d). The script of `host.applescript`, the expression of `evaluate`, the typed text and
   the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
   decision of 2026-12-12). Residual, accepted with this section: the tab has the owner's
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
-  reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate; code an earlier
-  operation started in the tab resumes while a later operation runs (its popups are closed with that operation); a
+  reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate; a
   site that needs a worker does not work in the bridge's tab; a service worker registration of the owner's that
   appears in another tab during an operation for a site the tab loaded is unregistered as well (the site registers it
   again on its next visit); after a lost connection, a document or popup the browser let go of may start in the moment

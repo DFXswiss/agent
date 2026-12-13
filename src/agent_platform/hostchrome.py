@@ -50,16 +50,21 @@ attached paused before its first request (`POPUPS`), and one the tab or one of i
 owner's and runs on untouched (attached only for that look). Between operations the tab is frozen and opens nothing;
 a popup left from earlier (`openerId`, `popups`) is closed before and after each operation and with the tab.
 
-**Nothing runs between operations (pass 2 at eb18f64, defect A; Review 2 at 2eb6f0d, defects 1 and 2).** After every
-operation the tab is frozen (`Page.setWebLifecycleState`, which holds after the connection ends): no timer, request or
-delayed popup of its page runs until the next operation wakes it - code an earlier operation started resumes only while
-a later operation, confirmed by the owner, runs, and its popups are closed with that operation. The freeze holds the
-page's script, not what the browser already does for it, so the end of an operation first settles the tab (`_settle`):
-from then on every document request of the tab and its frames is failed, the page's peer connections and media
-streams are closed (`PEERS_JS`, best effort), the page is frozen and its loading stopped, and the bridge waits until
-every navigation it let through was answered under its checks or ended; a tab it cannot show settled within
-`END_SECONDS` is closed. No camera, microphone or screen capture starts in the tab at all (`NO_CAPTURE`). `host off`
-and the bridge's start and end close the tab and its popups (`close_all`).
+**Nothing of the page outlives an operation (pass 2 at eb18f64, defect A; Review 2 at 2eb6f0d, defects 1 and 2;
+pass 9 at 866ff36, defect I).** A frozen page wakes when the owner shows its tab, outside every check, so no page of a
+site is left in the tab between operations. The end of an operation settles the tab (`_settle`): from then on every
+document request of the tab and its frames is failed, the page's peer connections and media streams are closed
+(`PEERS_JS`, best effort), the address of its main frame is kept in memory (`KEPT`, from its navigation history) and
+the tab is sent to `BLANK` (no script, `NO_WORKERS`), then frozen (`Page.setWebLifecycleState`, which holds after the
+connection ends) and its loading stopped, and the bridge waits until every navigation it let through was answered
+under its checks or ended; a tab it cannot show settled within `END_SECONDS`, or that does not open `BLANK`, is
+closed. The next operation that is no `navigate` first opens the kept address again (`operate`, as `navigate`, under
+every check) and takes its snapshot again, so a ref of the last snapshot names the same element of a page that renders
+the same. The cost: what a page held only in itself - text typed but not sent, the scroll position, a page that
+was the answer to a form - is gone between operations (the address is opened again with `GET`); the sign-ins stay (they
+are the profile's). The kept address lives only in the bridge's memory: after a restart of the bridge (which closes
+the tab anyway) a new tab starts empty. No camera, microphone or screen capture starts in the tab at all
+(`NO_CAPTURE`). `host off` and the bridge's start and end close the tab and its popups (`close_all`).
 
 **No downloads (Review 2 at 2eb6f0d, defect 3).** The tab never writes a file: a document that is an attachment or of a
 type the browser does not show (`_download`, `_binary`) is failed at its response, and any other download of a frame of
@@ -1227,7 +1232,13 @@ def operate(
     stopped, session = False, None
     try:
         session = tab(browser, home)
-        return ACTIONS[op_type](Operation(browser, session, watch), params)
+        operation = Operation(browser, session, watch)
+        kept = KEPT.pop(str(_read_tab(home)), None)
+        if kept is not None and op_type != "host.browser.navigate":
+            # the tab shows `BLANK` between operations (`_settle`): its page is opened again, under the checks, and
+            # its snapshot taken again, so the refs of the last snapshot name the same elements again
+            operation.navigate({"url": kept})
+        return ACTIONS[op_type](operation, params)
     except ProtocolError:
         raise Unavailable("failed") from None
     except Stopped:
@@ -1278,24 +1289,52 @@ def _sweep(browser: Browser, session: str) -> None:
             browser.call("ServiceWorker.unregister", {"scopeURL": scope}, session)
 
 
-def _settle(browser: Browser, session: str) -> bool:
-    """The end of an operation (Review 2 of #1044 at 2eb6f0d, defect 1): no navigation of the tab or its frames may
-    commit after the bridge lets go, without `NO_WORKERS` and its checks. From now on every document request is failed
-    (`Browser.closing`); the page's peer connections and media are closed (`CLOSE_PEERS_JS`); the page is frozen, so
-    its script starts no navigation any more; its loading is stopped (`Page.stopLoading`); and the bridge waits until
-    every document request it let through was answered at its response (and failed there) or ended, and no new one came
-    for `QUIET_SECONDS`. True when the tab was shown settled within `END_SECONDS`; False - the tab is to be closed -
-    otherwise, also when the browser refused or did not answer a step."""
+KEPT: dict[str, str] = {}
+"""The address each bridge tab showed when its last operation ended (by target ID; `_settle`), reopened by the next
+operation that is no `navigate` (`operate`): between operations the tab shows `BLANK`. Only in this process's memory."""
+
+
+def _keep(browser: Browser, session: str, target: str) -> None:
+    """Keep the address the tab's main frame shows (its navigation history, no script of the page): a web address
+    only."""
+    KEPT.pop(target, None)
+    history = browser.call("Page.getNavigationHistory", None, session)
+    entries, index = history.get("entries"), history.get("currentIndex")
+    if isinstance(entries, list) and isinstance(index, int) and 0 <= index < len(entries):
+        entry = entries[index]
+        url = str(entry.get("url", "")) if isinstance(entry, dict) else ""
+        if URL_RE.fullmatch(url):
+            KEPT[target] = url
+
+
+def _settle(browser: Browser, session: str, target: str) -> bool:
+    """The end of an operation (Review 2 of #1044 at 2eb6f0d, defect 1; Review 1 pass 9 at 866ff36, defect I): no
+    navigation of the tab or its frames may commit after the bridge lets go, without `NO_WORKERS` and its checks, and no
+    code of the page may outlive the operation - a frozen page wakes when the owner shows the tab. From now on every
+    document request is failed (`Browser.closing`); the page's peer connections and media are closed
+    (`CLOSE_PEERS_JS`); its address is kept (`_keep`) and the tab is sent to `BLANK`, so no page of a site is left in
+    it; the tab is frozen and its loading stopped (`Page.stopLoading`); and the bridge waits until every document
+    request it let through was answered at its response (and failed there) or ended, and no new one came for
+    `QUIET_SECONDS`. True when the tab was shown settled within `END_SECONDS`; False - the tab is to be closed -
+    otherwise, also when the browser refused or did not answer a step or `BLANK` did not open."""
     browser.closing = True
     try:
         for each in [session, *browser.sessions]:
             with contextlib.suppress(ProtocolError):  # best effort: a frame gone meanwhile has nothing to close
                 browser.call("Runtime.evaluate", {"expression": CLOSE_PEERS_JS}, each)
+        _keep(browser, session, target)
+        started = time.monotonic()
+        until = started + END_SECONDS
+        browser.events.clear()
+        if browser.call("Page.navigate", {"url": BLANK}, session).get("errorText"):
+            return False
+        while LOADED not in browser.events:  # `BLANK` is in place (its own page, a process of its own) only then
+            if time.monotonic() > until:
+                return False
+            browser.pump()
         browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
         browser.call("Page.stopLoading", None, session)
-        started = time.monotonic()
         browser.last_document = max(browser.last_document, started)
-        until = started + END_SECONDS
         while browser.pending or time.monotonic() - browser.last_document < QUIET_SECONDS:
             if time.monotonic() > until:
                 return False
@@ -1318,11 +1357,13 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
     target = _read_tab(home)
     browser.watch, browser.violation = None, None
     browser.deadline = time.monotonic() + CLOSE_SECONDS
-    if not tab_too and session is not None and target is not None and not _settle(browser, session):
+    if not tab_too and session is not None and target is not None and not _settle(browser, session, target):
         tab_too = True  # a navigation that may commit after the bridge let go: the tab is closed instead
     if tab_too:
         with contextlib.suppress(OSError):
             (home.path / TAB_FILE).unlink()
+        if target is not None:
+            KEPT.pop(target, None)
     with contextlib.suppress(Unavailable):
         if target is None:
             return

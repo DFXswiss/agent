@@ -80,6 +80,12 @@ class FakeChrome:
         self.evaluated: Json = {"result": {"type": "number", "value": 3}}
         self.snapshot: Any = {"text": '- link "More" [ref=e1]', "truncated": False}
         self.navigated: Json = {"frameId": "F"}
+        self.blanked: Json = {"frameId": "F"}
+        """The answer to the bridge's navigation to `BLANK` at the end of an operation."""
+        self.blank_loads = True
+        """Whether `BLANK` loads (its `Page.loadEventFired` follows the answer)."""
+        self.history: Any = {}
+        """The answer of `Page.getNavigationHistory` (the address the bridge keeps)."""
         self.images: list[str] = ["iVBORw0KGgo="]
         self.errors: dict[str, Json] = {}
         self.hang: set[str] = set()
@@ -133,6 +139,13 @@ class FakeChrome:
             connection.send(json.dumps({"id": -1, "result": {}}))  # the answer to a call the bridge never made
             if method in self.errors:
                 connection.send(json.dumps({"id": call["id"], "error": self.errors[method]}))
+                continue
+            if method == "Page.navigate" and call.get("params", {}).get("url") == hostchrome.BLANK:
+                # the bridge's empty page at the end of an operation: no request, no event of a site
+                connection.send(json.dumps({"id": call["id"], "result": self.blanked}))
+                if self.blank_loads:
+                    loaded = {"method": hostchrome.LOADED, "params": {}, "sessionId": call.get("sessionId")}
+                    connection.send(json.dumps(loaded))
                 continue
             if method == "Page.navigate":
                 for number, url in enumerate(self.paused):
@@ -189,6 +202,7 @@ class FakeChrome:
             "Runtime.evaluate": lambda: self.evaluate(params["expression"]),
             "Input.insertText": lambda: [],  # an answer that is no object counts as empty
             "Fetch.takeResponseBodyAsStream": self.take,
+            "Page.getNavigationHistory": lambda: self.history,
             "IO.read": lambda: self.read(str(params["handle"]), int(params["size"])),
         }
         return answers.get(method, dict)()
@@ -234,6 +248,7 @@ def chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeChr
     monkeypatch.setattr(hostchrome, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(hostchrome, "QUIET_SECONDS", 0.0)
     monkeypatch.setattr(hostchrome, "END_SECONDS", 0.3)
+    monkeypatch.setattr(hostchrome, "KEPT", {})
     monkeypatch.setattr(hostchrome, "STEP", 0.0)
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     yield found
@@ -650,7 +665,7 @@ def test_the_endpoints_port_is_refused_on_any_host_and_the_browser_fails_such_re
     url = f"http://devtools.example:{chrome.port}/json/list"
     found = operate(home, user_home, "host.browser.navigate", {"url": url, "snapshot": False})
     assert (found["ok"], found["error"]) == (False, hostchrome.REFUSED_ADDRESS)
-    assert "Page.navigate" not in chrome.methods()
+    assert _navigated(chrome) == [hostchrome.BLANK]  # only the bridge's empty page at the end
     enabled = next(call for call in chrome.calls if call["method"] == "Fetch.enable")
     assert (enabled["params"], enabled["sessionId"]) == ({"patterns": hostchrome.PATTERNS}, "S-T1")
     # every request is paused: the bridge fails those that reach this computer (the endpoint's port on any host, a
@@ -1371,6 +1386,7 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
     )
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", pages.server_address[1])}), raising=False)
+    monkeypatch.setattr(hostchrome, "KEPT", {}, raising=False)
     try:
         until = time.monotonic() + 30
         while not (user_home / hostchrome.ACTIVE_PORT).exists():
@@ -1407,8 +1423,10 @@ def test_the_real_chrome_is_driven_through_its_developer_protocol(
     assert '- text: "Some text"' in snapshot
     typed = operate(home, user_home, "host.browser.type", {"target": "e2", "text": "new"})
     assert '[value="new"]' in typed["snapshot"]
+    # between operations the tab shows `BLANK` (Review 1 pass 9, defect I): the next operation opens the page again,
+    # its refs name the same elements, and text typed but not sent is gone (the stated cost)
     clicked = operate(home, user_home, "host.browser.click", {"target": _ref(typed["snapshot"], '- button "Go"')})
-    assert clicked["title"] == "Clicked new"
+    assert clicked["title"] == "Clicked old"
     name = _ref(clicked["snapshot"], '- textbox "Name"')
     submitted = operate(home, user_home, "host.browser.type", {"target": name, "text": "Ada", "submit": True})
     assert submitted["title"] == "Submitted Ada"
@@ -1425,7 +1443,7 @@ def test_the_real_chrome_is_driven_through_its_developer_protocol(
     # one tab of its own, kept across the operations; the tab Chromium opened stays as it was
     stored = json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"]
     again = operate(home, user_home, "host.browser.snapshot", {})
-    assert again["title"] == "Submitted Ada"
+    assert (again["url"], again["title"]) == (real_chrome, "Start")  # the kept address, opened again
     assert json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"] == stored
 
 
@@ -1438,6 +1456,50 @@ def _pages(user_home: Path) -> set[str]:
     port = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[0]
     listed = httpx.get(f"http://127.0.0.1:{port}/json/list", timeout=5.0).json()
     return {str(page["id"]) for page in listed if page.get("type") == "page"}
+
+
+def _activate(user_home: Path, target: str) -> None:
+    """What the owner's switch to a tab does: `Target.activateTarget` through the browser's developer endpoint."""
+    port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+        owner.send(json.dumps({"id": 1, "method": "Target.activateTarget", "params": {"targetId": target}}))
+        owner.recv(timeout=5.0)
+
+
+def test_showing_the_bridges_tab_between_operations_or_after_off_wakes_nothing_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 1 pass 9 of #1044 at 866ff36, defect I, in real headless Chromium: a timer an operation planted was
+    frozen, but `Target.activateTarget` on the bridge's tab - what the owner's switch to it does - woke it: at 866ff36
+    its requests ran again, also to the owner's local service, outside every check. Now no page of a site is left in the
+    tab between operations (`BLANK`): showing it wakes nothing, between operations and after `host off`; the next
+    operation works on the kept address."""
+    port4, _ = service
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
+    planting = (
+        "setInterval(() => { fetch('/tick?' + Date.now());"
+        f" fetch('http://127.0.0.1:{port4}/woken').catch(() => null); }}, 100); 1"
+    )
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": planting, "snapshot": False})["ok"] is True
+    time.sleep(0.5)
+    _Pages.ticks.clear()
+    _Service.hits.clear()
+    _activate(user_home, target)
+    time.sleep(2.0)
+    assert (len(_Pages.ticks), _Service.hits) == (0, [])
+    # the next operation works on the kept address
+    page = operate(home, user_home, "host.browser.snapshot", {})
+    assert (page["url"], page["title"]) == (real_chrome, "Start")
+    assert '- heading "Bridge test" [level=1]' in page["snapshot"]
+    # after `host off` nothing of it is left to show
+    operate(home, user_home, "host.browser.evaluate", {"expression": planting, "snapshot": False})
+    assert hostchrome.close_all(home, {}, user_home) is True
+    _Pages.ticks.clear()
+    for page_id in _pages(user_home):
+        _activate(user_home, page_id)
+    time.sleep(2.0)
+    assert (len(_Pages.ticks), _Service.hits) == (0, [])
 
 
 def _stopped_ticking() -> bool:
@@ -2002,6 +2064,61 @@ def test_the_end_of_an_operation_settles_the_tabs_navigations_or_closes_the_tab(
     assert not (home.path / hostchrome.TAB_FILE).exists()
 
 
+def _navigated(chrome: FakeChrome) -> list[str]:
+    return [str(call["params"]["url"]) for call in chrome.calls if call["method"] == "Page.navigate"]
+
+
+def test_the_tab_shows_blank_between_operations_and_the_next_operation_opens_its_address_again(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 9 of #1044 at 866ff36, defect I: at the end of every operation the address of the tab's main frame
+    (its navigation history) is kept in memory and the tab is sent to `BLANK` before it is frozen; the next operation
+    that is no `navigate` opens the kept address again first; a `BLANK` that does not open closes the tab."""
+    chrome.history = {"currentIndex": 1, "entries": [{"url": "https://a.example/"}, {"url": "https://example.com/x"}]}
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _navigated(chrome) == [hostchrome.BLANK]
+    blanked = chrome.calls.index(next(call for call in chrome.calls if call["method"] == "Page.navigate"))
+    freezing = [index for index, call in enumerate(chrome.calls) if call["params"].get("state") == "frozen"]
+    assert blanked < freezing[0]
+    assert hostchrome.KEPT == {"T1": "https://example.com/x"}
+    # the next snapshot opens it again before it reads the page; a page without a web address is not kept
+    chrome.calls.clear()
+    chrome.history = {"currentIndex": 0, "entries": [{"url": hostchrome.BLANK}]}
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _navigated(chrome) == ["https://example.com/x", hostchrome.BLANK]
+    reopened = chrome.methods().index("Page.navigate")
+    assert reopened < next(
+        i for i, call in enumerate(chrome.calls) if call["params"].get("expression") == hostchrome.PAGE_JS
+    )
+    assert hostchrome.KEPT == {}
+    # a navigate opens its own address, not the kept one
+    chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/y"}]}
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.navigate", {"url": "https://other.example/"})
+    assert _navigated(chrome) == ["https://other.example/", hostchrome.BLANK]
+    # odd histories keep nothing
+    for odd in ({"currentIndex": 3, "entries": []}, {"currentIndex": 0, "entries": ["odd"]}, {"entries": "odd"}):
+        chrome.history = odd
+        operate(home, user_home, "host.browser.snapshot", {})
+        assert hostchrome.KEPT == {}
+    # a `BLANK` that does not open: the tab is closed and its address forgotten
+    chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/z"}]}
+    chrome.blanked = {"frameId": "F", "errorText": "net::ERR_ABORTED"}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
+    assert hostchrome.KEPT == {}
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+    # one that does not load within `END_SECONDS`: closed as well
+    chrome.blanked, chrome.blank_loads = {"frameId": "F"}, False
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert len(_sent(chrome, "Target.closeTarget")) == 1
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+
+
 def test_a_download_of_the_tab_is_failed_or_cancelled_and_the_owners_go_on(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
@@ -2364,10 +2481,12 @@ def test_no_window_the_real_tab_opens_runs_anything(home: Home, user_home: Path,
     assert _registrations(home, user_home) == "0"
 
 
-def _nothing_leaked() -> None:
-    """After `LATE_SECONDS` and more: the late cross-site page and its workers never ran, the service got nothing."""
+def _nothing_leaked(*, loaded: bool = False) -> None:
+    """After `LATE_SECONDS` and more: the late cross-site page's workers never ran and the service got nothing; the page
+    itself never ran either, unless it was `loaded` under the checks by an operation (its own request only)."""
     time.sleep(LATE_SECONDS + 2.0)
-    assert _Pages.worker_ticks == [], _Pages.worker_ticks
+    ran = [path for path in _Pages.worker_ticks if not (loaded and path == "/worker-tick/leaky-ran")]
+    assert ran == [], _Pages.worker_ticks
     assert _Service.hits == [], _Service.hits
 
 
@@ -2400,10 +2519,11 @@ def test_a_late_navigation_of_a_frame_never_commits_after_the_operation_in_the_r
     navigate = {"url": framing, "snapshot": False, "wait_until": "domcontentloaded"}
     assert operate(home, user_home, "host.browser.navigate", navigate)["title"] == "framing"
     _nothing_leaked()
-    # the next operation wakes the page: at 2eb6f0d the frame had committed without the policy while the tab was
-    # frozen, and its workers started now; here it never committed
+    # the next operation: at 2eb6f0d it woke the page, whose frame had committed without the policy while the tab was
+    # frozen, and its workers started; here it opens the page again under the checks - the frame's own request may
+    # run then, its workers never
     operate(home, user_home, "host.browser.snapshot", {})
-    _nothing_leaked()
+    _nothing_leaked(loaded=True)
     # the tab still serves the next operation (or a new one was opened)
     assert operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})["ok"] is True
 
@@ -2429,13 +2549,15 @@ def test_the_peer_connections_of_the_page_are_closed_at_the_end_of_an_operation_
     home: Home, user_home: Path, real_chrome: str
 ) -> None:
     """Review 2 of #1044 at 2eb6f0d, defect 2: a peer connection the page made (here two, one with a data channel) is
-    closed at the end of the operation (`PEERS_JS`, `CLOSE_PEERS_JS`), so it sends nothing while the tab is frozen."""
+    closed at the end of the operation (`PEERS_JS`, `CLOSE_PEERS_JS`; at 2eb6f0d they were still `stable,stable` in
+    the next operation), and since Review 1 pass 9 (defect I) the page itself is gone between operations: the next
+    operation finds a fresh page without them."""
     operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
     peers = "window.peers = [new RTCPeerConnection(), new RTCPeerConnection()]; peers[0].createDataChannel('x'); 1"
     assert operate(home, user_home, "host.browser.evaluate", {"expression": peers, "snapshot": False})["ok"] is True
-    states = "window.peers.map((peer) => peer.signalingState).join(',')"
+    states = "window.peers ? window.peers.map((peer) => peer.signalingState).join(',') : 'gone'"
     found = operate(home, user_home, "host.browser.evaluate", {"expression": states, "snapshot": False})
-    assert found["value"] == '"closed,closed"'
+    assert found["value"] in ('"closed,closed"', '"gone"')
 
 
 def test_the_real_tab_never_saves_a_file(home: Home, user_home: Path, real_chrome: str) -> None:
