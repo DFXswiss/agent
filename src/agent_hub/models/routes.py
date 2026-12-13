@@ -11,7 +11,8 @@
   chooses the task's model or clears it (null: the owner's default); `agent_hub.models.choice.set_task_model`. Answer
   `{}`.
 - `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`, ADR-641 section 4):
-  `agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window.
+  `agent_hub.models.choice.org_models` with the hub's model catalog, the verified platform log and the online window;
+  while the feature `multi_agent` is on also with the families of every model and the relayed families' models.
 
 Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a known task without the right: `403`).
 """
@@ -25,6 +26,7 @@ from uuid import UUID
 from agent_hub.attention import store as attention
 from agent_hub.auth.fields import Empty, ModelId, Strict
 from agent_hub.db.pool import transaction
+from agent_hub.features import MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models import access, choice, occasions
@@ -150,6 +152,8 @@ def models(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
             window=context.config.device_online_seconds,
             platform=platform,
             catalog=context.config.model_catalog,
+            families=context.config.features.enabled(MULTI_AGENT),
+            root_key=context.config.platform_root_key,
         )
 
 

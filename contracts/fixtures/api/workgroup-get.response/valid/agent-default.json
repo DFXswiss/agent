@@ -1,0 +1,58 @@
+{
+  "wg_id": "01930002-0000-7000-8000-000000000002",
+  "org_id": "01930001-0000-7000-8000-000000000001",
+  "is_default": true,
+  "epoch": 1,
+  "devices": [
+    {
+      "device_id": "01930014-0000-7000-8000-000000000014",
+      "kind": "platform",
+      "online": true,
+      "capacity": {
+        "vm_memory_budget_mib": 65536,
+        "vm_memory_used_mib": 8192,
+        "vm_slots_total": 8,
+        "vm_slots_free": 6,
+        "pool_ready": 2
+      },
+      "capacity_low": false,
+      "capacity_reasons": [],
+      "memory_use": {
+        "used_mib": 8192,
+        "budget_mib": 65536,
+        "share": 0.125,
+        "short": false,
+        "low_below_mib": 6553.6
+      },
+      "load": null,
+      "session_limit": null
+    }
+  ],
+  "members": [
+    {
+      "user_id": "0193000a-0000-7000-8000-00000000000a",
+      "access": "write"
+    }
+  ],
+  "placement": null,
+  "effective_placement": null,
+  "default_stale": false,
+  "agent_default": {
+    "agent_program": "claude-code",
+    "provider_family": null,
+    "access_kind": null,
+    "model_id": null,
+    "set_by": null,
+    "set_at": null
+  },
+  "agent_combinations": [
+    {
+      "agent_program": "claude-code",
+      "provider_family": "claude",
+      "access_kind": "subscription",
+      "runtime_feature": null,
+      "relayed": false,
+      "held": null
+    }
+  ]
+}

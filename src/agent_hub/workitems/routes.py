@@ -1,4 +1,4 @@
-"""Routes of the issue types area (03-api.md section 4.6.8; ADR-906 section 2, work package WM-03). Every route
+"""Routes of the issue types area (03-api.md section 4.6.9; ADR-906 section 2, work package WM-03). Every route
 belongs to the feature `work_management`: while it is off in the hub's environment the app is built without them
 (`agent_hub.http.routing.served_routes`).
 

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/model.check.response.json",
+  "title": "device response body model.check",
+  "description": "Plaintext body of the central executor's response to model.check (one final response; ADR-1027): done with valid when the provider listed its models with the record (false when the provider refused the key or login), failed with credential_missing without a record of the kind. Never contains a secret.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "valid": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "step",
+        "valid"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

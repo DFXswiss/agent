@@ -302,7 +302,7 @@ a key included (the shared part that names a task and the key link in sealed tex
 of the task page by WM-08, the pages by WM-08, WM-18 and WM-19): routes and their fields, rights per route, audit and
 read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and options, tests.
 
-**Built by WM-03** (amendment of this section; the contract is 03-api.md §4.6.8, the tables 02-data-model.md §2.4.7,
+**Built by WM-03** (amendment of this section; the contract is 03-api.md §4.6.9, the tables 02-data-model.md §2.4.7,
 the contract changes `contracts/changes/WM-03.md`).
 
 - **Types.** A task's type is `task.issue_type`: `epic`, `story`, `task` (the column's default, so every existing task

@@ -109,6 +109,8 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "orchestrator_unavailable": (409,),
     "subscription_duplicate_account": (409,),
     "conflict": (409,),
+    "combination_fixed": (409,),
+    "combination_unavailable": (409,),
 }
 
 # The detail keys of `contracts/common.json#/$defs/error` (closed).

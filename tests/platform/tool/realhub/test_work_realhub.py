@@ -75,6 +75,7 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
     ada, org, wg, task = setup(real)
     # the real hub is a local one: work management is on (`features.json`)
     assert real.harness.config.features.enabled("work_management")
+    assert real.harness.config.features.enabled("multi_agent")
     account = Account.open(Home.from_env(ada.tool.env))
     try:
         # the agent's signed request reaches the anonymous route, and the signed client verified the answer

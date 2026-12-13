@@ -162,7 +162,14 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
     def work(connection: Any) -> tuple[store.Created, list[Notification]]:
         sender = actor(principal)  # the user's own-identity agent signs as itself (ADR-082)
         created = store.create_request(
-            connection, user, body.envelope, now, org_id=org, sender=UUID(sender.id), slot=slot
+            connection,
+            user,
+            body.envelope,
+            now,
+            org_id=org,
+            sender=UUID(sender.id),
+            slot=slot,
+            root_key=context.config.platform_root_key,
         )
         if created.replayed:
             return created, []
@@ -191,13 +198,17 @@ async def get_request(context: Context, principal: CurrentPrincipal, id: str) ->
 @router.get("/v1/device/requests/{id}", auth="device", right="device_addressed", read_resource="device.request")
 async def get_device_request(context: Context, principal: ActiveDevice, id: str) -> dict[str, Any]:
     device, request_id, now = device_id(principal), _path_id(id), context.clock()
-    return await _in_transaction(context, lambda c: store.device_fetch(c, device, request_id, now))
+    root = context.config.platform_root_key
+    return await _in_transaction(context, lambda c: store.device_fetch(c, device, request_id, now, root_key=root))
 
 
 @router.post("/v1/device/requests/{id}/responses", auth="device", right="device_addressed")
 async def post_response(context: Context, principal: ActiveDevice, id: str, body: EnvelopeBody) -> dict[str, Any]:
     device, request_id, now = device_id(principal), _path_id(id), context.clock()
-    responded = await _in_transaction(context, lambda c: store.add_response(c, device, request_id, body.envelope, now))
+    root = context.config.platform_root_key
+    responded = await _in_transaction(
+        context, lambda c: store.add_response(c, device, request_id, body.envelope, now, root_key=root)
+    )
     if responded.stored:
         data = {"request_id": str(request_id), "seq": responded.seq}
         publish(Audience("user", responded.user_id), "device_response", data)

@@ -451,6 +451,8 @@ def test_without_an_order_a_session_gets_no_access(store_dsn: str, tmp_path: Pat
         for reason, expected in (
             ("model_access_unavailable", access.UNAVAILABLE),
             ("model_quota_exhausted", access.QUOTA),
+            # ADR-1027: the task's pinned combination cannot run; the runner tries nothing else
+            ("combination_unavailable", ordered.COMBINATION_UNAVAILABLE),
             ("something_else", access.UNAVAILABLE),
             (None, access.UNAVAILABLE),
         ):

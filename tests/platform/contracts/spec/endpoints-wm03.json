@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by WM-03 (ADR-906 section 2): the built-in and own issue types of an organization, the types a topic offers, the start of a topic's keys and the resolution of a key to its task (03-api.md section 4.6.8). Reading needs org:member, configuring org:admin. Every route belongs to the feature work_management.",
+  "description": "Endpoints added by WM-03 (ADR-906 section 2): the built-in and own issue types of an organization, the types a topic offers, the start of a topic's keys and the resolution of a key to its task (03-api.md section 4.6.9). Reading needs org:member, configuring org:admin. Every route belongs to the feature work_management.",
   "rights": [
     "org:member",
     "org:admin"

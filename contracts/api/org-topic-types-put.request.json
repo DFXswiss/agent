@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-topic-types-put.request.json",
   "title": "PUT /v1/orgs/{org}/topics/{topic}/types request",
-  "description": "Body of PUT /v1/orgs/{org}/topics/{topic}/types (03-api.md section 4.6.8, ADR-906 section 2): the full list of the types the topic offers, in its order: each built-in code or own type once, every stored entry named, a type taken out of the offer by hidden true; at least one not hidden.",
+  "description": "Body of PUT /v1/orgs/{org}/topics/{topic}/types (03-api.md section 4.6.9, ADR-906 section 2): the full list of the types the topic offers, in its order: each built-in code or own type once, every stored entry named, a type taken out of the offer by hidden true; at least one not hidden.",
   "type": "object",
   "properties": {
     "types": {

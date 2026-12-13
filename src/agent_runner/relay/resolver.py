@@ -13,6 +13,8 @@
   replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
   secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
+- ADR-1027 (`program_families`): `own` `api_key` of the families `openai` and `google` - the owner's record sealed
+  only to the central executors (`central_models.records`), its provider's base as the upstream.
 
 Every failure is a reason of `access_refused` (`model.orders`): `missing`, `unreadable`, `record_invalid`,
 `sealed_use`, `token_expired`, `order_invalid`. Nothing here chooses another access.
@@ -29,7 +31,7 @@ from agent_runner.model import orders, provision
 from agent_runner.model.access import upstream_anthropic
 from agent_runner.orgs.db import session as store_session
 from agent_runner.relay import book as books
-from agent_runner.relay import families
+from agent_runner.relay import families, program_families
 
 DEFAULT_UPSTREAM_OPENROUTER = "https://openrouter.ai/api"
 
@@ -68,7 +70,8 @@ class ExecutorResolver:
         if injection.upstream == "MODEL_UPSTREAM_OPENROUTER":
             value = getattr(config, "model_upstream_openrouter", None)
             return value if isinstance(value, str) else DEFAULT_UPSTREAM_OPENROUTER
-        return None
+        # the families of ADR-1027 (`program_families`): the provider's base, else None
+        return program_families.upstream(self.context, injection.upstream)
 
     async def secret(self, listed: books.Listed, injection: families.Injection) -> families.Secret | str:
         access = listed.access or {}
@@ -76,6 +79,8 @@ class ExecutorResolver:
         if injection.credential_kind == "platform_model_key":
             key = self.platform_key()
             return orders.UNREADABLE if key is None else families.Secret(key)
+        if injection.credential_kind in program_families.KINDS:
+            return await self._central(listed, injection, source)
         if source == "own":
             return await self._own(listed.owner_id, injection.credential_kind)
         if source == "shared" and injection.credential_kind == "claude_subscription":
@@ -84,6 +89,16 @@ class ExecutorResolver:
         if source == "file" and injection.credential_kind == "claude_subscription":
             return orders.ABSENT
         return orders.ORDER_INVALID
+
+    async def _central(
+        self, listed: books.Listed, injection: families.Injection, source: object
+    ) -> families.Secret | str:
+        """ADR-1027: the owner's record sealed only to the central executors (`program_families.secret`), never the
+        runner's credential cache; only an `own` order names it."""
+        if source != "own":
+            return orders.ORDER_INVALID
+        found = await program_families.secret(self.context, listed.owner_id, injection.credential_kind)
+        return found if isinstance(found, str) else families.Secret(*found)
 
     async def _own(self, owner: str, kind: str) -> families.Secret | str:
         try:

@@ -103,7 +103,19 @@
     },
     "model_id": {
       "$ref": "../common.json#/$defs/model_id",
-      "description": "the model of the task (ADR-641 section 1): a model of the model catalog the platform can run; its main session and every subagent that names no model of its own run on it; optional, without it the person's default (settings.model_id) applies"
+      "description": "the model of the task (ADR-641 section 1): a model of the model catalog the platform can run; its main session and every subagent that names no model of its own run on it; optional, without it the person's default (settings.model_id) applies - while the feature multi_agent is on the model of the workgroup's default combination when the request names no combination (ADR-1027), and a model outside the task's combination is 400 request_invalid at /model_id"
+    },
+    "agent_program": {
+      "$ref": "objects.json#/$defs/agent_program",
+      "description": "ADR-1027: the task's agent program; with provider_family and access_kind (all three or none) the task's combination, which it keeps for its whole life; without them the workgroup's default; only while the feature multi_agent is on (400 request_invalid at the field otherwise)"
+    },
+    "provider_family": {
+      "$ref": "objects.json#/$defs/provider_family",
+      "description": "ADR-1027: the provider family of the task's combination (see agent_program)"
+    },
+    "access_kind": {
+      "$ref": "objects.json#/$defs/access_kind",
+      "description": "ADR-1027: the access kind of the task's combination (see agent_program)"
     }
   },
   "required": [

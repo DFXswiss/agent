@@ -56,7 +56,12 @@ WORKSPACE_USAGE = "workspace_usage"
 """The token use per hour of a whole workspace (ADR-896 section 8): the route `GET /v1/orgs/{org}/usage/hours` and the
 bar chart that reads it. The recording of `hub.token_usage` is not behind it: it only adds rows, and a period switched
 on later must already have its history."""
-FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, REPO_OVERVIEW, WORKSPACE_USAGE)
+MULTI_AGENT = "multi_agent"
+"""The agent programs, provider families and access kinds of a task (ADR-1027, `agent_hub.agents.combinations`): while
+it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
+asked for a program's runtime and its request fields are refused (another program than the first one with
+`409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
+FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, REPO_OVERVIEW, WORKSPACE_USAGE, MULTI_AGENT)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
     {
