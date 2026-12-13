@@ -12,6 +12,11 @@ clients preselect.
   without a model the person chose; `child_model(connection, org, parent, requested)`: the model of a subagent - its
   own, else in an orchestrator task the executor model at any depth below the orchestrator session (unless its parent
   runs on a model its own request named), else none.
+- With the agent programs of ADR-1027 (the owner's decisions of 2026-12-13): a model the hub chooses - a role model or
+  the executor model - is stored only where the task's combination allows it (`fits`, `combinations.model_allowed`);
+  otherwise none is stored and the task runs as it would without one (#1027's own default). A workgroup default
+  combination that names a model gives the task that model at its creation, a choice (`agent_hub.agents.pinning`), so
+  no role model replaces it.
 """
 
 from __future__ import annotations
@@ -24,11 +29,14 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import combinations, pinning
+from agent_hub.agents.combinations import Combination
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.profiles.store import orchestrating
 
 Connection = psycopg.Connection[Any]
@@ -138,17 +146,46 @@ def role_model(connection: Connection, org_id: UUID, handling: str) -> str | Non
     return None if field is None else current(connection, org_id)[field]
 
 
-def child_model(connection: Connection, org_id: UUID, parent: UUID, requested: str | None) -> tuple[str | None, bool]:
+def fits(catalog: ModelCatalog | None, pinned: Combination | None, model: str | None) -> str | None:
+    """`model`, a model the hub chooses (a role model, the executor model), where the task's combination allows it
+    (module docstring; ADR-1027 `combinations.model_allowed`), else None; a task whose pin does not hold, and a caller
+    without the catalog, take it unchecked."""
+    if model is None or pinned is None or catalog is None:
+        return model
+    return model if combinations.model_allowed(catalog, pinned, model) else None
+
+
+def pin_of(connection: Connection, task_id: UUID, switches: Switches | None) -> Combination | None:
+    """The combination the sessions of the task run now (`pinning.effective`), None for a task that is not pinned, whose
+    pin does not hold, and for a caller without the hub's switches."""
+    if switches is None:
+        return None
+    return pinning.effective(pinning.of_task(connection, task_id), switches).combination
+
+
+def child_model(
+    connection: Connection,
+    org_id: UUID,
+    parent: UUID,
+    requested: str | None,
+    *,
+    catalog: ModelCatalog | None = None,
+    switches: Switches | None = None,
+) -> tuple[str | None, bool]:
     """The model a subagent is started for (module docstring) and whether the hub chose it: its request's own (a
     required model); else, in a task handled by `orchestrator`, the organization's executor model at any depth
     (ADR-1012 section 4; a preference, like a role model: `hub.session.requested_by_role`) - for a child of the
-    orchestrator session and for a child of a subagent that itself runs on the executor model -; else none: a child of
-    a subagent whose request named its own model inherits that model's binding as before (ADR-791), and outside an
-    orchestrator task the task's model or the owner's default applies as before."""
+    orchestrator session and for a child of a subagent that itself runs on the executor model - where the task's
+    combination allows it (`fits`); else none: a child of a subagent whose request named its own model inherits that
+    model's binding as before (ADR-791), and outside an orchestrator task the task's model or the owner's default
+    applies as before."""
     if requested is not None:
         return requested, False
     if orchestrating(connection, parent) or _on_executor_model(connection, parent):
-        return current(connection, org_id)["executor_model"], True
+        task = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (parent,)).fetchone()
+        pinned = None if task is None else pin_of(connection, task[0], switches)
+        executor = fits(catalog, pinned, current(connection, org_id)["executor_model"])
+        return executor, executor is not None
     return None, False
 
 

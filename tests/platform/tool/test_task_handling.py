@@ -461,7 +461,7 @@ def test_org_task_handling_prints_the_setting(tool: Tool, on: HubFake, account: 
     assert shown["values"][1]["applies"] == (
         "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"
         " at any depth; a subagent below one that named its own model follows that one, unless a person chose the"
-        " task's model, which it then runs on"
+        " task's model, which it then runs on; only where the task's agent runs this model"
     )
     # members only; a malformed org; several organizations need --org
     assert tool.run("org", "task-handling", "--org", uuid7())[1]["hub_error"] == "not_found"
@@ -484,7 +484,8 @@ def test_the_model_help_and_the_guide_name_the_role_model() -> None:
     guide = (Path(__file__).parents[3] / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8")
     assert "every task runs on the model of your user's settings unless one is chosen for it" not in guide
     assert "it\nprefers the organization's role model of its handling" in guide
-    assert "a subagent of a task handled by an orchestrator session prefers when its request names" in guide
+    assert "subagent of a task handled by an orchestrator session prefers when its request names no model" in guide
+    assert "An\norchestrator session always runs the first agent program, Claude Code" in guide
 
 
 def test_org_task_handling_set_sends_all_four(tool: Tool, on: HubFake, account: User) -> None:

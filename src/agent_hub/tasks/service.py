@@ -77,6 +77,7 @@ from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.capacity import rebalance, room
+from agent_hub.config import ModelCatalog
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -84,6 +85,7 @@ from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
 from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.github import identities
+from agent_hub.handling import settings as handling_settings
 from agent_hub.handling import task as handling_task
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
@@ -382,28 +384,45 @@ def _placed(
     return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, runtime=runtime, model=model)
 
 
-def _handling(
+def _org_handling(
+    connection: Connection, wg_id: UUID, named: str | None, *, captured: bool, special: bool, switches: Switches
+) -> tuple[UUID, str]:
+    """The organization of a new task and the handling it is stored with (`handling_task.for_new_task`), known before
+    its combination: an `orchestrator` task runs only the first agent program (ADR-1012 section 7)."""
+    org_id = cast(UUID, rights.wg_org(connection, wg_id))
+    return org_id, handling_task.for_new_task(
+        connection, org_id, named, captured=captured, special=special, switches=switches
+    )
+
+
+def _role_model(
     context: HubContext,
     connection: Connection,
     org_id: UUID,
-    named: str | None,
+    handling: str,
     model_id: str | None,
     *,
     captured: bool,
-    special: bool,
-) -> tuple[str, str | None, bool]:
-    """The handling a new task is stored with, its model and whether the hub chose that model (ADR-1012 sections 1
-    and 4): a task that gets its main session now (its prompt or `start`) and has no chosen model gets the
-    organization's role model of its handling - the one named or the organization's preselection; a captured task gets
-    it with its first agent (`handling_task.on_first_start`), the hosted orchestrator's task and an analysis never."""
-    switches = context.config.features
-    stored = handling_task.for_new_task(
-        connection, org_id, named, captured=captured, special=special, switches=switches
+    pinned: Combination | None,
+) -> tuple[str | None, bool]:
+    """The model a new task is stored with and whether the hub chose it (ADR-1012 sections 1 and 4): a task that gets
+    its main session now (its prompt or `start`) and has no chosen model - neither the person's nor that of its
+    workgroup's default combination, which `_pin_for_new_task` gave it (ADR-1027) - gets the organization's role model
+    of its `handling` where its combination `pinned` allows it (`agent_hub.handling.settings.fits`); a captured task
+    gets it with its first agent (`handling_task.on_first_start`), the hosted orchestrator's task and an analysis
+    (`captured` stands for all three) never."""
+    if captured:
+        return model_id, False
+    model = handling_task.start_model(
+        connection,
+        org_id,
+        handling,
+        model_id,
+        switches=context.config.features,
+        catalog=context.config.model_catalog,
+        pinned=pinned,
     )
-    if captured or special:
-        return stored, model_id, False
-    model = handling_task.start_model(connection, org_id, stored, model_id, switches=switches)
-    return stored, model, model != model_id
+    return model, model != model_id
 
 
 def _captured(
@@ -504,6 +523,9 @@ def create_task(
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
+        org_id, stored_handling = _org_handling(
+            connection, wg_id, named, captured=captured, special=orchestrator or analysis is not None, switches=switches
+        )
         pinned, model_id = _pin_for_new_task(
             context,
             connection,
@@ -513,8 +535,10 @@ def create_task(
             model_id=model_id,
             orchestrator=orchestrator,
             # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into the
-            # first program's terminal) run only the first program for now (ADR-1027 section 13)
-            first_only=captured or start or analysis is not None,
+            # first program's terminal) run only the first program for now (ADR-1027 section 13), and so does a task
+            # handled by an orchestrator session (the owner's decision of 2026-12-13: its computed profile and its
+            # subagents run only there)
+            first_only=captured or start or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
         )
         if github_identity is not None:
             identities.require_choice(
@@ -524,7 +548,6 @@ def create_task(
             analysis_request.require_features(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
-        org_id = cast(UUID, rights.wg_org(connection, wg_id))
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4)
@@ -552,14 +575,14 @@ def create_task(
                 raise HubError("id_conflict")
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
         state = IDLE if captured else SCHEDULING
-        stored_handling, model_id, by_role = _handling(
+        model_id, by_role = _role_model(
             context,
             connection,
             org_id,
-            named,
+            stored_handling,
             model_id,
-            captured=captured,
-            special=orchestrator or analysis is not None,
+            captured=captured or orchestrator or analysis is not None,
+            pinned=pinned,
         )
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
@@ -766,19 +789,20 @@ def _start_progress(
     running_only: bool = False,
     told: tuple[Switches, Effects],
     first: bool = False,
+    catalog: ModelCatalog | None = None,
 ) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
     change is a row `task.fields` of the task's history (ADR-455 section 1) and tells the task's watchers
     (`told`: the hub's switches and the effects of the request; ADR-906 section 9). True when the task reopens. A
     prompt with `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706). `first`
-    for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012 section 1,
-    `agent_hub.handling.task.on_first_start`)."""
+    for the task's first agent: a to-do becomes one session and gets its role model where its combination allows it
+    (ADR-1012 section 1, `agent_hub.handling.task.on_first_start`, `catalog` the hub's model catalog)."""
     if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
     if first:
-        handling_task.on_first_start(connection, task, actor=actor, now=now, switches=told[0])
+        handling_task.on_first_start(connection, task, actor=actor, now=now, switches=told[0], catalog=catalog)
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
@@ -852,6 +876,7 @@ def add_prompt(
                 running_only=running_only,
                 told=(context.config.features, outcome.effects),
                 first=main is None,
+                catalog=context.config.model_catalog,
             )
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)

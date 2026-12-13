@@ -61,14 +61,18 @@ CONFLICTS = ("running", "started", "closed")
 """`detail.reason` of the hub's `409 conflict`, each shown as reason `handling_<reason>`."""
 APPLIES = {
     "orchestrator_model": (
-        "the model a new task handled by an orchestrator session prefers when no model is chosen for it"
+        "the model a new task handled by an orchestrator session prefers when no model is chosen for it and its"
+        " workgroup's default agent names none; an orchestrator session always runs Claude Code"
     ),
     "executor_model": (
         "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"
         " at any depth; a subagent below one that named its own model follows that one, unless a person chose the"
-        " task's model, which it then runs on"
+        " task's model, which it then runs on; only where the task's agent runs this model"
     ),
-    "session_model": "the model a new task handled by one session prefers when no model is chosen for it",
+    "session_model": (
+        "the model a new task handled by one session prefers when no model is chosen for it and its workgroup's"
+        " default agent names none; only where the task's agent runs this model"
+    ),
     "default_handling": (
         "the handling preselected for a new task, and the hub's choice for a task with a prompt that names none "
         "(todo: such a task is handled by one session)"

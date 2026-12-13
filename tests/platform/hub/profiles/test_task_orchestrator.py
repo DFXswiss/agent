@@ -18,6 +18,7 @@ from agent_hub.models import access
 from agent_hub.operations.types import OPERATION_TYPES
 from agent_hub.profiles import store
 from agent_hub.profiles.model import BUILTIN, COORDINATION_WRITES, TASK_ORCHESTRATOR
+from agent_hub.scheduler import settings
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -232,6 +233,33 @@ def test_the_executor_model_is_the_default_of_every_subagent_at_any_depth(ops: O
     listed = {item["session_id"]: item for item in ops.fleet.client(other).get("/v1/device/state").json()["sessions"]}
     assert listed[below]["binding"] == {"family": "claude", "model_id": HAIKU}
     assert listed[below]["binding"]["model_id"] != ORCHESTRATOR_MODEL
+
+
+def _pinned(ops: Ops, task: str, family: str, kind: str) -> None:
+    """The task pinned to the first agent program with `family` and `kind` (ADR-1027, `hub.task_combination`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, 'claude-code', %s, %s, now())",
+        task,
+        family,
+        kind,
+    )
+
+
+def test_the_executor_model_only_where_the_tasks_combination_allows_it(ops: Ops) -> None:
+    """Decision (c) of 2026-12-13 on ADR-1027: a subagent of an orchestrator task pinned to DFX access gets no executor
+    model (a Claude model, which that combination does not run) and runs as without one; one pinned to a Claude family
+    gets it as before."""
+    settings.bind(ops.hub.config)  # the hub's catalog and switches, as the registration reads them
+    try:
+        dfx_task, dfx = _orchestrating(ops)
+        _pinned(ops, dfx_task, "openrouter", "platform")
+        assert _by_role(ops, _child(ops, dfx)["child_session_id"]) == (None, False)
+        claude_task, claude = _orchestrating(ops)
+        _pinned(ops, claude_task, "claude", "subscription")
+        assert _by_role(ops, _child(ops, claude)["child_session_id"]) == (EXECUTOR, True)
+    finally:
+        settings.unbind()
 
 
 def test_the_device_state_names_the_computed_profile_of_the_main_session_only(ops: Ops) -> None:

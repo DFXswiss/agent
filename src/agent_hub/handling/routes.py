@@ -60,6 +60,7 @@ def put_task_handling(context: HubContext, user: UUID, task_id: UUID, handling: 
             now=context.clock(),
             effects=effects,
             switches=context.config.features,
+            catalog=context.config.model_catalog,
         )
     return body, effects
 

@@ -970,18 +970,20 @@ describe('the page "Task handling"', () => {
     await waitFor(() => expect(select('orchestratorModel')).toHaveDisplayValue('Fable 5.2'));
     expect(screen.getByLabelText('Orchestrator model')).toBe(select('orchestratorModel'));
     expect(screen.getByTestId('task-handling.orchestratorModel.where')).toHaveTextContent(
-      'The model a task handled by an orchestrator session prefers, when nobody chose one for it.',
+      'The model a task handled by an orchestrator session prefers, when nobody chose one for it and its ' +
+        "workgroup's default agent names none. An orchestrator session always runs Claude Code.",
     );
     expect(screen.getByTestId('task-handling.orchestratorModel.default')).toHaveTextContent('Default: Fable 5.2');
     // every subagent of an orchestrator task at any depth, not only a child of the orchestrator session (ADR-1012 §4)
     expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
       'The model a subagent of a task handled by an orchestrator session prefers when its request names no model, ' +
         'at any depth; a subagent below one that named its own model follows that one, unless a person chose the ' +
-        "task's model, which it then runs on.",
+        "task's model, which it then runs on. Only where the task's agent runs this model.",
     );
     expect(screen.getByTestId('task-handling.executorModel.default')).toHaveTextContent('Default: Opus 5.5');
     expect(screen.getByTestId('task-handling.sessionModel.where')).toHaveTextContent(
-      'The model a task handled by one session prefers, when nobody chose one for it.',
+      "The model a task handled by one session prefers, when nobody chose one for it and its workgroup's " +
+        "default agent names none. Only where the task's agent runs this model.",
     );
     // the preselection of both forms and the hub's handling of a task with a prompt that names none (`for_new_task`)
     expect(screen.getByTestId('task-handling.defaultHandling.where')).toHaveTextContent(
@@ -1111,7 +1113,8 @@ describe('the page "Task handling"', () => {
     expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
       'Das bevorzugte Modell eines Subagents eines Tasks, den eine Orchestrator-Session bearbeitet, wenn seine ' +
         'Anfrage kein Modell nennt, in jeder Tiefe; ein Subagent unter einem, der sein eigenes Modell nannte, folgt ' +
-        'diesem, ausser eine Person hat das Modell des Tasks gewählt: dann läuft er auf diesem.',
+        'diesem, ausser eine Person hat das Modell des Tasks gewählt: dann läuft er auf diesem. Nur wo der Agent des ' +
+        'Tasks dieses Modell ausführt.',
     );
   });
 });

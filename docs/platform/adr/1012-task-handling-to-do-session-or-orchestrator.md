@@ -4,7 +4,9 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 §1 (the built-in profile `task_orchestrator` restricts only the session it is computed for, section 3) and
 [ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4)
 
-- [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
+- Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
+  2026-12-13).
+- [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
 - Summary: Whoever creates a task chooses how it is handled: `todo` (only the task, nothing starts), `session` (one session works on it) or `orchestrator` (a main session that writes no code itself: the platform's built-in profile `task_orchestrator` refuses every operation and tool that writes or runs code and keeps coordination – subagents, reviews, comments, pull-request reads, merge under the existing merge rule, questions). The task stores the choice (`hub.task.handling`), shows it and filters by it. The models of the three roles (orchestrator, executor, single session) and the preselected handling of a new task are a setting of the organization (`hub.org_task_handling`, an admin's page); without a row the defaults are DFX's: orchestrator `claude-fable-5-2`, executor and single session `claude-opus-5-5`, handling `session`. Everything new is behind the feature switch `task_handling` (on in `dev` and `local`).
 
@@ -207,6 +209,34 @@ request, and the release pull requests carry it along `develop` → `staging` �
   the new options with one sentence;
 - what exists stays: a task whose handling is `orchestrator` keeps its profile and its executor model (switching a
   feature off never widens a session's rights).
+
+### 7. With the agent programs of ADR-1027 (the owner's decisions of 2026-12-13)
+
+[ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (KONZEPT [E-81](../KONZEPT.md#e-81)) pins every
+new task to an agent combination - program, provider family, access kind - and gives a workgroup a default combination
+that may name a model. Both features choose a new task's default model and both decide what an orchestrator task can
+run, so the owner decided how they meet:
+
+- **(a) A workgroup default that names a model wins.** It is the more specific rule, set by an admin of the
+  workgroup, so a task that names no model takes it as ADR-1027 stores it (`hub.task.model_id`, a choice: required
+  and placed by ADR-641 §2 as amended); ADR-1027's semantics stay unchanged. The organization's role model of section
+  4 applies only when the task gets no model from the person or from that default (`agent_hub.tasks.service
+  ._role_model` runs after `_pin_for_new_task`).
+- **(b) An orchestrator session runs only the first agent program, Claude Code** - exactly like ADR-1027's rule for a
+  captured task, an analysis and the hosted orchestrator (its section 13, `first_only`). Reason: the computed profile
+  `task_orchestrator` is a rights profile and the orchestrator works through subagents, and a further program runs
+  neither yet (ADR-1027 §13, details `profile` and `subagents`), so such a task could do nothing. `POST /v1/tasks`
+  with `orchestrator` (named or the organization's preselection) and another `agent_program` is `400 request_invalid`
+  at `/agent_program`, and a workgroup default of another program gives it the first program; `PUT
+  /v1/tasks/{task}/handling` makes no task pinned to another program an orchestrator task (`409
+  combination_unavailable` with `detail.reason` `profile`, ADR-1027's detail of such a session). `session` and `todo`
+  work with any program.
+- **(c) A model the hub chooses fits the task's combination.** A role model, and the executor model of an
+  orchestrator task's subagent, is stored only where the task's combination allows it (`combinations.model_allowed`,
+  `agent_hub.handling.settings.fits`): at the creation, at a to-do's first agent, at a change of the role and at a
+  subagent's registration. Otherwise none is stored and the task or subagent runs as it would without one (ADR-1027's
+  own default) - so a task pinned to Codex never carries a Claude model, and neither does one on DFX access, whose
+  catalog runs other models.
 
 ## Consequences
 

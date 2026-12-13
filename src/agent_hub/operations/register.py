@@ -332,7 +332,16 @@ def _requested(connection: Connection, task: TaskRow, parent: Parent, request: R
     chose (`requested_by_role`, ADR-1012 section 4); a subagent below one whose request named its own model gets none
     and follows that one (`handling.settings.child_model`), unless a person chose the task's model, which it then runs
     on (`access.CHOSEN_MODEL`)."""
-    model, by_role = handling_settings.child_model(connection, task.org_id, parent.id, request.child_model)
+    # the executor model only where the task's combination allows it (ADR-1027 with ADR-1012 section 4)
+    known = settings.access()
+    model, by_role = handling_settings.child_model(
+        connection,
+        task.org_id,
+        parent.id,
+        request.child_model,
+        catalog=None if known is None else known.catalog,
+        switches=None if known is None else known.features,
+    )
     return {"requested_model": model, "requested_by_role": by_role}
 
 

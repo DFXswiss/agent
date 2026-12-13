@@ -2781,13 +2781,16 @@ the client shows nothing of this section and sends no `handling`.
 - **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
   main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
-  session, as "a task whose agent has started cannot become a to-do again"). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
+  session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` - a task
+  pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - in the words of
+  the error catalog). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
   filters).
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):
   four fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`)
-  and preselected handling (the three options) -, each with one sentence where it applies (ADR-1012 §4) and the
-  default next to it ("Default: claude-fable-5-2"); "Save" for an admin (`PUT`), read-only for a member; "Back to the
+  and preselected handling (the three options) -, each with one sentence where it applies (ADR-1012 §4 and §7: a role
+  model only when nobody chose a model and the workgroup's default agent names none, and only where the task's agent
+  runs that model; an orchestrator session always runs Claude Code) and the default next to it ("Default: claude-fable-5-2"); "Save" for an admin (`PUT`), read-only for a member; "Back to the
   defaults" fills the defaults the hub answered. A calm page (§12.3c): four fields, no list.
 
 ## 9. Monitoring and audit

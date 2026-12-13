@@ -1508,6 +1508,16 @@ subagent that runs on the executor model; a subagent below one whose request nam
 (`child_model` of §8.3). `GET /v1/config` names the switch in
 `features.task_handling`.
 
+With the agent combinations of §4.6.8 (ADR-1027; ADR-1012 §7, the owner's decisions of 2026-12-13): (a) a task that
+names no `model_id` takes the model of its workgroup's default combination when that names one - a choice, as
+ADR-1027 stores it -, and the role model of its handling only when it gets no model at all; (b) an `orchestrator` task
+runs only `claude-code`, like a captured task: `POST /v1/tasks` with `orchestrator` (named or preselected) and another
+`agent_program` is `400 request_invalid` at `/agent_program`, a workgroup default of another program gives it
+`claude-code`, and `PUT /v1/tasks/{task}/handling` with `orchestrator` for a task pinned to another program is `409
+combination_unavailable` with `detail.reason: "profile"` (`session` and `todo` take any program); (c) a role model and
+the executor model are stored only where the task's combination allows the model (`model_allowed` of §4.6.8), else
+none - a task pinned to `codex-app-server`, or to `openrouter`/`platform`, gets no Claude role model.
+
 ### 4.16 Platform key **(new, ADR-470, rule E-50)**
 
 The platform key `PK` and the users' credential keys sealed for it (04-crypto.md §4.15). The hub stores certificates,

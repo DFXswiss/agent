@@ -127,6 +127,88 @@ def test_a_repeat_replays_after_the_setting_changed_but_not_after_the_person_cho
     assert (refused.status_code, refused.json()) == (409, {"error": "id_conflict"})
 
 
+# ------------------------------------------------------- with the agent programs of ADR-1027 (decisions of 2026-12-13)
+
+CODEX: dict[str, Any] = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+CLAUDE_KEY: dict[str, Any] = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
+DFX_ACCESS: dict[str, Any] = {
+    "agent_program": "claude-code",
+    "provider_family": "openrouter",
+    "access_kind": "platform",
+}
+SONNET = "claude-sonnet-5-5"
+
+
+def _agent_default(desk: Desk, combination: dict[str, str], model: str | None = None) -> None:
+    """An admin sets the workgroup's default combination (ADR-1027 section 4) with `model` (null: none)."""
+    path = f"/v1/workgroups/{desk.wg}/agent-default"
+    response = desk.scene.admin.browser.put(path, json={**combination, "model_id": model})
+    assert response.status_code == 200, response.text
+
+
+def _by_role(desk: Desk, task: str) -> tuple[Any, ...]:
+    return desk.rows("SELECT handling, model_id, model_by_role FROM hub.task WHERE id = %s", task)[0]
+
+
+def test_a_workgroup_default_that_names_a_model_precedes_the_role_model(desk: Desk) -> None:
+    """Decision (a): the workgroup's default combination is the more specific, admin-set rule - its model is the task's
+    model as ADR-1027 stores it (a choice), and the role model applies only to a task that gets no model at all."""
+    _announce(desk)
+    _agent_default(desk, CLAUDE_KEY, SONNET)
+    response, body = _create(desk, handling="orchestrator")
+    assert response.status_code == 200, response.text
+    assert _by_role(desk, body["task_id"]) == ("orchestrator", SONNET, False)
+    assert response.json()["task"]["combination"] == {**CLAUDE_KEY, "model_id": SONNET}
+    # a default without a model leaves the task the role model of its handling, a preference
+    _agent_default(desk, CLAUDE_KEY)
+    _response, body = _create(desk, handling="orchestrator")
+    assert _by_role(desk, body["task_id"]) == ("orchestrator", FABLE, True)
+    # the person's model wins over both
+    _response, body = _create(desk, handling="session", model_id=FABLE)
+    assert _by_role(desk, body["task_id"]) == ("session", FABLE, False)
+
+
+def test_an_orchestrator_session_runs_only_the_first_agent_program(desk: Desk) -> None:
+    """Decision (b): like a captured task, an analysis and the hosted orchestrator (ADR-1027 section 13), a task handled
+    by an orchestrator session runs only the first agent program - another program it names is refused at
+    `/agent_program`, a workgroup default of another program gives it the first program, and a task pinned to another
+    program never becomes an orchestrator task (`409 combination_unavailable`, reason `profile`); `session` and
+    `todo` work with any program."""
+    _announce(desk)
+    refused, _body = _create(desk, handling="orchestrator", **CODEX)
+    assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
+    _agent_default(desk, CODEX)
+    response, body = _create(desk, handling="orchestrator")
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["combination"]["agent_program"] == "claude-code"
+    session, body = _create(desk, handling="session")
+    assert session.json()["task"]["combination"] == {**CODEX, "model_id": None}
+    changed = _put(desk.scene.writer, body["task_id"], "orchestrator")
+    assert (changed.status_code, changed.json()) == (
+        409,
+        {"error": "combination_unavailable", "detail": {"reason": "profile"}},
+    )
+    assert _stored(desk, body["task_id"]) == ("session", None)
+    captured, body = _create(desk, captured=True, handling="todo")
+    assert captured.status_code == 200, captured.text
+    assert _stored(desk, body["task_id"]) == ("todo", None)
+
+
+def test_a_role_model_is_stored_only_where_the_tasks_combination_allows_it(desk: Desk) -> None:
+    """Decision (c): a task pinned to Codex, or to DFX access, gets no Claude role model and runs as without one
+    (ADR-1027's own default); a task pinned to a Claude family keeps its role model as before."""
+    _announce(desk)
+    codex, body = _create(desk, handling="session", **CODEX)
+    assert codex.status_code == 200, codex.text
+    assert _by_role(desk, body["task_id"]) == ("session", None, False)
+    assert codex.json()["task"]["combination"] == {**CODEX, "model_id": None}
+    _dfx, body = _create(desk, handling="session", **DFX_ACCESS)
+    assert _by_role(desk, body["task_id"]) == ("session", None, False)
+    claude, body = _create(desk, handling="session", **CLAUDE_KEY)
+    assert _by_role(desk, body["task_id"]) == ("session", OPUS, True)
+    assert claude.json()["task"]["combination"] == {**CLAUDE_KEY, "model_id": OPUS}
+
+
 def _entry(fleet: Fleet, device: Actor, session: str) -> dict[str, Any]:
     """The session's entry of the device's `GET /v1/device/state`."""
     found = {item["session_id"]: item for item in state(fleet, device)["sessions"]}
