@@ -34,6 +34,7 @@ from agent_platform import (
     mainagents,
     membership,
     modelaccess,
+    modelcreds,
     modes,
     optimize,
     orgskills,
@@ -98,6 +99,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     window.register,
     connector.register,
     modelaccess.register,
+    modelcreds.register,  # after `models`: a search for a model finds the catalog first
     pulls.register,
     automerge.register,
     prwho.register,

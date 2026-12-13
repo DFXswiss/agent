@@ -420,6 +420,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
+    ("no_device", "central_unavailable"): (
+        "No central executor of the platform takes model access yet (ADR-1027, ADR-538): nothing was sealed or sent; "
+        "run the command again once the platform runs one."
+    ),
+    ("hub_refused", "device_not_assigned"): (
+        "A central executor the hub named does not verify against the platform log (its certificate, its "
+        "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
+    ),
     ("hub_refused", "hub_outdated"): (
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
         "nothing was changed. Run the command again once the platform is updated."

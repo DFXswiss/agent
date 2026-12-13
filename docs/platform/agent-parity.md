@@ -71,6 +71,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | credential-check | settings/credentials | `credentials check --kind --device --request --wait` | done |
 | credential-delete | settings/credentials | `credentials delete --kind` | done |
 | credential-rotate | jobs (CK re-wrap) | `credentials rotate` | done |
+| model-credential-list | settings/credentials ("Further model access" while the hub has `multi_agent` on: per kind of the families `openai` and `google` stored or not, its version and whether a central executor can use it now; ADR-1027) | `credentials provider list` | done |
+| model-credential-set | settings/credentials (save or replace the API key of `openai` or `google`, sealed to every central executor verified against the platform log; ADR-1027, ADR-538) | `credentials provider set --kind` | done |
+| model-credential-remove | settings/credentials (remove the stored access of a kind; the hub hides the record, E-66) | `credentials provider remove --kind` | done |
+| model-credential-check | settings/credentials (the check of a stored access on the central executor the hub prefers for `model_access`, never a runner device) | `credentials provider check --kind --request --wait` | done |
 | quotas | screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642) | `quotas` | done |
 | subscriptions-list | screens/subscriptions, the one place of the subscriptions (ADR-642: every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; apart, every subscription of another owner the user's sessions may use, grouped by the organization it is usable through and the pool last, one shared with an organization named by its owner's member name (ADR-754), its third level linking to "Who used how much" for the user's own use and tasks (rule E-61); the tool gives them with each one; ADR-091, ADR-092, ADR-703, rules E-30, E-31) | `subscriptions list` (its list "shared"; token files: `quotas --org`) | done |
 | subscriptions-usage | screens/subscriptions, the page `/subscriptions/usage` "Who used how much" with its full list of the people `/subscriptions/usage/people`, the view per subscription `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages, ADR-796; the owner's decision of 2026-12-11, ADR-103 §7: the landing page opens with the figures of the people and the ten people who consumed most, one row each, in percent of one subscription's quota, the subscriptions a person used on request; the page of a subscription lists its people – tokens, share of the tokens and the estimated share of the quota per person, the tokens by kind and the sessions with their task on request – for the 5-hour window, the week or a chosen span; the owner sees everybody, a member of a workspace everybody of the member's organizations on the workspace's subscriptions with the total (ADR-896, rule E-75), everybody else their own use; the link to the usage through DFX access per person on the page "Credit and usage", ADR-642; ADR-103) | `subscriptions usage --period --since --until --session --task` (every session per person; the people across subscriptions with their total and the unit; DFX access: `billing --org`) | done |
@@ -304,8 +308,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/agent-pairings/{pairing}` | agents-pair |
 | `POST /v1/agent-pairings/{pairing}/orchestrator-handover` | session-orchestrator |
 | `GET /v1/config` | connect-agent, settings-model |
-| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
-| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
+| `POST /v1/device-requests` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
+| `GET /v1/device-requests/{request}` | github-connect, github-token, github-accounts, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | github-company-accounts, github-wg-default |
 | `GET /v1/github-identities/{identity}` | github-accounts, github-rewrap, operations-identity |
 | `PUT /v1/github-identities/{identity}` | github-company-accounts, github-rewrap |
@@ -330,9 +334,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `GET /v1/me/credentials/{kind}` | credential-list, github-status, task-waiting, telegram-status, telegram-connect, telegram-unlink |
 | `PUT /v1/me/credentials/{kind}` | credential-api-key, credential-mailbox, credential-claude-login, telegram-connect, telegram-unlink |
 | `DELETE /v1/me/credentials/{kind}` | credential-delete, github-disconnect, telegram-disconnect |
+| `GET /v1/me/model-credentials` | model-credential-list, model-credential-set |
+| `PUT /v1/me/model-credentials/{kind}` | model-credential-set |
+| `DELETE /v1/me/model-credentials/{kind}` | model-credential-remove |
 | `GET /v1/me/github-identities` | github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap |
 | `GET /v1/me/invitees` | members-invitees |
-| `GET /v1/me/devices` | github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts |
+| `GET /v1/me/devices` | github-connect, github-token, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts |
 | `GET /v1/me/quotas` | quotas |
 | `GET /v1/me/subscriptions` | subscriptions-list |
 | `GET /v1/me/subscriptions/usage` | subscriptions-usage |
