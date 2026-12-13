@@ -77,9 +77,14 @@ class FakeChrome:
         self.page = ["https://example.com/", "Example"]
         self.loaded = ["Page.frameStartedLoading", "[]", hostchrome.INTERACTIVE, hostchrome.LOADED]
         """The events after a navigation (`[]` stands for a message that is no object)."""
-        self.located: Any = {"x": 10, "y": 20.5, "print": "P1"}
+        self.located: Any = {"x": 10, "y": 20.5, "print": "P1", "covered": False}
         self.evaluated: Json = {"result": {"type": "number", "value": 3}}
-        self.snapshot: Any = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
+        self.snapshot: Any = {
+            "text": '- link "More" [ref=e1]',
+            "truncated": False,
+            "prints": {"e1": "P1"},
+            "page": "PAGE1",
+        }
         self.world: Any = {"executionContextId": 7}
         """The answer of `Page.createIsolatedWorld` (the bridge's own world)."""
         self.navigated: Json = {"frameId": "F"}
@@ -475,10 +480,12 @@ def test_click_presses_the_middle_of_the_target(home: Home, user_home: Path, chr
         (None, "no element of that target on the page: take a new snapshot"),
         ({"x": "1", "y": 2}, "no element of that target on the page: take a new snapshot"),
         ({"error": "selector"}, "the target is no ref of the last snapshot and no valid CSS selector"),
+        ({"x": 1, "y": 1, "covered": True}, hostchrome.COVERED),  # another element at the click's point
+        ({"x": 1, "y": 1}, hostchrome.COVERED),  # not known to be free
     ):
         chrome.located = located
         assert operate(home, user_home, "host.browser.click", {"target": "e9"})["error"] == error
-    chrome.located = {"x": 1, "y": 1}
+    chrome.located = {"x": 1, "y": 1, "covered": False}
     injected = '"); alert(1); ("'
     operate(home, user_home, "host.browser.click", {"target": injected})
     expressions = [call["params"]["expression"] for call in chrome.calls if call["method"] == "Runtime.evaluate"]
@@ -1219,8 +1226,27 @@ KEEP_ICON = b'<button onclick="fetch(\'/act?what=keep\')"><img src="/keep.png" w
 TRASH_ICON = b'<button onclick="fetch(\'/act?what=trash\')"><img src="/trash.png" width=20 height=20></button>'
 SECRET = b"""<button>Go</button>
 <div id="secret" style="width:60px;height:60px" onclick="fetch('/act?what=secret')">x</div>"""
-SHUFFLED: dict[str, tuple[bytes, bytes]] = {"/links": (VIEW, REMOVE), "/icons": (KEEP_ICON, TRASH_ICON)}
-"""Pages whose two elements read alike and swap places on every load (Review 1 pass 11 of #1044, defect K)."""
+FORM_KEEP = b'<form action="/act"><input type="hidden" name="what" value="keep"><button>Remove</button></form>'
+FORM_DELETE = b'<form action="/act"><input type="hidden" name="what" value="delete"><button>Remove</button></form>'
+ITEM_KEEP = b'<li data-what="keep"><button>Remove</button></li>'
+ITEM_DELETE = b'<li data-what="delete"><button>Remove</button></li>'
+LISTING = (
+    b'<ul id="list">',
+    b"</ul><script>document.getElementById('list').addEventListener('click',"
+    b" (event) => fetch('/act?what=' + event.target.closest('li').dataset.what));</script>",
+)
+SHUFFLED: dict[str, tuple[bytes, bytes, bytes, bytes]] = {
+    "/links": (VIEW, REMOVE, b"", b""),
+    "/icons": (KEEP_ICON, TRASH_ICON, b"", b""),
+    "/forms": (FORM_KEEP, FORM_DELETE, b"", b""),
+    "/items": (ITEM_KEEP, ITEM_DELETE, *LISTING),
+}
+"""Pages whose two elements read alike and swap places on every load (Review 1 pass 11 of #1044, defect K; pass 12,
+defect L: what decides the action is a hidden field of the form or the data of the list item, not the button)."""
+OVERLAY = b"""<!doctype html><title>overlay</title><body>
+<button onclick="fetch('/act?what=go')">Go</button>
+<div style="position:fixed;left:0;top:0;width:100%;height:100%" onclick="fetch('/act?what=overlay')"></div></body>"""
+"""A page whose button lies under a transparent layer that takes every click (Review 1 pass 12 of #1044)."""
 TRANSFER = b"""<!doctype html><title>transfer</title><form action="/sent">
 <input name="amount" value="1000" aria-label="Amount"><button>Transfer</button></form>"""
 """A form whose amount is filled in already (Review 1 pass 10 of #1044, defect J)."""
@@ -1298,6 +1324,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/framing": ([("Content-Type", "text/html")], FRAMING),
         "/transfer": ([("Content-Type", "text/html")], TRANSFER),
         "/secret": ([("Content-Type", "text/html")], b"<!doctype html><title>secret</title><body>" + SECRET),
+        "/overlay": ([("Content-Type", "text/html")], OVERLAY),
         "/attachment": (
             [("Content-Type", "text/plain"), ("Content-Disposition", 'attachment; filename="secret.txt"')],
             DOWNLOAD_BODY,
@@ -1315,8 +1342,8 @@ class _Pages(http.server.BaseHTTPRequestHandler):
             body = KEEP + DELETE if len(_Pages.orders) == 1 else DELETE + KEEP
         elif path in SHUFFLED:
             _Pages.loads[path] = _Pages.loads.get(path, 0) + 1
-            first, second = SHUFFLED[path]
-            body = first + second if _Pages.loads[path] % 2 else second + first
+            first, second, head, tail = SHUFFLED[path]
+            body = head + (first + second if _Pages.loads[path] % 2 else second + first) + tail
         else:
             return False
         self.send_response(200)
@@ -1484,6 +1511,10 @@ def test_the_real_chrome_is_driven_through_its_developer_protocol(
     clicked = operate(home, user_home, "host.browser.click", {"target": _ref(clicked["snapshot"], '- button "Go"')})
     assert (clicked["ok"], clicked["title"]) == (True, "Clicked old")
     name = _ref(clicked["snapshot"], '- textbox "Name"')
+    # the click changed the page (its title): the reopened page is not the one seen, so the next typing is refused
+    # once (Review 1 pass 12, defect L: the whole page must be the one seen) and goes on on the page as it is now
+    submitted = operate(home, user_home, "host.browser.type", {"target": name, "text": "Ada", "submit": True})
+    assert (submitted["ok"], submitted["error"]) == (False, hostchrome.REOPENED)
     submitted = operate(home, user_home, "host.browser.type", {"target": name, "text": "Ada", "submit": True})
     assert submitted["title"] == "Submitted Ada"  # typed and sent in one operation
     operate(home, user_home, "host.browser.snapshot", {})  # the page as it is now: the next click goes on
@@ -2188,7 +2219,7 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     request = fresh(type="host.browser.click")
     assert "requests again" not in hostbridge.describe(request, {"target": "e1"}, home)  # no tab yet
     assert operate(home, user_home, "host.browser.snapshot", {})["snapshot"] == chrome.snapshot["text"]
-    assert {"T1": hostchrome.Read(chrome.snapshot["text"], {"e1": "P1"}, True)} == hostchrome.SEEN
+    assert {"T1": hostchrome.Read(chrome.snapshot["text"], {"e1": "P1"}, True, "PAGE1")} == hostchrome.SEEN
     shown = hostbridge.describe(request, {"target": "e1"}, home)
     assert "First it requests again the page the last operation showed: https://example.com/x" in shown
     navigate = fresh(type="host.browser.navigate")
@@ -2198,7 +2229,7 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     assert operate(home, user_home, "host.browser.click", {"target": "e1"})["ok"] is True
     assert "Input.dispatchMouseEvent" in chrome.methods()
     # a page that reads otherwise: refused, with its snapshot - and that one is what the session saw
-    chrome.snapshot = {"text": '- button "Delete" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
+    chrome.snapshot = {"text": '- button "Delete" [ref=e1]', "prints": {"e1": "P1"}, "page": "PAGE1"}
     chrome.calls.clear()
     acting: list[tuple[str, Json]] = [
         ("host.browser.click", {"target": "e1"}),
@@ -2208,7 +2239,7 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
         found = operate(home, user_home, op_type, params)
         shown_now = chrome.snapshot["text"]
         assert (found["ok"], found["error"], found["snapshot"]) == (False, hostchrome.REOPENED, shown_now)
-        chrome.snapshot = {"text": '- button "Keep" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
+        chrome.snapshot = {"text": '- button "Keep" [ref=e1]', "prints": {"e1": "P1"}, "page": "PAGE1"}
     assert "Input.dispatchMouseEvent" not in chrome.methods()
     assert "Input.insertText" not in chrome.methods()
     assert operate(home, user_home, "host.browser.type", {"target": "e1", "text": "x", "snapshot": False})["ok"]
@@ -2239,7 +2270,7 @@ def test_after_a_reopen_only_an_element_the_session_saw_is_acted_on(
     chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
 
     def acted(target: str, located: str | None) -> bool:
-        chrome.located = {"x": 1, "y": 1, "print": located}
+        chrome.located = {"x": 1, "y": 1, "print": located, "covered": False}
         chrome.calls.clear()
         operate(home, user_home, "host.browser.click", {"target": target})
         return "Input.dispatchMouseEvent" in chrome.methods()
@@ -2252,16 +2283,22 @@ def test_after_a_reopen_only_an_element_the_session_saw_is_acted_on(
     evaluated = [call["params"] for call in chrome.calls if call["method"] == "Runtime.evaluate"]
     assert {found.get("contextId") for found in evaluated} - {None} == {7}
     assert {found["expression"] for found in evaluated if "contextId" not in found} == {hostchrome.CLOSE_PEERS_JS}
+    # Review 1 pass 12, defect L: the whole page must be the one seen (its markup and form state), its fingerprint known
+    for page in ("PAGE2", None):
+        chrome.snapshot = {"text": '- link "More" [ref=e1]', "prints": {"e1": "P1"}, "page": "PAGE1"}
+        operate(home, user_home, "host.browser.snapshot", {})
+        chrome.snapshot = {"text": '- link "More" [ref=e1]', "prints": {"e1": "P1"}, "page": page}
+        assert acted("e1", "P1") is False
     # a snapshot cut at its bound, or with a value cut: not comparable after a reopen
     for cut in ({"truncated": True}, {"partial": True}):
-        chrome.snapshot = {"text": '- link "More" [ref=e1]', "prints": {"e1": "P1"}, **cut}
+        chrome.snapshot = {"text": '- link "More" [ref=e1]', "prints": {"e1": "P1"}, "page": "PAGE1", **cut}
         operate(home, user_home, "host.browser.snapshot", {})
         assert acted("e1", "P1") is False
-    chrome.snapshot = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": "odd"}
+    chrome.snapshot = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": "odd", "page": "PAGE1"}
     operate(home, user_home, "host.browser.snapshot", {})
     assert acted("e1", "P1") is False  # no fingerprint seen behind e1
     # a world the browser no longer knows is made again; one it does not make fails the operation
-    chrome.snapshot = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
+    chrome.snapshot = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}, "page": "PAGE1"}
     chrome.history = {}
     operate(home, user_home, "host.browser.snapshot", {})  # nothing kept: no reopen below
     chrome.once = {"Runtime.evaluate": {"code": -32000, "message": "Cannot find context with specified id"}}
@@ -2833,6 +2870,40 @@ def test_a_selector_to_an_element_outside_the_snapshot_is_refused_after_a_reopen
     assert _Pages.chosen == []
     # a selector of an element the session saw goes on
     assert operate(home, user_home, "host.browser.click", {"target": "button"})["ok"] is True
+
+
+@pytest.mark.parametrize("path", ["/forms", "/items"])
+def test_what_decides_an_action_beside_its_element_is_part_of_the_page_seen_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, path: str
+) -> None:
+    """Review 1 pass 12 of #1044 at 7933110, defect L, in real headless Chromium: two "Remove" buttons alike, whose
+    action is decided beside them - by a hidden field of each one's form (`/forms`, no script) or by the data of each
+    one's list item read by one listener of the list (`/items`) - swap places on every load. At 7933110 the button's
+    own fingerprint was the same and the click on the ref of the first one sent the other's choice. Now the whole
+    page (its markup and form state) must be the one the session saw: refused, nothing reaches the site."""
+    _Pages.loads.clear()
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", path)})
+    assert page["snapshot"].count('- button "Remove"') == 2
+    for _ in range(3):
+        clicked = operate(home, user_home, "host.browser.click", {"target": "e1"})
+        assert (clicked["ok"], clicked["error"]) == (False, hostchrome.REOPENED)
+    time.sleep(0.5)
+    assert _Pages.chosen == []
+
+
+def test_a_layer_over_the_target_takes_no_click_of_the_bridge_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 12 of #1044 at 7933110, in real headless Chromium: a transparent layer over the whole page takes
+    every click. At 7933110 the click on the ref of "Go" reached the layer's handler. Now the bridge looks, in its own
+    world, which element is at the click's point: another one refuses the click (`COVERED`)."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/overlay")})
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Go"')})
+    assert (clicked["ok"], clicked["error"]) == (False, hostchrome.COVERED)
+    time.sleep(0.5)
+    assert _Pages.chosen == []
 
 
 @pytest.mark.parametrize("text", ["", "abc", "x" * 55, "y" * 56, "z" * 64, "Grüße, 東京 " * 40])

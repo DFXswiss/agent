@@ -1290,11 +1290,13 @@ stops every navigation of the tab, closes the page's peer connections and media 
 its memory and empties the tab (if a navigation cannot be stopped in time it closes the tab instead); the next
 operation opens the address again (the question says so and names the address). What a page held only in itself - text
 typed but not sent, the scroll position, a page that answered a form - is gone between operations; your sign-ins stay.
-So that the bridge never clicks another element than the one the session saw, or sends a form without the text typed
-into it, a click or typed text after such a reopen goes on only when the page reads exactly as the session last saw
-it and the element - by its place, its value and its whole markup such as a link's address - is the one the session
-saw; otherwise it is refused and the session gets the page as it is now. A page that renders differently on every load
-cannot be clicked that way; a session drives it with `evaluate`, which you see in full. No camera, microphone or
+A click or typed text after such a reopen goes on only when the whole page - its markup and the state of every form
+field - is exactly the one the session saw, and the element is the one the session saw; otherwise it is refused and
+the session gets the page as it is now. A click is also refused when another element covers the target where it would
+be clicked. A page that changes with every load (a varying order, a token of each load) is therefore refused more
+often; a session drives it with `evaluate`, which you see in full. What stays possible: a page whose behaviour depends
+on nothing in its markup or form state (for example a choice at random) can still act differently on the reopened
+page. No camera, microphone or
 screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), and the tab saves no
 file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
 opens during an operation (a link or form with `target=_blank`, `window.open`) is closed

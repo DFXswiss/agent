@@ -60,24 +60,28 @@ connection ends) and its loading stopped, and the bridge waits until every navig
 under its checks or ended; a tab it cannot show settled within `END_SECONDS`, or that does not open `BLANK`, is
 closed. The next operation that is no `navigate` first opens the kept address again (`operate`, as `navigate`, under
 every check; the owner's question names that address, `reopening`) and takes its snapshot again. A `click` or `type`
-then goes on only on an element the session saw (`Operation.allowed`): both snapshots whole (not cut at
-`MAX_SNAPSHOT`, no value cut) and of the same text, and the target's element has the fingerprint (`PRINT_JS`: SHA-256 of
-its index path, value and whole `outerHTML` - `href`, form `action`, `src`, `data-*`, inline handlers) the session saw
-behind that ref, or for a selector one of the fingerprints of that snapshot's refs (`SEEN`, Review 1 pass 10 at
-1c9bab3, defect J, and pass 11 at 9017e52, defect K); else - a page that renders otherwise on every load (the order of
-a list, links that differ only in their address), text typed earlier and gone with the reopen, an element outside the
-snapshot, or no snapshot seen - it is refused with `REOPENED`, and its answer carries the reopened page's snapshot. The
-bridge's own reads of the page, its refs and the fingerprints run in a world of its own (`WORLD`), out of reach of the
-page's script. Behaviour a page attaches by script (an event listener, a closure) is no part of an element's
-fingerprint: a page that gives identical elements different actions in a varying order is driven with `evaluate`,
-which the owner sees whole. `snapshot`,
-`screenshot`, `evaluate` and `navigate` go on directly. A form of several fields is therefore filled and sent in one
-`evaluate` (which the owner's question shows whole), or field by field only while each `type` also sends it. The
-cost: what a page held only in itself - text typed but not sent, the scroll position, a page that
-was the answer to a form - is gone between operations (the address is opened again with `GET`); the sign-ins stay (they
-are the profile's). The kept address lives only in the bridge's memory: after a restart of the bridge (which closes
-the tab anyway) a new tab starts empty. No camera, microphone or screen capture starts in the tab at all
-(`NO_CAPTURE`). `host off` and the bridge's start and end close the tab and its popups (`close_all`).
+then goes on only when the whole page is the one the session saw (`Operation.allowed`, `SEEN`; Review 1 passes 10 to
+12 at 1c9bab3, 9017e52 and 7933110, defects J, K and L): both snapshots whole (not cut at `MAX_SNAPSHOT`, no value
+cut) and of the same text, the same fingerprint of the whole page (SHA-256 of `document.documentElement.outerHTML` and
+every form control's value and checked state, in document order), and the target's element has the fingerprint
+(`PRINT_JS`: SHA-256 of its index path, value and whole `outerHTML`) the session saw behind that ref, or for a
+selector one of the fingerprints of that snapshot's refs; else - any difference of the page between its loads (the
+order of a list, a hidden field of a form, data of a list item, a token that changes with every load), text typed
+earlier and gone with the reopen, an element outside the snapshot, or no snapshot seen - it is refused with
+`REOPENED`, and its answer carries the reopened page's snapshot. Before every click the bridge looks whether the
+element at the click's point is the target or inside it (`document.elementFromPoint`); an overlay there refuses it
+(`COVERED`). The bridge's own reads of the page, its refs and the fingerprints run in a world of its own (`WORLD`), out
+of reach of the page's script. The residual: behaviour that depends on nothing in the page's markup or form state -
+a listener that chooses at random or by the server's time - can still differ between the load the session saw and the
+reopened one. `snapshot`, `screenshot`, `evaluate` and `navigate` go on directly. A form of several fields is
+therefore filled and sent in one `evaluate` (which the owner's question shows whole), or field by field only while
+each `type` also sends it, and a page that changes with every load (a list in a varying order, a form with a token of
+each load) is clicked through `evaluate` as well - refused more often, which is safe. The cost: what a page held only
+in itself - text typed but not sent, the scroll position, a page that was the answer to a form - is gone between
+operations (the address is opened again with `GET`); the sign-ins stay (they are the profile's). The kept address
+lives only in the bridge's memory: after a restart of the bridge (which closes the tab anyway) a new tab starts empty.
+No camera, microphone or screen capture starts in the tab at all (`NO_CAPTURE`). `host off` and the bridge's start
+and end close the tab and its popups (`close_all`).
 
 **No downloads (Review 2 at 2eb6f0d, defect 3).** The tab never writes a file: a document that is an attachment or of a
 type the browser does not show (`_download`, `_binary`) is failed at its response, and any other download of a frame of
@@ -271,7 +275,10 @@ SNAPSHOT_JS = r"""(() => {
     for (const child of el.children) walk(child);
   };
   if (document.body) walk(document.body);
-  return {text: out.join('\n'), truncated: cut, prints: prints, partial: partial || cut};
+  const controls = Array.from(document.querySelectorAll('input, textarea, select'))
+    .map((c) => String(c.value) + '|' + (c.checked ? 'checked' : '')).join('\n');
+  const page = sha256(document.documentElement.outerHTML + '\n' + controls);
+  return {text: out.join('\n'), truncated: cut, prints: prints, partial: partial || cut, page: page};
 })()"""
 LOCATE_JS = r"""((target, focus, clear, peek) => {
   %s
@@ -284,8 +291,9 @@ LOCATE_JS = r"""((target, focus, clear, peek) => {
   el.scrollIntoView({block: 'center', inline: 'center'});
   if (focus) { el.focus(); if (clear) { if (typeof el.select === 'function') el.select();
     else window.getSelection().selectAllChildren(el); } }
-  const r = el.getBoundingClientRect();
-  return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const hit = document.elementFromPoint(x, y);
+  return {x: x, y: y, covered: !(hit && (hit === el || el.contains(hit)))};
 })(%s, %s, %s, %s)"""
 WORLD = "agentDfxSwissBridge"
 """The bridge's own world in the tab's page (`Page.createIsolatedWorld`): its reads of the page, its refs and the
@@ -1100,11 +1108,13 @@ def _value(browser: Browser, session: str, expression: str, context: int) -> Any
 @dataclasses.dataclass(frozen=True)
 class Read:
     """What a snapshot showed of a page (`Operation.page`): its text, the fingerprint of each ref's element
-    (`PRINT_JS`) and whether it is whole - neither cut at `MAX_SNAPSHOT` nor a value cut in its lines."""
+    (`PRINT_JS`), whether it is whole - neither cut at `MAX_SNAPSHOT` nor a value cut in its lines - and the
+    fingerprint of the whole page (SHA-256 of its `outerHTML` and every form control's value and checked state)."""
 
     text: str
     prints: Mapping[str, str]
     whole: bool
+    page: str = ""
 
 
 class Operation:
@@ -1177,16 +1187,22 @@ class Operation:
             raw = shot.get("prints")
             prints = {str(ref): str(made) for ref, made in raw.items()} if isinstance(raw, dict) else {}
             whole = shot.get("partial") is not True and not result["truncated"]
-            self.read = Read(result["snapshot"], prints, whole)
+            page = shot.get("page")
+            self.read = Read(result["snapshot"], prints, whole, page if isinstance(page, str) else "")
         return result
 
     def allowed(self, target: str, found: str | None) -> bool:
         """After a reopen (`reopened`), whether a `click` or `type` may act on the element `found` (its fingerprint) for
         `target` (Review 1 pass 11 of #1044 at 9017e52, defect K): only when the session saw the page as it reads now -
         both snapshots whole and of the same text - and the element is one the session saw: for a ref, the one behind
-        that ref then; for a selector, any element of that snapshot's refs (`refused` asks only after a reopen)."""
+        that ref then; for a selector, any element of that snapshot's refs (`refused` asks only after a reopen). And the
+        whole page must be the one the session saw - its markup and every form control's state (Review 1 pass 12 at
+        7933110, defect L): what decides what an element does (a hidden field of its form, data of its list item) is
+        often not the element itself."""
         seen, now = self.seen, self.now
         if seen is None or now is None or not (seen.whole and now.whole) or seen.text != now.text or found is None:
+            return False
+        if not seen.page or seen.page != now.page:
             return False
         if REF_RE.fullmatch(target):
             return seen.prints.get(target) == found
@@ -1231,12 +1247,15 @@ class Operation:
         return not self.allowed(str(params["target"]), made if isinstance(made, str) else None)
 
     def locate(self, params: Mapping[str, Any], *, focus: bool = False) -> tuple[float, float] | str:
-        """The middle of the target in the viewport (scrolled into view), or the error of a failed action."""
+        """The middle of the target in the viewport (scrolled into view), or the error of a failed action - also when
+        another element covers that point (`COVERED`: a click there would reach that element)."""
         found = self._locate(params, focus=focus, peek=False)
         if isinstance(found, dict) and found.get("error") == "selector":
             return "the target is no ref of the last snapshot and no valid CSS selector"
         if not isinstance(found, dict) or not all(isinstance(found.get(axis), int | float) for axis in ("x", "y")):
             return "no element of that target on the page: take a new snapshot"
+        if not focus and found.get("covered") is not False:
+            return COVERED
         return float(found["x"]), float(found["y"])
 
     def click(self, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -1437,6 +1456,9 @@ SEEN: dict[str, Read] = {}
 left, with the fingerprints of its refs (`Read`), none when it answered none (`operate`). After a reopen a `click` or
 `type` goes on only on an element the session saw (`Operation.allowed`; Review 1 pass 10 of #1044 at 1c9bab3, defect
 J, and pass 11 at 9017e52, defect K)."""
+COVERED = "another element covers the target where it would be clicked: take a new snapshot"
+"""The error of a `click` whose point (the middle of the target) belongs to another element - an overlay
+(`document.elementFromPoint` in the bridge's own world; Review 1 pass 12 of #1044 at 7933110)."""
 REOPENED = "the page was opened again; text typed earlier is gone: take a new snapshot"
 """The error of a `click` or `type` after a reopen whose page does not read as the session last saw it; the answer
 carries the reopened page's snapshot, so the session has read it again."""

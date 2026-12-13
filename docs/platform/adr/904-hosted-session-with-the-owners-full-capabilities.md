@@ -259,18 +259,18 @@ that lists the row, or the question the row names); **no** – not possible, wit
   bridge waits until every navigation it let through was answered under its checks or ended, else it closes the tab
   (Review 2 of #1044, defect 1); the next operation that is no `navigate` opens the kept address again under every
   check (the owner's question names that address) and takes its snapshot again, and a `click` or `type` goes on only
-  on an element the session saw - the reopened page reads exactly as the session last saw it, neither snapshot was cut,
-  and the target's element has the fingerprint (SHA-256 of its place in the document, its value and its whole markup:
-  `href`, form `action`, `src`, `data-*`, inline handlers) seen behind that ref, or for a selector one of the seen
-  fingerprints - else it is refused and its answer carries the reopened page, so a ref never acts on another element (a
-  list whose order changed, links that differ only in their address) and a form is never sent without the text typed
-  into it (Review 1 passes 10 and 11, defects J and K); the bridge's reads, refs and fingerprints run in a world of its
-  own, out of reach of the page's script - the cost: what a page held only in itself (text typed but not sent, the
-  scroll position, a page that answered a form) is gone between operations, a form of several fields is filled and
-  sent in one `evaluate` (or by a `type` that also sends it), on a page that renders otherwise on every load a click by
-  ref is refused, and behaviour a page attaches by script alone (an event listener) is no part of the fingerprint - a
-  page that gives identical elements different actions in a varying order is driven with `evaluate`; the sign-ins
-  stay; no camera, microphone or screen capture starts
+  when the whole page is the one the session saw - the same snapshot text, neither snapshot cut, the same fingerprint
+  of the whole page (SHA-256 of its markup and every form control's value and checked state) and the target's element
+  with the fingerprint seen behind that ref (or, for a selector, one of the seen ones) - else it is refused and its
+  answer carries the reopened page (Review 1 passes 10 to 12, defects J, K and L); before every click the element at
+  the click's point must be the target or inside it, else an overlay is refused; the bridge's reads, refs and
+  fingerprints run in a world of its own, out of reach of the page's script - the cost: what a page held only in
+  itself (text typed but not sent, the scroll position, a page that answered a form) is gone between operations, a
+  form of several fields is filled and sent in one `evaluate` (or by a `type` that also sends it), and a page that
+  changes with every load (a varying order, a token of each load) is refused more often and clicked through
+  `evaluate`; the residual: behaviour that depends on nothing in the page's markup or form state (a listener that
+  chooses at random or by the server's time) can differ between the load the session saw and the reopened one; the
+  sign-ins stay; no camera, microphone or screen capture starts
   in the tab (every document gets a permissions policy denying them, defect 2); the tab saves no file - an attachment
   or a document the browser would not show is failed at its response, any other download of the tab cancelled as it
   begins (defect 3); the tab opens no window
