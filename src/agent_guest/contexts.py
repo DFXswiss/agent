@@ -15,10 +15,12 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
    cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
    protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
-   ``CONTEXT-NO-WORKSPACE``, or one with more repositories than the request takes) gets ``workspace:
-   "omitted_too_large"`` with zero counts and no ``unsaved``: nothing was counted, so an older runner names the
-   workspace as not restored and holds a golden switch, and this release records it as not counted - never ``empty``,
-   which an older runner would take for a complete workspace
+   ``CONTEXT-NO-WORKSPACE``; more than ``TREE_DIRS_MAX`` repository directories, more than ``TREE_FILES_MAX`` paths
+   in all, a request body over ``TREE_REQUEST_BYTES``; the export asked again without them after a ``413
+   size_exceeded`` of the request with them - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
+   zero counts and no ``unsaved``: nothing was counted, so an older runner names the workspace as not restored and
+   holds a golden switch, and this release records it as not counted - never ``empty``, which an older runner would
+   take for a complete workspace
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
    the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
@@ -684,9 +686,9 @@ def export_context(
 ) -> files.Stream:
     """The context archive of ``session`` as a stream (see the module docstring); ``clock`` (the session's current
     state and the clocks) lets the export wait for a quiet transcript - without it the session counts as ``working``.
-    ``trees``: the repositories the runner names, against which ``unsaved`` is counted (None: an older runner, or one
-    with too many repositories to send, which gets ``workspace`` ``omitted_too_large`` and no ``unsaved``: not
-    counted). ``workspace_max`` is no longer used: no workspace is exported.
+    ``trees``: the repositories the runner names, against which ``unsaved`` is counted (None: a runner that sends none -
+    the causes in the module docstring, 05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and
+    no ``unsaved``: not counted). ``workspace_max`` is no longer used: no workspace is exported.
     """
     del workspace_max  # the request still names it (contract), but nothing of the workspace is exported
     claude_session_id = session.claude_session_id
@@ -724,7 +726,7 @@ def export_context(
             "cwd": session.workspace,
             "created_at": created_at,
             "transcript_files": sorted(item["path"] for item in part.files),
-            # no trees (a runner before CONTEXT-NO-WORKSPACE, or too many repositories to send): nothing was counted;
+            # no trees (the causes in the module docstring, 05-runner.md section 3.6): nothing was counted;
             # `omitted_too_large` makes an older runner name the loss and hold a golden switch, never a silent `empty`
             "workspace": WORKSPACE_UNCOUNTED,
             "workspace_files": 0,

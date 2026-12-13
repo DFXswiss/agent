@@ -1395,8 +1395,11 @@ file of the workspace once, hashes it as a git blob and writes only paths and co
 counts like a file whose content is its target (git keeps it that way), and an entry the walk cannot read (a special
 file, a file of another owner, an unreadable file or directory) is `unread` with its path; only protected names (`.git`,
 `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), which no session writes, are not counted. A runner that
-sends no `trees` (an older one, or one with more repositories than the request takes) gets `workspace:
-"omitted_too_large"` with zero counts and no `unsaved`: not counted, never the complete `empty`. The stage and the restore still take the `work/` of a checkpoint sealed
+sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
+`CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, and when it asks again
+without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
+causes is `workspace_incomplete` in §3.6. The guest answers it with zero counts and no `unsaved`: not counted, never the complete `empty`. The stage and the restore still take the `work/` of a checkpoint sealed
 before (execute bits, empty directories, links inside it). A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
 after 6 h unused); the stage accepts only the files of the conversation named in `context.json`, does not parse

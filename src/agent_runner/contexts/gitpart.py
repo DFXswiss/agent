@@ -552,7 +552,9 @@ def strip(
     """Write the archive `source` without workspace and file history, with the reference of the repositories, to
     `target` (module docstring); the measurement. `trees` maps each repository directory to the `{path: blob}` of the
     commit its unsaved files are counted against (only for an archive with workspace members); `count` False: the
-    guest got no trees (too many), so nothing was counted - `unsaved` stays unknown."""
+    guest got no trees (more than `TREE_DIRS_MAX` directories or `TREE_FILES_MAX` paths, a body over
+    `TREE_REQUEST_BYTES`, or the export asked again without them after a `413 size_exceeded`; 05-runner.md section
+    3.6), so nothing was counted - `unsaved` stays unknown."""
     counts = Stripping(repos=len(references))
     formats = {item.dir: gitobj.object_format(item.head or item.commit) for item in references}
     workspace = _measure(source, limits, counts)

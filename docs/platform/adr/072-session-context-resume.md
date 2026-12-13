@@ -305,8 +305,10 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    scratch directory; the runner counts `unsaved` from it and leaves every `work/` member out before it seals anything
    (`agent_runner.contexts.gitpart.strip`), as it leaves out the file history (addendum of 2026-12-08). There is no
    switch: from the runner's release on, no checkpoint of any VM holds a workspace. Nothing goes into the device's blob
-   store any more (`gitpart.Blobs`); it only ages out. A guest with the change that gets no trees (an older runner, or
-   more repositories than the request takes) writes `workspace: "omitted_too_large"` with zero counts and without
+   store any more (`gitpart.Blobs`); it only ages out. A guest with the change that gets no trees (an older runner; more
+   than `TREE_DIRS_MAX` repository directories; more than `TREE_FILES_MAX` paths in all; a request body over
+   `TREE_REQUEST_BYTES`; the export asked again without them after the guest refused the request with them as too
+   large, `413 size_exceeded` - the list of 05-runner.md §3.6, `workspace_incomplete`) writes `workspace: "omitted_too_large"` with zero counts and without
    `unsaved`: nothing was counted. An older runner then names the workspace as not restored and holds a switch of the
    VM to a new golden; this release records the checkpoint as `git_unsaved`, not counted. Never `empty`, which an older
    runner would take for a complete workspace (no note, no hold) - a silent loss on a rollback.
