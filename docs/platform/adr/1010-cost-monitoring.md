@@ -146,8 +146,8 @@ always agree:
   such an item is recorded like any other instead of stopping the device's outbox. The split before measured each
   part as `int((until - begin).total_seconds() * 1000)`, whose float rounding also lost up to one millisecond per part
   on some lengths of whole milliseconds (4 095 ms measured 4 094, as did 23 602 of the lengths up to one hour); the
-  exact split corrects this, so an item with a price change inside it may book up to one millisecond per part
-  differently from before, and the item's total is unchanged. **One item is at most one hour** (`to - from`), the
+  exact split corrects this, so the shares of an item with price changes inside it may move by up to one millisecond
+  per price change, and the item's total is unchanged. **One item is at most one hour** (`to - from`), the
   bound of the contract (`contracts/outbox/objects.json` `body_runtime`): the runner sends a longer gap in pieces of
   one hour (`agent_runner.billing.meter.pieces`, `MAX_ITEM_MS`), and the base handler
   `agent_hub.billing.outbox.book_runtime` refuses a longer interval (`request_invalid`, `MAX_INTERVAL`) before this

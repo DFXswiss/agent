@@ -204,6 +204,14 @@ def test_periods_and_shares() -> None:
     first = start + timedelta(milliseconds=4095)
     last = start + timedelta(milliseconds=8691)
     assert prices.shares(8691, [(1, start, first), (2, first, last)]) == [(1, 4095), (2, 4596)]
+    # two price changes inside one item: the float measure lost a millisecond on two parts and the largest remainder
+    # gave both to the first one (233 200 / 61 308 / 26 499); one part moves by one millisecond per price change, the
+    # item's total stays the same
+    one = start + timedelta(microseconds=233_198_537)
+    two = one + timedelta(microseconds=61_308_873)
+    three = two + timedelta(microseconds=26_499_590)
+    split = prices.shares(321_007, [(1, start, one), (2, one, two), (3, two, three)])
+    assert split == [(1, 233_198), (2, 61_309), (3, 26_500)]
     # periods of no length at all: the whole total to the last one, a share of nothing to every other one
     assert prices.shares(3, [(1, start, start), (2, start, start)]) == [(1, 0), (2, 3)]
     # a period that ends before it starts counts as no length
