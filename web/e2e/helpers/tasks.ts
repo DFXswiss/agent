@@ -25,12 +25,30 @@ export async function freshUser(
 }
 
 /**
- * Sends `prompt` from the composer on the current page and returns the task ID of the task page it lands on. The page
+ * Makes the composer of the current page usable. On the start page and on the landing page of a workgroup it stands
+ * behind "New task" (calm pages, ADR-796): open by itself only while the organization has no task yet (start page),
+ * otherwise opened by its control. The step works for both states and for a page whose composer is always shown; it
+ * tries again when the page's first counters change the state while it acts.
+ */
+export async function openComposer(page: Page): Promise<void> {
+  const prompt = page.getByTestId('composer.prompt');
+  const toggle = page.getByTestId('home.new.toggle').or(page.getByTestId('tasks.new.toggle'));
+  await expect(prompt.or(toggle).first()).toBeVisible();
+  await expect(async () => {
+    if (!(await prompt.isVisible())) await toggle.click({ timeout: 2000 });
+    await expect(prompt).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20_000 });
+}
+
+/**
+ * Sends `prompt` from the composer on the current page (opening "New task" when it is closed) and returns the task ID
+ * of the task page it lands on. The page
  * opens on the tab "Claude Code" (`?tab=terminal`: the person started an agent; the plain link of a task opens "Details",
  * ADR-105 addendum of 2026-12-02); with `tab` `chat` (the default) the step then opens the Chat tab, where
  * the specs read prompts, outputs and cards.
  */
 export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'terminal' = 'chat'): Promise<string> {
+  await openComposer(page);
   await page.getByTestId('composer.prompt').fill(prompt);
   await page.getByTestId('composer.send').click();
   await expect(page).toHaveURL(TASK_PATH);
@@ -44,6 +62,23 @@ export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'term
 export async function openChat(page: Page): Promise<void> {
   await page.getByTestId('task.tabs.chat').click();
   await expect(page.getByTestId('chat')).toBeVisible();
+}
+
+/**
+ * Opens "More filters" of the filter bar of a task list (ADR-796 C5), unless it is open: the sheet with every filter
+ * the bar does not show – filters of the bar and the ones with their own controls.
+ */
+export async function openMoreFilters(page: Page): Promise<void> {
+  const sheet = page.getByTestId('calm.filter.sheet');
+  if (await sheet.isVisible()) return;
+  await page.getByTestId('calm.filter.more').click();
+  await expect(sheet).toBeVisible();
+}
+
+/** Closes "More filters" with "Done": the sheet is modal, so the list behind it is used once it is closed. */
+export async function closeMoreFilters(page: Page): Promise<void> {
+  await page.getByTestId('calm.filter.done').click();
+  await expect(page.getByTestId('calm.filter.sheet')).toHaveCount(0);
 }
 
 /** No spinner anywhere in the countdown panel (06-web.md sections 1 and 4.4). */

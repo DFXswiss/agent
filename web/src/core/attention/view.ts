@@ -5,8 +5,8 @@
 // - the next step of an entry, as the hub names it on the record (`next_action`, contracts/changes/
 //   ATTENTION-STATE.md; the client derives none): an answer field, approve / decline, connect GitHub, assign a
 //   computer, the model settings, "Continue" after an empty balance, "Continue with DFX access" while the own
-//   subscription is used up (ADR-081 section 5), "Try again" only where a new attempt can help, nothing else ("Open
-//   task" is always offered; a task on a failed device moves by itself, rule E-78 point 6);
+//   subscription is used up (ADR-081 section 5), "Try again" only where a new attempt can help, nothing else (the
+//   entry's title is always the link to the task; a task on a failed device moves by itself, rule E-78 point 6);
 // - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`,
 //   `model_retry`) names that time
 //   (`reason-text.ts`, only for the lazily loaded view);
@@ -29,7 +29,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'credit_empty',
     'device_missing',
     'quota_choice',
-    // a task captured for another person waits for that person (ADR-351); its next step is "Open task"
+    // a task captured for another person waits for that person (ADR-351); it has no step of its own: the
+    // entry's title is the link to the task
     'assigned',
     // its own pull request waits for the merge (HOT-53); the entry names the pull request (`PullLine`)
     'merge',
@@ -46,7 +47,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'vm_set_aside',
     // no agent works while a session waits for model quota: stuck with the time it continues, never "Running"
     'quota_wait',
-    // the organization's skill source could not be used (ADR-433): an admin must fix it, "Open task" shows why
+    // the organization's skill source could not be used (ADR-433): an admin must fix it; the task, which
+    // the entry's title links to, shows why
     'skills_unavailable',
     // a merge conflict of its pull request stayed untold past the bound of ADR-608; the link says why
     'conflict_untold',

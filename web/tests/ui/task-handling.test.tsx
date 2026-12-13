@@ -830,7 +830,8 @@ describe('the task overview', () => {
     t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () => setting());
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 900 }] }));
     const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
-      initialEntries: [`/o/${t.org}/tasks`],
+      // "More filters" of the filter bar opened by the address (`?filters=1`), where the handling filter stands
+      initialEntries: [`/o/${t.org}/tasks?filters=1`],
       future: ROUTER_FUTURE,
     });
     const app = { store: t.store, tasks: t.context } as never;
@@ -857,15 +858,16 @@ describe('the task overview', () => {
     ).toEqual(['All', 'To-do only', 'One session', 'Orchestrator session']);
     fireEvent.change(select, { target: { value: 'todo' } });
     await waitFor(() => expect(titles()).toEqual(['Review invoices']));
-    const chip = screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.column === 'handling')!;
+    // a chip of the filter bar names it
+    const chip = screen.getAllByTestId('calm.filter.chip').find((node) => node.dataset.key === 'handling')!;
     expect(chip).toHaveTextContent('Handling: 1 chosen');
     fireEvent.change(select, { target: { value: '' } });
     await waitFor(() => expect(titles()).toHaveLength(2));
     fireEvent.change(select, { target: { value: 'orchestrator' } });
     await waitFor(() => expect(titles()).toEqual(['Coordinate release']));
-    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(2));
-    expect(select).toHaveValue('');
+    expect(screen.getByTestId('tasks.filter.handling')).toHaveValue('');
   });
 
   it('shows the column "Handling" in the table, filtered in its header, and keeps it out of a saved view', async () => {
