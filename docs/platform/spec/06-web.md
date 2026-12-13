@@ -920,9 +920,14 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry sends no `model_id`: while the feature `task_handling` is off it is "Default (settings)" /
   "Standard (Einstellungen)", the person's default of §8.2; while it is on it is "Default" / "Standard", and a line
-  below the select names what applies without a chosen model - the model of the workgroup's default agent (only while
-  `multi_agent` is on, ADR-1027), else the organization's model of the task's handling (§8.6, ADR-1012 §4 and §7),
-  else the person's default of §8.2. Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
+  below the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
+  model of the workgroup's default agent (only while `multi_agent` is on, ADR-1027), else the organization's model of
+  the task's handling (§8.6, ADR-1012 §4 and §7), else the person's default of §8.2; an orchestrator task whose
+  workgroup default is another program, or a combination sent of the first program's families - the organization's
+  model, else the person's default (the hub takes no default's model for a named combination); a combination of
+  another program - "the default model of the agent program". "Orchestrator session" runs only Claude Code
+  (ADR-1012 §7): while it is chosen the field "Agent" offers only Claude Code's rows, and a workgroup default or a pick
+  of another program sends no combination ("your current access"), so the hub gives the task the first program. Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
   no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
   `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
   filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
@@ -1598,7 +1603,8 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default" and a
   line: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
   started the person's default, since a role model is stored only with a new task, a to-do's first agent or a change
-  of the role, ADR-1012 §4), for the task's owner with its reason when no
+  of the role, ADR-1012 §4; for a task pinned to another program the default model of that agent program), for the
+  task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
   of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
   it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
@@ -2909,9 +2915,11 @@ the client shows nothing of this section and sends no `handling`.
 - **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
   main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
-  session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` - a task
-  pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - in the words of
-  the error catalog). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
+  session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` with reason `profile` -
+  a task pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - as "Only a
+  task on Claude Code can be handled by an orchestrator session." / "Nur ein Task mit Claude Code kann von einer
+  Orchestrator-Session bearbeitet werden."; for such a task, pinned while `multi_agent` is on, the option "Orchestrator
+  session" is shown but cannot be chosen, with that sentence). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
   filters).
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):

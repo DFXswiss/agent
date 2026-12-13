@@ -13,6 +13,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { combinationKey } from '../../src/core/tasks/combination';
 import { navEntries } from '../../src/ui/nav';
 import { PROVIDER_FUTURE, ROUTER_FUTURE, screenRoutes } from '../../src/ui/router';
 import { Composer } from '../../src/ui/composer/Composer';
@@ -31,6 +32,33 @@ import { mount, TASK } from './chat-world';
 import { entry, mount as mountKit } from './ticketing-kit';
 
 const ON = { ...basic, features: { task_handling: true } } as unknown as PlatformConfig;
+/** Task handling with the agent combinations of ADR-1027. */
+const MULTI = { ...basic, features: { task_handling: true, multi_agent: true } } as unknown as PlatformConfig;
+const CLAUDE_SUB = { agent_program: 'claude-code', provider_family: 'claude', access_kind: 'subscription' };
+const CODEX_KEY = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'api_key' };
+/** A row of `agent_combinations` as the contract publishes it. */
+const agentRow = (triple: typeof CLAUDE_SUB) => ({
+  ...triple,
+  runtime_feature: triple.agent_program === 'claude-code' ? null : 'agent.codex-app-server',
+  relayed: triple.provider_family === 'openai',
+  held: null,
+});
+/** The workgroup answer with a default set by an admin (`agent_default`) and both rows. */
+const agents =
+  (triple: typeof CLAUDE_SUB, model: string | null = null) =>
+  () => ({
+    devices: [{}],
+    agent_default: {
+      ...triple,
+      model_id: model,
+      set_by: '0193002d-0000-7000-8000-000000000001',
+      set_at: '2026-12-12T10:00:00.000Z',
+    },
+    agent_combinations: [agentRow(CLAUDE_SUB), agentRow(CODEX_KEY)],
+  });
+const ROLE_LINE =
+  "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
+const PROGRAM_LINE = 'Without a chosen model: the default model of the agent program.';
 const OFF = { ...basic, features: { task_handling: false } } as unknown as PlatformConfig;
 const SETTINGS = {
   orchestrator_model: 'claude-fable-5-2',
@@ -63,6 +91,8 @@ describe('the form "New task"', () => {
       config?: PlatformConfig | null;
       handling?: () => unknown;
       locale?: 'en' | 'de';
+      /** The workgroup answer (with `multi_agent` on: its agent default and rows). */
+      workgroup?: () => unknown;
     } = {},
   ) {
     const t = await taskWorld();
@@ -70,7 +100,7 @@ describe('the form "New task"', () => {
     t.client.on('GET /v1/modes', () => ({ modes: [] }));
     t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
     t.client.on(`GET /v1/orgs/${t.org}/task-handling`, options.handling ?? (() => setting()));
-    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    t.client.on(`GET /v1/workgroups/${t.wg}`, options.workgroup ?? (() => ({ devices: [{}] })));
     t.client.on('POST /v1/tasks', (body) =>
       (body as { events: unknown[] }).events.length === 1 ? captured(t, body) : created(t, body),
     );
@@ -131,6 +161,38 @@ describe('the form "New task"', () => {
       'Ohne gewähltes Modell: das Modell der Organisation für die Bearbeitung des Tasks, sonst das Modell deiner ' +
         'Einstellungen.',
     );
+  });
+
+  it('runs an orchestrator task on the first program: only its agents, and no combination of another one', async () => {
+    // the workgroup's default agent is a further program (ADR-1027); "Orchestrator session" runs only the first
+    const { t } = await composer({ config: MULTI, workgroup: agents(CODEX_KEY) });
+    const options = async () =>
+      within(await screen.findByTestId('composer.agent'))
+        .getAllByRole('option')
+        .map((node) => node.textContent ?? '');
+    expect((await options()).some((text) => text.includes('Codex'))).toBe(true);
+    fireEvent.click(await screen.findByTestId('composer.handling.orchestrator'));
+    // only rows of the first program, and "your current access" for the default of another program
+    expect((await options()).every((text) => text.includes('Claude Code'))).toBe(true);
+    prompt('Coordinate the release');
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(posted(t)).toHaveLength(1));
+    expect(posted(t)[0]).toMatchObject({ handling: 'orchestrator' });
+    // no combination: the hub gives the task the first program instead of refusing another one at /agent_program
+    expect(posted(t)[0]).not.toHaveProperty('agent_program');
+  });
+
+  it('names the default line by what is sent', async () => {
+    const line = () => screen.queryByTestId('composer.model.default-order');
+    // an explicit default of the first program with a model: the combination is sent, so the hub takes no default's
+    // model - the role model applies, else the settings
+    await composer({ config: MULTI, workgroup: agents(CLAUDE_SUB, 'claude-sonnet-5-5') });
+    await screen.findByTestId('composer.agent');
+    fireEvent.change(await screen.findByTestId('composer.model'), { target: { value: '' } });
+    expect(line()).toHaveTextContent(ROLE_LINE);
+    // a further program: its own default model
+    fireEvent.change(screen.getByTestId('composer.agent'), { target: { value: combinationKey(CODEX_KEY) } });
+    await waitFor(() => expect(line()).toHaveTextContent(PROGRAM_LINE));
   });
 
   it("offers the three options above the prompt, preselected with the organization's choice", async () => {
@@ -718,6 +780,40 @@ describe('the handling on the tab "Details"', () => {
     expect(screen.queryByTestId('task.handling')).toBeNull();
   });
 
+  it('says the refusal of an orchestrator session for a task on another program, and offers no such change', async () => {
+    // the hub refuses it (ADR-1012 section 7): `409 combination_unavailable` with `profile`
+    const t = await details();
+    t.client.on(`PUT /v1/tasks/${TASK}/handling`, () => {
+      throw new HubError('combination_unavailable', 409, { reason: 'profile' });
+    });
+    fireEvent.click(screen.getByTestId('task.handling.change'));
+    fireEvent.click(screen.getByTestId('task.handling.choice.orchestrator'));
+    fireEvent.click(screen.getByTestId('task.handling.save'));
+    const failed = await screen.findByTestId('task.handling.failed');
+    expect(failed).toHaveAttribute('data-code', 'profile');
+    expect(failed).toHaveTextContent('Only a task on Claude Code can be handled by an orchestrator session.');
+    cleanup();
+    // a task pinned to a further program: the option is shown but cannot be chosen, with the same sentence
+    await details({ config: MULTI, task: { combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow> });
+    fireEvent.click(screen.getByTestId('task.handling.change'));
+    expect(screen.getByTestId('task.handling.choice.orchestrator')).toBeDisabled();
+    expect(screen.getByTestId('task.handling.choice.session')).not.toBeDisabled();
+    expect(screen.getByTestId('task.handling.choice.orchestrator.unavailable')).toHaveTextContent(
+      'Only a task on Claude Code can be handled by an orchestrator session.',
+    );
+    cleanup();
+    // in German as well
+    await details({
+      locale: 'de',
+      config: MULTI,
+      task: { combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow>,
+    });
+    fireEvent.click(screen.getByTestId('task.handling.change'));
+    expect(screen.getByTestId('task.handling.choice.orchestrator.unavailable')).toHaveTextContent(
+      'Nur ein Task mit Claude Code kann von einer Orchestrator-Session bearbeitet werden.',
+    );
+  });
+
   it('names the default model of a task without one by what it runs on', async () => {
     const chosen = () => screen.getByTestId('task.model.chosen');
     const order = () => screen.queryByTestId('task.model.chosen.order');
@@ -740,6 +836,13 @@ describe('the handling on the tab "Details"', () => {
     expect(await screen.findByTestId('task.model.select.default-order')).toHaveTextContent(
       'Without a chosen model: the model of your settings;',
     );
+    cleanup();
+    // a task pinned to a further program runs that program's default model
+    await details({
+      config: MULTI,
+      task: { handling: 'session', model_id: null, combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow>,
+    });
+    expect(order()).toHaveTextContent(PROGRAM_LINE);
     cleanup();
     // task handling off: the settings, as before
     await details({ config: OFF, task: { model_id: null } });

@@ -74,7 +74,11 @@ export function HandlingChoice({
   failed = null,
   onRetry,
   capture = false,
+  unavailable,
 }: {
+  /** An option that cannot be chosen, with the sentence why (the task page: `orchestrator` for a task on another agent
+   *  program, ADR-1012 section 7). */
+  readonly unavailable?: { readonly option: Handling; readonly why: string };
   /** The chosen option; null: none is shown as chosen. */
   readonly value: Handling | null;
   readonly onChange: (value: Handling) => void;
@@ -110,7 +114,7 @@ export function HandlingChoice({
               name={name}
               value={option}
               checked={option === value}
-              disabled={disabled}
+              disabled={disabled || unavailable?.option === option}
               onChange={() => onChange(option)}
               aria-describedby={`${name}-${option}`}
               data-testid={`${testId}.${option}`}
@@ -120,6 +124,11 @@ export function HandlingChoice({
               <span id={`${name}-${option}`} className="text-xs text-gray-600">
                 {t(`handling.hint.${option}`)}
               </span>
+              {unavailable?.option === option && (
+                <span className="text-xs text-gray-700" data-testid={`${testId}.${option}.unavailable`}>
+                  {unavailable.why}
+                </span>
+              )}
             </span>
           </label>
         ))}

@@ -36,7 +36,10 @@
 // `todoMeta`: no agent starts, no device, no files) and opens its page – the fields that only an agent's start takes
 // are not shown meanwhile. A request sent without `handling` before the preselection was read and kept after a lost
 // answer is sent again with its IDs until the person chooses, also once the preselection reads "To-do only": never a
-// second task.
+// second task. "Orchestrator session" runs only the first agent program (ADR-1012 section 7): while it is chosen the
+// field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
+// combination ("your current access"), so the hub gives the task the first program instead of refusing it. The line
+// below the model's default entry names what the hub applies to what is sent (`defaultOrder`).
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
@@ -45,10 +48,12 @@ import { todoMeta } from '../../core/tasks/handling';
 import { selectable } from '../../core/tasks/models';
 import {
   type AgentTriple,
+  CLAUDE_CODE,
   COMBINATION_UNAVAILABLE,
   type FailureDetail,
   familyModels,
   FIRST_FAMILY,
+  LEGACY_FAMILIES,
   multiAgentOn,
   offered,
   otherProgram,
@@ -69,7 +74,7 @@ import { useAboveKeyboard } from '../responsive/keyboard';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useDirectory } from '../screens/tasks/hooks';
 import { AUTOMATIC, IdentityChoice } from './IdentityChoice';
-import { DEFAULT_MODEL, ModelChoice, useOrgModels } from './ModelChoice';
+import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
@@ -124,9 +129,20 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const multiAgent = useStore(multiAgentOn, app.store);
   const agentSetup = useAgentSetup(wg, multiAgent);
   const [agentPick, setAgentPick] = useState<AgentTriple | null | undefined>(undefined);
-  const setup = agentSetup.status === 'ready' ? agentSetup.setup : null;
-  // "your current access" is offered where the workgroup's default is the migrated one
-  const current = setup?.currentAccess === true;
+  const handling = useHandling(org);
+  // an orchestrator session runs only the first agent program (ADR-1012 section 7): while "Orchestrator session" is
+  // chosen the field offers only its rows, and a default or a pick of another program sends no combination, so the
+  // hub's rule of the first program applies (`first_only` of ADR-1027 section 13)
+  const orchestrator = handling.on && handling.value === 'orchestrator';
+  const fullSetup = agentSetup.status === 'ready' ? agentSetup.setup : null;
+  const setup =
+    fullSetup === null || !orchestrator
+      ? fullSetup
+      : { ...fullSetup, combinations: fullSetup.combinations.filter((row) => row.agent_program === CLAUDE_CODE) };
+  const otherDefault = orchestrator && fullSetup?.default != null && fullSetup.default.agent_program !== CLAUDE_CODE;
+  // "your current access" is offered where the workgroup's default is the migrated one, and for an orchestrator task
+  // whose workgroup default is another program (no combination: the hub gives it the first program)
+  const current = setup?.currentAccess === true || otherDefault;
   const picked = setup?.combinations.find((row) => offered(row) && sameTriple(row, agentPick ?? null));
   const agent: AgentTriple | null = setup === null ? null : (picked ?? (current ? null : initialTriple(setup)));
   // the field is shown while the hub lists a row that can be chosen, or the migrated default
@@ -150,7 +166,27 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
-  const handling = useHandling(org);
+  // the line below the model's default entry: what the hub applies to what is sent (ADR-1012 sections 4 and 7) - no
+  // agent: the workgroup default's model, else the role model, else the settings; an agent of the first program's
+  // families: the role model (the hub takes no default model for a named combination), else the settings; another
+  // program: that program's default model
+  const fallback = useDefaultModel();
+  const roleOrder = (family: string | null): string =>
+    t(
+      family === null || LEGACY_FAMILIES.includes(family)
+        ? 'model.task.default.order.role'
+        : 'model.task.default.program',
+    );
+  // an orchestrator task whose workgroup default is another program takes the first program without that default's
+  // model: the role model, else the settings
+  const defaultOrder =
+    fallback.order === null
+      ? null
+      : agent === null
+        ? otherDefault
+          ? roleOrder(null)
+          : fallback.order
+        : roleOrder(agent.provider_family);
   // "To-do only": the task is captured, nothing starts (module comment)
   const todo = handling.on && handling.value === 'todo';
   // nothing chosen (the preselection not read): no `handling`, the hub applies the organization's (module comment)
@@ -387,6 +423,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
                 value={chosenModel}
                 onChange={setModel}
                 disabled={sending}
+                defaultOrder={defaultOrder}
                 testId="composer.model"
               />
             )}

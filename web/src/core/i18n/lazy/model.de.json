@@ -80,6 +80,7 @@
   "task.default.handling": "Standard",
   "task.default.order": "Ohne gewähltes Modell: das Modell des Standard-Agenten der Arbeitsgruppe, sonst das Modell der Organisation für die Bearbeitung des Tasks, sonst das Modell deiner Einstellungen.",
   "task.default.order.role": "Ohne gewähltes Modell: das Modell der Organisation für die Bearbeitung des Tasks, sonst das Modell deiner Einstellungen.",
+  "task.default.program": "Ohne gewähltes Modell: das Standardmodell des Agentenprogramms.",
   "task.default.started": "Ohne gewähltes Modell: das Modell deiner Einstellungen; das Modell der Organisation für die Bearbeitung gilt nur für einen neuen Task und für den ersten Agenten eines To-dos.",
   "task.retires": "wird am {day} eingestellt",
   "task.reason.quota_used_up": "Kontingent erschöpft bis {time}",

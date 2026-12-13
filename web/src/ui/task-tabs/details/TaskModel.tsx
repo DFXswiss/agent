@@ -16,7 +16,13 @@
 import { useId, useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
-import { FIRST_FAMILY, familyModels, multiAgentOn, taskCombination } from '../../../core/tasks/combination';
+import {
+  FIRST_FAMILY,
+  familyModels,
+  LEGACY_FAMILIES,
+  multiAgentOn,
+  taskCombination,
+} from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useModelText, useOrgModels } from '../../composer/ModelChoice';
@@ -44,10 +50,13 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const fallback = useDefaultModel();
   // what a task of its own without a model runs on: a to-do takes the organization's model of its handling with its
   // first agent; a task whose agent has started keeps the model of the settings (ADR-1012 section 4)
+  // first program; a task pinned to another program runs that program's default model (ADR-1027)
   const order =
     fallback.order === null
       ? null
-      : t(row.handling === 'todo' ? 'model.task.default.order.role' : 'model.task.default.started');
+      : pinned !== null && !LEGACY_FAMILIES.includes(pinned.provider_family)
+        ? t('model.task.default.program')
+        : t(row.handling === 'todo' ? 'model.task.default.order.role' : 'model.task.default.started');
   const chosen = typeof row.model_id === 'string' ? row.model_id : null;
   // the list describes the caller's own accesses and the task runs on its owner's: only the owner changes the model
   // and sees why a model is not offered now (module comment)

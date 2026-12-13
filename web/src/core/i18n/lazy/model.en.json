@@ -80,6 +80,7 @@
   "task.default.handling": "Default",
   "task.default.order": "Without a chosen model: the model of the workgroup's default agent, else the organization's model for how the task is handled, else the model of your settings.",
   "task.default.order.role": "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.",
+  "task.default.program": "Without a chosen model: the default model of the agent program.",
   "task.default.started": "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.",
   "task.retires": "retires {day}",
   "task.reason.quota_used_up": "quota used up until {time}",

@@ -4,7 +4,10 @@
 // (`HandlingChoice`), saved with `PUT /v1/tasks/{task}/handling`; the row in the store follows the hub's answer. The hub
 // alone decides whether the change is allowed now: a refusal is said in words – only while no session runs
 // (`running`), a closed task (`closed`), the hosted orchestrator's task or an analysis (`orchestrator`, `analysis`),
-// "To-do only" for a task whose agent has started (`started`) –, any other in the words of the error catalog.
+// "To-do only" for a task whose agent has started (`started`), an orchestrator session for a task on another agent
+// program (`409 combination_unavailable` with `profile`, ADR-1012 section 7; for such a task, pinned while the hub has
+// `multi_agent` on, the option is shown but cannot be chosen, with the same sentence) –, any other in the words of the
+// error catalog.
 import { useId, useState } from 'react';
 import {
   FIRST_CHOICE,
@@ -14,6 +17,7 @@ import {
   taskHandling,
   taskHandlingOn,
 } from '../../../core/tasks/handling';
+import { CLAUDE_CODE, taskCombination } from '../../../core/tasks/combination';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { HandlingChoice } from '../../composer/HandlingChoice';
@@ -34,6 +38,10 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
   const heading = useId();
   const on = useStore(taskHandlingOn, app.store);
   const current = taskHandling(row);
+  // an orchestrator session runs only the first agent program (ADR-1012 section 7): a task pinned to another one keeps
+  // the option shown but not choosable, with the hub's reason
+  const pinned = taskCombination(row);
+  const otherProgram = pinned !== null && pinned.agent_program !== CLAUDE_CODE;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<Handling>(FIRST_CHOICE);
   const [busy, setBusy] = useState(false);
@@ -85,7 +93,13 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
       )}
       {editing && (
         <div className="flex flex-col gap-2">
-          <HandlingChoice value={value} onChange={setValue} disabled={busy} testId="task.handling.choice" />
+          <HandlingChoice
+            value={value}
+            onChange={setValue}
+            disabled={busy}
+            {...(otherProgram && { unavailable: { option: 'orchestrator', why: t('handling.task.refused.profile') } })}
+            testId="task.handling.choice"
+          />
           <p className="text-xs text-gray-600" data-testid="task.handling.next">
             {t('handling.task.next')}
           </p>

@@ -12,8 +12,9 @@
 //   hub (a malformed answer is `unavailable`); `fieldsOf` names the fields a `params_invalid` points at
 //   (`detail.pointers`, 03-api.md section 1).
 // - `setTaskHandling`: `PUT /v1/tasks/{task}/handling`; the answer's row enters the store. `handlingRefusal` names the
-//   hub's reason of a refusal (`running`, `closed`, `orchestrator`, `analysis`, and `started`: `todo` for a task that
-//   already had a main session) for the words of the task page.
+//   hub's reason of a refusal (`running`, `closed`, `orchestrator`, `analysis`, `started`: `todo` for a task that
+//   already had a main session, and `profile`: `orchestrator` for a task on another agent program, ADR-1012 section 7)
+//   for the words of the task page.
 // - `todoMeta`: the composer's "To-do only", the prompt as a captured task's title and description.
 // - `prepareStarted`: the capture form's "One session" / "Orchestrator session": the captured task's sealed `task.meta`
 //   and its first `prompt` (title and description, `startPrompt`) with `handling` – a task with its prompt, sent like
@@ -23,6 +24,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
+import { COMBINATION_UNAVAILABLE } from './combination';
 import { codePoints, stripped } from './fields';
 import type { TasksContext } from './pull';
 import { type PreparedTask, sealWg, SendError } from './send';
@@ -171,13 +173,16 @@ export function fieldsOf(error: unknown): SettingField[] {
 // --- the task ---
 
 /** The hub's reasons of a refused change of a task's handling. */
-export const REFUSALS = ['running', 'closed', 'orchestrator', 'analysis', 'started'] as const;
+export const REFUSALS = ['running', 'closed', 'orchestrator', 'analysis', 'started', 'profile'] as const;
 export type Refusal = (typeof REFUSALS)[number];
 
-/** The hub's reason of a refused change (`409 conflict`, `403 forbidden` with `detail.reason`), else null. */
+/** The hub's reason of a refused change (`409 conflict`, `403 forbidden` with `detail.reason`; `409
+ *  combination_unavailable` with `profile`: a task on another agent program never becomes an orchestrator task,
+ *  ADR-1012 section 7), else null. */
 export function handlingRefusal(error: unknown): Refusal | null {
   if (!(error instanceof HubError) || !isRecord(error.detail)) return null;
   const reason = error.detail.reason;
+  if (reason === 'profile') return error.code === COMBINATION_UNAVAILABLE ? 'profile' : null;
   return (REFUSALS as readonly unknown[]).includes(reason) ? (reason as Refusal) : null;
 }
 
