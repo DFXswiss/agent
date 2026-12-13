@@ -12,12 +12,13 @@ module. A checkpoint is taken all the same - before HOT-40 it failed (`checkpoin
 from __future__ import annotations
 
 import asyncio
+import json
 from concurrent.futures.process import BrokenProcessPool
 from typing import Any
 
 import pytest
 
-from agent_runner.contexts import archive, gitpart, offload, shutdown
+from agent_runner.contexts import archive, gitpart, gittree, offload, shutdown
 from agent_runner.contexts.checkpoint import Checkpointer
 
 from ..prompts.kit import run
@@ -58,7 +59,8 @@ def test_the_strip_and_the_expansion_run_outside_the_daemon_process(
     monkeypatch.setattr(gitpart, "expand", in_this_process)
 
     async def walk() -> tuple[Any, Any]:
-        measured = await offload.strip(source, stripped, [REFERENCE], tree(), LIMITS)
+        packed = {directory: gittree.encode(files) for directory, files in tree().items()}  # decoded in the worker
+        measured = await offload.strip(source, stripped, [REFERENCE], packed, LIMITS)
         expanded = await offload.expand(sealed, full, store, LIMITS)
         return measured, expanded
 
@@ -68,6 +70,38 @@ def test_the_strip_and_the_expansion_run_outside_the_daemon_process(
     assert expanded is not None
     assert [found.dir for found in expanded.bases] == [REFERENCE.dir]
     assert files_of(full) == {f"work/{path}": data for path, data in workspace().items()}
+
+
+def test_the_export_body_is_built_once_in_the_worker_or_not_above_the_limits() -> None:
+    """Review 1 of #1042 at e1185065: the export request's body with the trees is decoded and encoded in the worker
+    process, as the bytes the runner sends; above the guest's limits of directories or paths there is none."""
+    files = {"a.py": "1" * 40, "b.py": "2" * 40}
+    packed = [("repos/o/a", gittree.encode(files), "sha1"), ("repos/o/b", gittree.encode({"c.py": "3" * 40}), "sha1")]
+    limits = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
+
+    async def build(dirs_max: int, files_max: int) -> bytes | None:
+        return await offload.export_body(packed, **limits, dirs_max=dirs_max, files_max=files_max)
+
+    body = asyncio.run(build(2, 3))
+    assert body is not None
+    assert json.loads(body) == {
+        **limits,
+        "trees": [
+            {"dir": "repos/o/a", "files": files, "format": "sha1"},
+            {"dir": "repos/o/b", "files": {"c.py": "3" * 40}, "format": "sha1"},
+        ],
+    }
+    assert b" " not in body  # compact, as the guest's limit counts it
+    assert asyncio.run(build(1, 3)) is None  # more directories than the guest takes
+    assert asyncio.run(build(2, 2)) is None  # more paths than the guest takes
+
+
+def test_a_tip_read_decoded_gives_its_tree_packed_all_the_same() -> None:
+    files = {"a.py": "1" * 40}
+    base = gittree.Base("repos/o/a", "o/a", "1" * 40, "main", files)
+    assert gittree.decode(gittree.Tip(base).packed) == files
+    packed = gittree._base("repos/o/a", "o/a", "1" * 40, "main", gittree.encode(files), decoded=False)
+    assert (packed.files, gittree.Tip(base, packed).packed) == ({}, gittree.encode(files))
 
 
 def test_a_refused_archive_is_refused_from_the_worker(tmp_path: Any) -> None:

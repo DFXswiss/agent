@@ -28,7 +28,7 @@ from __future__ import annotations
 import gzip
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -41,13 +41,16 @@ PRUNE_BATCH = 500
 
 @dataclass(frozen=True)
 class Base:
-    """A repository directory of the workspace at a commit: `files` maps each path to its blob SHA."""
+    """A repository directory of the workspace at a commit: `files` maps each path to its blob SHA. Read with
+    `decoded=False` (`tips`), `files` is empty and `packed` holds the stored form (`encode`) - decoding up to 100 000
+    paths is left to a worker process (`offload.export_body`, `offload.strip`), never the daemon's event loop."""
 
     dir: str
     repo: str
     commit: str
     branch: str | None
     files: Mapping[str, str]
+    packed: bytes | None = field(default=None, compare=False, repr=False)
 
 
 def encode(files: Mapping[str, str]) -> bytes:
@@ -119,14 +122,20 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
     return cur.rowcount
 
 
-async def bases(conn: AsyncConnection[Any], session_id: str) -> list[Base]:
-    """The newest pushed row of every directory of the session, by directory."""
+async def bases(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Base]:
+    """The newest pushed row of every directory of the session, by directory (`decoded` False: `Base.packed`)."""
     cur = await conn.execute(
         "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files FROM runner.git_tree"
         " WHERE session_id = %s AND pushed ORDER BY dir, updated_at DESC, commit_sha",
         (session_id,),
     )
-    return [Base(row[0], row[1], row[2], row[3], decode(row[4])) for row in await cur.fetchall()]
+    return [_base(row[0], row[1], row[2], row[3], row[4], decoded=decoded) for row in await cur.fetchall()]
+
+
+def _base(directory: str, repo: str, commit: str, branch: str | None, data: bytes, *, decoded: bool) -> Base:
+    if decoded:
+        return Base(directory, repo, commit, branch, decode(data))
+    return Base(directory, repo, commit, branch, {}, bytes(data))
 
 
 @dataclass(frozen=True)
@@ -142,11 +151,18 @@ class Tip:
         """The `{path: blob}` the directory's unsaved files are counted against: the head's, else the base's."""
         return (self.head or self.base).files
 
+    @property
+    def packed(self) -> bytes:
+        """That tree in its stored form (`encode`): as read with `decoded=False`, else encoded from `tree`."""
+        found = (self.head or self.base).packed
+        return found if found is not None else encode(self.tree)
 
-async def tips(conn: AsyncConnection[Any], session_id: str) -> list[Tip]:
+
+async def tips(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Tip]:
     """Per directory of the session with a pushed commit: its base and the newest unpushed commit recorded after it
-    (`Tip`; the reference a checkpoint carries, `gitpart.Reference`), by directory."""
-    found = await bases(conn, session_id)
+    (`Tip`; the reference a checkpoint carries, `gitpart.Reference`), by directory; `decoded` False leaves the trees
+    packed (`Base.packed`) for a worker process."""
+    found = await bases(conn, session_id, decoded=decoded)
     cur = await conn.execute(
         "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, updated_at FROM runner.git_tree"
         " WHERE session_id = %s ORDER BY dir, updated_at DESC, pushed, commit_sha",
@@ -159,7 +175,7 @@ async def tips(conn: AsyncConnection[Any], session_id: str) -> list[Tip]:
         if row is None or row[2] == base.commit:
             result.append(Tip(base))
             continue
-        result.append(Tip(base, Base(row[0], row[1], row[2], row[3] or base.branch, decode(row[4]))))
+        result.append(Tip(base, _base(row[0], row[1], row[2], row[3] or base.branch, row[4], decoded=decoded)))
     return result
 
 

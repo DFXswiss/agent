@@ -390,24 +390,26 @@ class GuestClient:
         workspace_max_bytes: int,
         transcript_max_bytes: int,
         folder_key: str | None = None,
-        trees: Sequence[Mapping[str, Any]] | None = None,
+        body: bytes | None = None,
     ) -> None:
         """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`. `folder_key`
         (ADR-776 section 4, a guest with `GUEST-FSCRYPT`): the session folder's key, which the guest adds before it
-        reads - the folder of a session that ended with a restart of its VM is locked until then. `trees` (a guest with
-        `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12): `[{dir, files}]` of the session's repositories, against
-        which the guest counts what of the workspace git does not hold (`unsaved`)."""
+        reads - the folder of a session that ended with a restart of its VM is locked until then. `body` (a guest with
+        `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12): the whole JSON request body with the `trees` of the
+        session's repositories, against which the guest counts what of the workspace git does not hold (`unsaved`) -
+        built in a worker process (`contexts.offload.export_body`) and sent as these bytes, never encoded or copied on
+        the event loop; without it the request carries the two limits alone."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
-        body: dict[str, Any] = {
-            "workspace_max_bytes": workspace_max_bytes,
-            "transcript_max_bytes": transcript_max_bytes,
-        }
-        if trees is not None:
-            body["trees"] = [dict(tree) for tree in trees]
         headers = {} if folder_key is None else {FOLDER_KEY_HEADER: folder_key}
+        sent: dict[str, Any]
+        if body is None:
+            sent = {"json": {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}}
+        else:
+            sent = {"content": body}
+            headers["Content-Type"] = "application/json"
         try:
             async with self._client.stream(
-                "POST", path, json=body, headers=headers, timeout=CONTEXT_TIMEOUT_S
+                "POST", path, headers=headers, timeout=CONTEXT_TIMEOUT_S, **sent
             ) as response:
                 await self._check("context_export", response)
                 async for chunk in response.aiter_bytes():

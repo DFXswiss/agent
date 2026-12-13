@@ -279,11 +279,11 @@ def test_a_guest_that_refuses_the_trees_as_too_large_never_makes_the_session_imp
         real = type(ck.guest).export_context
         sent: list[bool] = []
 
-        async def export_context(self: Any, *args: Any, trees: Any = None, **kwargs: Any) -> None:
-            sent.append(trees is not None)
-            if trees is not None or always:
+        async def export_context(self: Any, *args: Any, body: Any = None, **kwargs: Any) -> None:
+            sent.append(body is not None)
+            if body is not None or always:
                 raise GuestRefused("context_export", 413, "size_exceeded")
-            await real(self, *args, trees=trees, **kwargs)
+            await real(self, *args, body=body, **kwargs)
 
         always = False
         monkeypatch.setattr(type(ck.guest), "export_context", export_context)

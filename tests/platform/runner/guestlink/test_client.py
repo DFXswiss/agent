@@ -32,6 +32,11 @@ VM = "vm-0a1b2c3d"
 ORG = "01930001-0000-7000-8000-000000000001"
 WG = "01930002-0000-7000-8000-000000000002"
 SESSION = "01a1ee56-5e00-7003-8f1b-340691d99f03"
+PREPARED = (
+    b'{"workspace_max_bytes":5,"transcript_max_bytes":6,"trees":[{"dir":"repos/o/r","files":'
+    b'{"a":"1111111111111111111111111111111111111111"},"format":"sha1"}]}'
+)
+"""An export request body as `contexts.offload.export_body` builds it (ADR-072 addendum 2026-12-12)."""
 
 
 def run(coro: Any) -> Any:
@@ -623,10 +628,10 @@ def test_context_export_and_stage() -> None:
         async with mock(handler) as client:
             await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
             staged = await client.stage_context(SESSION, pieces(), 4)
-            # ADR-072 addendum 2026-12-12: a guest with CONTEXT-NO-WORKSPACE gets the repositories' trees
-            trees = [{"dir": "repos/o/r", "files": {"a": "1" * 40}, "format": "sha1"}]
+            # ADR-072 addendum 2026-12-12: a guest with CONTEXT-NO-WORKSPACE gets the repositories' trees, in a body
+            # built once in a worker process and sent as these bytes (no second encode, no copy on the loop)
             await client.export_context(
-                SESSION, collector([]), workspace_max_bytes=5, transcript_max_bytes=6, trees=trees
+                SESSION, collector([]), workspace_max_bytes=5, transcript_max_bytes=6, body=PREPARED
             )
             return staged
 
@@ -637,11 +642,8 @@ def test_context_export_and_stage() -> None:
     assert seen[1].url.path == f"/v1/contexts/{SESSION}/stage"
     assert seen[1].headers["Content-Length"] == "4"
     assert seen[1].content == b"abcd"
-    assert json.loads(seen[2].content) == {
-        "workspace_max_bytes": 5,
-        "transcript_max_bytes": 6,
-        "trees": [{"dir": "repos/o/r", "files": {"a": "1" * 40}, "format": "sha1"}],
-    }
+    assert seen[2].content == PREPARED  # the very bytes, as JSON
+    assert seen[2].headers["Content-Type"] == "application/json"
 
 
 def test_a_stage_names_the_folder_key_in_a_header_only() -> None:

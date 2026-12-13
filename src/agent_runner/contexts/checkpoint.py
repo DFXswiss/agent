@@ -143,9 +143,9 @@ TREE_FILES_MAX = 100_000
 """The most paths of all trees one export request carries: the request's per-tree limit (`files.maxProperties`) and
 a body well within the guest's `EXPORT_REQUEST_BYTES`."""
 TREE_REQUEST_BYTES = 48 * 1024 * 1024
-"""The most bytes the encoded trees of one export request may take: the guest's body limit `EXPORT_REQUEST_BYTES`
-(64 MiB, `agent_guest.control_routes.context`) with a margin for the other fields and the JSON around them. Above it
-(long paths) the trees are not sent and the checkpoint is taken without a count, like above `TREE_FILES_MAX`."""
+"""The most bytes the body of one export request with its trees may take (`offload.export_body`): the guest's body
+limit `EXPORT_REQUEST_BYTES` (64 MiB, `agent_guest.control_routes.context`) with a margin. Above it (long paths) the
+trees are not sent and the checkpoint is taken without a count, like above `TREE_FILES_MAX`."""
 SIZE_SECTION = "contexts"
 """The section of `GET /v1/device/state` by which a hub says it takes the object's `size` with a chunk."""
 
@@ -216,11 +216,6 @@ def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool) -> _Sto
     return _Stop(why)
 
 
-def _encoded_bytes(trees: list[dict[str, Any]]) -> int:
-    """The bytes the `trees` take as compact JSON; `TREE_REQUEST_BYTES` leaves the margin for the rest of the body."""
-    return len(json.dumps(trees, separators=(",", ":")).encode())
-
-
 class _TreesRefused(Exception):
     """The guest refused an export request that carried trees with `size_exceeded`: the body may have been too large
     for it (`EXPORT_REQUEST_BYTES`), which says nothing about the conversation - the export is asked again without the
@@ -248,7 +243,7 @@ async def _strip(
     """`gitpart.strip` of the exported archive `tar` into `target` with the session's references (in a worker);
     `count` False: the guest got no trees (too many, `TREE_DIRS_MAX`), so nothing unsaved was counted."""
     references = [_reference(tip) for tip in tips]
-    trees = {tip.base.dir: tip.tree for tip in tips}
+    trees = {tip.base.dir: tip.packed for tip in tips}  # stored form: decoded in the worker, never on the loop
     return await offload.strip(tar, target, references, trees, limits, count=count, seal=sealfile.seal_for(tar))
 
 
@@ -309,14 +304,14 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        tips, trees, counted = await self._trees(sid, vm.id)
+        tips, body, counted = await self._trees(sid, vm.id)
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
             tar = scratch / "context.tar"
             # the session folder's key: an ended session's folder is locked after a restart of its VM (ADR-776 4)
             folder_key = await folders.folder_key(env.db, session)
-            if not await self._export_with(due, vm, tar, folder_key, trees=trees, repos=len(tips)):
+            if not await self._export_with(due, vm, tar, folder_key, body=body, repos=len(tips)):
                 counted = False
             limits = archive.limits_for(env.transcript_bytes, env.workspace_bytes)
             try:
@@ -374,37 +369,39 @@ class Checkpointer:
         )
         return stored
 
-    async def _trees(self, sid: str, vm_id: str) -> tuple[list[gittree.Tip], list[dict[str, Any]] | None, bool]:
-        """The session's repositories (`gittree.tips`), for a guest with `CONTEXT-NO-WORKSPACE` the trees of the export
-        request it counts the unsaved files against (None for an older guest: `strip` counts them), and whether the
-        unsaved files are counted at all. Trees above the guest's request limits (`TREE_DIRS_MAX` directories,
+    async def _trees(self, sid: str, vm_id: str) -> tuple[list[gittree.Tip], bytes | None, bool]:
+        """The session's repositories (`gittree.tips`, their trees left packed), for a guest with
+        `CONTEXT-NO-WORKSPACE` the body of the export request with the trees it counts the unsaved files against (None
+        for an older guest: `strip` counts them), and whether the unsaved files are counted at all. The body is built
+        once in a worker process (`offload.export_body`) and sent as it is: the trees - up to 100 000 paths - are never
+        decoded or encoded on the event loop. Trees above the guest's request limits (`TREE_DIRS_MAX` directories,
         `TREE_FILES_MAX` paths in all, `TREE_REQUEST_BYTES` encoded) are not sent - the guest would refuse the request
         and the conversation would get no checkpoint: the checkpoint is taken without a count (`git_unsaved`, the note
         says the count was not possible)."""
-        async with self.env.sessions.transaction() as conn:
-            tips = await gittree.tips(conn, sid)
+        env = self.env
+        async with env.sessions.transaction() as conn:
+            tips = await gittree.tips(conn, sid, decoded=False)
             if not tips:
                 tips = await self._readopt(conn, sid)
             await gittree.touch(conn, sid, tips)  # the rows this checkpoint names outlive `gittree.prune`
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
         if not counts:
             return tips, None, True
-        if len(tips) > TREE_DIRS_MAX or sum(len(tip.tree) for tip in tips) > TREE_FILES_MAX:
-            self.env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=count")
+        body = await offload.export_body(
+            [(tip.base.dir, tip.packed, gitobj.object_format((tip.head or tip.base).commit)) for tip in tips],
+            workspace_max_bytes=env.workspace_bytes,
+            transcript_max_bytes=env.transcript_bytes,
+            dirs_max=TREE_DIRS_MAX,
+            files_max=TREE_FILES_MAX,
+        )
+        if body is None:
+            env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=count")
             return tips, None, False
-        trees = [
-            {
-                "dir": tip.base.dir,
-                "files": dict(tip.tree),
-                "format": gitobj.object_format((tip.head or tip.base).commit),
-            }
-            for tip in tips
-        ]
-        if await asyncio.to_thread(_encoded_bytes, trees) > TREE_REQUEST_BYTES:  # up to 100 000 paths: off the loop
+        if len(body) > TREE_REQUEST_BYTES:
             # long paths: the request would pass the guest's body limit and be refused `size_exceeded`
-            self.env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=size")
+            env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=size")
             return tips, None, False
-        return tips, trees, True
+        return tips, body, True
 
     async def _readopt(self, conn: Any, sid: str) -> list[gittree.Tip]:
         """A session without `runner.git_tree` rows whose newest checkpoint named repositories (they should never be
@@ -423,7 +420,7 @@ class Checkpointer:
             conn, sid, [(item.dir, item.repo, item.branch, item.commit, item.head) for item in references]
         )
         self.env.line(f"checkpoint_references_adopted session_id={sid} repos={len(references)}")
-        return await gittree.tips(conn, sid)
+        return await gittree.tips(conn, sid, decoded=False)
 
     async def _watch_turn(self, session: records.LocalSession, vm: Any, found: archive.Context) -> None:
         """A `working` session whose conversation ends with a final answer and did not change since its export before
@@ -470,14 +467,14 @@ class Checkpointer:
         tar: Path,
         folder_key: str | None,
         *,
-        trees: list[dict[str, Any]] | None,
+        body: bytes | None,
         repos: int,
     ) -> bool:
-        """`_export` with the `trees`; False when the guest refused that request as too large and the export was asked
-        again without them (`_TreesRefused`): never `impossible` for the trees - the checkpoint is taken without a
-        count (`git_unsaved`)."""
+        """`_export` with the request `body` that carries the trees; False when the guest refused that request as too
+        large and the export was asked again without them (`_TreesRefused`): never `impossible` for the trees - the
+        checkpoint is taken without a count (`git_unsaved`)."""
         try:
-            await self._export(due, vm, tar, folder_key, trees)
+            await self._export(due, vm, tar, folder_key, body)
         except _TreesRefused:
             self.env.line(f"checkpoint_uncounted session_id={due.session_id} repos={repos} reason=refused")
             await self._export(due, vm, tar, folder_key, None)
@@ -490,12 +487,13 @@ class Checkpointer:
         vm: Any,
         tar: Path,
         folder_key: str | None = None,
-        trees: list[dict[str, Any]] | None = None,
+        body: bytes | None = None,
     ) -> None:
-        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`, and the
-        repositories' `trees` for a guest with `CONTEXT-NO-WORKSPACE`); `_Stop` when the guest refuses or fails."""
+        """Stream the guest's archive of the session into `tar` (with the session folder's key, `folder_key`, and, for
+        a guest with `CONTEXT-NO-WORKSPACE`, the request `body` with the repositories' trees, sent as these bytes);
+        `_Stop` when the guest refuses or fails."""
         env = self.env
-        extra: dict[str, Any] = {} if trees is None else {"trees": trees}
+        extra: dict[str, Any] = {} if body is None else {"body": body}
         try:
             async with bulkio.FileSink(tar) as out, await env.sessions.client(vm) as guest:
                 await guest.export_context(
@@ -507,7 +505,7 @@ class Checkpointer:
                     **extra,
                 )
         except GuestRefused as refused:
-            if trees is not None and refused.error == "size_exceeded":
+            if body is not None and refused.error == "size_exceeded":
                 raise _TreesRefused from None  # possibly the trees, not the transcript: asked again without them
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
             if refused.error in RETRY_REFUSALS:

@@ -121,6 +121,8 @@ class ContextGuest(PromptGuest):
     """The folder key each export named."""
     trees: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
     """The `trees` each export named (a guest with `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12)."""
+    bodies: dict[str, bytes | None] = field(default_factory=dict)
+    """The request body each export sent as bytes (built once in the worker process, `offload.export_body`)."""
 
     async def export_context(
         self,
@@ -130,11 +132,12 @@ class ContextGuest(PromptGuest):
         workspace_max_bytes: int,
         transcript_max_bytes: int,
         folder_key: str | None = None,
-        trees: list[dict[str, Any]] | None = None,
+        body: bytes | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         self.export_keys[sid] = folder_key
-        self.trees[sid] = trees
+        self.bodies[sid] = body
+        self.trees[sid] = None if body is None else json.loads(body)["trees"]
         data = self.archives[sid]
         for start in range(0, len(data), 65536):
             await write(data[start : start + 65536])

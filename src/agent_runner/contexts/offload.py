@@ -2,11 +2,13 @@
 
 `archive.inspect` (the check of every checkpoint and restore), `gitpart.strip` (a checkpoint holds no workspace, ADR-072
 addendum 2026-12-12) and `gitpart.expand` (a checkpoint sealed before, HOT-37) walk an archive member by member in
-Python (`tarfile`): seconds of CPU for a workspace with tens of thousands of files. Run in a thread of the daemon, as
-before, they held the interpreter lock (GIL) the daemon's event loop needs after every socket operation; with four
-checkpoints at once (`checkpoint.EXPORTS_AT_ONCE`) the loop got its turn only every few seconds. Every task stood
-still meanwhile - also a transaction that held the outbox lock (reproduced: idle in its transaction for 3.4 s while
-holding it; on the device 27 s), so every outbox writer of the daemon waited behind it.
+Python (`tarfile`), and the export request's body with the repositories' trees (`export_body`) decodes and encodes up
+to 100 000 paths as JSON: seconds of CPU for a workspace with tens of thousands of files, tens of milliseconds for
+the body. Run in a thread of the daemon, as before, they held the interpreter lock (GIL) the daemon's event loop needs
+after every socket operation; with four checkpoints at once (`checkpoint.EXPORTS_AT_ONCE`) the loop got its turn only
+every few seconds. Every task stood still meanwhile - also a transaction that held the outbox lock (reproduced: idle
+in its transaction for 3.4 s while holding it; on the device 27 s), so every outbox writer of the daemon waited behind
+it.
 
 They run in worker processes now (`spawn`: a fresh interpreter, no copy of the daemon's threads or connections). The
 pool has `WORKERS` processes, is started at its first use and anew after a worker died (`BrokenProcessPool`: that
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import multiprocessing
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -30,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import sealfile
-from agent_runner.contexts import archive, gitpart
+from agent_runner.contexts import archive, gitpart, gittree
 
 WORKERS = 2
 
@@ -59,17 +62,44 @@ def strip_file(
     target: Path,
     *,
     references: Sequence[gitpart.Reference],
-    trees: Mapping[str, Mapping[str, str]],
+    trees: Mapping[str, bytes],
     limits: Any,
     count: bool = True,
     seal: sealfile.Seal | None = None,
 ) -> gitpart.Stripping:
-    """`gitpart.strip` (runs in the worker process)."""
+    """`gitpart.strip` (runs in the worker process); `trees` in their stored form (`gittree.encode`), decoded here."""
     _bind(source, seal)
     try:
-        return gitpart.strip(source, target, references, trees, limits, count=count)
+        plain = {directory: gittree.decode(packed) for directory, packed in trees.items()}
+        return gitpart.strip(source, target, references, plain, limits, count=count)
     finally:
         sealfile.unbind(source.parent)
+
+
+def export_body_of(
+    trees: Sequence[tuple[str, bytes, str]],
+    *,
+    workspace_max_bytes: int,
+    transcript_max_bytes: int,
+    dirs_max: int,
+    files_max: int,
+) -> bytes | None:
+    """The JSON body of the guest's export request with the `trees` (`(dir, stored tree, object format)` each, decoded
+    here) - built once, here, and sent as these bytes; None when the trees are above the request's limits
+    (`dirs_max` directories, `files_max` paths in all). Runs in the worker process: decoding and encoding up to 100 000
+    paths holds the interpreter lock for tens of milliseconds (module docstring)."""
+    if len(trees) > dirs_max:
+        return None
+    found: list[dict[str, Any]] = []
+    paths = 0
+    for directory, packed, object_format in trees:
+        files = gittree.decode(packed)
+        paths += len(files)
+        if paths > files_max:
+            return None
+        found.append({"dir": directory, "files": files, "format": object_format})
+    body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes, "trees": found}
+    return json.dumps(body, separators=(",", ":")).encode("utf-8")
 
 
 def unreferenced_file(
@@ -127,17 +157,33 @@ async def strip(
     source: Path,
     target: Path,
     references: Sequence[gitpart.Reference],
-    trees: Mapping[str, Mapping[str, str]],
+    trees: Mapping[str, bytes],
     limits: Any,
     *,
     count: bool = True,
     seal: sealfile.Seal | None = None,
 ) -> gitpart.Stripping:
-    """`gitpart.strip` in a worker process (module docstring); `seal` the seal of the directory of both files."""
-    plain = {directory: dict(files) for directory, files in trees.items()}
+    """`gitpart.strip` in a worker process (module docstring); `trees` in their stored form (`gittree.encode`: bytes,
+    which the daemon hands over without walking them); `seal` the seal of the directory of both files."""
     return await _run(
-        strip_file, source, target, references=list(references), trees=plain, limits=limits, count=count, seal=seal
-    )
+        strip_file, source, target, references=list(references), trees=dict(trees), limits=limits, count=count,
+        seal=seal,
+    )  # fmt: skip
+
+
+async def export_body(
+    trees: Sequence[tuple[str, bytes, str]],
+    *,
+    workspace_max_bytes: int,
+    transcript_max_bytes: int,
+    dirs_max: int,
+    files_max: int,
+) -> bytes | None:
+    """`export_body_of` in a worker process: the export request's body as bytes, None above the request's limits."""
+    return await _run(
+        export_body_of, list(trees), workspace_max_bytes=workspace_max_bytes,
+        transcript_max_bytes=transcript_max_bytes, dirs_max=dirs_max, files_max=files_max,
+    )  # fmt: skip
 
 
 async def unreferenced(
