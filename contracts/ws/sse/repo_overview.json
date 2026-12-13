@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/repo_overview.json",
+  "title": "stream frame repo_overview",
+  "description": "Data of the stream frame repo_overview of GET /v1/stream (03-api.md section 5, ADR-1035): the organization and workgroup whose repository overview changed, for browsers whose user reads the workgroup.",
+  "$ref": "objects.json#/$defs/data_repo_overview"
+}

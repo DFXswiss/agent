@@ -80,6 +80,10 @@ def _repo(**changes: Any) -> dict[str, Any]:
         (config_data(repositories=[_repo(task_id="not-a-uuid")]), "/repositories/0/task_id"),
         (config_data(repositories=[_repo(), _repo(repo=REPO.upper())]), "/repositories/1/repo"),
         (config_data(app={"client_id": "bad id", "key_file": "/k"}), "/app/client_id"),
+        # the App's numeric ID (ADR-1051: the key of its JWT's gate) is a positive integer
+        (config_data(app={"key_file": "/k", "app_id": 0}), "/app/app_id"),
+        (config_data(app={"key_file": "/k", "app_id": True}), "/app/app_id"),
+        (config_data(app={"key_file": "/k", "app_id": "4242"}), "/app/app_id"),
         (config_data(repositories=[_repo(releases="develop>main")]), "/repositories/0/releases"),
         (config_data(repositories=[_repo(releases=["develop>main"])]), "/repositories/0/releases/0"),
         (config_data(repositories=[_repo(releases=[{"head": "develop"}])]), "/repositories/0/releases/0"),

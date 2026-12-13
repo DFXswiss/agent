@@ -383,7 +383,10 @@ TABLES = {
         "reported_at",
     ],
     # 0049 (ADR-320 section 4): the sealed state of a claimed orchestrator, kept for its move to another VM
-    "orchestrator_state": ["session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"],
+    "orchestrator_state": [
+        *("session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"),
+        "state_sha256",  # 20261212103501_orchestrator_claim (ADR-320 section 4)
+    ],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],
@@ -410,7 +413,10 @@ TABLES = {
         "impossible_vm_id",
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
-    "orchestrator": ["session_id", "pairing_id", "state", "registered_at", "handed_over_at"],
+    "orchestrator": [
+        *("session_id", "pairing_id", "state", "registered_at", "handed_over_at"),
+        *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
+    ],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],
     "golden_switch_hold": ["vm_id", "reason", "session_key", "since", "reported_at"],  # reported_at: 0037
@@ -666,6 +672,8 @@ TABLES = {
         *("seq", "wg_id", "kind", "session_tag", "repo", "number", "head_sha", "outcome", "profile", "sha"),
         "created_at",
     ],
+    # 20261212130515_relay_grant (ADR-538 section 3a): the session grants a central executor issued for the relay
+    "relay_grant": ["grant_id", "session_id", "boot_key", "token_digest", "issued_at", "ended_at"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

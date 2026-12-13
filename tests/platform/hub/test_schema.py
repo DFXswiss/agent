@@ -255,6 +255,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "wg_placement": [("wg_id", U), ("device_id", U), ("vm_id", T), ("set_by", U), ("set_at", TS)],
     # 0048 (HOT-38, ADR-112): a test workgroup runs every task in a VM of its own
     "wg_vm_policy": [("wg_id", U), ("vm_per_task", BOOL), ("set_by", U), ("set_at", TS)],
+    # the default combination of a workgroup's new tasks (ADR-1027, migration 20261212110500_agent_combinations)
+    "wg_agent_default": [
+        ("wg_id", U),
+        ("org_id", U),
+        ("agent_program", T),
+        ("provider_family", T),
+        ("access_kind", T),
+        ("model_id", T),
+        ("set_by", U),
+        ("set_at", TS),
+    ],
     "platform_role": [("user_id", U), ("role", T), ("granted_seq", INT), ("revoked_seq", INT)],
     "platform_policy": [("name", T), ("on", BOOL), ("seq", INT)],  # 0023 (ADR-079)
     # support (KOR-56, ADR-096, migration 0038)
@@ -345,6 +356,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
+    # the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)
+    "task_combination": [
+        ("task_id", U),
+        ("agent_program", T),
+        ("provider_family", T),
+        ("access_kind", T),
+        ("created_at", TS),
+    ],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
     # links between two tasks (ADR-455 section 4, migration 0082_task_links): IDs, a kind code and a time
     "task_link": [
@@ -600,6 +619,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_key", T),
         ("told_at", TS),
         ("told_session_id", U),
+        ("conflict_at", TS),  # hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)
+        ("reason", T),
     ],
     "pr_link_notice": [
         ("wg_id", U),
@@ -833,6 +854,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("is_primary", BOOL),
     ],
+    # the model-access records sealed only to the central executor (ADR-1027, 20261212104023_central_credential)
+    "central_credential": [
+        ("id", U),
+        ("owner_id", U),
+        ("kind", T),
+        ("version", INT),
+        ("header_text", T),
+        ("ct", B),
+        ("sig", B),
+        ("recipients", A),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("removed_at", TS),
+    ],
     # default GitHub identities of orgs and workgroups (KOR-47, migration 0022)
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
@@ -940,6 +975,97 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # the GitHub budgets the central executors report and the words for the webhook alarms (ADR-1051, migration
+    # 20261212160512_github_budgets)
+    "github_budget_word": [
+        ("device_id", U),
+        ("identity", T),
+        ("resource", T),
+        ("rate_limit", INT),
+        ("remaining", INT),
+        ("reset_at", TS),
+        ("seen_at", TS),
+        ("received_at", TS),
+    ],
+    "github_budget_count": [
+        ("identity", T),
+        ("resource", T),
+        ("minute", TS),
+        ("rate_limit", INT),
+        ("remaining_min", INT),
+        ("counted_write", INT),
+        ("counted_read", INT),
+        ("counted_background", INT),
+        ("held_write", INT),
+        ("held_read", INT),
+        ("held_background", INT),
+        ("longest_write", INT),
+        ("longest_read", INT),
+        ("longest_background", INT),
+    ],
+    "github_budget_window": [("identity", T), ("resource", T), ("reset_at", TS), ("sessions", A)],
+    "github_app_word": [("device_id", U), ("slug", T), ("events", A), ("received_at", TS)],
+    "github_owner_word": [("device_id", U), ("owner", T), ("open_changes", INT), ("received_at", TS)],
+    # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
+    # bodies only sealed under the workgroup key, states beside an opaque tag
+    "repo_watch": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("sealed", T),
+        ("added_by", U),
+        ("added_at", TS),
+        ("removed_by", U),
+        ("removed_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("read_by", U),
+    ],
+    "repo_snapshot": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("private", BOOL),
+        ("open_issues", INT),
+        ("ci_develop", T),
+        ("ci_staging", T),
+        ("ci_main", T),
+        ("superseded_at", TS),
+    ],
+    "repo_item": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("tag", T),
+        ("at", TS),
+        ("state", T),
+        ("class", T),
+        ("draft", BOOL),
+        ("release", BOOL),
+        ("counted", BOOL),
+        ("ci", T),
+        ("mergeable", T),
+        ("review", T),
+        ("epoch", INT),
+        ("sealed", T),
+        ("fp", T),
+        ("links", J),
+        ("superseded_at", TS),
+    ],
+    "repo_change": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("kind", T),
+        ("tag", T),
+        ("item_id", U),
+        ("ref", T),
+        ("from_value", T),
+        ("to_value", T),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -1593,6 +1719,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
+    # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
+    # 5, migration 20261212130514_central_secrets)
+    "relay_key": [("id", BI), ("session_id", U), ("device_id", U), ("boot_key", B), ("reported_at", TS)],
+    "relay_grant": [
+        ("grant_id", U),
+        ("session_id", U),
+        ("executor_id", U),
+        ("boot_key", B),
+        ("sealed", B),
+        ("created_at", TS),
+    ],
+    "central_secret": [
+        ("id", U),
+        ("version", INT),
+        ("device_id", U),
+        ("kind", T),
+        ("name", T),
+        ("created_at", TS),
+        ("sealed", B),
+        ("sig", B),
+        ("stored_at", TS),
+    ],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1740,6 +1889,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "host_release": ("user_id", "wg_id"),  # ADR-904 stage S4a
     "host_request": ("operation_id", "attempt"),  # ADR-904 stage S4a
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
+    # one row per budget and executor, per budget and minute, per budget and window, per App and executor, per owner and
+    # executor; the reports upsert on these keys (ADR-1051, 20261212160512_github_budgets)
+    "github_budget_word": ("identity", "resource", "device_id"),
+    "github_budget_count": ("identity", "resource", "minute"),
+    "github_budget_window": ("identity", "resource", "reset_at"),
+    "github_app_word": ("slug", "device_id"),
+    "github_owner_word": ("owner", "device_id"),
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211141501_monitor
@@ -1777,6 +1933,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
+    # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
+    "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -1877,6 +2035,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
+            ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_number",),
             ("task_status",),
             ("task_workflow_status",),
@@ -1938,6 +2097,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # bot: `test_partial_unique`)
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
+        ("central_credential", "owner_id, kind) WHERE (removed_at IS NULL"),  # ADR-1027, one live record per kind
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
         # ADR-906 section 9, migration 20261211180947_work_watchers: one open watch per task and person, one mention
         # per event and person
@@ -2236,6 +2396,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "process.profile",
                 "terminal.attach",
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
+                "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
+                "model.login",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
@@ -2256,6 +2418,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "cloudflare_pages",
                 "telegram_bot",
             ],
+        ),
+        (
+            "central_credential",
+            "kind",
+            ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"],
         ),
         (
             "telegram_bot_use",
@@ -2355,6 +2522,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "task_counter",
             "event_pruned",
             "telegram_bot_use",
+            "central_credential",
             "child_prompt",
             "child_jobs",
             "log_query",
@@ -2362,19 +2530,28 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "task_combination",
+            "wg_agent_default",
             "host_bridge",
             "host_release",
             "host_request",
+            "github_budget_word",
+            "github_budget_count",
+            "github_budget_window",
+            "github_app_word",
+            "github_owner_word",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link), and the laptop bridge's switch, releases and requests
-            # (ADR-904 stage S4a): never removed
+            # change (ADR-695; a link's rows go with the link), the combination of a task (its trigger refuses a
+            # change), the default of a workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch,
+            # releases and requests (ADR-904 stage S4a), and the GitHub budgets and webhook words the executors report,
+            # replaced by the next report or only added up (ADR-1051, 20261212160512_github_budgets): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
@@ -2399,6 +2576,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "vault_item",
             "vault_send",
             "mailbox_write",
+            "repo_watch",
+            "repo_snapshot",
+            "repo_item",
             "renewal_handover",
             "monitor",
             "monitor_run",
@@ -2421,12 +2601,16 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
             # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
-            # 20261212090949_hold_subjects); a monitor, its runs, hits and wakes are kept when the mode goes off, its
-            # check versions and tellings are append-only (E-66; ADR-940, migration 20261211141501_monitor)
+            # 20261212090949_hold_subjects); a watched repository is removed by a mark, an older version of a pull
+            # request or a snapshot is marked superseded (ADR-1035, migration 20261212121117_repo_overview); a
+            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table == "central_certificate":
+        elif table in ("central_certificate", "relay_key", "relay_grant", "central_secret"):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 20261210111730_central_executor)
+            # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
+            # relay (section 3a, migration 20261212130513_relay_grants) and every version of a central secret (section
+            # 5, migration 20261212130514_central_secrets)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
@@ -2487,6 +2671,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "request_nonce_owner",
         *(f"{table}_removed" for table in ARCHIVED),
         "session_binding_fixed",
+        "task_combination_fixed",
         "device_retired_final",
     )
     for function in functions:

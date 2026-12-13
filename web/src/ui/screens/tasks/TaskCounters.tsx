@@ -3,7 +3,8 @@
 // organizations under the hub filters of the list (`core/tasks/counts.ts`; over several shown organizations counted by
 // the hub, HOME-TOTALS). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
-// or changes its state, status, urgency or person (a live row frame), when an attention record changes (a task's situation),
+// or changes its state, status, urgency or person (a live row frame), when an attention record changes (a task's
+// situation),
 // and after a reconnect (KOR-11). A failed read shows the failure, never the figures of an earlier read.
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
@@ -16,6 +17,7 @@ import {
 } from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
+import { OVERVIEW_LIMIT, type OverviewProps } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -24,7 +26,8 @@ import type { StoreState } from '../../../core/store/store';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
-interface Loaded {
+/** The counters as read from the hub: null until the first answer and after a failed read (`failed`). */
+export interface Loaded {
   readonly counts: TaskCounts | null;
   readonly failed: boolean;
 }
@@ -96,17 +99,39 @@ export function useTaskCounts(
     : loaded;
 }
 
+/**
+ * The way from a landing page to its full list `allTo` (ADR-796 C3), as the calm overview takes it: "Show all {n}"
+ * with the hub's total once the counters are read and there are more tasks than the landing page shows, else the
+ * plain link `label` – while the counters are not read or their read failed (never a number of the client's own, rule
+ * E-58), and for a list that fits the landing page: the full list holds the search, the filters and the views, so the
+ * way to it is always there.
+ */
+export function showAll(
+  loaded: Loaded,
+  allTo: string,
+  label: string,
+): Pick<OverviewProps, 'total' | 'allTo' | 'remainder'> {
+  return loaded.counts !== null && loaded.counts.total > OVERVIEW_LIMIT
+    ? { total: loaded.counts.total, allTo }
+    : { remainder: { label, to: allTo } };
+}
+
+/** Says that the counters of a landing page's summary could not be read (its figures show a dash then). */
+export function CountsFailed({ loaded }: { readonly loaded: Loaded }) {
+  const { t } = useI18n();
+  if (!loaded.failed) return null;
+  return (
+    <p role="alert" className="text-sm text-red-800" data-testid="tasks.summary.error">
+      {t('tasks.dashboard.counts-failed')}
+    </p>
+  );
+}
+
 const BUTTON =
   'flex min-h-11 min-w-11 items-center gap-2 rounded border px-3 text-sm aria-pressed:border-blue-700 ' +
   'aria-pressed:bg-blue-50 aria-pressed:font-semibold border-gray-300';
 
 export interface TaskCountersProps {
-  /**
-   * Which counters this place shows (default `all`: the total and the three groups). While "My tasks" is on, the
-   * dashboard shows the counters per status right below its switch (`status`: that group alone) and the others in the
-   * closed card (`others`: the total, the situations and the urgency) - every counter once on the page.
-   */
-  readonly part?: 'all' | 'status' | 'others';
   readonly loaded: Loaded;
   /** The chosen situation (field `overview`), status and urgency ("" = any). */
   readonly overview: string;
@@ -123,7 +148,6 @@ export interface TaskCountersProps {
 }
 
 export function TaskCounters({
-  part = 'all',
   loaded,
   overview,
   overviewEnabled = true,
@@ -167,24 +191,16 @@ export function TaskCounters({
       ))}
     </div>
   );
-  const others = part !== 'status';
   return (
-    <section
-      className="flex flex-col gap-2"
-      aria-busy={counts === null && !failed}
-      data-testid={others ? 'dashboard.counts' : 'dashboard.counts.own'}
-    >
-      {others && (
-        <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
-          {t('tasks.dashboard.total', { count: count(counts?.total) })}
-        </p>
-      )}
+    <section className="flex flex-col gap-2" aria-busy={counts === null && !failed} data-testid="dashboard.counts">
+      <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
+        {t('tasks.dashboard.total', { count: count(counts?.total) })}
+      </p>
       {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
-      {others && group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
-      {part !== 'others' && group('status', STATUSES, status, counts?.byStatus, onStatus)}
-      {others && group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
-      {/* the failure is said once: by the counters in view (the closed card's part stands beside the status part) */}
-      {failed && part !== 'others' && (
+      {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
+      {group('status', STATUSES, status, counts?.byStatus, onStatus)}
+      {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
+      {failed && (
         <p role="alert" className="text-sm text-red-800" data-testid="dashboard.counts.error">
           {t('tasks.dashboard.counts-failed')}
         </p>

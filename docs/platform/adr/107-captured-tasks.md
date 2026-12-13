@@ -234,8 +234,9 @@ accepted this reading with the addendum; one setting turns it (point 3).
    (no second option).
    Without it the hub's agent default applies (point 3) and the answer names it. `--mine` (the tasks the person created or
    is assigned to, the hub's filter `mine=1`, contracts/changes/MY-TASKS.md; before: the owner alone, filtered in
-   the client) stays a filter of its own, and so does its web counterpart, the switch "All tasks | My tasks"
-   (`tasks.whose`; before: the checkbox `tasks.filter.mine`) of the task overview. Web: the task
+   the client) stays a filter of its own, and so does its web counterpart, "My tasks" of the task overview (before:
+   the checkbox `tasks.filter.mine`; amended by [ADR-796](796-calm-pages.md): the choice "My tasks" of the filter bar
+   of the full list, `?mine=1`). Web: the task
    lists, the overview, the start page and the pull-request list show the person filter with "Everyone", "Me",
    "Nobody" and the members; without a choice they show the stored view (point 8). That filter is the existing person
    select of `TicketFilters` (`web/src/ui/screens/tasks/TicketFilters.tsx`, today "any", "none" and the members),

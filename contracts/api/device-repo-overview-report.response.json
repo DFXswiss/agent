@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-repo-overview-report.response.json",
+  "title": "POST /v1/device/repo-overview/{watch} response",
+  "description": "body of POST /v1/device/repo-overview/{watch} (03-api.md section 6.1, ADR-1035): what one read of a watched repository found (the entry's reader only, ADR-1035 section 4)",
+  "type": "object",
+  "properties": {
+    "changed": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "changed"
+  ],
+  "additionalProperties": false
+}

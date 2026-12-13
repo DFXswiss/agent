@@ -233,6 +233,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
+        repo_watch, repo_item = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
@@ -339,6 +340,28 @@ class Estate:
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), writer.id, self.task, org, now),
+            ),
+            (
+                # a watched repository of the org with what its reader reported (ADR-1035)
+                "INSERT INTO hub.repo_watch (id, org_id, wg_id, epoch, sealed, added_by, added_at)"
+                " VALUES (%s, %s, %s, 1, %s, %s, %s)",
+                (repo_watch, org, wg, "A" * 250 + "Q", writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.repo_snapshot (id, org_id, watch_id, at, private, open_issues, ci_develop)"
+                " VALUES (%s, %s, %s, %s, false, 2, 'success')",
+                (new_id(), org, repo_watch, now),
+            ),
+            (
+                "INSERT INTO hub.repo_item (id, org_id, watch_id, tag, at, state, class, draft, release, counted, ci,"
+                " mergeable, review, epoch, sealed, fp, links) VALUES (%s, %s, %s, %s, %s, 'open', 'ready', false,"
+                " false, true, 'success', 'clean', 'approved', 1, %s, %s, '[]')",
+                (repo_item, org, repo_watch, "B" * 42 + "Q", now, "C" * 360, "D" * 42 + "Q"),
+            ),
+            (
+                "INSERT INTO hub.repo_change (id, org_id, watch_id, at, kind, tag, item_id, to_value)"
+                " VALUES (%s, %s, %s, %s, 'opened', %s, %s, 'ready')",
+                (new_id(), org, repo_watch, now, "B" * 42 + "Q", repo_item),
             ),
             (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
@@ -662,6 +685,22 @@ class Estate:
                 "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
                 (device.id, secrets.token_bytes(64), now),
             ),
+            # a secret of the operator sealed to a central executor (ADR-538 section 5): hub-wide ciphertext
+            (
+                "INSERT INTO hub.central_secret (id, version, device_id, kind, name, created_at, sealed, sig,"
+                " stored_at) VALUES (%s, 1, %s, 'operator_subscription', 'pool-a', %s, %s, %s, %s)",
+                (new_id(), device.id, now, secrets.token_bytes(96), secrets.token_bytes(64), now),
+            ),
+            # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
+            (
+                "INSERT INTO hub.relay_key (session_id, device_id, boot_key, reported_at) VALUES (%s, %s, %s, %s)",
+                (self.session, device.id, bytes(range(32)), now),
+            ),
+            (
+                "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
+            ),
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (
                 "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
@@ -864,6 +903,12 @@ class Estate:
                 " state_at, device_id, claimed) VALUES (%s, %s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
                 (new_id(), self.bot, writer.id, now, device.id),
             ),
+            # the writer's model-access record sealed only to the central executor (ADR-1027): ciphertext only
+            (
+                "INSERT INTO hub.central_credential (id, owner_id, kind, version, header_text, ct, sig, recipients,"
+                " created_at, updated_at) VALUES (%s, %s, 'openai_api_key', 1, '{}', %s, %s, %s, %s, %s)",
+                (new_id(), writer.id, secrets.token_bytes(40), secrets.token_bytes(64), [device.id], now, now),
+            ),
             # a browser of the writer that gets push notifications (ADR-456)
             (
                 "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
@@ -1036,6 +1081,19 @@ class Estate:
             (
                 "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (wg, writer.id, now),
+            ),
+            (
+                # the workgroup's default combination and the task's own (ADR-1027); the task may hold its row
+                # already when it was created while the feature was on
+                "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind,"
+                " model_id, set_by, set_at) VALUES (%s, %s, 'codex-app-server', 'openai', 'api_key', NULL, %s, %s)"
+                " ON CONFLICT (wg_id) DO NOTHING",
+                (wg, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+                " VALUES (%s, 'claude-code', 'claude', 'subscription', %s) ON CONFLICT (task_id) DO NOTHING",
+                (self.task, now),
             ),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",

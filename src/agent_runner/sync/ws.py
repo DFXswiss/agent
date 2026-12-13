@@ -26,14 +26,16 @@ through a signed HTTP fetch by the hint handlers.
   due `HEARTBEAT_S` after the previous regular one (`WsClient._due`, kept over reconnects), so the device measures
   every 15 s over a window of 15 s whatever the VM area sends in between.
 - A normal close by the hub (also when a heartbeat send meets it first) is `ws_closed`, everything else `ws_failed`.
-- The upgrade request announces the runner's capabilities in the header `Agent-Features` (`features`; ADR-060: the
+- The upgrade request announces the runner's capabilities in the header `Agent-Features` (`connection_features`;
+  `features` supplies the ordinary and GitHub capabilities; ADR-060: the
   hub admits accounts into an org only while every device of it announced `log.admit`; ADR-075: `log.org_assign`
   for assignments to the whole organization, `vm.choice` for the VM of each session named in its transitions;
   KOR-65: the GitHub ways the web may offer for this device; ADR-078: `github.identities`, the hub stores GitHub
   identity choices and defaults only while every active device of the organization announced it; ADR-079:
   `log.policy` for the switches, the operator-subscription list and the role `operator` of the platform log; ADR-096:
   `log.support` for the support release and the role `support`; ADR-471: `log.platform_join` for a platform
-  device's own `device_assign_org` and the joins of `platform_join` in the device state). A
+  device's own `device_assign_org` and the joins of `platform_join` in the device state; the optional Codex token is
+  derived from the exact current ready golden's builder receipt alone). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
@@ -48,6 +50,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
+from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import quote
 
@@ -61,6 +64,7 @@ from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
 from agent_runner.sync.hints import dispatch
 from agent_runner.sync.http import HubRefusal, HubTransportError, Signer, format_time
 from agent_runner.sync.push import Pusher, SyncFatal
+from agent_runner.vm import golden, records
 
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
@@ -90,6 +94,8 @@ FEATURES = (
     "telegram",
     "model.access_order",
     "orchestrator.lookups",
+    "model.relay",
+    "central.repo_overview",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -123,10 +129,17 @@ link only to such a device and names an older one (`409 peer_outdated`) instead 
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
 the hosted orchestrator by the profile name the hub sends and maps the browser tools that act in a page to the right
-`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device."""
+`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device; `model.relay`
+- it reports the guests' boot keys (`relay_key`) and provisions a session on a guest with a boot key with the sealed
+grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor;
+`central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
+assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
+CODEX_APP_SERVER = "agent.codex-app-server"
+ANTIGRAVITY_CLI = "agent.antigravity-cli"
+
 CI_CHECKS = "ci.checks"
 
 
@@ -144,6 +157,12 @@ device requests that need a credential (`claude.login`, `credential.check`, `mai
 renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
 functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
 alone makes no device a central executor (ADR-820 section 3)."""
+RELAY_FEATURES = ("central.relay", "central.secrets")
+"""The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
+by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and
+`RELAY_LISTEN` set (`agent_runner.relay.tasks.configured`) - so the hub never names `relay` or `secrets` for an
+executor that cannot serve them; like `CENTRAL_FEATURES`, the hub uses them only for a device a valid central
+certificate names."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -182,8 +201,9 @@ def features(context: Any) -> tuple[str, ...]:
     of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. `CENTRAL_FEATURES` close the list on every device: the hub gives a device those functions
-    only while a valid central certificate names it (ADR-538 section 1)."""
+    program was installed. `RELAY_FEATURES` follow while the installation can serve the relay
+    (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
+    functions only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
@@ -198,8 +218,69 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
+    from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
+
+    if configured(context):
+        found.extend(RELAY_FEATURES)
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
+
+
+RUNTIME_FEATURES = {"codex_app_server": CODEX_APP_SERVER, "antigravity_cli": ANTIGRAVITY_CLI}
+"""`build.json` attestation key of a further agent program (`golden.RUNTIMES`) -> its device runtime feature."""
+
+
+def attested_runtimes(document: object, ready: records.GoldenRef, source: golden.Source) -> tuple[str, ...]:
+    """The runtime features whose pinned attestation the exact ready golden's host receipt carries (carried over from
+    #431 by joshuakrueger-dfx, ADR-1027): the receipt must name the ready golden's version and Lima name, and each
+    program's entry must equal `golden.attestation` for the checkout's current pins - a stale or other entry
+    announces nothing. ADR-021: the receipt must also name the program, with exactly that attestation, among those
+    whose attack-suite gate passed (`golden.ATK_PASSED`, set by the build from the release's gate record
+    `images/atk-gate.json`) - a fact of the release, never the device's choice (E-76)."""
+    if not isinstance(document, dict) or document.get("version") != ready.version:
+        return ()
+    if document.get("lima_name") != ready.lima_name:
+        return ()
+    build = document.get("build")
+    if not isinstance(build, dict):
+        return ()
+    found_gate = build.get(golden.ATK_PASSED)
+    gate: dict[str, Any] = found_gate if isinstance(found_gate, dict) else {}
+    found: list[str] = []
+    for runtime in golden.RUNTIMES:
+        expected = golden.attestation(runtime, source.versions)
+        if (
+            expected is not None
+            and build.get(runtime.attestation) == expected
+            and gate.get(runtime.attestation) == expected
+        ):
+            found.append(RUNTIME_FEATURES[runtime.attestation])
+    return tuple(found)
+
+
+def _read_json(path: Path) -> object:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+async def connection_features(context: Any) -> tuple[str, ...]:
+    """Features for one live connection: `features`, and `agent.codex-app-server` / `agent.antigravity-cli` only while
+    the current ready golden's host receipt attests the pinned program (`attested_runtimes`) - an announcement of what
+    this device can run, never a choice: which program a task runs is the hub's decision (ADR-1027, E-76). Receipt
+    metadata that cannot be read means no program is attested; it never blocks the socket."""
+    found = await asyncio.to_thread(features, context)
+    config = getattr(context, "config", None)
+    pool = getattr(context, "pool", None)
+    if config is None or pool is None:
+        return found
+    try:
+        ready = await records.ready_golden(pool)
+        if ready is None or ready.version != Path(ready.version).name:
+            return found
+        source = await asyncio.to_thread(golden.load_source, config.golden_template)
+        document = await asyncio.to_thread(_read_json, config.home / "golden" / f"{ready.version}.json")
+        return (*found, *attested_runtimes(document, ready, source))
+    except Exception:
+        return found
 
 
 def name_headers(name: str | None) -> dict[str, str]:
@@ -354,9 +435,9 @@ class WsClient:
         return self._name_headers
 
     async def announcement(self) -> tuple[str, ...]:
-        """`features` of the context, computed in a thread: `login_ready` looks the login program up in the file
-        system, which never runs on the event loop."""
-        return await asyncio.to_thread(features, self.context)
+        """`connection_features` of the context: `features` is computed in a thread, because `login_ready` looks the
+        login program up in the file system, which never runs on the event loop."""
+        return await connection_features(self.context)
 
     def line(self, text: str) -> None:
         self.log.write(f"runner.sync {text}\n")

@@ -29,7 +29,8 @@
         "limit_reached",
         "vm_set_aside",
         "quota_wait",
-        "skills_unavailable"
+        "skills_unavailable",
+        "conflict_untold"
       ]
     },
     {
