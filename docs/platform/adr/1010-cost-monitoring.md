@@ -143,11 +143,15 @@ always agree:
   split over the hours of the part its price was in force. The split measures each part in microseconds and gives
   every part a share, also one of nothing: a market price starts at any microsecond, so a part may be shorter than the
   item's milliseconds (a price starting inside an item of one millisecond, or two prices around a whole hour), and
-  such an item is recorded like any other instead of stopping the device's outbox. **One item is at most one hour** (`to - from`), the bound of
-  the contract (`contracts/outbox/objects.json` `body_runtime`): the runner sends a longer gap in pieces of one hour
-  (`agent_runner.billing.meter.pieces`, `MAX_ITEM_MS`), and the base handler `agent_hub.billing.outbox.book_runtime`
-  refuses a longer interval (`request_invalid`, `MAX_INTERVAL`) before this extension writes anything - the outbox's
-  normal way for an invalid item: it is acknowledged as rejected and the device's sequence goes on. So one item writes
+  such an item is recorded like any other instead of stopping the device's outbox. The split before measured each
+  part as `int((until - begin).total_seconds() * 1000)`, whose float rounding also lost up to one millisecond per part
+  on some lengths of whole milliseconds (4 095 ms measured 4 094, as did 23 602 of the lengths up to one hour); the
+  exact split corrects this, so an item with a price change inside it may book up to one millisecond per part
+  differently from before, and the item's total is unchanged. **One item is at most one hour** (`to - from`), the
+  bound of the contract (`contracts/outbox/objects.json` `body_runtime`): the runner sends a longer gap in pieces of
+  one hour (`agent_runner.billing.meter.pieces`, `MAX_ITEM_MS`), and the base handler
+  `agent_hub.billing.outbox.book_runtime` refuses a longer interval (`request_invalid`, `MAX_INTERVAL`) before this
+  extension writes anything - the outbox's normal way for an invalid item: it is acknowledged as rejected and the device's sequence goes on. So one item writes
   at most two hour rows per resource and price (an hour crossing a whole hour), whatever its `from` claims; without the
   bound, an item over a year wrote 26 283 rows. Refusing rather than clamping the split changes nothing an item of the
   runner books (every one is within the bound), and an item that breaks the contract books no charge and no counter

@@ -200,6 +200,10 @@ def test_periods_and_shares() -> None:
     quarter = start + timedelta(microseconds=250)
     assert prices.shares(1, [(1, start, quarter), (2, quarter, start + timedelta(milliseconds=1))]) == [(1, 0), (2, 1)]
     assert prices.shares(4, [(1, start, quarter), (2, quarter, start + timedelta(milliseconds=1))]) == [(1, 1), (2, 3)]
+    # parts of whole milliseconds are measured exactly: the float measure of the split before cut 4 095 ms to 4 094
+    first = start + timedelta(milliseconds=4095)
+    last = start + timedelta(milliseconds=8691)
+    assert prices.shares(8691, [(1, start, first), (2, first, last)]) == [(1, 4095), (2, 4596)]
     # periods of no length at all: the whole total to the last one, a share of nothing to every other one
     assert prices.shares(3, [(1, start, start), (2, start, start)]) == [(1, 0), (2, 3)]
     # a period that ends before it starts counts as no length
