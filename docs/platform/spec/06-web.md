@@ -185,13 +185,25 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: recovery (§3.5)
   - Right: anon
 - Route: `/o/:org`
-  - Screen: home: first-task composer (§4) and recent tasks of the default workgroup
+  - Screen: home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796)
+  - Right: org:member
+- Route: `/o/:org/situation`
+  - Screen: its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796)
+  - Right: org:member
+- Route: `/o/:org/people`
+  - Screen: the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796)
   - Right: org:member
 - Route: `/o/:org/tasks`
-  - Screen: task overview: all tasks of the readable workgroups (§5.1a, KOR-32)
+  - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
+  - Right: org:member
+- Route: `/o/:org/tasks/all`
+  - Screen: its full list: every task with list, table and board, the saved views, every filter and "Capture task" (§5.1a, ADR-108, ADR-796)
   - Right: org:member
 - Route: `/o/:org/w/:wg`
-  - Screen: task list + composer of a workgroup (§5.1)
+  - Screen: the tasks of a workgroup: the summary, "New task" (composer and "Capture task") and the ten newest tasks (§5.1, ADR-796)
+  - Right: wg:read
+- Route: `/o/:org/w/:wg/all`
+  - Screen: its full list: every task of the workgroup with its filters (§5.1, ADR-796)
   - Right: wg:read
 - Route: `/o/:org/t/:task`
   - Screen: the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit
@@ -623,7 +635,38 @@ Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a.
 The home of an organization shows ONE overview of all tasks, across every organization of the user and every
 workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei").
 In this order: the
-overview with the list of its chosen tile, the composer, the subscriptions.
+overview with the link to the subscriptions in its head, "New task" (the composer), the list of the chosen tile.
+
+- **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; work package WP-1 of
+  [calm-pages-work-packages.md](../calm-pages-work-packages.md)).
+  The summary shows six figures, the situations that
+  need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of its list,
+  and the hint of the chosen situation stands below the heading of that list.
+  The other situations (`paused`, `todo`, `working`) and "Finished today" stand behind the quiet
+  control "More situations" (`overview.more`, open while one of them is shown), each a line with its number, name and
+  hint; none is removed.
+  The other organizations a number counts stand behind "In other organizations"
+  (`overview.elsewhere`).
+  "New task" (`home.new`, `?new=1`) is one control right below the summary, reachable without
+  scrolling, that opens the composer of §4.1 with its context line, the suggestions and "Optimize processes" (the
+  composer with its model, device and attachment controls is a third of a screen); it stands open while the
+  organization has no task yet.
+  The list shows the first ten entries of the chosen tile and
+  the link "Show all {n}" with the hub's number of this organization to the sub-page
+  `/o/:org/situation?show=<tile>`: every task of the tile in the sub-page shell (`FullListPage`) with the way back, a
+  search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or
+  by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page on
+  request ("Load more").
+  An entry is one line: the
+  title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never
+  milliseconds, C7).
+  Its detail, closed until it is asked for (its control reads "Next step" when the entry has one,
+  else "Details"): the other columns of a task row (the agent's handle – its name only when a person gave it one, the
+  automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the
+  exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
+  `?by=person` stays a view of
+  the same page: the first ten people, and "Show all {n}" to the sub-page `/o/:org/people` (§4.0a); an agent of a
+  person is the same kind of line.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
@@ -940,7 +983,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      The
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
      home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-     they are no task) as long as the hub names the need; a `subscription.attention`
+     they are no task; at most three of them there, then the link "Show all {n} subscriptions that need you" to this
+     page with the hub's number, `attention.subscriptions.all`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
      The page is the
      overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
@@ -1061,8 +1105,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
-  It is a windowed list
-  paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
+  The start page shows its
+  first ten entries in the calm overview list (`OverviewList` of §12.3c, as the first people of "By person" and the
+  first rows of the task lists) and, where the hub counts more than ten tasks of the list in this organization, "Show all {n}"
+  with that number: the tasks alone, which is what the sub-page lists (the subscriptions above the tasks of "Needs a
+  decision" are no entries of the list and lead to "My subscriptions"); the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
+  the hub (50 per page, "Load more" on request; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line.
   It carries no number of its own: the tile does.
   The tile counts every
@@ -1168,10 +1216,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
   and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
-  continues by itself at 00:34") and needs nobody; every entry offers "Open task".
+  continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   Users without write access see the entry without controls.
-- **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
-  and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
+- **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
+  composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
+  while the organization has no task yet, so a new task is always one step away.
+  Its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions".
   Users without
   write access see a short note instead.
@@ -1198,13 +1248,21 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   new navigation entry; a tile returns to "By situation").
   By person: the tiles stay; below them, instead of the list
   of a tile, one row per person (`GET /v1/orgs/{org}/people/agents`,
-  paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
+  paged by 50): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
   sorted by name.
+  The start page shows the first ten rows (ADR-796 C3) and "Show all {n}" to the sub-page
+  `/o/:org/people`; the link names the number of people only once the hub delivered them all (the plain number of its
+  rows, rule E-58) and reads "Show all people" while it has a further page.
+  The sub-page lists every person in the
+  sub-page shell (`FullListPage`, C4): the way back to the start page by person, a search over the names (sealed, so
+  the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
+  the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), whose "Load
+  more" reads the hub's next page on request.
   Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
   50, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
-  rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand.
+  rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
   Works on a phone (single column,
   controls ≥ 44 px).
 - **Audit** (§9.2): an actor `main_agent` / `subagent` reads "Main agent `<name> #42` on behalf of `<person>`" /
@@ -1226,7 +1284,11 @@ sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.js
 A task whose row names
 `no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
 is open or merged; contracts/changes/DRAFT-PR.md) carries the red badge "kein PR" / "No PR" in the task lists and the
-situation view once the list's clock reaches that time, with the time as tooltip.
+situation view once the list's clock reaches that time.
+In a task list the badge is a small control below the row's
+link (`tasks.row.no_pr`; a control never stands inside the link) that shows "Changes a repository without a pull
+request (marked since <time>)" on a press, by keyboard and by touch (C7: no tooltip); in the detail of an entry of the
+situation view the mark and that sentence are plain text.
 Analysis tasks carry the
 badge "Analyse" in lists and on the task page; the task's profile (`analysis`) is shown without the change button
 (with the sentence that an analysis only reads and a way to start an ordinary task).
@@ -1258,7 +1320,10 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   its own).
   The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
   §8.2.
-  Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
+  no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
+  `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
+  filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with
@@ -1344,9 +1409,42 @@ workgroup uploads nothing again and re-sends the identical prompt.
 Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, status mark
 (the hub situation and mark of §5.1a; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
 state.
-Composer at the top (same as §4.1) for users with `wg:write`.
+Composer (same as §4.1) for users with `wg:write`.
 Task creation is possible in any workgroup with
 write access.
+
+**A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; WP-1).
+The landing page
+`/o/:org/w/:wg` has the heading "Tasks of <workgroup>" and the links to the workgroup's pull requests, whiteboard and
+settings.
+Its summary shows the hub's counters of the workgroup (`GET /v1/orgs/{org}/tasks/counts` with `wg`): all
+tasks and one figure per ticket status.
+For users with `wg:write`, "New task" (`tasks.new`, `?new=1`) is one control
+that opens the composer and "Capture task", and "Process analysis" (`tasks.analysis`) a labelled disclosure with one
+sentence of what it is and "Optimize processes" (§4.0b).
+Then the ten tasks with the newest activity and "Show all {n}"
+(the hub's total) to the sub-page `/o/:org/w/:wg/all`: every task in the sub-page shell (`FullListPage`, heading "All
+tasks of <workgroup>", the way back) and its one filter bar with three visible controls (C5) – the title search (the
+bounded search of §5.1a, placeholder "Words from the title"), the state and "More filters" –, and the order of the list
+("Sort by", the orders of §5.1a).
+"More filters" (`calm.filter.more`; its sheet is named in the address as
+`?filters=1`) holds every other filter and names the number of active ones: the ticket status and, with their own
+controls, the situation of the open tasks, urgency, person, topic, GitHub organisation and repository.
+Every active
+filter is a chip of the bar that removes it (`calm.filter.chip`), in one line, and the bar's one "Reset" clears the
+search and every filter of the list.
+The
+state of the list stands in its address (C4), so a reload or a link shows the same list: the filters with closed
+values or IDs in the query, one parameter each (`state`, `status`, `urgency`, `overview` for the situation of the open
+tasks, `assignee`, `topic`), the order as `sort`, and the search text in the fragment (`#q=`, which a browser never
+sends: D-796-4).
+The GitHub organisation and repository are sealed free texts and stay in the page's state.
+A row
+shows its title once: below it the agent's handle (its name only
+when a person gave it one) with the working modes, the ticket fields and the badges in one line; the last activity is a
+relative time whose button shows the exact local time on a press, by keyboard and by touch (C7).
+It stands beside the
+row's link, which covers the other cells: a control never stands inside a link.
 
 **Volume (ADR-086 §1).**
 The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
@@ -1378,39 +1476,106 @@ Navigation entry "Tasks" directly below Home (sidebar, icon rail, phone bottom b
 All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
 workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it).
-The page head
-has "Tasks", its introduction and "Capture task" (the form is collapsed initially).
-The one view switch of ADR-455
-offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode.
-The first white card
-has title search, organization where applicable, workgroup, the switch "All tasks | My tasks" and reset.
-The closed
-"More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
-topic, GitHub organization and repository.
+
+**A calm page with its full list** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c;
+WP-1).
+The landing page `/o/:org/tasks` has "Tasks", its introduction and "Capture task" (a link to the capture form
+of the full list, `?capture=1`).
+Its summary shows five figures, each the hub's counter over every organization of the
+user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
+filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters).
+One quiet control, "Situation"
+(`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
+its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
+in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
+the link reads "Show all" only while the hub has not delivered it.
+An address of the landing page that names a saved
+view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
+older links keep working.
+
+The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
+rest of this section describes.
+Its head has the introduction and "Capture task" (the form is collapsed until it is
+opened; `?capture=1` is its open state in the address, removed when it closes).
+Every filter is in the one filter bar of the sub-page shell, with three visible controls (C5): the title search
+(placeholder "Words from the title"), "Situation" and "More filters" (`calm.filter.more`; its sheet is named in the
+address as `?filters=1`), which names the number of active filters it holds: "My tasks" first (below; a choice of the
+bar) and, with their own controls, organization where applicable, workgroup, "Only open tasks", the
+counters, task state, labels, status, urgency, person, topic, GitHub organization and repository.
+While the table
+shows the title column, its header is the search and "My tasks" stands beside "Situation".
+Every active filter is a
+chip of the bar that removes it (`calm.filter.chip`), in one line – the bar's own, the ones with their own controls
+and the ones of the table's columns that are not shown – and the bar's one "Reset" (`calm.filter.reset`), offered
+while any filter is active, clears the search and every filter of the list.
+The shell also holds
+the order of the list ("Sort by"; the table orders by its columns).
+The one view switch of ADR-455 offers List, Table
+and Board, beside it "Group by" and the saved views; `?view=<id>` names an applied saved view, never a presentation
+mode.
 
 **My tasks.**
-"All tasks | My tasks" (`tasks.whose`; the app's one switch, `ToggleGroup`: two buttons with
-`aria-pressed`, each at least 44 px high) narrows the dashboard with one click to the tasks the reader created or is
-assigned to, in the list, the table and the board alike and on every screen size; it replaced the checkbox "Only my
-tasks".
-The hub applies it: every list is asked with `mine=1` (03-api.md §4.6) and the counters with the same, so the
-result is complete without a scan and the counters count the same set.
-The hub resolves the reader from the signed
-request – the request names no person – and counts as the reader's own also what an agent account of the reader
-created or is assigned to.
-A row does not say whose task it is, so such a list takes no new row from a live frame and
-loads again when a row of its workgroups appears or changes its state, status, urgency or person (as a list by
-situation does).
-While it is on, the counters per status ("To do", "Begun", "Completed"; a click filters, a second
-click clears) and the order stand right below the switch (`tasks.mine`) instead of in the closed card – each once on
-the page –, and everything else stays in the closed card; the page opens as before, with nothing of it shown.
-The
-choice is kept in the address (`?mine=1`; `?mine=0` switches it off against an applied saved view that keeps it; any
-other value is ignored), so a reload and a shared link show it, each reader with their own tasks; a saved view keeps it
-as its filter `mine` (below), and a view that kept "only mine" of an earlier version applies as "My tasks".
-The
-address is compared with the applied view as it is stored now, also right after "Save" and "Save as"; an address that
-names neither the view nor `mine` shows every task.
+The filter "Whose tasks" of the bar with its one choice "My tasks" (`calm.filter.select` with the key
+`mine`; it replaced the checkbox "Only my tasks") narrows the dashboard to the tasks the reader created or is assigned
+to, in the list, the table and the board alike and on every screen size.
+The hub applies it: every list is asked with
+`mine=1` (03-api.md §4.6) and the counters with the same, so the result is complete without a scan and the counters
+count the same set.
+The hub resolves the reader from the signed request – the request names no person – and counts as
+the reader's own also what an agent account of the reader created or is assigned to.
+A row does not say whose task it
+is, so such a list takes no new row from a live frame and loads again when a row of its workgroups appears or changes
+its state, status, urgency or person (as a list by situation does).
+The counters per status ("To do", "Begun",
+"Completed"; a click filters, a second click clears) that count the reader's tasks are the status counters of "More
+filters", where the filter stands: there is no second row of figures on the page, and the order is the shell's "Sort
+by".
+The choice is kept in the address (`?mine=1`; any other value filters nothing and leaves the address – but
+`mine=0` beside a saved view the address names without `kept`, which switches "My tasks" off against that view,
+below), so a reload and a shared link show it, each reader with their own tasks, and it is a chip of the bar ("Whose
+tasks: My tasks"); a saved view keeps it as its filter `mine` (below) and sets it in the address when it is applied,
+and a view that kept "only mine" of an earlier version applies as "My tasks".
+
+The state of the full list stands in its address (C4, C5), so a reload or a link shows the same list.
+In the query,
+one parameter each: `situation`, `mine=1` ("My tasks"), `org` and `wg` (the chosen organizations and workgroups, IDs
+separated by commas), `state`, `status`, `urgency`, `overview` (the situation of the open tasks), `assignee` and
+`topic` (an ID or `none`), `open` ("Only open tasks": `1`, and `0` where `?group=person` opened the list with it and it
+was switched off), `labels` (the chosen labels, IDs separated by commas), `not_unique=1` ("Only not unique"), the
+order as `sort`, `capture=1` and `view`.
+The table's column filters with closed values stand there as well, one
+parameter per column, `f.<column>` (a built-in column by its name, a custom field as `field:<field ID>`): the chosen
+options of a choice field by their IDs, separated by commas; a range of the number, of creation or of last activity –
+the columns the hub knows itself – as `<min>..<max>` (whole numbers or days `YYYY-MM-DD`, an open side empty), only
+while its bounds are valid; and `yes`, `no` or `empty` of a yes/no field.
+A value that is no choice of its filter
+filters nothing.
+The search text stands in the fragment (`#q=`), which a browser never sends (D-796-4).
+What a person
+types about sealed content stays in the page's state and never reaches the address, because the query reaches the
+hub on a reload: the GitHub organisation and repository, the text filters of the table's columns and the range of a
+custom field (its bounds are free input about the sealed values of `task.fields`; such a range in a link filters
+nothing), as does a range while a bound of it is not valid yet (text a person is still typing); the mode, the columns
+with their order and widths, and the grouping are page state as well.
+
+**A saved view in the address.**
+A saved view applied sets its filters and its order in the address beside `view`
+(choosing it is a step of the history), together with `kept=1`: the address then keeps the filters and the order of
+the list itself, completely – a filter it does not name is not set, also one the view sets.
+Every address the page
+writes under a view carries `kept=1`, so a reload, "back" and "forward" restore exactly the list that was shown: a
+filter of the view the reader removed stays removed, and "Reset" under a view (`?view=<id>&kept=1`) stays a list
+without filters.
+An address that names a view without `kept` – a link, a bookmark, an address of before – is the view
+as it is stored, changed by what the address names itself: a filter or an order it carries wins over the view's, and
+`mine=0` switches "My tasks" off against a view that keeps it while the view's other filters apply; the page then
+writes that state into the address with `kept=1` (it replaces the entry).
+So `?view=<id>` alone is the stored view.
+"No saved view" and a view just saved from what the dashboard shows keep the filters of the address as they are.
+The mode, the columns, the grouping and the sealed free texts of a view are page state and come from the stored view
+whenever the address names it.
+In a list ordered by a consumption figure a row names that one figure, and "All figures"
+opens the six of them (C6).
 
 **List.**
 From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
@@ -1431,8 +1596,9 @@ null`).
 A row without an attention record appears in no column until its record arrives.
 The client never derives a
 column from task or session state.
-Each card is one link with title, workgroup, owner, the status mark and activity;
-there is no preview.
+Each card is a link with title, workgroup, the status mark and owner, and below
+it the last activity as a relative time whose button shows the exact local time (C7; a control never stands inside
+the link); there is no preview.
 From `md` all columns are side by side; below `md`, a four-part chooser initially shows the first
 non-empty column in the order Needs a decision, Running, No agent, Completed (Needs a decision when all are empty),
 then keeps the column the person chooses.
@@ -1451,7 +1617,7 @@ Empty state explains how to create a task.
 Details: `decisions/KOR-32.md`.
 
 **Situation filter.**
-In the "More filters and figures" card, "Situation" offers four lists of the attention records
+On the landing page and in the filter bar of the full list, "Situation" offers four lists of the attention records
 ("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
 (`?situation=mine|blocked|working|done`; an unknown value is ignored).
 The start page has no counters for them: its
@@ -1461,7 +1627,7 @@ Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
 it.
-"All tasks" returns to the full list.
+"All" of the choice, the chip of the situation or "Reset" returns to the full list.
 This situation view keeps its row entries and has no view switch.
 
 **Bounded search.**
@@ -1501,7 +1667,7 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one loaded set; with several organizations each row names "organization · workgroup", and the filters
 offer the organization and the workgroups of all of them.
-The closed "More filters and figures" card contains the
+"More filters" of the filter bar contains the
 counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
 started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
@@ -1518,7 +1684,7 @@ They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
 the last numbers and says so.
-The closed "More filters and figures" card contains those counters and the remaining
+"More filters" of the filter bar contains those counters and the remaining
 filters.
 Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
@@ -1636,14 +1802,15 @@ single-choice field of the topic filter that is not archived; a view's grouping 
 
 **By responsible person (owner order of 2026-12-12; only while the hub has `work_management` on).**
 "Group by" also
-offers "Responsible person" (`tasks.group.by` value `person`), and the first card "Only open tasks"
+offers "Responsible person" (`tasks.group.by` value `person`), and "More filters" holds "Only open tasks"
 (`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
 figures take it alike).
 The start page links "Open tasks by responsible person" (`home.dashboard.people`,
-`/o/:org/tasks?group=person`; the address is read once when the page opens), which opens the dashboard grouped so with
-only the open tasks - one click.
-The responsible person of a task is its person when it has one, else the person who
-opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log; a captured task nobody started has its opener too.
+`/o/:org/tasks/all?group=person`), which opens the full list grouped so with only the open tasks - one click; "Only
+open tasks" stays set there until it is switched off (`open=0`).
+The responsible person of a task is its person when
+it has one, else the person who opened it: the signed author of its first `task.meta`, an agent read as its user
+through the verified org log; a captured task nobody started has its opener too.
 There is no group "without a person": a
 row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is.
 A row whose opener can never be
@@ -1733,7 +1900,7 @@ when none is chosen), and the grouping with its collapsed groups when one is cho
 left out).
 The list applies every
 browser filter of a view as the table does (custom fields, number, created and activity) and names each active one
-above the rows with a button to clear it (`tasks.active-filters`); the table names there the browser filters of the
+above the rows as a chip of the filter bar that clears it (`calm.filter.chip`); the table names there the browser filters of the
 columns it does not show (hidden, or a field of another topic), which apply all the same – a filter in the header of a
 shown column is named only there.
 In the table the GitHub organisation and repository filters stand in their column
@@ -2662,6 +2829,13 @@ Every frame
   `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
   ended shows its outcome at once) and never reads the
   links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`).
+  A link past the bound of ADR-608
+  shows the hub's `untold` on its line: why its conflict was not told to the agent, or why nobody read it, in the
+  catalog's words, and since when (the first report of the conflict, the last read, or the link's creation, as the
+  hub's `basis` says) - the reason the attention text of `blocked/conflict_untold` points to; the frame `pr_watch`
+  sets or clears it live.
+  An entry whose record is `blocked/conflict_untold` loads its task's list also without a
+  link of its own: the list then holds the closed task's link the task works on (`watching_task_id`).
   "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch.

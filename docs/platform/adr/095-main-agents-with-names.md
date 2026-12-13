@@ -162,6 +162,8 @@ contracts bundled with it, and an older one refuses an answer with fields they d
   tree on demand (handles, purposes, states, identities).
   Closed tasks are not listed (they stay in "Recently
   finished").
+  (Amended by [ADR-796](796-calm-pages.md): the start page shows the first ten people and "Show all {n}";
+  every person is on the sub-page `/o/:org/people`, [06-web.md](../spec/06-web.md) section 4.0a.)
 - Endpoints (org:member, readable workgroups only, metadata only; the hub sees nothing new):
   `GET /v1/orgs/{org}/people/agents?after=&limit=` → `{people:[{owner_id,agents,needs_decision,blocked,working,
   subagents_active}],next_after}` (the caller first, then by `owner_id`; `limit` default 50, max 100) and

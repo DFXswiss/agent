@@ -681,7 +681,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: tasks-dashboard
   - Screen: screens/tasks (the task dashboard over every organization and workgroup: one List | Table | Board switch, counters of the hub's nine situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency;
-    filters by organization, workgroup, state, overview, status, urgency, person, topic, GitHub organisation, repository, "My tasks" (the switch "All tasks | My tasks": the tasks the reader created or is assigned to, listed and counted by the hub with `mine=1`, its counters per status and its order in view) and title; order; ADR-108)
+    filters by organization, workgroup, state, overview, status, urgency, person, topic, GitHub organisation, repository, "My tasks" (the filter "Whose tasks: My tasks" of the filter bar of the full list, `?mine=1`: the tasks the reader created or is assigned to, listed and counted by the hub with `mine=1`; its counters per status are the status counters inside "More filters") and title; order;
+    ADR-108, ADR-796)
   - Command: `task overview [--org|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org|--wg` with the same filters
   - State: done
 - Action: task-create

@@ -16,6 +16,12 @@ converted with that rule get these routes:
   - Sub-pages: `/platform/fleet/all` (every device), `/platform/fleet/:device` (one device with its VMs in groups)
 - Landing page: `/settings/connections`
   - Sub-pages: `/settings/connections/vault` (every item of one collection of the agent vault, ADR-904 S1e; under the view type `settings`)
+- Landing page: `/o/:org`
+  - Sub-pages: `/o/:org/situation` (every task of one situation of the start page, `?show=`; under the view type `home`), `/o/:org/people` (every person with open main agents, the view "By person" of the start page; under the view type `home`)
+- Landing page: `/o/:org/tasks`
+  - Sub-pages: `/o/:org/tasks/all` (every task of the readable workgroups with the table, the board, the saved views and every filter; under the view type `tasks.overview`)
+- Landing page: `/o/:org/w/:wg`
+  - Sub-pages: `/o/:org/w/:wg/all` (every task of one workgroup with its filters; under the view type `tasks`)
 
 - `enums/ui-views.json`: the patterns of the sub-pages, each under the view type of its landing page (`settings` for
   the pages of "AI subscriptions", `platform-fleet` for the platform overview), so the UI health report names them instead of counting them as `other`.

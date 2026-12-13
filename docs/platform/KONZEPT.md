@@ -3374,6 +3374,45 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
   `not_configured`).
 
+<a id="e-81"></a>
+
+### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang nur über das zentrale Relay
+
+- **Datum:** 2026-12-12
+- **Regel:** (owner decision 12.12.2026, Pull Request #1027)
+  1. **Keine Ausnahme von [E-62](#e-62).**
+     Schlüssel und Logins von OpenAI und Google laufen nie über ein
+     Runner-Gerät.
+     Sie trägt das zentrale Modell-Relay von ADR-538 §3 (Paket P3); der Runner öffnet, prüft,
+     speichert und liefert sie nie.
+  2. **Weitere Agentenprogramme.**
+     Neben Claude Code sind **Codex** (OpenAI) und die **Antigravity CLI `agy`**
+     (Google, Modell Gemini 4 Neon) erlaubte Agentenprogramme.
+  3. **Neue Providerfamilien** `openai` und `google`, getrennt genau wie `claude` und `openrouter`.
+  4. **Google:** Gemini 4 Neon über `agy`, Zugang per Google-AI-Pro/Ultra-Login oder Gemini-API-Key.
+  5. **OpenAI:** Codex per ChatGPT-Plan-Login oder OpenAI-API-Key.
+  6. **Eine Kombination für das ganze Leben eines Tasks.**
+     Ein Task behält seine Kombination (Programm, Familie,
+     Zugangsart) in jeder Session, bei Resume, Neustart, Neuplatzierung, Nachfolger nach einem Ausfall und in jedem
+     Subagenten; kein Fallback, die bestehenden Fallback-Einstellungen gelten dafür nicht.
+     Kann sie nicht laufen,
+     scheitert der Task sichtbar mit `combination_unavailable` und nennt, was fehlt.
+  7. **Standard je Arbeitsgruppe.**
+     Jede Arbeitsgruppe hat eine Standardkombination (Programm, Familie, Zugangsart,
+     Modell), änderbar von ihren Admins im Dashboard, per CLI und API; ein neuer Task ohne eigene Wahl übernimmt sie
+     bei der Erstellung und behält sie.
+     Die Migration gibt jeder bestehenden Arbeitsgruppe `claude-code` / `claude` /
+     ihre heutige Zugangsart / Modell leer.
+- **Wortlaut:** die Entscheide 1–7 des Auftraggebers vom 12.12.2026, wie sie der Auftrag des Pull Requests #1027
+  festhält (oben sinngleich wiedergegeben).
+- **Bezug:** **Ändert** [§4 Punkt 1](#k-4-b1) (Claude Code nicht mehr einzige Agentensoftware) und erfüllt
+  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
+  Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
+- **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
+  #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3,
+  das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
+  mit einer Schnittstelle je Providerfamilie), danach #1027.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -3658,6 +3697,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
+- Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
+  - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
+    Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und die Abo-Zugänge der neuen Familien (Entscheid des Owners)
+  - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugänge nach ADR-1027 Abschnitt 12 b und c
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -3781,13 +3824,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
-  - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
+  - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
     Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.
-    Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5);
-    die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
+    Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); Zeiten stehen mit Millisekunden;
+    Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
     Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer.
     Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen
-  - Schließt: Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
+  - Schließt: Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
 - Regel / Stelle: [E-71](#e-71) Eine Auslastung je Gerät
   - Gebauter Stand heute: Die Regel ist umgesetzt.
     Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session.

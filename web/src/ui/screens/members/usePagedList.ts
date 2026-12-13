@@ -61,7 +61,7 @@ export function usePagedList<T>(read: Read<T>, id: (row: T) => string, version: 
   }, [read, id, version, active]);
   const current = loaded?.read === read ? loaded : null;
   const next = current?.next ?? null;
-  // offered only while `next` is set (the windowed list's button, `PagedNotes`)
+  // offered only while `next` is set (the windowed list's button)
   const loadMore = useCallback(() => {
     const request = latest.current;
     setLoading(true);

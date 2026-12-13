@@ -19,6 +19,11 @@
   `ad5f2026-vnc` nennen, ist das die Nummer jenes Branches; auf `develop` ist 101 der Tresor, die Fernsteuerung braucht
   eine freie Nummer.
   Die Tabellen unten bleiben beim Stand vom 26.11.
+- **Nachtrag 2026-12-12 (ADR-1027):** Amended by ADR-1027 (owner decision 12.12.2026): [§4 P1](../KONZEPT.md#k-4-b1)
+  erlaubt neben Claude Code auch Codex und die Antigravity CLI `agy`.
+  Für Claude Code bleibt der Punkt erledigt; die
+  neuen Programme sind in Arbeit (PR #1027) und nicht nachgewiesen.
+  Die Zählung unten bleibt beim Stand `232b3fa7ce`.
 - **Produktion** (2026-11-26, 17 Uhr, Angabe des Auftraggebers): Hub und Weboberfläche auf `develop`-Commit
   `9273856bb`, Runner und Gast auf Release 34 (`682fc189`).
   Was danach auf `develop` kam, ist noch nicht live
@@ -236,10 +241,10 @@ dort genannten E2E-Szenarien liegen unter `e2e/platform/specs/`.
 - Element: [§4 P1](../KONZEPT.md#k-4-b1) nur Claude Code
   - Stand: erledigt
   - Belege: R-4.1; E2E-06
-  - Was fehlt: –
-  - Paket / PR: –
-  - Rest: –
-  - Abh.: –
+  - Was fehlt: Amended by [ADR-1027](../adr/1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): Codex und die Antigravity CLI `agy` (Gemini 4 Neon) als weitere Agentenprogramme, je Task fest gewählt, hinter dem Schalter `multi_agent` – in Arbeit, nicht nachgewiesen; lauffähig erst mit dem Relay-Teil von ADR-538 P3
+  - Paket / PR: `feat/multi-agent-codex-gemini` (PR #1027)
+  - Rest: L
+  - Abh.: Relay von ADR-538 P3; offene Punkte von ADR-1027 §12
 - Element: [§4 P2](../KONZEPT.md#k-4-b2) eigenes Abo oder API-Key
   - Stand: erledigt
   - Belege: R-4.2, R-4.3; [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); E2E-27, -28

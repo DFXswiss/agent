@@ -178,8 +178,8 @@ The hub is operated as exactly one process
     The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md)
 - Endpoint: `GET /v1/config`
   - Right: anon
-  - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool}}` (model allow-lists per access kind, from the hub config file `AGENT_HUB_MODEL_CATALOG`;
-    runners use the same catalog file).
+  - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"multi_agent":bool}}` (model allow-lists per access kind,
+    from the hub config file `AGENT_HUB_MODEL_CATALOG`; runners use the same catalog file).
     `features` are the feature switches of the hub's environment (ADR-906 §11, contracts/changes/WM-01.md): the versioned file `src/agent_hub/features.json` names per feature one switch per environment, and the environment is that of the hub's public host by the rule of ADR-758 §1 (`dev-…` → `dev`, `stg-…` → `stg`, another DNS name → `prd`, a host that is no such name – `localhost`,
     the test suites – → `local`; `agent_hub.features.environment_of`, the twin of the runner's rule, both tested against `contracts/vectors/environment/hosts.json`).
     The hub reads the file at its start (a file out of form stops the start) and is the only switch: no setting of the environment, of a device or of a client changes it.
@@ -436,10 +436,11 @@ New audit actions: `auth.method_add`,
   - Right: org:member
   - Request → Response:
     →
-    `{default:{model_access,model_id|null},models:[{model_id,label,retires|null,context_window,max_output,price_per_mtok,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
+    `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
-    the caller's default (`settings`), every model of the catalog in catalog order and, per access (the caller's own subscription, the organization's pool - the DFX subscriptions it is granted and the subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for it (ADR-788:
-    shared with it by an owner who is an active member of it or, while it is granted, with the operator's pool by an owner with the platform role `operator`;
+    the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the relayed families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
+    `max_output` and `price_per_mtok` null and as their only access the caller's own `api_key` record of that family, ADR-1027 §4; with the feature off the answer is as before, without `provider_family`) and, per access (the caller's own subscription,
+    the organization's pool - the DFX subscriptions it is granted and the subscriptions the one rule of the list `GET /v1/me/subscriptions` and of the placement releases for it (ADR-788: shared with it by an owner who is an active member of it or, while it is granted, with the operator's pool by an owner with the platform role `operator`;
     ADR-090 §3) -, the caller's own API key, DFX access over OpenRouter), whether it offers the model now – `not_offered` (the catalog does not allow it on that access), `no_access` (no such access), `quota_used_up` until the earliest known release of a window that counts for the model (the 5 hours, the week and the week of the model's family, for Fable the week of Fable;
     `quotas.subscription_state` with the family) or `not_preferred` (the access would offer it, but the caller's access preference does not use it:
     `auto` walks all four, `subscription` the own subscription and the pool, `api_key` and `platform` only themselves, as the hub's decision does for a task - `agent_hub.models.access.plan`, ADR-818 §2) or `dfx_setting` (a DFX access the caller's fallback settings bar, the crossing rules of ADR-081 §1 as the hub's decision applies them - `access.barred`,
@@ -517,20 +518,27 @@ New audit actions: `auth.method_add`,
   - Request → Response: `?before=&limit=` (optional) → platform devices `{device_id,platform_seq,pub,online,capacity}` ordered by free capacity (§4.6.2); without paging at most 10 000 (the newest enrolments, `truncated`); a page keeps the order `enrolled_at DESC, id DESC`
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`
   - Right: wg:read
-  - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at,watch,auto_merge}` of the pull request whose opaque tag (`04-crypto.md` §4.11) is linked under an epoch of the workgroup:
+  - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at,watch,untold,auto_merge}` of the pull request whose opaque tag (`04-crypto.md` §4.11) is linked under an epoch of the workgroup:
     exactly one of `session_id` (registered by the device) and `linked_by` (linked by a person), `sealed` the body of §4.11a (null from an older runner), `outcome`/`outcome_at` as in `pr_link_row` below, `watch` the merge state the platform keeps `{state,checked_at,conflict_since,told_at,current}` (ADR-608; null before the first report;
-    `current` is the hub's decision, on its own clock, whether the state may be shown as it is - `merged` always, `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old, `checking` never -, so no client computes that rule, KONZEPT E-58), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7, `api/objects.json#/$defs/pr_link_auto_merge`):
-    `{setting,conditions,effective,state,reason,refusals,updated_at}` - the setting (`on`, `off`, `inherit`: the task's working mode `auto_merge` decides) with its extra conditions `{github_approvals,checks,quiet_minutes}`, `effective` whether the link is a candidate (the setting or the mode wants it, the workgroup switch is on with a merge account, the task is open,
-    the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
+    `current` is the hub's decision, on its own clock, whether the state may be shown as it is - `merged` always, `clean`, `conflict` and `closed` while the report that read them is at most 15 minutes old, `checking` never -, so no client computes that rule, KONZEPT E-58), `untold` `{since,basis,reason}` or null (ADR-608 amendment of 2026-12-12, `api/objects.json#/$defs/pr_untold`;
+    `basis` `conflict`, `read` or `linked` says what `since` is - the time the conflict became untold - its first report, or the first key after one a session of the task was told of;
+    a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report:
+    the link of an open task - its own or one that works on the link of a closed task - whose current conflict no session of that task was told of, or that no report read, for longer than the bound of 15 minutes (`watch.BOUND_S`), with the time it counts from (the time the conflict became untold - its first report, or the first key after one a session of the task was told of,
+    the last report that read the link, or the link's creation without any report) and the hub's reason - `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` from its own rows first, then the device's reported reason, else `unreported`, `untold` or `unread`), `auto_merge` the link's auto-merge as the hub decides it (ADR-695 §10 point 7,
+    `api/objects.json#/$defs/pr_link_auto_merge`): `{setting,conditions,effective,state,reason,refusals,updated_at}` - the setting (`on`, `off`, `inherit`:
+    the task's working mode `auto_merge` decides) with its extra conditions `{github_approvals,checks,quiet_minutes}`, `effective` whether the link is a candidate (the setting or the mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not ended it), `state` (null for a link nothing wants,
+    for a link of a closed task and for a link whose pull request ended without the hub's merge - only the hub's own `merged` stays shown, and `merging` while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken -;
     a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows `waiting` already before the hub's first decision, with `unread` or the switch's reason; else `waiting`, `merging`, `merged`, `stopped`) with its `reason` (`enums/auto-merge-reasons.json`;
     a link the setting or the mode wants that the switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`, `merging` instead while the outcome of an ordered merge is pending), the refusals of the current head and the time of the last change; `404 not_found` for an unknown or malformed epoch or tag (ADR-072 §8, ADR-084 §1)
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=` **(KOR-48)**
   - Right: wg:read
   - Request → Response: → `{items:[pr_link_row],next_cursor}`: the links of the workgroup, or of one of its tasks, newest first (`created_at`, then epoch and tag descending), `limit` 1–200 (default 100), opaque `cursor` (malformed: `400 request_invalid` at `/cursor`);
     `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` - from the partial index `pr_link_open`, so a client lists the open pull requests in one page instead of reading every link the workgroup ever had (any other value: `400 request_invalid` at `/state`);
-    `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub); `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,auto_merge}` (`watch` and `auto_merge` as in the row above, ADR-608, ADR-695;
-    optional: the `link` of the `POST` answer below has neither); nothing about a pull request is in clear (ADR-084 §1); `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link:
-    a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58)); every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields
+    `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub);
+    `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
+    a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
+    `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link: a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58));
+    every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
@@ -604,11 +612,14 @@ New audit actions: `auth.method_add`,
   - Request → Response: `{model_id|null}` → `{}`: the task's owner chooses the task's model or clears it (null: the owner's default `settings.model_id`; any other writer `403 forbidden`: the task runs on its owner's accesses); a model the catalog allows for some access kind (the union of `/v1/config.models`), else `400 params_invalid` at `/model_id`;
     choosing one is never refused for a device that has not announced the device feature `task.model` - the task's sessions are placed only on a device that announced it, else the task waits `device_outdated` (§4.6.2, ADR-641 §2 as amended 2026-12-12),
     and a main session of the task placed on a device without it whose start the hub has not seen begin (`requested`) is ended `failed` with the hub's reason `model_outdated` (no start failure of the device, no automatic attempt;
-    hint `reconcile` to that device) and continued by a successor with a new session ID placed for the model - also for a start without a prompt (`start: true`) that nobody interrupted -, whose first transition `requested` and audit `session.requested` carry the reason `model_outdated` (no device failure;
+    hint `reconcile` to that device) and continued by a successor with a new session ID placed for the model - also for a start without a prompt (`start: true`) unless a person interrupted it without a waiting instruction;
+    a start a person stopped is already `stopping` and is not ended for the model -, whose first transition `requested` and audit `session.requested` carry the reason `model_outdated` (no device failure;
     it takes over the undelivered prompts, §4.6.3), which acts for the author of the first prompt it takes, else for the person the ended start was for (`triggered_by`), and whose `session_row` names `failover_of` with `model_outdated: true` - unless the ended start itself continued an earlier session (`failover_of` set, e.g. the successor of a session lost with its device):
     then the successor takes over its `failover_of` and pinned checkpoint, continues that session (listed in `failovers` with `from_session` = it, §6.1) and its row says `model_outdated: false` (a start the device already began may still run there briefly until it reconciles; its later reports are refused);
-    a subagent accepted before the choice that still waits to start (`requested`) on such a device is ended the same way and not continued - its parent reads it `failed`;
-    audit `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions: the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start (KONZEPT E-65, ADR-641 §1–3)
+    a subagent accepted before the choice that still waits to start (`requested`) on such a device is ended the same way (`failed`) and not continued - on the parent's own device that device stops it at its next reconcile, at the earliest 60 s after the child was created (`FRESH_S`;
+    a start it already began may run on the access default until then), and the parent reads it `stopped` (its device answers `get_subagent_result` from its own store); on another device (ADR-631 §7, `AGENT_HUB_CAPACITY_MOVE` on) the parent's remote record takes the `failed`, so its waiting `subagent.request` fails with `upstream_error` and a read answers `failed`;
+    either way the parent may ask again; audit `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions:
+    the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start (KONZEPT E-65, ADR-641 §1–3)
 - Endpoint: `PUT /v1/tasks/{task}/github-identity`
   - Right: wg:write
   - Request → Response: `{identity_id|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation, and the task owner must also be able to use it: the task acts with the owner's records, whoever of its writers chooses, ADR-628, ADR-636 - `403 identity_forbidden` for another writer's own record; clearing is always allowed; audit `task.github_identity`; KOR-47)
@@ -1783,6 +1794,105 @@ size limit (§12).
 **Audit:** `workflow.put`, `workflow.archive`, `workflow.unarchive`, `resolution.put`, `resolution.archive`,
 `resolution.unarchive`, `topic.workflow` on the organization, target the workflow, resolution or topic.
 
+#### 4.6.8 Agent combination of a task **(new, ADR-1027; amended by ADR-1027, owner decision 12.12.2026)**
+
+Behind the feature switch `multi_agent` (`src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off).
+Off: no task is pinned and nothing changes - a request that names a combination of another program is `409
+combination_unavailable` with `detail.reason` `feature_off`, one that names another combination field `400
+request_invalid` at it; a task answer carries `combination` only for a task pinned while the switch was on, and
+`GET /v1/workgroups/{wg}` carries neither `agent_default` nor `agent_combinations`.
+The detail of `409
+combination_unavailable` of every route has the one key `reason` (`feature_off`, `owner_decision_open`); a session
+names its own in `combination_detail` (below).
+
+- **Values.**
+  `agent_program`: `claude-code`, `codex-app-server`, `antigravity-cli`.
+  `provider_family`: `claude`,
+  `openrouter`, `openai`, `google`.
+  `access_kind`: `subscription`, `api_key`, `platform`.
+  The allowed triples are the
+  single table `agent_hub.agents.combinations`: `claude-code`/`claude`/`subscription`|`api_key`,
+  `claude-code`/`openrouter`/`platform`, `codex-app-server`/`openai`/`subscription`|`api_key`,
+  `antigravity-cli`/`google`/`subscription`|`api_key`.
+- **`POST /v1/tasks`** takes the optional `agent_program`, `provider_family`, `access_kind` - all three or none - and
+  `model_id`.
+  Absent: the workgroup's `agent_default` is copied into the task at creation; the migrated default
+  (`provider_family` and `access_kind` null) is `claude-code` with **the creator's current access**, resolved at the
+  creation with the rules of ADR-818 §2 (the creator's preference; for `auto` the own subscription, the own API key,
+  the organization's subscriptions, DFX access - `claude-code`/`openrouter`/`platform` -, in this order) and stored
+  with the task.
+  A triple outside the table, a partial triple (each missing field among the pointers) or a model
+  outside the combination: `400 request_invalid`.
+  A combination whose use waits for the owner (`subscription` of
+  `openai` or `google`, ADR-1027 §12 b and c): `409 combination_unavailable` with `detail.reason`
+  `owner_decision_open`.
+  A captured task, an analysis and a window (`start`, E-56) run only `claude-code` for now
+  (ADR-1027 §13): another program is `400 request_invalid` at `/agent_program`, a default of another program does not
+  apply to them.
+- **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
+  `combination {agent_program, provider_family, access_kind, model_id}`.
+- **Fixed.**
+  `agent_program`, `provider_family` and `access_kind` never change: a write that would change one is
+  `409 combination_fixed`.
+  `PUT /v1/tasks/{task}/model` changes `model_id` only to a model of the pinned combination
+  (else `409 combination_fixed` at `/model_id`; null is always allowed); it serves the task's next main session
+  (ADR-791 §8).
+- **Every session of the task** - main sessions, resumes, restarts, re-placements, failover successors, subagents
+  (`subagent.request` naming another program, family or kind is refused `params_invalid`) - runs the task's
+  combination.
+  No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
+  not apply to it.
+  `GET /v1/device/state` names the pinned program in `sessions[].agent_program`, and the runner names
+  it to the guest on every start and resume (`agent_program` of the guest's `POST /v1/sessions`, left out for
+  `claude-code`); the guest runs exactly it or refuses, never another program.
+- **Placement** (§4.6.2).
+  A session whose program is not `claude-code` is placed only on a device that announces
+  `agent.codex-app-server` respectively `agent.antigravity-cli` (only with an attested golden), at creation, retry,
+  follow-up, transition, reschedule, wake, a capacity move and the failover sweep (§4.6.5; waiting with
+  `scheduler.waiting ... detail=device_runtime` in the placement log).
+  A test run or CI check handed off a device runs
+  no agent program and is handed without that filter.
+  While no device announces the runtime the session **waits**: it
+  stays `requested` (task scheduling reason `combination_unavailable`, category waiting for device) and is shown with
+  `combination_detail` `device_runtime`; it is placed once a device announces the runtime.
+- **Not run yet** (ADR-1027 §13).
+  For a task pinned to the second or the third program the hub refuses, before any
+  device is asked: a `subagent.request` (`rejected` `combination_unavailable`, detail `subagents`), a session with a
+  rights profile (`profile`) and a re-placement that continues another session from its checkpoint (`restore`) - the
+  order names no access and the runner ends the session with `combination_unavailable` and that detail, never
+  `sandbox_failed`; the guest refuses such a start with the same cause.
+- **The hub's decisions** (rule E-76).
+  `sessions[].program` of `GET /v1/device/state`: the model the session runs
+  (`model_id`, null: the program's default; `model_id_pref` follows it), the pinned family's allow-list
+  (`models_allowed`, the relay form's list the guest gateway enforces) and the tool lists (`permitted_kinds`,
+  `disabled_tools`, the guest start's `tools`; without them the guest refuses with `409 decision_missing`).
+- **Access** (ADR-818 §2).
+  For `openai` and `google` the only route is `relay` with the pinned access kind and the
+  owner's credential of kind `openai_api_key` or `google_api_key` (§4.8; sealed only to the central executor; check
+  and renewal are device requests offered only to a central executor, §4.10).
+  The kinds `openai_subscription` and
+  `google_subscription` wait for the owner (ADR-1027 §12 b and c): `PUT /v1/me/model-credentials/{kind}` of them and
+  a `model.login` request are `409 combination_unavailable` with `detail.reason` `owner_decision_open`, as is a task
+  pin or a workgroup default with access kind `subscription` of these families.
+- **Failure.**
+  A combination that cannot run fails the session visibly with the reason `combination_unavailable` and
+  `combination_detail` `relay` (no central model relay of ADR-538 §3 serves the session), `credential` (no record of
+  the pinned kind), `feature_off`, `subagents`, `profile` or `restore`; `device_runtime` is the detail of a session
+  that waits for a device (above), and fails a session only when a guest refuses the start because its golden no
+  longer has the program.
+
+- Endpoint: `GET /v1/workgroups/{wg}`
+  - Right: wg:read
+  - Body / answer: carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `claude-code` with the other five null: the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`;
+    `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own)
+- Endpoint: `PUT /v1/workgroups/{wg}/agent-default`
+  - Right: wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them)
+  - Body / answer: `{agent_program, provider_family, access_kind, model_id?}` (an explicit access kind) → `agent_default`; an invalid combination `400 request_invalid`; one waiting for the owner `409 combination_unavailable` (`owner_decision_open`); audit `workgroup.agent_default`; changes no existing task
+
+Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.
+The hub migration that adds the default writes no row (ADR-1027 §5): every workgroup without an admin-set default has
+the migrated default, so no member loses the access they run on today.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -2672,7 +2782,8 @@ A refused client waits the
 - Frame: `repo_overview`
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
 - Frame: `pr_watch`
-  - Data: `{wg_id, epoch, tag, watch}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again; ADR-608, contracts/changes/PR-LIST-OPEN.md), `watch` as `GET /v1/workgroups/{wg}/pr-links` serves it; only to readers of the link's workgroup
+  - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
+    `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 
@@ -2720,6 +2831,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     `resume_from` and `context` only on main sessions (§4.6.3).
     `task_closed: true` while the session's task is closed (KOR-43: the runner deletes the task's work VMs at once).
     `orchestrator_kept: true` on the main session of a hosted orchestrator's task (ADR-320 §4: a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM).
+    `agent_program` while the session's task is pinned to a combination (ADR-1027 §6, §4.6.8): the program every start and resume of the session names to the guest, which runs exactly it or refuses;
     `logs_read: true` once `hub.log_query` holds an attempt of the session's task with outcome `ok` or none yet (LOKI-01, ADR-775 §3): the hub orders no model access outside the permitted one for a session of that task (ADR-818), and the runner's check refuses such an order (`access_refused` `logs_read`);
     the record is never deleted, so the mark outlives the task's close, the runner's wipe of a closed task and a move to another device.
     ADR-087 (KOR-58, §4.6.5): `failover_seconds` (the hub's deadline) and `failovers:[{session_id,from_session,cancelled_runs}]` (this device's live main sessions that continue a session of a failed device, or the hub's attempt after a failure of its own that repeats the interrupted instruction of `from_session`, also through a chain of attempts that delivered nothing (ADR-371);
@@ -3015,6 +3127,9 @@ receive → browser frame: p95 < 300 ms on LAN.
     no session running or starting) and which nobody reopened since its last outcome arrived is closed like `POST /v1/tasks/{task}/close` with `completed_by` `system` and audit `task.close {by:"system", reason:"pulls_done", pulls, epoch, tag, outcome, at}` (the number of its pull requests and the link of the last that ended).
     `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`.
     A prompt afterwards reopens the task as before.
+    Outcomes the watch settles (ADR-608, amendment of 2026-12-12, point 6): no device reports here the link a device made from its session's `github.merge_base` row (`POST /v1/device/pr-involvement`, role `resolved_conflicts`, while the session neither created nor adopted the pull request);
+    the hub's job `contexts.pr_watch_outcomes` (every 60 s) books its outcome from the conflict watch's kept state instead - `merged` or `closed` at the hub's time of the read that saw it, `open` again for a later `clean` or `conflict` read of a link it booked `closed` - audited `pr.outcome {epoch, outcome}` with the hub as actor, followed by the same completion of the task;
+    an outcome recorded at or after the watch's read wins over that read.
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
 - Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
   - Right: device:session
@@ -3024,8 +3139,8 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).
     `items` (at most 500, the least recently reported first (`polled_at`), never reported before all, so a device with more reads the rest in its next reads):
-    every link of an open task - whatever made it (`origin` `device:<session>` or `user:<person>`) - with a sealed body and no final outcome and not reported `merged`, and every link with a sealed body whose auto-merge outcome is pending (state `merging`: the hub ordered a merge and has not taken its outcome;
-    also with an outcome, reported `merged`, of a closed task, wanted by nothing any more, with the workgroup switch off or without a valid merge account, until the device's report of that attempt is taken), in a workgroup the device serves, whose task's newest main session is on the device, in any state (`session_id`, `session_state`);
+    every link of an open task - whatever made it (`origin` `device:<session>` or `user:<person>`) - with a sealed body and no final outcome (or the outcome `closed` the hub booked from the watch for a link made from a `github.merge_base` row, which may be reopened) and not reported `merged`, and every link with a sealed body whose auto-merge outcome is pending (state `merging`:
+    the hub ordered a merge and has not taken its outcome; also with an outcome, reported `merged`, of a closed task, wanted by nothing any more, with the workgroup switch off or without a valid merge account, until the device's report of that attempt is taken), in a workgroup the device serves, whose task's newest main session is on the device, in any state (`session_id`, `session_state`);
     `state` and `told_key` are the stored state and the conflict a session was told of, `checked_at` the hub's time of the report that read that state (each null before the first report; a device that no longer knows when it read the pull request `clean` takes `checked_at` for that read).
     `notices` (at most 50, those of links read with their last report first, then oldest first): the conflict notices that wait for an open task whose newest main session is on the device and live (not `failed`, `stopped`, `stopping`), while the link has no final outcome and its stored state is a conflict (also a newer one than the notice names:
     the device then takes only the person sealed into it); `sealed` is the notice of `04-crypto.md` §4.11b.
@@ -3038,6 +3153,10 @@ receive → browser frame: p95 < 300 ms on LAN.
     the device keeps a task's attempt rows until each is reported - by the answer that took its outcome, or by `POST /v1/device/auto-merge-attempts` (below) - (`05-runner.md` §6.8).
     A closed task's report of such a link renews only its place in this order.
     Any other item has no such field.
+    **ADR-608 amendment of 2026-12-12:** the links also include every link with a sealed body and no outcome of a closed task (no pending auto-merge outcome) that an open task works on - the task with the newest `pr_involvement` row of the link's epoch and tag in a working role (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `asked`);
+    such an item names that task, its newest main session, its row's `sealed` body and `origin` (which the device opens like a link's), and `told_key` counts only a conflict a session of the watching task was told of.
+    Every item carries `tell` (boolean): the stored state is a conflict of an open task whose current key no session of the watching task was told of, for which a notice waits or that is untold for `watch.TELL_AFTER_S` (300 s since the time the conflict became untold - its first report,
+    or the first key after one a session of the task was told of) - the device then tells the session itself in every live state, also an idle or suspended one the branch keeper's round would tell (`05-runner.md` §11.5).
     Read audit `read.device.pr_watch`
 - Endpoint: `POST /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
@@ -3064,7 +3183,12 @@ receive → browser frame: p95 < 300 ms on LAN.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
     it answers its shown reason, with `state` `waiting` where the shown state is null because that field of the answer is never null (`reason` `workgroup_off` or `no_merge_account` when the switch holds it, null when nothing wants it or its pull request ended without the hub's merge) and orders nothing.
-    Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`)
+    Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`).
+    **ADR-608 amendment of 2026-12-12:** an item with `checking` or `conflict` may carry `reason` - why the device did not read the link (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`) or did not tell its conflict (`handed`, `waiting`, `in_turn`, `keeper`);
+    with another state it is `400 request_invalid` at `/items/<i>/reason`.
+    The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it.
+    A link of a closed task that an open task works on (the `GET` above) is found for that task: its notice is kept for it, a session of it is started for it and its sessions' reports count.
+    The job `contexts.pr_watch_untold` (every 60 s) audits on the watching task `pr.conflict {epoch, event: untold, reason}` (actor the hub) for every link past the bound (`untold` of the link list), once per reason since the time it counts from
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):
@@ -3104,7 +3228,9 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
     the operation must be known with its end (`404 not_found` otherwise, so the runner retries while it is on its way), the session's and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`created` or, when it found the pull request open already, `adopted` - `github.create_pull_request`, `pushed` - `github.push`, `rebased` - `github.rebase`,
     `resolved_conflicts` - `github.merge_base`, `commented`/`reviewed` - `github.comment`, `reviewed` - `review.verdict`, `updated` - `github.update_pull_request`, `merged` - `github.merge`, `read` - `github.get_pull_request`/`list_commits`/`list_reviews`; `400` at `/role` otherwise).
-    The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`
+    The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
+    **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
+    a tag linked already, to whichever task, stays as it is
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a
 > runner device of the platform no longer holds the workgroup key, so it cannot tag, seal and register pull-request
@@ -4371,7 +4497,7 @@ All enumerations of this section are closed lists in `contracts/enums/` (`error-
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
 `size_exceeded`, `github_not_connected`, `not_found`, `limit_exceeded`, `budget_exceeded`, `rights_denied`,
-`hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected;
+`hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `combination_unavailable` (a `subagent.request` of a task pinned to a further agent program, detail `subagents`, ADR-1027 §13), `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected;
 `host.exec` and `host.file`, ADR-904 stage S4a), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart

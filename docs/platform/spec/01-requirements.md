@@ -349,11 +349,14 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 
 - ID: R-4.1
   - Ref: [§4 b1](../KONZEPT.md#k-4-b1)
-  - Requirement: Version 1 uses Claude Code as the only agent software.
-  - Decision / interpretation: Pinned version, auto-update off.
-  - Comp: SBX, GST
-  - Spec: 05
-  - Tests: E2E-06
+  - Requirement: Version 1 uses Claude Code as the agent software; amended by ADR-1027 (owner decision 12.12.2026): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are further allowed agent programs.
+  - Decision / interpretation: Pinned version per golden, auto-update off, for every program.
+    Each further program needs its own sandbox proof (ADR-021, ADR-008: ATK as gate) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`); credentials only through the central model relay (ADR-538 §3, P3).
+    Behind the feature switch `multi_agent`.
+    ADR-1027.
+  - Comp: SBX, GST, HUB, RUN
+  - Spec: 05, 03 §4
+  - Tests: E2E-06 (Claude Code); the further programs are not yet proven
 - ID: R-4.2
   - Ref: [§4 b2](../KONZEPT.md#k-4-b2)
   - Requirement: Users can deposit their own Claude subscription credentials.
@@ -1731,6 +1734,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     for every task of the DFX organization also draft first, never self-Ready, a separate generated local CI report on the current head and two review records.
   - Status: teils
   - Where: `agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`, `queries.device_api.session_models`; the organization setting and the process part are open
+- ID: E-81
+  - Ref: [E-81](../KONZEPT.md#e-81)
+  - Rule (short): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are allowed agent programs next to Claude Code, each by the owner's subscription login or API key; their keys and logins only through the central model relay of ADR-538 §3, never through a runner device (no exception to E-62);
+    a task is pinned to its combination (program, family, access kind) for its whole life without fallback (`combination_unavailable`); every workgroup has an editable default combination.
+  - Status: offen
+  - Where: ADR-1027; behind the feature switch `multi_agent`; runs only once the relay part of ADR-538 P3 that carries a model key is deployed
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

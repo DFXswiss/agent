@@ -33,8 +33,8 @@ listed as sub-views of their route.
 ## 2. Rules for every package
 
 1. **Start:** after the pull request of ADR-796 (#796) is merged.
-   From then on WP-1 … WP-7 can run in parallel (#704,
-   which WP-1 builds on, is merged); WP-7 and WP-8 wait for the decisions D-796-1 and D-796-2 (section 11).
+   From then on the page packages can run in parallel;
+   WP-7 and WP-8 wait for the decisions D-796-1 and D-796-2 (section 11).
 2. **Files:** a package changes only the files named in its section.
    The packages share no file except the four
    append-or-remove files of section 10.
@@ -50,76 +50,34 @@ listed as sub-views of their route.
    and volume specs of its screens are updated in the same change.
 6. **Sub-page routes** follow `<landing>/<name>`; the package names them.
 
-## 3. WP-1 – The task pages (on top of #704)
+## 3. WP-1 – The task pages
 
 Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`.
+The three routes are converted: each is a landing page that meets
+the criteria at both sizes, none is on the allow-list, and the guard checks them like every converted route.
+Their
+full lists are sub-pages in the sub-page shell (`FullListPage`):
 
-Pull request #704 (merged on 2026-12-08, after the measurements below) rebuilt the task board, the task list and the
-phone bar in the "DFX Work" design.
-WP-1 does not start from the screens that were measured: it applies the criteria
-to what #704 left, and measures again first.
+| Landing page | Sub-page | What it is |
+|---|---|---|
+| `/o/:org` | `/o/:org/situation` | every task of one situation of the start page (`?show=`), with search and order |
+| `/o/:org` | `/o/:org/people` | every person with open main agents, the view "By person" of the start page (`?by=person`), with search and order |
+| `/o/:org/tasks` | `/o/:org/tasks/all` | every task of the readable workgroups: list, table and board, the saved views, every filter and "Capture task" |
+| `/o/:org/w/:wg` | `/o/:org/w/:wg/all` | every task of the workgroup with its filters and order |
 
-### `/o/:org` – home of an organization
+What each page shows is specified in [spec/06-web.md §4.0, §4.0a, §5.1 and
+§5.1a](spec/06-web.md#40-situation-view-home-of-an-organization-oorg-kor-39-adr-076): the summary of at most six
+figures, the first ten rows with "Show all {n}", and on the sub-pages the state of the list in its address.
 
-- **Defects (measured):** 5.8 screens (5 349 px) in a content column of 768 px; ten tiles (nine situations and
-  "finished today") whose differences only a hint text explains; the tiles count across all organizations while the
-  list below counts this one, explained by a sentence; every row shows its title twice, once in full and once cut;
-  an absolute time with milliseconds beside a relative one for the same task; the heading says "Alle Tasks" while the
-  navigation entry says "Start"; English "Organizations" in the German text; the composer for a new task stands below
-  the list.
-- **Target:** the summary first: at most six figures of the situations that need the person (C14), each a link that
-  keeps `?show=`.
-  Then the chosen situation's first ten entries, title once, relative time; "Show all {n}" opens the
-  sub-page of that situation with search and sort.
-  The composer is reachable without scrolling.
-  `?by=person` stays a
-  view of the same page.
-  The remaining situations stay reachable from the summary (a quiet "more" control), none is
-  removed.
-  The heading follows the navigation entry (WP-8 for the wording).
-- **Not in this package:** reducing ten situations to four groups and aligning what tiles and list count (D-796-6;
-  counts are the hub's, [E-58](KONZEPT.md#e-58)).
-
-### `/o/:org/tasks` – all tasks
-
-- **Defects (measured):** 7 screens; the first row begins at 1 036 px, below the first screen, under 16 counters (nine
-  situations, three ticket states, four urgencies), five situation buttons, a title search and 11 select fields; three
-  of the filters (state, open tasks, ticket state) filter by nearly the same thing without explanation; one counter
-  says 907 tasks while 50 are shown and 742 of them are done; every row carries six figures (equivalent in USD,
-  tokens, comparison value, CPU, memory peak, runtime) of which two are unexplained; all filters but the situation are
-  lost on reload, and the page does not say so; "Aufgaben" and "Tasks", "Arbeitsgruppe" and "Workgroup" in one
-  catalog.
-- **Target:** this route is the landing page of the tasks: a summary of at most six counters, then the ten newest of
-  the chosen situation and "Show all {n}".
-  The table with its columns, sorts, saved views and the capture form is the
-  sub-page.
-  There: three visible filter controls (search, situation, one more), every other filter behind "More
-  filters" with its count, chips, "Reset" (C5); one figure per row, the other five in the row's detail (C6).
-  Filters
-  with closed values stand in the query, the search text in the fragment (C4, D-796-4).
-  `?situation=` and `?view=`
-  keep working.
-
-### `/o/:org/w/:wg` – tasks of a workgroup
-
-- **Defects (measured):** the list begins at 822 px under the composer, the capture form and eight select fields;
-  every row shows its title twice; time with milliseconds; the heading is only the workgroup's name, and the line
-  under it (the process analysis) has no label; the table shares a narrow column with six fields; the page links the
-  workgroup's settings but neither its pull requests nor its whiteboard.
-- **Target:** heading that says these are the tasks of the workgroup; the ten newest first, with "Show all {n}" to the
-  sub-page with the filter bar; "New task" as one control that opens composer and capture form; the process analysis
-  under a labelled disclosure; links to the workgroup's settings, pull requests and whiteboard.
-
-### Files, acceptance, dependencies
-
-- **Files:** `web/src/ui/screens/home/`, `web/src/ui/screens/tasks/`, `web/src/ui/analysis/`, `web/src/ui/agents/`;
-  catalogs `catalog/attention`, `catalog/home`, `lazy/tickets`, `catalog/workgroupnav`, `lazy/tasks`,
-  `lazy/ticketing`, `lazy/analysis`, `lazy/mainagent` (both languages each); specs `web/e2e/volume/home.spec.ts`,
-  `overview.spec.ts`, `tasks.spec.ts` and the unit tests of these screens under `web/tests/`.
-- **Acceptance:** section 2 point 5; in addition the first task row of each of the three routes is visible without
-  scrolling at the desktop size, and no row shows its title twice.
-- **Depends on:** #796 merged (#704 is merged).
-  WP-2 uses `lazy/tasks` and `lazy/ticketing` but does not change them.
+- **Not part of the conversion:** reducing ten situations to four groups and aligning what tiles and list count
+  (D-796-6; counts are the hub's, [E-58](KONZEPT.md#e-58)).
+- **Files the package owns:** `web/src/ui/screens/home/`, `web/src/ui/screens/tasks/`, `web/src/ui/analysis/`,
+  `web/src/ui/agents/`; catalogs `catalog/attention`, `catalog/home`, `lazy/tickets`, `catalog/workgroupnav`,
+  `lazy/tasks`, `lazy/ticketing`, `lazy/analysis`, `lazy/mainagent` (both languages each); specs
+  `web/e2e/volume/home.spec.ts`, `overview.spec.ts`, `tasks.spec.ts` and the unit tests of these screens under
+  `web/tests/`.
+  WP-2 uses `lazy/tasks` and `lazy/ticketing` but does not change them; WP-8 takes the package's catalogs
+  for the language pass (section 10).
 
 ## 4. WP-2 – A task and a session
 
@@ -683,7 +641,7 @@ packages change one file:
   sites at the base of #796 (a package searches for `formatEventTime` in its files again when it starts):
 
 - Package: WP-1
-  - Files that show or state the old form: `web/src/ui/screens/home/AttentionItem.tsx`, `web/src/ui/screens/tasks/TaskItem.tsx`, `web/src/ui/screens/tasks/TableView.tsx`, `web/e2e/devices/ticketing.spec.ts`
+  - Files that show or state the old form: none: its screens show times through the time label of `web/src/ui/calm/` (`AttentionItem.tsx`, `TaskItem.tsx`, `TableView.tsx`), and `web/e2e/devices/ticketing.spec.ts` states the form without milliseconds
 - Package: WP-2
   - Files that show or state the old form: `web/src/ui/screens/starts/StartsScreen.tsx`, `web/src/ui/task-tabs/sessions/SessionsTab.tsx`, `web/src/ui/task-tabs/chat/EventTime.tsx`, `web/src/ui/task-tabs/terminal/look.tsx`, `web/src/ui/task-tabs/history/HistoryTab.tsx`, `web/src/ui/task-tabs/operations/OperationsTab.tsx`, `web/src/ui/task-tabs/consumption/ConsumptionTab.tsx`,
     `web/src/ui/task-tabs/details/DetailsTab.tsx`, `web/src/ui/screens/task/DeviceFailureNotice.tsx`, `web/src/ui/countdown/parts.tsx`, `web/src/ui/claude-items/mac.state.tsx`, `web/src/ui/claude-items/parts/Hook.tsx`, `web/src/ui/browser/BrowserTab.tsx`, `web/src/ui/browser/ClaudeState.tsx`, `web/tests/ui/claude-look.test.tsx`, `e2e/platform/specs/e2e-29-smartphone.spec.ts`
@@ -717,14 +675,10 @@ packages change one file:
 
 ## 11. Overview
 
-- Package: WP-1
-  - Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`
-  - Waits for: #796 (#704 is merged)
-  - Parallel with: WP-2 … WP-7
 - Package: WP-2
   - Routes: `/o/:org/t/:task` (12 tabs), `/o/:org/s/:session` (3 tabs), `/o/:org/starts`
   - Waits for: #796
-  - Parallel with: WP-1, WP-3 … WP-7
+  - Parallel with: WP-3 … WP-7
 - Package: WP-3
   - Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/github`, `/o/:org/skills`, `/o/:org/billing`, `/o/:org/w/:wg/settings`
   - Waits for: #796
@@ -753,8 +707,12 @@ packages change one file:
   - Routes: `/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet` and their sub-pages
   - Waits for: –
   - Parallel with: –
+- Package: converted (WP-1)
+  - Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` and their sub-pages `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`
+  - Waits for: –
+  - Parallel with: –
 
-Every route of `web/src/ui/screens/*/routes.tsx` is in exactly one row.
+Every route of `web/src/ui/screens/*/routes.tsx` is in exactly one row, a sub-page in the row of its landing page.
 When the last entry leaves
 `web/e2e/volume/calm-allow.ts`, the open deviation of [E-70](KONZEPT.md#e-70) in
 [KONZEPT part D](KONZEPT.md#d-offen) is removed and the rule is set to "gebaut".

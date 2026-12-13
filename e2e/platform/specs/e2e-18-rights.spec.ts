@@ -37,6 +37,13 @@ import type { VerifiedLog } from '../../../web/src/core/log/verify';
 const WG_NAME = 'Research kz18-wg-h4j6k8';
 const FORGED_TEXT = 'kz18-forged-l2m4n6';
 
+/** Opens "New task" of the start page when it is closed (calm pages, ADR-796). */
+async function openNewTask(page: import('@playwright/test').Page): Promise<void> {
+  const toggle = page.getByTestId('home.new.toggle');
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+}
+
 /** An event of `author` in the workgroup `wg`, sealed with the author's own key of the workgroup. */
 async function wgEvent(
   author: PageUser,
@@ -127,6 +134,8 @@ test('@E2E-18 @R-5.4 @R-8.1 @R-8.2 @R-8.3 @R-8.4 @R-8.5 @R-8.6 @R-11.3 @R-P.5 ri
   for (const id of ['workgroups.create.open', 'workgroups.item.rename', 'workgroups.item.archive'])
     await expect(bob.page.getByTestId(id)).toHaveCount(0);
   await navigate(bob.page, `/o/${org}`);
+  // the composer with its workgroup choice stands behind "New task" (open while the organization has no task yet)
+  await openNewTask(bob.page);
   await expect(bob.page.getByTestId('home.wg').locator('option')).toHaveCount(1);
   await expect(bob.page.getByTestId('home.wg').locator('option', { hasText: WG_NAME })).toHaveCount(0);
   await navigate(bob.page, `/o/${org}/w/${research}/whiteboard`);
@@ -146,6 +155,7 @@ test('@E2E-18 @R-5.4 @R-8.1 @R-8.2 @R-8.3 @R-8.4 @R-8.5 @R-8.6 @R-11.3 @R-P.5 ri
   await expect(carl.page.getByTestId('whiteboard.empty')).toBeVisible({ timeout: 60_000 });
   await expect(carl.page.getByTestId('whiteboard.create')).toHaveCount(0);
   await navigate(carl.page, `/o/${org}`);
+  await openNewTask(carl.page);
   await expect(carl.page.getByTestId('home.wg').locator('option')).toHaveCount(1);
   await expect(carl.page.getByTestId('home.wg').locator('option', { hasText: WG_NAME })).toHaveCount(0);
   await navigate(carl.page, `/o/${org}/members`);

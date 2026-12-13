@@ -213,10 +213,21 @@ The owner ordered the fix: one outdated device must not block the choice for eve
   whatever `AGENT_HUB_CAPACITY_MOVE` says.
   A subagent the hub accepted before the model was chosen on such a device
   and that still waits to start (`requested`) is ended by the choice like a main session below (`model_outdated`),
-  but nothing continues it: a child has no instruction queue of its own to carry over, its parent reads the ended
-  child's state (`failed`) and may ask again under this rule; one that started keeps its device and the model it is
-  bound to, and one whose start the device already began may run there briefly on the access default, as for a main
-  session.
+  but nothing continues it: a child has no instruction queue of its own to carry over.
+  The hub ends it `failed`; what
+  the parent sees depends on where the child was placed.
+  A child on the parent's own device: that device, which
+  answers `get_subagent_result` from its own store, stops it at its next reconcile once the hub no longer lists it, at
+  the earliest 60 s after the child was created (`FRESH_S` of `agent_runner.subagents.controller`: a desired state may
+  predate the child's start), so the parent reads it `stopped`; a start the device already began may run there on the
+  access default until that reconcile.
+  A child placed on another device (ADR-631 section 7, while
+  `AGENT_HUB_CAPACITY_MOVE` is on): the parent's device holds only its remote record, which takes the hub's `failed`
+  (`agent_runner.subagents.remote`), so the parent's waiting `subagent.request` fails with `upstream_error` and a read
+  of the child answers `failed`.
+  Either way the parent may ask again under this rule.
+  One that started keeps its
+  device and the model it is bound to.
   When the parent runs on such a device (it started there before the model was chosen
   and keeps running, ADR-791), a subagent of such a parent is refused until the device is updated or the model
   cleared: the registration denies the `subagent.request` with `model_not_allowed` - an existing code, which that
@@ -237,8 +248,12 @@ The owner ordered the fix: one outdated device must not block the choice for eve
   Its successor
   (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
   a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); when nothing is
-  carried over (a start without a waiting instruction that a person interrupted) none follows and the task continues
-  with the next prompt.
+  carried over and a person interrupted the waiting start, none follows and the task continues with the
+  next prompt; a start without a prompt (`start: true`) that nobody interrupted gets its successor as well, and so does an
+  interrupted start that holds a waiting instruction.
+  A start a person stopped is never ended for the model: the
+  stop makes it `stopping` at once (`agent_hub.tasks.service.control`), and only a `requested` start is ended
+  (`OUTDATED_STARTS`); it ends `stopped`.
   The ended start ran no agent, so the successor does not continue it: its device state names no
   `resume_from` for it (the task's earlier ended session, none for a new task) and no `failovers` entry, and no
   checkpoint is refused because of it (`agent_hub.sessions.derive.ran_no_agent_sql`, also for a session refused for

@@ -5,7 +5,10 @@
 // (`GET .../pr-links?task=`, again when `pr_links` or `pr_open` changes - a new, removed or ended link) - never the
 // links of the whole workgroup. The states are
 // read lazily – only for the entries on the screen (the window of a group), batched into one device request, and never
-// for a link the hub knows as merged or closed; the state the platform keeps (`watch`) shows meanwhile (PR-LIST-OPEN). At most `LINE_MAX` links are named (ADR-086 section 1), the rest of the
+// for a link the hub knows as merged or closed; the state the platform keeps (`watch`) shows meanwhile (PR-LIST-OPEN).
+// A link past the bound of ADR-608 shows the hub's `untold` - why its conflict was not told to the agent, or why nobody
+// read it, and since when - the reason the task's attention text `blocked/conflict_untold` points to. At most
+// `LINE_MAX` links are named (ADR-086 section 1), the rest of the
 // hub's number are counted with a link to the task's "Pull requests" tab (the windowed list of all of them).
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -15,9 +18,11 @@ import { fixConflicts } from '../../../core/pulls/fix';
 import { loadLinks } from '../../../core/pulls/links';
 import { canFix, endedOf, stateOf } from '../../../core/pulls/view';
 import { linkList, listKey, type PullLink } from '../../../core/pulls/state';
+import type { PullUntold } from '../../../core/store/slices/pulls';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { usePull } from '../../pulls/hooks';
@@ -38,6 +43,29 @@ export function selectTaskLinks(wg: string, task: string) {
     last = { list, links: state.pulls.links, items };
     return items;
   };
+}
+
+/**
+ * The hub's `untold` of a link (ADR-608, the bound): why its conflict was not told to the task's agent, or why nobody
+ * read it, in the catalog's words, and the time the hub counts from with what that time is (`basis`: the conflict's
+ * first report, the last read, or the link's creation) - all three the hub's (`agent_hub.contexts.watch._untold`),
+ * shown and not decided here (E-58).
+ */
+function Untold({ untold }: { readonly untold: PullUntold }) {
+  const { t } = useI18n();
+  return (
+    <span
+      className={`sm:basis-full ${untold.basis === 'conflict' ? 'text-red-800' : 'text-gray-700'}`}
+      data-testid="attention.pull.untold"
+      data-basis={untold.basis}
+      data-reason={untold.reason}
+    >
+      {t(`pulls.untold.head.${untold.basis}`, { reason: t(`pulls.untold.reason.${untold.reason}`) })}
+      {' · '}
+      {t(`pulls.untold.since.${untold.basis}`)}{' '}
+      <TimeLabel at={Date.parse(untold.since)} testId="attention.pull.untold.since" />
+    </span>
+  );
 }
 
 function PullEntry({ org, link, writer }: { readonly org: string; readonly link: PullLink; readonly writer: boolean }) {
@@ -73,6 +101,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
           {conflict !== null && ` · ${t(`pulls.conflict.${conflict}`)}`}
         </span>
       )}
+      {link.untold !== undefined && <Untold untold={link.untold} />}
       {canFix(display, writer) && status.kind !== 'sent' && (
         <button
           type="button"
@@ -102,10 +131,14 @@ export function PullLine({
   org,
   task,
   writer,
+  untold = false,
 }: {
   readonly org: string;
   readonly task: TaskRow;
   readonly writer: boolean;
+  /** The task's record is `blocked/conflict_untold` (the hub's): its list is loaded also when the task has no link of
+   *  its own - the untold link may be a closed task's that it works on (ADR-608, adopted links). */
+  readonly untold?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -113,10 +146,11 @@ export function PullLine({
   const links = useStore(select, app.store);
   const count = task.pr_links ?? 0;
   const open = task.pr_open ?? 0;
+  const load = count > 0 || untold;
   useEffect(() => {
-    if (count > 0) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
-  }, [app, org, task.wg_id, task.task_id, count, open]);
-  if (count === 0 || links.length === 0) return null;
+    if (load) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
+  }, [app, org, task.wg_id, task.task_id, load, count, open]);
+  if (!load || links.length === 0) return null;
   const more = count - LINE_MAX;
   return (
     <div className="flex flex-col gap-1 px-2 pb-2 text-sm">

@@ -48,7 +48,8 @@ Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is co
 - Category: `blocked`
   - Group in the view: "Stuck" (newest first)
   - Reasons (plain words in the view): `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088),
-    `vm_set_aside` "The workgroup's computer would not start again – the operator was alerted" (HOT-34)
+    `vm_set_aside` "The workgroup's computer would not start again – the operator was alerted" (HOT-34), `conflict_untold` "A merge conflict of its pull request could not be told to the agent" (ADR-608 amendment of 2026-12-12: an idle task with a link in a stored conflict that no session was told of past the bound - a link nobody read claims no conflict -, before `needs_decision/merge` of rule 6;
+    ref: the main session)
 - Category: `working`
   - Group in the view: "Running" (newest first)
   - Reasons (plain words in the view): the phase: `queued` "Waiting for a computer", `starting` "Starting", `working` "Working", `operation` "Running an action", `subagents` "Helpers are working"

@@ -185,8 +185,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
     # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e); the repository
     # overview (ADR-1035): its landing page, every repository, the watched list and one repository
-    assert len(SPA_ROUTES) == 54
+    assert len(SPA_ROUTES) == 58
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
+    # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
+    # start page by person, every task of every readable workgroup and of one workgroup
+    assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES
     assert "/o/{org}/starts" in SPA_ROUTES

@@ -570,9 +570,10 @@ independent reviewer checked a sample of 24 against the code (section "Independe
   - Result: proven
 - ID: R-4.1
   - Requirement: Version 1 uses Claude Code as the only agent software.
+    Amended by ADR-1027 (owner decision 12.12.2026): Codex (`codex-app-server`) and the Antigravity CLI `agy` (`antigravity-cli`) are further allowed agent programs.
   - Implementation: agent:images/versions.json:2 claude_code pin; agent:src/agent_guest/sandbox/settings.py:120 DISABLE_AUTOUPDATER; agent:src/agent_guest/sandbox/unit.py:58 DISABLE_AUTOUPDATER
   - Proving tests (final evidence): E2E-06 (final matrix)
-  - Result: proven
+  - Result: proven for Claude Code; the new programs are not yet proven (no sandbox proof, no attested golden, the relay of ADR-538 P3 not deployed)
 - ID: R-4.2
   - Requirement: Users can deposit their own Claude subscription credentials.
   - Implementation: agent-core:web/src/core/credentials/records.ts:358 putCredential (sealRecord :219); agent-core:src/agent_hub/credentials/routes.py:103 PUT /v1/me/credentials/{kind}; agent:src/agent_guest/gateway_credentials.py:97 Credential.upstream_headers (subscription Bearer)

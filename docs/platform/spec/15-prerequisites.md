@@ -602,7 +602,9 @@ packages that add them.
   - Where: session failure (hub)
   - Class: `technical`
   - Why it is needed: a task whose model is chosen runs only on a device whose runner announced `task.model` (ADR-641 §2 as amended 2026-12-12); a main session that still waited to start on another device when the model was chosen would start there on the access default
-  - Handling: the step the platform starts (E-05): the platform ends it there; the task continues in a new session on a device that runs the model - by itself when an instruction was waiting (else it waits `device_outdated` until such a device exists), otherwise with the user's next prompt; no start failure of the device and no automatic attempt of its own
+  - Handling: the step the platform starts (E-05): the platform ends it there; the task continues by itself in a new session on a device that runs the model (else it waits `device_outdated` until such a device exists), also after a start without a prompt;
+    only when a person interrupted the waiting start and no instruction was waiting does it continue with the user's next prompt (a start a person stopped is not ended for the model, it ends `stopped`); a subagent ended so is not continued: on the parent's own device that device stops it at its next reconcile (at the earliest 60 s after its creation) and the parent reads it `stopped`;
+    on another device (ADR-631 §7) the parent's waiting request fails with `upstream_error` and the child reads `failed`; either way the parent may ask again; no start failure of the device and no automatic attempt of its own
   - Started by: hub, user
 - Code: `model_quota_exhausted`
   - Where: session suspension, session failure (a subagent)
