@@ -1886,6 +1886,7 @@
    "NUMBER_MAX": "integer"
   },
   "src/agent_hub/workitems/store.py": {
+   "KEY_NUMBER_MAX": "integer",
    "START_ITEMS_MAX": "answer",
    "TOPIC_TYPES_MAX": "open"
   },
@@ -2521,7 +2522,6 @@
    "/$defs/task_children/properties/inProgress/maximum": "open",
    "/$defs/task_children/properties/todo/maximum": "open",
    "/$defs/task_children/properties/total/maximum": "open",
-   "/$defs/task_key/properties/number/maximum": "integer",
    "/$defs/topic_keys/properties/adopted/maximum": "answer",
    "/$defs/topic_types/properties/hidden/maximum": "open",
    "/$defs/topic_types/properties/offered/maximum": "open",
@@ -2948,21 +2948,22 @@
    "/$defs/log_manifest/properties/stored/maximum": "integer",
    "/$defs/mode_driver_state/properties/counters/additionalProperties/maximum": "integer",
    "/$defs/mode_driver_state/properties/counters/maxProperties": "answer",
-   "/$defs/positive/maximum": "integer",
-   "/$defs/release_request/oneOf/0/properties/within_s/maximum": "time",
-   "/$defs/release_request/oneOf/1/properties/within_s/maximum": "time",
-   "/$defs/seq/maximum": "integer",
-   "/$defs/task_mode/properties/version/maximum": "integer",
-   "/$defs/telegram_counter/maximum": "integer",
-   "/$defs/vault_vm_items/maxItems": "answer",
-   "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
-   "/$defs/vm_upgrade/properties/sessions/maxItems": "answer",
-   "/$defs/vault_ssh_keys/maxItems": "answer",
    "/$defs/monitor/properties/daily_cost_cap_micro_usd/maximum": "setting",
    "/$defs/monitor/properties/interval_s/maximum": "setting",
    "/$defs/monitor/properties/last_run/anyOf/0/properties/hits/anyOf/0/maximum": "answer",
    "/$defs/monitor/properties/open_hits/maxItems": "answer",
-   "/$defs/monitor/properties/wakes_per_hour/maximum": "setting"
+   "/$defs/monitor/properties/wakes_per_hour/maximum": "setting",
+   "/$defs/positive/maximum": "integer",
+   "/$defs/release_request/oneOf/0/properties/within_s/maximum": "time",
+   "/$defs/release_request/oneOf/1/properties/within_s/maximum": "time",
+   "/$defs/seq/maximum": "integer",
+   "/$defs/task_key_number/maximum": "integer",
+   "/$defs/task_mode/properties/version/maximum": "integer",
+   "/$defs/telegram_counter/maximum": "integer",
+   "/$defs/vault_ssh_keys/maxItems": "answer",
+   "/$defs/vault_vm_items/maxItems": "answer",
+   "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
+   "/$defs/vm_upgrade/properties/sessions/maxItems": "answer"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -3598,7 +3599,6 @@
    "/properties/types/maxItems": "open"
   },
   "contracts/api/org-topic-keys-start.request.json": {
-   "/properties/items/items/properties/number/maximum": "integer",
    "/properties/items/maxItems": "answer"
   },
   "contracts/api/org-topic-keys-start.response.json": {
@@ -3608,7 +3608,8 @@
    "/properties/types/maxItems": "open"
   },
   "contracts/audit/topic.keys_start.json": {
-   "/properties/adopted/maximum": "answer"
+   "/properties/adopted/maximum": "answer",
+   "/properties/numbered/maximum": "integer"
   },
   "contracts/audit/topic.types.json": {
    "/properties/hidden/maximum": "open",

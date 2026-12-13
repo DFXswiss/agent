@@ -8273,9 +8273,7 @@
           "$ref": "../common.json#/$defs/uuid"
         },
         "number": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991
+          "$ref": "../common.json#/$defs/task_key_number"
         }
       },
       "required": [

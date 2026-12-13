@@ -3214,6 +3214,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "enum": ["gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"]},
                 {"type": "null"},
             ],
+            "key_number": [{"type": "integer", "minimum": 1, "maximum": 999999999}, {"type": "null"}],
         },
         "required": [],
     },
@@ -3447,8 +3448,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["session_id", "access"],
     },
     "topic.keys_start": {
-        "properties": {"adopted": [{"type": "integer", "minimum": 0, "maximum": 2000}]},
-        "required": ["adopted"],
+        "properties": {
+            "adopted": [{"type": "integer", "minimum": 0, "maximum": 2000}],
+            "numbered": [{"type": "integer", "minimum": 0, "maximum": 999999999}],
+        },
+        "required": ["adopted", "numbered"],
     },
     "topic.types": {
         "properties": {

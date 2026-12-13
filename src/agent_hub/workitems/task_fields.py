@@ -27,6 +27,7 @@ The triggers of the row (`task_tree`, migration `20261212172315_issue_types`) gu
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -46,6 +47,17 @@ CHILDREN_MAX = 500
 PARENT_MOVED = "parent_moved"
 """`cause` of the audit row of a sub-task that followed its parent to another topic."""
 _ROW = "id, org_id, wg_id, owner_id, state, state_reason"
+STATUS_ID, RESOLUTION_ID, KEY_NUMBER = "status_id", "resolution_id", "key_number"
+_BEFORE: ContextVar[dict[UUID, tuple[Any, ...]]] = ContextVar("workitems_before")
+"""What a request that moves a task to another topic found before it is applied, per task (the task and its
+sub-tasks): `(status_id, resolution_id, key_number)`, compared afterwards by `audit_detail` and `after_update`, so the
+audit rows name every value the triggers changed (invariant 5: the workflow of the new topic sets a status and a
+resolution, `task_key_assign` ends and gives keys). One request runs in one thread from `settle` to `after_update`."""
+_STATE = (
+    "SELECT t.id, t.status_id, t.resolution_id,"
+    " (SELECT k.number FROM hub.task_key k WHERE k.task_id = t.id AND k.ended_at IS NULL)"
+    " FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
+)
 
 
 def _invalid(pointer: str) -> HubError:
@@ -99,7 +111,19 @@ def settle(
 ) -> dict[str, Any]:
     """The request as it is applied (module docstring), or its refusal. While the feature is off none of the four
     fields reaches here and a topic is written as before the feature, but for a sub-task (made while it was on), whose
-    move to another topic is refused (`409 conflict`, `hierarchy`) because its row keeps its parent's topic."""
+    move to another topic is refused (`409 conflict`, `hierarchy`) because its row keeps its parent's topic. A request
+    that moves the task to another topic keeps what the task and its sub-tasks hold before (`_BEFORE`), in both switch
+    states: the triggers change their status, resolution and key with the move."""
+    result = _settled(connection, task, current, changes, on)
+    moved = TOPIC in result and result[TOPIC] != current[TOPIC]
+    ids = [task.id, *(child.id for child in _subtasks(connection, task.id))] if moved else []
+    _BEFORE.set({row[0]: row[1:] for row in connection.execute(_STATE, (ids,)).fetchall()} if ids else {})
+    return result
+
+
+def _settled(
+    connection: Connection, task: TaskRow, current: Mapping[str, Any], changes: Mapping[str, Any], on: bool
+) -> dict[str, Any]:
     result = dict(changes)
     if not on:
         # integrity stays on (invariant 10): a sub-task made while the feature was on keeps its parent's topic, and
@@ -183,14 +207,42 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
     connection: Connection, task: TaskRow, changed: Mapping[str, Any], now: datetime, actor: Actor, effects: Effects
 ) -> None:
     """The sub-tasks the request changed with the task: those that followed it to another topic (the trigger
-    `task_subtask_topic`) get an audit row `task.fields` with the topic and `cause` `parent_moved`, under the actor of
-    the request; every sub-task whose epic changed - its parent's topic or parent changed - gets its frame, so no client
-    holds a row with a stale topic or epic."""
+    `task_subtask_topic`) get an audit row `task.fields` with the topic, `cause` `parent_moved` and every other value
+    the triggers changed on them with the move - `status_id` and `resolution_id` (the workflow of the new topic,
+    `task_workflow_status`) and `key_number` (`task_key_assign`) -, under the actor of the request; every sub-task whose
+    epic changed - its parent's topic or parent changed; the epic is derived when a row is read, stored nowhere - gets
+    its frame, so no client holds a row with a stale topic or epic."""
+    before = _BEFORE.get({})
+    _BEFORE.set({})
     if TOPIC not in changed and PARENT_ID not in changed:
         return
     for child in _subtasks(connection, task.id):
         if TOPIC in changed:
             topic = changed[TOPIC]
             detail = {TOPIC: None if topic is None else str(topic), "cause": PARENT_MOVED}
+            detail.update(_followed(connection, child.id, before.get(child.id)))
             audit(connection, actor, "task.fields", child, now, detail=detail)
         effects.org_frame(child.org_id, "task", rows.task_json(connection, child.id) or {})
+
+
+def _followed(connection: Connection, task: UUID, before: tuple[Any, ...] | None) -> dict[str, Any]:
+    """What the triggers changed on a task with its topic: each of `status_id`, `resolution_id` and `key_number` whose
+    value differs from `before` (as the request found it), with its new value."""
+    after = cast(tuple[Any, ...], connection.execute(_STATE, ([task],)).fetchone())[1:]
+    return {
+        name: value if name == KEY_NUMBER or value is None else str(value)
+        for name, old, value in zip(
+            (STATUS_ID, RESOLUTION_ID, KEY_NUMBER), before or (None, None, None), after, strict=True
+        )
+        if old != value
+    }
+
+
+def audit_detail(connection: Connection, task: TaskRow, changed: Mapping[str, Any]) -> dict[str, Any]:
+    """The task's own part of its audit row `task.fields` (`agent_hub.tasks.fields.TASK_DETAIL`): the number of its key
+    when a move to another topic ended or gave it one (`key_number`, null: none now); status and resolution of the
+    task itself are fields of the request (`agent_hub.workflows`), audited with it."""
+    if TOPIC not in changed:
+        return {}
+    found = _followed(connection, task.id, _BEFORE.get({}).get(task.id))
+    return {name: value for name, value in found.items() if name == KEY_NUMBER}

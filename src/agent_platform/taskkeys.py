@@ -39,7 +39,8 @@ PREFIX_RE = re.compile(r"[A-Z][A-Z0-9]{0,9}")
 KEY_RE = re.compile(r"([A-Z][A-Z0-9]{0,9})-([0-9]{1,16})")
 """A key as the grammar of the query language writes it (ADR-906 section 6: `upper {upper | digit} "-" digit
 {digit}`): leading zeros are taken (`SEC-012` names the number 12, as an adopted number list writes them); the number
-is 1 to 2^53 - 1 (`is_key`)."""
+is 1 to `NUMBER_MAX` (`is_key`). The pattern bounds the length of both parts, so no text of any length is converted
+beyond 16 digits: a longer text is simply no key."""
 FORMER_MAX = 10
 TASK_OPTIONS = ("task", "parent")
 """The options that name a task wherever a command has them (`--task`, `--parent`): each takes a key as well as an
@@ -47,7 +48,8 @@ ID, also as a repeated option (a list of values)."""
 COMMAND_TASK_OPTIONS: Mapping[tuple[str, str], tuple[str, ...]] = {("task", "link"): ("to",)}
 """Options that name a task in one command only (`task link --to`); `--to` of `task move` names a status. A test walks
 every option of the tool and fails for one that names a task and is in neither table."""
-NUMBER_MAX = 2**53 - 1
+NUMBER_MAX = 999_999_999
+"""The highest number of a key: the hub's `agent_hub.workitems.store.KEY_NUMBER_MAX` (a test compares them)."""
 
 
 def is_key(text: object) -> bool:
@@ -132,26 +134,39 @@ class Keys:
 
 
 def resolve(account: Account, text: str, org: str | None = None) -> str:
-    """The task a key names (module docstring); `not_found` when no organization of the caller has its prefix or the
-    hub knows no task of the caller for it."""
+    """The task a key names (module docstring): the topic that holds its prefix now wins over one that held it
+    before; two topics that hold it alike (two current ones, or no current and two former ones, in the caller's
+    organizations) are `invalid_argument` with reason `key_ambiguous` and the candidate topics (`topics`), never a
+    guess; `not_found` when no organization of the caller has the prefix or the hub knows no task of the caller for
+    it."""
     if not is_key(text):
         raise PlatformError("invalid_argument", reason="key_invalid")
     work.require(account)
     match = cast(re.Match[str], KEY_RE.fullmatch(text))  # `is_key` matched it
     prefix, number = match.group(1), int(match.group(2))
     orgs = [org] if org is not None else [str(item["org_id"]) for item in account.me().get("orgs", [])]
+    current: list[tuple[str, str]] = []
+    former: list[tuple[str, str]] = []
     for candidate in orgs:
-        for topic in owners(topic_keys(account, candidate)).get(prefix, []):
-            path = f"/v1/orgs/{segment(candidate)}/topics/{segment(topic)}/keys/{number}"
-            try:
-                answer = account.call("GET", path)
-            except PlatformError as error:
-                if error.fields.get("hub_error") == "not_found":
-                    continue
-                raise
-            found = answer.get("task_id") if isinstance(answer, dict) else None
-            if isinstance(found, str) and UUID_RE.fullmatch(found):
-                return found
+        for topic, body in topic_keys(account, candidate).items():
+            if body is not None and body["key"] == prefix:
+                current.append((candidate, topic))
+            elif body is not None and prefix in body["former_keys"]:
+                former.append((candidate, topic))
+    holders = current or former
+    if len(holders) > 1:
+        raise PlatformError("invalid_argument", reason="key_ambiguous", topics=sorted(topic for _org, topic in holders))
+    for candidate, topic in holders:
+        path = f"/v1/orgs/{segment(candidate)}/topics/{segment(topic)}/keys/{number}"
+        try:
+            answer = account.call("GET", path)
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "not_found":
+                break
+            raise
+        found = answer.get("task_id") if isinstance(answer, dict) else None
+        if isinstance(found, str) and UUID_RE.fullmatch(found):
+            return found
     raise PlatformError("not_found", reason="key_unknown")
 
 

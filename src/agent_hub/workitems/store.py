@@ -54,6 +54,17 @@ TOPIC_TYPES_MAX = len(BUILT_IN) + STORED_TYPES
 """The most entries the list of a topic's types holds: one per built-in type and per stored own type."""
 START_ITEMS_MAX = 2000
 """The most tasks one start of keys names with their numbers."""
+KEY_NUMBER_MAX = 999_999_999
+"""The highest number of a key, for every writer: the CHECK of `hub.task_key.number` and `hub.topic_key_counter.last`
+and the trigger `task_key_assign` (migration `20261212172315_issue_types`), the route's path and body
+(`agent_hub.workitems.routes`), the contracts (`task_key_number` of `contracts/common.json`) and the agent tool
+(`agent_platform.taskkeys.NUMBER_MAX`) hold the same value (a test compares them). Nine digits: a key is read and typed
+by people (`SEC-999999999`), every adopted number list of a tracker fits far below it, and it stays within a 32-bit
+integer, so every client and the database agree on it; the base's `2^53 - 1` of IDs and counters would let a start
+that adopts a number near it push the next numbers beyond what any reader takes (ADR-906 section 2)."""
+KEYS_EXHAUSTED = "keys_exhausted"
+"""`detail.reason` of `409 conflict` when a topic has no key number left: a start whose numbers would pass
+`KEY_NUMBER_MAX`, or a task that enters a topic whose counter reached it (the trigger refuses, `concurrent`)."""
 CONFIG_LOCK = 742180906
 """The advisory lock per organization under which its configuration is counted (`agent_hub.workflows.store`)."""
 KEY_LOCK = 906002
@@ -316,7 +327,9 @@ def _topic_rows(connection: Connection, topic: UUID, lock: str = "") -> list[tup
 
 def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[str, UUID | None]]:
     """The types a task of `topic` may be given: the entries of the topic's list that are not hidden, an own type
-    only while it is live; without a list (or without a topic) the five built-in types and the live own types."""
+    only while it is live; without a list (or without a topic) the five built-in types and the live own types. A list
+    whose every offered entry is an own type that was archived since offers like no list (ADR-906 section 2): a list
+    is written with at least one entry not hidden, and archiving a type never leaves a topic offering nothing."""
     rows = [] if topic is None else _topic_rows(connection, topic)
     live = {
         row[0]
@@ -324,13 +337,12 @@ def offered(connection: Connection, topic: UUID | None, org: UUID) -> set[tuple[
             "SELECT id FROM hub.issue_type WHERE org_id = %s AND archived_at IS NULL", (org,)
         ).fetchall()
     }
-    if not rows:
-        return {(code, None) for code in BUILT_IN} | {(CUSTOM, type_id) for type_id in live}
-    return {
+    listed = {
         (issue_type, type_id)
         for _id, issue_type, type_id, _position, hidden_at in rows
         if hidden_at is None and (type_id is None or type_id in live)
     }
+    return listed or {(code, None) for code in BUILT_IN} | {(CUSTOM, type_id) for type_id in live}
 
 
 def _topic_types_json(topic: UUID, rows: Sequence[tuple[Any, ...]]) -> dict[str, Any]:
@@ -441,14 +453,19 @@ def concurrent() -> Iterator[None]:
     a deadlock or a serialization failure the database chose this transaction for (no two writers of this release
     reach one, `LOCK_ORDER`; only the previous hub code during a rollout or after a rollback takes the triggers' locks
     after its audit row or its task's row), and the refusal of the trigger `task_tree` (the guard of last resort), are
-    `409 conflict` with `detail.reason` `hierarchy` - the transaction is rolled back, and the request may be sent
-    again. Used by the fields route, the create of a task with a topic and a start of keys."""
+    `409 conflict` with `detail.reason` `hierarchy`; the refusal of the trigger `task_key_assign` for a topic whose key
+    counter reached `KEY_NUMBER_MAX` is `409 conflict` with `detail.reason` `keys_exhausted`. The transaction is rolled
+    back, and the request may be sent again (after a topic change, for an exhausted topic). Used by the fields route,
+    the create of a task with a topic and a start of keys - every path whose insert or update can enter a topic."""
     try:
         yield
     except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
         raise HubError("conflict", detail={"reason": "hierarchy"}) from None
     except psycopg.errors.CheckViolation as error:
-        if (error.diag.constraint_name or "").startswith("task_tree"):
+        name = error.diag.constraint_name or ""
+        if name == "task_key_exhausted":
+            raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED}) from None
+        if name.startswith("task_tree"):
             raise HubError("conflict", detail={"reason": "hierarchy"}) from None
         raise
 
@@ -457,17 +474,18 @@ def lock_fields(connection: Connection, task: UUID, names: Iterable[str]) -> Non
     """Steps 1 and 2 of `LOCK_ORDER` for a write of a task's fields, before the task's row: `TREE_LOCK` of its
     workgroup when the request names a field of `HIERARCHY_FIELDS`, then `KEY_LOCK` of its organization when it names
     one of `KEY_FIELDS`. Under them the checks of the request read what every earlier change committed. A request of
-    other fields (status, urgency, assignee, resolution, ...) takes neither and waits for no tree; an unknown task takes
-    none."""
+    other fields (status, urgency, assignee, resolution, ...) takes neither and waits for no tree. The caller checked
+    first that the task exists and that it may write it (`agent_hub.tasks.service.writable`; a task is never deleted),
+    so no caller without the right takes a lock of a foreign workgroup or organization."""
     named = set(names)
     if not named & HIERARCHY_FIELDS:
         return
-    found = connection.execute("SELECT wg_id, org_id FROM hub.task WHERE id = %s", (task,)).fetchone()
-    if found is None:
-        return
-    lock_tree(connection, found[0])
+    wg, org = cast(
+        tuple[UUID, UUID], connection.execute("SELECT wg_id, org_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+    )
+    lock_tree(connection, wg)
     if named & KEY_FIELDS:
-        lock_keys(connection, found[1])
+        lock_keys(connection, org)
 
 
 def lock_create(connection: Connection, org: UUID, topic: UUID | None) -> None:
@@ -533,6 +551,18 @@ def start_keys(
             raise _invalid(f"/items/{index}/task_id")
         if numbers.index(number) != index:
             raise _invalid(f"/items/{index}/number")
+    first = max(numbers, default=0)
+    others = cast(
+        tuple[int],
+        connection.execute(
+            "SELECT count(*) FROM hub.task WHERE org_id = %s AND topic_id = %s AND NOT (id = ANY(%s::uuid[]))",
+            (org, topic, tasks),
+        ).fetchone(),
+    )[0]
+    if first + others > KEY_NUMBER_MAX:
+        # the other tasks are numbered from the highest named number on: none may pass the highest key number, else
+        # the topic's keys would end at once (a start happens once and numbers are never reused)
+        raise HubError("conflict", detail={"reason": KEYS_EXHAUSTED})
     connection.execute(
         "INSERT INTO hub.topic_key_counter (topic_id, org_id, last, adopted, started_by, started_at)"
         " VALUES (%s, %s, 0, %s, %s, %s)",
@@ -544,7 +574,6 @@ def start_keys(
             " SELECT %s, n, id, %s, %s FROM unnest(%s::uuid[], %s::bigint[]) AS named(id, n)",
             (topic, org, now, tasks, numbers),
         )
-    first = max(numbers, default=0)
     connection.execute(
         "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at)"
         " SELECT %s, %s + row_number() OVER (ORDER BY t.created_at, t.id), t.id, %s, %s FROM hub.task t"
@@ -557,7 +586,9 @@ def start_keys(
         " WHERE topic_id = %s",
         (topic, topic),
     )
-    _audit(connection, user, "topic.keys_start", ("topic", topic), org=org, now=now, adopted=len(items))
+    _audit(
+        connection, user, "topic.keys_start", ("topic", topic), org=org, now=now, adopted=len(items), numbered=others
+    )
     return {"keys": {"topic_id": str(topic), **cast(dict[str, Any], topic_keys(connection, topic))}}
 
 

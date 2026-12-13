@@ -648,11 +648,18 @@ def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
 
 def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
     """The task if the user may write it (`404 not_found` unknown, `403 forbidden` without `task:write`)."""
+    writable(connection, user, task_id)
+    return cast(TaskRow, lock_task(connection, task_id))
+
+
+def writable(connection: Connection, user: UUID, task_id: UUID) -> None:
+    """The check of `task_for_write` without the row lock (`404 not_found` unknown, `403 forbidden` without
+    `task:write`): a path that takes locks before the task's row checks the right first (the fields route,
+    `agent_hub.workitems.store.LOCK_ORDER`)."""
     found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if found is None:
         raise HubError("not_found")
     rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True)
-    return cast(TaskRow, lock_task(connection, task_id))
 
 
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:

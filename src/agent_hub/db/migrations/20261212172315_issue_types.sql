@@ -13,9 +13,12 @@
 --
 -- `hub.topic_key_counter` exists for a topic from the moment its keys are started and counts its numbers;
 -- `hub.task_key` holds every key number a task ever had in a topic. A number is never reused: a task that leaves a
--- topic ends its key (`ended_at`), which keeps resolving to it.
+-- topic ends its key (`ended_at`), which keeps resolving to it. A key number is 1 to 999999999
+-- (`agent_hub.workitems.store.KEY_NUMBER_MAX`, the same value in the contracts, the routes and the agent tool): the
+-- CHECKs of both tables carry it, and the trigger `task_key_assign` refuses to number a task beyond it (the constraint
+-- name `task_key_exhausted`, answered `409 conflict` with `detail.reason` `keys_exhausted`).
 --
--- Four triggers keep the rows valid for every writer - this release, the previous hub code during a rollout and after
+-- Three triggers keep the rows valid for every writer - this release, the previous hub code during a rollout and after
 -- a rollback, and whatever the feature switch says (ADR-906 section 12, invariants 6 and 10):
 -- - `task_tree` (BEFORE) guards the hierarchy - a parent of the same workgroup exactly one level above, a sub-task
 --   always under a parent, no level change that its children or its parent would not fit - and repairs what follows
@@ -28,6 +31,7 @@
 --   it the next number of a topic with keys, under the organization's lock of its keys, which every start of keys
 --   takes first, so no task of a started topic is left without a key (step 2 of `LOCK_ORDER`; the fields route and
 --   the create of a task with a topic hold it already, before their audit row).
+-- History triggers keep every overwritten value of the new tables and columns (below).
 -- The previous hub code writes none of the new columns; its inserts take the defaults and its topic moves are
 -- repaired by these triggers. Nothing is deleted (rule E-66): an own type is archived, a type a topic offers is
 -- hidden, a key is ended, and every overwritten value is kept in `hub.row_history`.
@@ -63,7 +67,7 @@ CREATE INDEX topic_type_topic ON hub.topic_type (topic_id, position, id);
 CREATE TABLE hub.topic_key_counter (
   topic_id   uuid        PRIMARY KEY,
   org_id     uuid        NOT NULL,
-  last       bigint      NOT NULL DEFAULT 0 CHECK (last >= 0),
+  last       bigint      NOT NULL DEFAULT 0 CHECK (last BETWEEN 0 AND 999999999),
   adopted    integer     NOT NULL DEFAULT 0 CHECK (adopted >= 0),
   started_by uuid        NOT NULL,
   started_at timestamptz NOT NULL
@@ -72,7 +76,7 @@ CREATE INDEX topic_key_counter_org ON hub.topic_key_counter (org_id, topic_id DE
 
 CREATE TABLE hub.task_key (
   topic_id    uuid        NOT NULL,
-  number      bigint      NOT NULL CHECK (number >= 1),
+  number      bigint      NOT NULL CHECK (number BETWEEN 1 AND 999999999),
   task_id     uuid        NOT NULL REFERENCES hub.task (id),
   org_id      uuid        NOT NULL,
   assigned_at timestamptz NOT NULL,
@@ -191,7 +195,14 @@ BEGIN
   IF NEW.topic_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM hub.task_key WHERE task_id = NEW.id AND ended_at IS NULL
   ) THEN
-    UPDATE hub.topic_key_counter SET last = last + 1 WHERE topic_id = NEW.topic_id RETURNING last INTO given;
+    UPDATE hub.topic_key_counter SET last = last + 1 WHERE topic_id = NEW.topic_id AND last < 999999999
+      RETURNING last INTO given;
+    IF given IS NULL AND EXISTS (SELECT 1 FROM hub.topic_key_counter WHERE topic_id = NEW.topic_id) THEN
+      -- the topic's numbers reached the highest key number (`agent_hub.workitems.store.KEY_NUMBER_MAX`): no task enters
+      -- it unnumbered and none gets a number beyond it; the route answers `409 conflict`, `keys_exhausted`
+      RAISE EXCEPTION 'the keys of topic % are exhausted', NEW.topic_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'task_key_exhausted';
+    END IF;
     IF given IS NOT NULL THEN
       INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at)
         VALUES (NEW.topic_id, given, NEW.id, NEW.org_id, date_trunc('milliseconds', now()));

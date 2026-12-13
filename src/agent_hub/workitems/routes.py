@@ -32,7 +32,9 @@ from agent_hub.workgroups.routes import path_id
 from agent_hub.workitems import store
 
 router = HubRouter()
-NUMBER_MAX = 2**53 - 1
+NUMBER_MAX = store.KEY_NUMBER_MAX
+NUMBER_DIGITS = len(str(NUMBER_MAX))
+"""The most digits of a key number of the path; a longer text is refused before it is converted."""
 
 
 class TypeRequest(BaseModel):
@@ -95,9 +97,11 @@ def _archived(text: str | None) -> bool:
 
 
 def _number(text: str) -> int:
-    """A key number of the path: a decimal without sign or leading zeros, 1 to 2^53 - 1 (`404 not_found` otherwise,
-    like a key that names nothing)."""
-    if not (text.isascii() and text.isdigit()) or text != str(int(text)) or not 1 <= int(text) <= NUMBER_MAX:
+    """A key number of the path: a decimal without sign or leading zeros, 1 to `NUMBER_MAX` (`404 not_found`
+    otherwise, like a key that names nothing). Its length is judged first: no text of any length reaches `int`, whose
+    limit of digits would answer a failure instead."""
+    digits = len(text) <= NUMBER_DIGITS and text.isascii() and text.isdigit() and not text.startswith("0")
+    if not digits or int(text) > NUMBER_MAX:
         raise HubError("not_found")
     return int(text)
 

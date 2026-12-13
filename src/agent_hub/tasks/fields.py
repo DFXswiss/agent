@@ -84,6 +84,11 @@ TASK_AFTER = ExtensionPoint("task_fields", "after_update")
 """An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects)`): the
 audit rows and frames of the other tasks the triggers of the row changed with it (ADR-906 section 2: the sub-tasks
 that follow their parent)."""
+TASK_DETAIL = ExtensionPoint("task_fields", "audit_detail")
+"""An area's part of the task's own audit row `task.fields` (`audit_detail(connection, task, changed)`, a mapping of
+flat values): what the triggers of the row changed on the task itself with the request, which is no field of it (ADR-906
+section 2: the number of its key, which `task_key_assign` ends or gives when the task changes its topic), so the row
+names every stored change the request made."""
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 """A field's name: it is written into the statement as the column of `hub.task`."""
 
@@ -146,6 +151,7 @@ def configure(found: Mapping[str, TaskField] | None = None) -> dict[str, TaskFie
         _state["fields"] = known
         _hooks["settle"] = [hook for _area, hook in callables(TASK_SETTLE)] if found is None else []
         _hooks["after"] = [hook for _area, hook in callables(TASK_AFTER)] if found is None else []
+        _hooks["detail"] = [hook for _area, hook in callables(TASK_DETAIL)] if found is None else []
     return known
 
 
@@ -160,7 +166,8 @@ def registered() -> dict[str, TaskField]:
 
 
 def hooks(name: str) -> list[Callable[..., Any]]:
-    """The discovered `settle` or `after` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`), found with the fields."""
+    """The discovered `settle`, `after` or `detail` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`, `TASK_DETAIL`),
+    found with the fields."""
     registered()
     return _hooks.get(name, [])
 
@@ -336,7 +343,10 @@ def update(
     connection.execute(
         "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
     )
-    audit(connection, actor, "task.fields", task, now, detail=_detail(changed))
+    detail = _detail(changed)
+    for step in hooks("detail"):
+        detail.update(step(connection, task, changed))
+    audit(connection, actor, "task.fields", task, now, detail=detail)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     for step in hooks("after"):
         step(connection, task, changed, now, actor, effects)
@@ -347,7 +357,7 @@ def put_fields(
     context: HubContext, user: UUID, task_id: UUID, changes: Mapping[str, Any]
 ) -> tuple[dict[str, Any], Effects]:
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
-    from agent_hub.tasks.service import task_for_write  # noqa: PLC0415 - the service imports this module
+    from agent_hub.tasks.service import task_for_write, writable  # noqa: PLC0415 - the service imports this module
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
@@ -355,8 +365,11 @@ def put_fields(
     effects = Effects()
     switches = context.config.features
     with trees.concurrent(), context.pool.connection() as connection, connection.transaction():
-        # steps 1 and 2 of `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock: only a
-        # request that names a field of the hierarchy or the keys takes them
+        # the right first, without a lock (the answers of `task_for_write`: `404` unknown, `403` without the right), so
+        # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1 and 2 of
+        # `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock - only a request that names
+        # a field of the hierarchy or the keys takes them -, and `task_for_write` checks both again under the row lock
+        writable(connection, user, task_id)
         trees.lock_fields(connection, task_id, changes)
         task = task_for_write(connection, user, task_id)
         before = watched.snapshot(connection, switches, task_id)

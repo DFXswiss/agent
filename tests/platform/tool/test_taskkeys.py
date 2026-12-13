@@ -98,8 +98,10 @@ def test_accept_resolves_every_option_that_names_a_task(monkeypatch: pytest.Monk
         ("sec-1", False),
         ("1SEC-1", False),
         ("ABCDEFGHIJK-1", False),
-        ("SEC-9007199254740992", False),
-        ("SEC-9007199254740991", True),
+        ("SEC-1000000000", False),  # one above the highest key number (999999999)
+        ("SEC-999999999", True),
+        ("SEC-0000999999999", True),
+        ("SEC-9007199254740991", False),
         (TASK, False),
         (7, False),
     ],
@@ -174,24 +176,65 @@ class _Account:
         return answer
 
 
+THIRD = "0193a000-0000-7000-8000-00000000001a"
+
+
 def test_a_key_resolves_through_the_prefixes_and_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(work, "require", lambda _account: None)
-    bodies = {TOPIC: {"key": "OLD", "former_keys": []}, OTHER: {"key": "SEC", "former_keys": ["OLD"]}}
+    # OLD is TOPIC's prefix now and OTHER's former one: the current holder wins, OTHER is never asked
+    bodies: dict[str, Any] = {TOPIC: {"key": "OLD", "former_keys": []}, OTHER: {"key": "SEC", "former_keys": ["OLD"]}}
     monkeypatch.setattr(taskkeys, "topic_keys", lambda _account, _org: bodies)
     first = f"/v1/orgs/{ORG}/topics/{TOPIC}/keys/12"
     second = f"/v1/orgs/{ORG}/topics/{OTHER}/keys/12"
     gone = PlatformError("hub_refused", hub_error="not_found")
-    account = _Account({first: gone, second: {"task_id": TASK}})
-    # a former prefix two topics share: the first names no task of the caller, the second does
+    account = _Account({first: {"task_id": TASK}})
     assert taskkeys.resolve(account, "OLD-012") == TASK  # type: ignore[arg-type]
-    assert account.paths == [first, second]
+    assert account.paths == [first]
+    # the current holder knows no task for the number: not found, the former holder is no fallback
     with pytest.raises(PlatformError) as unknown:
-        taskkeys.resolve(_Account({first: gone, second: {"task_id": "x"}}), "OLD-12", ORG)  # type: ignore[arg-type]
+        taskkeys.resolve(_Account({first: gone, second: {"task_id": TASK}}), "OLD-12", ORG)  # type: ignore[arg-type]
     assert (unknown.value.code, unknown.value.fields.get("reason")) == ("not_found", "key_unknown")
-    refusing = _Account({first: PlatformError("hub_refused", hub_error="forbidden")})
+    with pytest.raises(PlatformError) as malformed_answer:
+        taskkeys.resolve(_Account({first: {"task_id": "x"}}), "OLD-12", ORG)  # type: ignore[arg-type]
+    assert malformed_answer.value.fields.get("reason") == "key_unknown"
+    # only a former holder: it resolves
+    bodies[TOPIC] = {"key": "NEW", "former_keys": []}
+    assert taskkeys.resolve(_Account({second: {"task_id": TASK}}), "OLD-12") == TASK  # type: ignore[arg-type]
+    refusing = _Account({second: PlatformError("hub_refused", hub_error="forbidden")})
     with pytest.raises(PlatformError) as broken:
         taskkeys.resolve(refusing, "OLD-12")  # type: ignore[arg-type]
     assert broken.value.fields.get("hub_error") == "forbidden"
     with pytest.raises(PlatformError) as malformed:
         taskkeys.resolve(account, "SEC-0")  # type: ignore[arg-type]
     assert malformed.value.fields.get("reason") == "key_invalid"
+
+
+@pytest.mark.parametrize(
+    "bodies",
+    [
+        {TOPIC: {"key": "SEC", "former_keys": []}, OTHER: {"key": "SEC", "former_keys": []}},
+        {TOPIC: {"key": "A", "former_keys": ["SEC"]}, OTHER: {"key": "B", "former_keys": ["SEC"]}},
+    ],
+    ids=["two_current", "two_former"],
+)
+def test_two_topics_that_hold_a_prefix_alike_are_named_never_guessed(
+    monkeypatch: pytest.MonkeyPatch, bodies: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(work, "require", lambda _account: None)
+    monkeypatch.setattr(taskkeys, "topic_keys", lambda _account, _org: {**bodies, THIRD: None})
+    account = _Account({})
+    with pytest.raises(PlatformError) as ambiguous:
+        taskkeys.resolve(account, "SEC-12")  # type: ignore[arg-type]
+    assert (ambiguous.value.code, ambiguous.value.fields) == (
+        "invalid_argument",
+        {"reason": "key_ambiguous", "topics": sorted([TOPIC, OTHER])},
+    )
+    assert account.paths == []  # no hub request for a key that names no single topic
+
+
+@pytest.mark.parametrize("text", ["SEC-" + "9" * 5000, "S" * 5000 + "-1", "SEC-" + "0" * 4999 + "1"])
+def test_a_key_of_any_length_is_judged_without_a_failure(text: str) -> None:
+    assert taskkeys.is_key(text) is False
+    with pytest.raises(PlatformError) as refused:
+        taskkeys.resolve(_Account({}), text)  # type: ignore[arg-type]
+    assert refused.value.fields.get("reason") == "key_invalid"

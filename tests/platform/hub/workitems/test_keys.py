@@ -4,9 +4,17 @@ resolving, the resolution of a key for its readers only, and a start racing inse
 
 from __future__ import annotations
 
+import json
+import re
 import threading
+from pathlib import Path
 from typing import Any
 
+import psycopg
+import pytest
+
+from agent_hub.workitems import routes, store
+from agent_platform import taskkeys
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import (
@@ -62,7 +70,7 @@ def test_the_start_numbers_every_task_by_creation_and_adopts_a_list(desk: Desk) 
     # every task that enters the topic from now on gets the next number
     later = _in_topic(desk, subject)
     assert keys(desk, later) == [(subject, 15, True)]
-    assert [entry[3] for entry in audited(desk, "topic.keys_start")] == [{"adopted": 2}]
+    assert [entry[3] for entry in audited(desk, "topic.keys_start")] == [{"adopted": 2, "numbered": 2}]
     work = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()["topic"]
     assert work["keys"]["adopted"] == 2
     # once per topic
@@ -125,8 +133,83 @@ def test_a_moved_task_keeps_its_former_key_resolving(desk: Desk) -> None:
     number = keys(desk, hidden)[0][1]
     assert refusal(resolve(desk, first, number))[:2] == (404, "not_found")
     assert resolve(desk, first, number, desk.scene.writer).json()["task_id"] == hidden
-    for text in ("0", "01", "-1", "x", "9007199254740992"):
-        assert refusal(resolve(desk, first, text))[:2] == (404, "not_found"), text
+    for text in ("0", "01", "-1", "x", "1000000000", "9007199254740992", "9" * 4400, "1" + "0" * 5000):
+        assert refusal(resolve(desk, first, text))[:2] == (404, "not_found"), text[:20]
+
+
+# ------------------------------------------------------------------------------------------- the highest key number
+
+MAX = 999_999_999
+EXHAUSTED = (409, "conflict", {"reason": "keys_exhausted"})
+
+
+def test_one_highest_key_number_for_every_writer() -> None:
+    """The route, the store, the agent tool, the contracts and the migration's CHECKs and trigger hold one value."""
+    root = Path(__file__).resolve().parents[4]
+    common = json.loads((root / "contracts/common.json").read_text())["$defs"]["task_key_number"]
+    migration = (root / "src/agent_hub/db/migrations/20261212172315_issue_types.sql").read_text()
+    assert {store.KEY_NUMBER_MAX, routes.NUMBER_MAX, taskkeys.NUMBER_MAX, common["maximum"]} == {MAX}
+    assert re.findall(r"number BETWEEN 1 AND (\d+)", migration) == [str(MAX)]
+    assert re.findall(r"last BETWEEN 0 AND (\d+)", migration) == [str(MAX)]
+    assert re.findall(r"last < (\d+)", migration) == [str(MAX)]
+
+
+def test_a_start_never_numbers_beyond_the_highest_key_number(desk: Desk) -> None:
+    """The reviewer's reproduction: four tasks, the highest number adopted for one of them - before, the others were
+    numbered beyond 2^53 - 1 and the topic's keys broke for good; now the start is refused and nothing is written."""
+    subject = topic(desk)
+    tasks = [_in_topic(desk, subject) for _ in range(4)]
+    body = {"items": [{"task_id": tasks[0], "number": 9007199254740991}, {"task_id": tasks[2], "number": 5}]}
+    beyond = desk.scene.admin.browser.post(
+        f"/v1/orgs/{desk.org}/topics/{subject}/keys/start", json=body, extensions={"contract": False}
+    )
+    assert refusal(beyond)[:2] == (400, "request_invalid")
+    # the highest number itself, with two other tasks still to number after it: no room
+    full = start(desk, subject, [{"task_id": tasks[0], "number": MAX}, {"task_id": tasks[2], "number": 5}])
+    assert refusal(full) == EXHAUSTED
+    assert desk.rows("SELECT count(*) FROM hub.task_key WHERE topic_id = %s", subject) == [(0,)]
+    assert desk.rows("SELECT count(*) FROM hub.topic_key_counter WHERE topic_id = %s", subject) == [(0,)]
+    # exactly enough room: the three other tasks get the three highest numbers, and the topic is then full
+    fits = start(desk, subject, [{"task_id": tasks[0], "number": MAX - 3}])
+    assert fits.status_code == 200, fits.text
+    assert [keys(desk, task) for task in tasks] == [[(subject, MAX - offset, True)] for offset in (3, 2, 1, 0)]
+    assert desk.rows("SELECT last FROM hub.topic_key_counter WHERE topic_id = %s", subject) == [(MAX,)]
+    for offset, task in zip((3, 2, 1, 0), tasks, strict=True):
+        assert resolve(desk, subject, MAX - offset).json() == {"task_id": task, "current": True}
+    assert [entry[3] for entry in audited(desk, "topic.keys_start")] == [{"adopted": 1, "numbered": 3}]
+
+
+def test_a_full_topic_takes_no_further_task_and_says_so(desk: Desk) -> None:
+    """A topic whose counter reached the highest number: a move, a create with the topic and a sub-task that follows
+    its parent are `409 conflict`, `keys_exhausted` - never a failure, never a task without a key, never a number beyond
+    it; the previous hub code's write is refused by the trigger as well. Its tasks keep their keys."""
+    subject = topic(desk)
+    inside = _in_topic(desk, subject)
+    assert start(desk, subject).status_code == 200
+    desk.execute("UPDATE hub.topic_key_counter SET last = %s WHERE topic_id = %s", MAX - 1, subject)
+    last = _in_topic(desk, subject)  # the highest number is still free
+    assert keys(desk, last) == [(subject, MAX, True)]
+    assert refusal(fields(desk, capture(desk), {"topic_id": subject})) == EXHAUSTED
+    task, by = new_id(), desk.scene.writer
+    events = [desk.scene.wg_event(by, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)]
+    created = by.browser.post(
+        "/v1/tasks", json={"task_id": task, "wg_id": desk.wg, "events": events, "topic_id": subject}
+    )
+    assert refusal(created) == EXHAUSTED
+    assert desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+    story = task_of(desk, "story", task_of(desk, "epic"))
+    sub = task_of(desk, "subtask", story)
+    assert refusal(fields(desk, story, {"topic_id": subject})) == EXHAUSTED
+    assert keys(desk, sub) == []
+    loner = capture(desk)
+    with pytest.raises(psycopg.errors.CheckViolation) as refused:
+        desk.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", subject, loner)
+    assert refused.value.diag.constraint_name == "task_key_exhausted"
+    assert desk.rows("SELECT max(number) FROM hub.task_key WHERE topic_id = %s", subject) == [(MAX,)]
+    assert keys(desk, inside) == [(subject, 1, True)]
+    # the CHECKs carry the bound for every writer
+    with pytest.raises(psycopg.errors.CheckViolation):
+        desk.execute("UPDATE hub.topic_key_counter SET last = %s WHERE topic_id = %s", MAX + 1, subject)
 
 
 def test_the_previous_hub_code_moving_a_task_is_numbered(desk: Desk) -> None:

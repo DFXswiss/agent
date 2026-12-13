@@ -5,6 +5,7 @@ own, and a standard task under its epic moved while the switch is off."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import psycopg
@@ -66,6 +67,36 @@ def test_an_id_of_another_organization_and_unknown_objects(desk: Desk) -> None:
     # a task the hub does not have takes no lock and is not found
     for body in ({"urgency": "high"}, {"issue_type": "bug"}):
         assert refusal(fields(desk, new_id(), body))[:2] == (404, "not_found")
+
+
+LONG = "9" * 4400  # beyond the 4300 digits Python's int() converts
+
+
+def test_numbers_of_any_length_are_refused_never_a_failure(desk: Desk) -> None:
+    """The reviewer's reproduction - a key number of 4400 digits in the path - and the same class wherever this
+    package reads a number: the path of a key, the body of a start, the query fields `key` and `childrenOf`."""
+    subject = topic(desk)
+    reader, admin = desk.scene.reader.browser, desk.scene.admin.browser
+    for text in (LONG, "1" + "0" * 9):
+        found = reader.get(f"/v1/orgs/{desk.org}/topics/{subject}/keys/{text}")
+        assert refusal(found)[:2] == (404, "not_found"), text[:12]
+    body = f'{{"items": [{{"task_id": "{new_id()}", "number": {LONG}}}]}}'
+    started = admin.post(
+        f"/v1/orgs/{desk.org}/topics/{subject}/keys/start",
+        content=body,
+        headers={"content-type": "application/json"},
+        extensions={"contract": False},
+    )
+    assert 400 <= started.status_code < 500, started.text
+    children = {"function": "childrenOf", "args": [{"number": 0}]}
+    for query in (
+        json.dumps({"where": {"field": "key", "op": "=", "value": 0}}).replace(": 0}", f": {LONG}}}"),
+        json.dumps({"where": {"field": "parent", "op": "in", "value": children}}).replace(": 0}", f": {LONG}}}"),
+        f"key = {LONG}",
+    ):
+        assert LONG in query
+        listed = reader.get(f"/v1/workgroups/{desk.wg}/tasks", params={"query": query}, extensions={"contract": False})
+        assert 400 <= listed.status_code < 500, (query[:60], listed.status_code, listed.text[:200])
 
 
 def test_a_list_that_changes_one_entry_keeps_the_other_as_it_is(desk: Desk) -> None:
