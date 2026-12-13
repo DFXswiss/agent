@@ -44,15 +44,18 @@ operation runs the bridge never stops reading: it waits by reading (`Browser.wai
 position and after a click or a typed Enter), and the names of its tab's requests are resolved in threads of its own
 (`Browser.known`), at most `RESOLVE_SECONDS` each - a request whose name is not resolved by then is failed - while
 such a request waits apart (`Browser.parked`); this computer's own addresses are found before the operation pauses
-anything (`find_own`, at most `OWN_FIRST_SECONDS`; not found by then, the operation fails, and while they were never
-found every address counts as this computer) and found again later in a thread of their own (`own_addresses`; Review
-2 of #1044 at 3ffb8b6, defect 1; Review 1 pass 21 at 0cb6abb). Measured in a headless and a windowed Chromium 160
-during a `type` with `submit`, during a `navigate` to a page with images of four names whose lookups take 3 s each and
-during a first operation whose lookup of the own addresses takes 3 s: an owner's page opened 0.15 s (0.5 s) into the
-operation asked its site 0.05 s at most after it was opened (0.9 s, 11.9 s and 2.6 s before), and an owner's page
-already open that asks its site every 50 ms paused 0.061 s at most (so at 3ffb8b6 as well: the bridge's pauses never
-held its requests; Review 2 at d08ad41 measured 0.11 s). The responses are paused as well (defect 2 of Review 2 at
-d08ad41) and go on the same way.
+anything (`find_own`, at most `OWN_FIRST_SECONDS`; not found by then, or the lookup ended with an exception, the
+operation's result says so, `UNFOUND`, and the next operation looks again; while they were never found every address
+counts as this computer) and found again later in a thread of their own (`own_addresses`; Review 2 of #1044 at
+3ffb8b6, defect 1; Review 1 passes 21 and 22). So the owner's tabs are not held by the bridge's lookups or waits: in a
+headless and a windowed Chromium 160, during a `type` with `submit`, a `navigate` to a page with images of four names
+whose lookups take 3 s each and a first operation whose lookup of the own addresses takes 3 s, an owner's page opened
+during the operation asked its site within about 0.03 s of the same page opened just before with nothing paused
+(measured on the test machine: 0.018-0.045 s against 0.015-0.025 s; 0.9 s, 11.9 s and 2.6 s before the fixes; the
+figures depend on the machine - Review 1 pass 22 measured 0.057-0.07 s, as with nothing paused there), and an owner's
+page already open that asks its site every 50 ms paused 0.061 s at most (so at 3ffb8b6 as well: the bridge's pauses
+never held its requests; Review 2 at d08ad41 measured 0.11 s). The responses are paused as well (defect 2 of Review 2
+at d08ad41) and go on the same way.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -538,8 +541,11 @@ OWN_SECONDS = 30.0
 """How long `own_addresses` keeps what it found (a laptop changes networks)."""
 OWN_FIRST_SECONDS = 10.0
 """How long an operation waits, before it pauses anything, for the first lookup of this computer's own addresses
-(`find_own`); not found by then, the operation fails (`failed`)."""
-_own: dict[str, Any] = {"at": -OWN_SECONDS, "found": frozenset(), "asking": None}
+(`find_own`); not found by then, the operation fails (`UNFOUND`)."""
+_own: dict[str, Any] = {"at": -OWN_SECONDS, "found": frozenset(), "asking": None, "failed": None}
+UNFOUND = "this computer's own addresses could not be found: %s"
+"""The error of an operation that ran before this computer's own addresses were found (`find_own`), with why: the
+exception the lookup ended with, or that it did not end in time (Review 1 pass 22 of #1044 at b6b1699)."""
 
 
 def own_addresses() -> frozenset[str] | None:
@@ -554,24 +560,42 @@ def own_addresses() -> frozenset[str] | None:
     return None if _own["at"] < 0 else frozenset(_own["found"])
 
 
-def find_own(seconds: float | None = None) -> bool:
-    """This computer's own addresses are known: found once already, or found now within `seconds` (default
-    `OWN_FIRST_SECONDS`). `operate` asks before the browser's requests are paused, so the lookup never holds the
-    owner's tabs; False fails the operation (fail closed)."""
-    if _own["at"] < 0:
-        _ask_own().join(OWN_FIRST_SECONDS if seconds is None else seconds)
-    return bool(_own["at"] >= 0)
+def find_own(seconds: float | None = None) -> str | None:
+    """Why this computer's own addresses are not known (None: found once already, or found now within `seconds`,
+    default `OWN_FIRST_SECONDS`): the exception the lookup ended with, or that it did not end in time. `operate` asks
+    before the browser's requests are paused, so the lookup never holds the owner's tabs; a reason fails the operation
+    (fail closed, `UNFOUND`), and the next operation starts a fresh lookup."""
+    if _own["at"] >= 0:
+        return None
+    waited = OWN_FIRST_SECONDS if seconds is None else seconds
+    asking = _ask_own()
+    asking.join(waited)
+    if _own["at"] >= 0:
+        return None
+    return str(_own["failed"]) if not asking.is_alive() else f"the lookup did not end in {waited:g} s"
 
 
 def _ask_own() -> threading.Thread:
-    """The lookup of this computer's own addresses in a thread of its own (`_find_own`): the one that runs, or a new
+    """The lookup of this computer's own addresses in a thread of its own (`_finding`): the one that runs, or a new
     one."""
     asking: threading.Thread | None = _own["asking"]
     if asking is None or not asking.is_alive():
-        asking = threading.Thread(target=_find_own, daemon=True)
-        _own["asking"] = asking
+        asking = threading.Thread(target=_finding, daemon=True)
+        _own.update(asking=asking, failed=None)
         asking.start()
     return asking
+
+
+def _finding() -> None:
+    """Run the lookup (`_find_own`); whatever it ends with is recorded (`failed`: the exception's class), never lost
+    with the thread - the next operation starts a fresh lookup (Review 1 pass 22 of #1044 at b6b1699)."""
+    try:
+        _find_own()
+    except Exception as error:
+        _own["failed"] = type(error).__name__
+        return
+    if _own["at"] < 0:
+        _own["failed"] = "the lookup found nothing"
 
 
 def _find_own() -> None:
@@ -2011,8 +2035,12 @@ def operate(
 ) -> dict[str, Any]:
     """Carry out one `host.browser.*` operation (module docstring): the page after it (`result_host_browser`), or
     `Unavailable`."""
-    if not find_own():  # before anything is paused: the lookup never holds the owner's tabs (Review 1 pass 21)
-        raise Unavailable("failed")
+    # before anything is paused, so the lookup never holds the owner's tabs (Review 1 pass 21), and before `check`,
+    # whose address checks count every address as this computer until then
+    unfound = find_own()
+    if unfound is not None:  # fail closed, with why (Review 1 pass 22)
+        error = (UNFOUND % unfound)[:MAX_ERROR]
+        return {"ok": False, "error": error, "url": "", "title": "", "snapshot": None, "truncated": False}
     check(op_type, params)
     if watch.off(now=True):
         raise Unavailable(hostgate.OFF)
