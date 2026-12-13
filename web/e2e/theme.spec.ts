@@ -104,7 +104,10 @@ test('the dark pages keep their contrast, and the header shows the logo with lig
   ).toBe(surface);
   const paths = [
     `/o/${org}`,
+    // the calm task pages (ADR-796): the sub-page of a situation, the landing page of the tasks and their full list
+    `/o/${org}/situation`,
     `/o/${org}/tasks`,
+    `/o/${org}/tasks/all`,
     `/o/${org}/members`,
     `/o/${org}/devices`,
     `/o/${org}/billing`,

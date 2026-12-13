@@ -144,6 +144,125 @@ describe('FilterBar', () => {
     expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument();
   });
 
+  describe('with filters of the caller', () => {
+    const controls = (
+      <label>
+        Labels
+        <input data-testid="page.labels" />
+      </label>
+    );
+
+    it('puts the controls of the caller behind "More filters", which then always takes one of the three places', async () => {
+      const user = userEvent.setup();
+      const { node } = bar({ search: SEARCH, filters: [STATE, OWNER], custom: { controls, chips: [] } });
+      mount(node);
+      // the search, one filter and "More filters": the second filter would be a fourth control
+      expect(selects()).toEqual(['state']);
+      const more = screen.getByTestId('calm.filter.more');
+      expect(more).toHaveTextContent(/^More filters$/);
+      expect(more).toHaveAttribute('data-active', '0');
+      expect(screen.queryByTestId('page.labels')).toBeNull();
+      // nothing is set: no chips and no "Reset"
+      expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+      await user.click(more);
+      const sheet = screen.getByRole('dialog', { name: 'More filters' });
+      // the bar's own hidden filter first, then the controls of the caller, then "Done"
+      expect([...sheet.children].map((child) => (child as HTMLElement).dataset.testid ?? child.tagName)).toEqual([
+        'H2',
+        'SPAN',
+        'calm.filter.custom',
+        'calm.filter.done',
+      ]);
+      expect(within(sheet).getByTestId('calm.filter.select')).toHaveAttribute('data-key', 'owner');
+      expect(screen.getByTestId('calm.filter.custom')).toContainElement(screen.getByTestId('page.labels'));
+      await user.click(screen.getByTestId('calm.filter.done'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('offers "More filters" for the controls of the caller alone', () => {
+      const { node } = bar({ custom: { controls, chips: [] } });
+      mount(node);
+      expect(selects()).toEqual([]);
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      const sheet = screen.getByRole('dialog');
+      expect(within(sheet).queryByTestId('calm.filter.select')).toBeNull();
+      expect(within(sheet).getByTestId('page.labels')).toBeInTheDocument();
+    });
+
+    it('counts the active filters of the caller, shows each as a chip after its own and has one "Reset"', () => {
+      const removeLabels = vi.fn();
+      const removeRepo = vi.fn();
+      const { node, onChange, onReset } = bar({
+        search: SEARCH,
+        filters: [STATE, OWNER, KIND],
+        values: { state: 'open', kind: 'own' },
+        custom: {
+          controls,
+          chips: [
+            { key: 'labels', label: 'Labels', value: '2 chosen', onRemove: removeLabels },
+            { key: 'repo', label: 'Repository', value: 'web', onRemove: removeRepo },
+          ],
+        },
+      });
+      mount(node);
+      // one hidden filter of the bar and the two of the caller
+      const more = screen.getByTestId('calm.filter.more');
+      expect(more).toHaveTextContent(/^More filters \(3 active\)$/);
+      expect(more).toHaveAttribute('data-active', '3');
+      expect(screen.getByTestId('calm.filter')).toHaveAttribute('data-active', '4');
+      const chips = screen.getAllByTestId('calm.filter.chip');
+      expect(chips.map((chip) => [chip.getAttribute('data-key'), chip.textContent])).toEqual([
+        ['state', 'State: Open'],
+        ['kind', 'Kind: Own'],
+        ['labels', 'Labels: 2 chosen'],
+        ['repo', 'Repository: web'],
+      ]);
+      expect(chips[2]).toHaveAccessibleName('Remove the filter Labels: 2 chosen');
+      fireEvent.click(chips[3]!);
+      expect(removeRepo).toHaveBeenCalledTimes(1);
+      // the removal gets no event
+      expect(removeRepo).toHaveBeenCalledWith();
+      expect(removeLabels).not.toHaveBeenCalled();
+      expect(onChange).not.toHaveBeenCalled();
+      expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(onReset).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers "Reset" for a filter of the caller that another place of the page names', () => {
+      const { node, onReset } = bar({
+        search: SEARCH,
+        filters: [STATE],
+        custom: { controls, chips: [], active: true },
+      });
+      const view = mount(node);
+      expect(screen.queryAllByTestId('calm.filter.chip')).toEqual([]);
+      expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters$/);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      expect(onReset).toHaveBeenCalledTimes(1);
+      view.update(bar({ search: SEARCH, filters: [STATE], custom: { controls, chips: [], active: false } }).node);
+      expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    });
+
+    it('takes the open state of "More filters" from the caller that keeps it', () => {
+      const onMore = vi.fn();
+      const props = { filters: [STATE, OWNER, KIND, PLAN], custom: { controls, chips: [] } };
+      const view = mount(bar({ ...props, more: { open: false, onChange: onMore } }).node);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(screen.getByTestId('calm.filter.more'));
+      expect(onMore).toHaveBeenLastCalledWith(true);
+      // the caller decides: nothing opens before it says so
+      expect(screen.queryByRole('dialog')).toBeNull();
+      view.update(bar({ ...props, more: { open: true, onChange: onMore } }).node);
+      expect(screen.getByRole('dialog', { name: 'More filters' })).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('calm.filter.done'));
+      expect(onMore).toHaveBeenLastCalledWith(false);
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(onMore).toHaveBeenCalledTimes(3);
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+  });
+
   it('speaks German, under its own test ids', () => {
     const { node } = bar({
       search: { label: 'Abos durchsuchen' },

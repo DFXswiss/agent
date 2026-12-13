@@ -215,7 +215,8 @@ sent with `direction: in`), `task unlink --task --link`, `task links --task`.
 
 ### 5. Table view of the dashboard
 
-The dashboard (ADR-108, route `/o/:org/tasks`) has one view switch "List | Table | Board"; the list stays the default,
+The dashboard (ADR-108, route `/o/:org/tasks`; amended by [ADR-796](796-calm-pages.md): the full list
+`/o/:org/tasks/all` of that landing page) has one view switch "List | Table | Board"; the list stays the default,
 and its rows show each task's hub status mark (ADR-108). The board is a further mode of the same switch. The table:
 
 - **Rows** are the tasks of the dashboard with its hub filters and paging (unchanged); **columns** are chosen by the

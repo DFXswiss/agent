@@ -64,5 +64,7 @@
   "overview.stuck": "Stuck",
   "overview.result": "Result ready",
   "overview.todo": "No agent started",
-  "overview.paused": "Paused"
+  "overview.paused": "Paused",
+  "filter.unknown-person": "Unknown person",
+  "filter.unknown-topic": "Unknown topic"
 }

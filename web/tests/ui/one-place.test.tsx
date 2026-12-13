@@ -81,19 +81,38 @@ const VIEWS: Readonly<Record<string, string>> = {
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
   VaultItem: 'src/ui/settings/sections/vault/VaultView.tsx',
+  // ADR-1027: the default agent of a workgroup, only in its settings
+  AgentDefaultSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
+  // ADR-1027: the agent a task is pinned to and what is missing while it cannot run, only in the head of the task
+  // page (its model is the tab "Details", `TaskModel`; the chat's status line names the failure by its title only)
+  TaskCombination: 'src/ui/screens/task/TaskScreen.tsx',
+  // ADR-1027: the model access records of the families openai and google, only on the page "Model access"
+  ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
   TaskTable: {
-    modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
-    reason: 'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`)',
+    modules: [
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+      'src/ui/screens/tasks/TaskListScreen.tsx',
+      'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    ],
+    reason:
+      'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
+      'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
+      'beginning of the list, not a second form of it)',
   },
   AttentionGroup: {
-    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+      'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    ],
     reason:
       'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
-      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
+      'first ten entries of the list its sub-page shows in full (ADR-796)',
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -228,6 +247,14 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'the timeline of a different job, each at the place of that job: an ended test run and an ended command of ' +
       'workvm_exec on their cards of the conversation, an ended CI check on its row in the tab "CI" (ADR-691)',
   },
+  // the sentence of what is missing for an agent combination (ADR-1027 section 6)
+  CombinationUnavailable: {
+    modules: ['src/ui/combination/TaskCombination.tsx', 'src/ui/composer/Composer.tsx'],
+    reason:
+      'a building block of one sentence per missing part, for two different facts: the refusal of a send in the ' +
+      "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
+      'page - the chat names that failure by its title only',
+  },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {
     modules: ['src/ui/settings/sections/model-quotas/index.tsx'],
@@ -360,6 +387,27 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
+  '/o/:org/situation': {
+    landing: '/o/:org',
+    // every task of one situation of the start page: the attention list with its window, searched and ordered
+    module: 'src/ui/screens/home/HomeScreen.tsx',
+  },
+  '/o/:org/people': {
+    landing: '/o/:org',
+    // every person with open main agents: the rows of the start page's view "By person", searched and ordered
+    module: 'src/ui/screens/home/people/PeopleScreen.tsx',
+  },
+  '/o/:org/tasks/all': {
+    landing: '/o/:org/tasks',
+    // every task of the readable workgroups: list, table and board, the saved views and every filter (ADR-108)
+    module: 'src/ui/screens/tasks/OverviewScreen.tsx',
+  },
+  '/o/:org/w/:wg/all': {
+    landing: '/o/:org/w/:wg',
+    // every task of one workgroup with its filters
+    module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
   // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
