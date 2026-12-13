@@ -1280,8 +1280,10 @@ lines name elements as `[ref=e12]`), and a failed action is `ok: false` with the
 its own - a window of its own, opened in the background on first use and never brought to the front, kept in
 `host-browser.json` of this tool's state directory - and never drives or reads your other tabs. While an operation
 runs, Chrome treats that window as shown and focused, so a click or a typed Enter reaches the page; if one does not
-reach it all the same, the operation says so (`the click did not reach the page...`, `the Enter did not reach the page
-or the form was not sent...`) instead of answering `ok`. That tab has your sign-ins - it acts as you, which is its purpose; the question per
+reach it all the same, the operation says so (`the click did not reach the page...`, `the Enter did not reach the
+page...`) instead of answering `ok`; so does an Enter in a one-line field whose form it should have sent and did not
+(`the form was not sent although the Enter arrived`). An Enter in a multi-line field or an editable area adds a line
+and is `ok`. That tab has your sign-ins - it acts as you, which is its purpose; the question per
 operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
 password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
 `HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password

@@ -1343,6 +1343,14 @@ WINDOWED = b"""<!doctype html><title>windowed</title><body>
 <form action="/sent"><input name="q" aria-label="Query"></form></body>"""
 """A button whose click the site sees, and a form of one field an Enter sends (Review 1 pass 17 at 8dea77d, defect
 P)."""
+EDITORS = b"""<!doctype html><title>editors</title><body>
+<form action="/sent"><textarea name="story" aria-label="Story"
+  oninput="document.title = 'Story ' + this.value.length"></textarea><button>Post</button></form>
+<form action="/sent"><div contenteditable="true" role="textbox" aria-label="Note"
+  oninput="document.title = 'Note ' + this.innerText.replace(/\\n+$/, '\\n').length"></div><button>Save</button></form>
+</body>"""
+"""A `<textarea>` and a contenteditable element, each in a form with a submit button: an Enter there adds a line and
+sends no form; each counts its input in the page's title (Review 1 pass 18 at 07e8a55, defect Q)."""
 POLL_SECONDS = 8.0
 """How long `/poll` holds its answer (a long poll)."""
 LATE_REQUESTS = b"""<!doctype html><title>late requests</title><body>
@@ -1448,6 +1456,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/lan-page": ([("Content-Type", "text/html")], LAN_PAGE),
         "/late-requests": ([("Content-Type", "text/html")], LATE_REQUESTS),
         "/windowed": ([("Content-Type", "text/html")], WINDOWED),
+        "/editors": ([("Content-Type", "text/html")], EDITORS),
         **{
             path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
             for path, body in SHIFTING.items()
@@ -2834,33 +2843,32 @@ def test_a_click_presses_only_a_target_that_held_still_and_is_free_at_the_press(
 
     monkeypatch.setattr(operation, "value", failing)
     assert operation.release() == (True, False)
-    assert operation.sent() is False  # a watch of an Enter whose end cannot be read: not sent
+    assert operation.unsent() == hostchrome.UNREACHED  # a watch of an Enter whose end cannot be read: not reached
 
 
 def test_a_typed_enter_that_did_not_reach_the_page_or_send_its_form_is_never_answered_ok(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
     """Review 1 pass 17 of #1044 at 8dea77d, defect P: a `type` with `submit` watches its Enter in the bridge's own
-    world (`KEYS_JS`); an Enter that did not reach the page, or a form an undefended Enter should have sent and that was
-    not sent, is refused (`UNSENT`); a form the page kept from being sent, a field without a form to send, or a new
-    document meanwhile are `ok`."""
+    world (`KEYS_JS`); an Enter that did not reach the page is refused (`UNREACHED`), a form an undefended Enter in a
+    text-like `<input>` should have sent and that was not sent as well, with its own text (`UNSUBMITTED`; pass 18 at
+    07e8a55, defect Q); a form the page kept from being sent, a field whose Enter sends no form (a `<textarea>`), or
+    a new document meanwhile are `ok`."""
     typing = {"target": "e1", "text": "x", "submit": True}
     base = {"down": True, "seen": True, "prevented": False, "submitted": False, "implicit": True}
-    for keys, ok in (
-        (base, False),
-        ({**base, "down": False}, False),
-        ("odd", False),
-        ({**base, "submitted": True}, True),
-        ({**base, "prevented": True}, True),
-        ({**base, "seen": False}, True),
-        ({**base, "implicit": False}, True),
-        (None, True),
+    for keys, error in (
+        (base, hostchrome.UNSUBMITTED),
+        ({**base, "down": False}, hostchrome.UNREACHED),
+        ("odd", hostchrome.UNREACHED),
+        ({**base, "submitted": True}, None),
+        ({**base, "prevented": True}, None),
+        ({**base, "seen": False}, None),
+        ({**base, "implicit": False}, None),
+        (None, None),
     ):
         chrome.keys = keys
         found = operate(home, user_home, "host.browser.type", typing)
-        assert found["ok"] is ok, keys
-        if not ok:
-            assert found["error"] == hostchrome.UNSENT
+        assert (found["ok"], found.get("error")) == (error is None, error), keys
         assert any(hostchrome.KEYS in call["params"].get("expression", "") for call in chrome.calls)
     # without `submit` no Enter is pressed and nothing is watched
     chrome.calls.clear()
@@ -3559,8 +3567,8 @@ def test_input_the_browser_does_not_deliver_is_never_answered_ok_in_a_windowed_c
 ) -> None:
     """Review 1 pass 17 of #1044 at 8dea77d, defect P: where the browser delivers no input to the bridge's tab (here
     forced as at 8dea77d: a background tab of the window that shows another tab, without the focus emulation that
-    shows it), a click and a typed `submit` are refused - `UNDELIVERED`, `UNSENT` -, never answered `ok`, and nothing
-    reaches the site."""
+    shows it), a click and a typed `submit` are refused - `UNDELIVERED`, `UNREACHED` -, never answered `ok`, and
+    nothing reaches the site."""
     monkeypatch.setattr(hostchrome, "NEW_TAB", {"url": hostchrome.BLANK, "background": True}, raising=False)
     monkeypatch.setattr(hostchrome, "SHOWN", {"enabled": False}, raising=False)
     _Pages.chosen.clear()
@@ -3569,7 +3577,25 @@ def test_input_the_browser_does_not_deliver_is_never_answered_ok_in_a_windowed_c
     assert (clicked["ok"], clicked.get("error")) == (False, getattr(hostchrome, "UNDELIVERED", "undelivered")), clicked
     query = _ref(clicked["snapshot"], '- textbox "Query"')
     typed = operate(home, user_home, "host.browser.type", {"target": query, "text": "hello", "submit": True})
-    assert (typed["ok"], typed.get("error")) == (False, getattr(hostchrome, "UNSENT", "unsent")), typed
+    assert (typed["ok"], typed.get("error")) == (False, getattr(hostchrome, "UNREACHED", "unreached")), typed
+    time.sleep(0.5)
+    assert _Pages.chosen == []
+
+
+@pytest.mark.parametrize("field", ["Story", "Note"])
+def test_an_enter_that_adds_a_line_is_ok_in_a_windowed_chrome(
+    home: Home, user_home: Path, windowed_chrome: str, field: str
+) -> None:
+    """Review 1 pass 18 of #1044 at 07e8a55, defect Q, in a windowed Chromium: an Enter in a `<textarea>` (`Story`) or a
+    contenteditable element (`Note`) of a form with a submit button adds a line - the browser sends no form. At 07e8a55
+    the bridge took every form with a submit button for one an Enter sends, and answered the delivered Enter `ok:
+    false` (`the Enter did not reach the page or the form was not sent`). Now only a text-like `<input>` sends its form
+    by an Enter: the Enter arrived (the page counts its input), the answer is `ok`, nothing was sent."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": windowed_chrome.replace("/start", "/editors")})
+    typing = {"target": _ref(page["snapshot"], f'- textbox "{field}"'), "text": "hello", "submit": True}
+    typed = operate(home, user_home, "host.browser.type", typing)
+    assert (typed["ok"], typed.get("error"), typed["title"]) == (True, None, f"{field} 6"), typed
     time.sleep(0.5)
     assert _Pages.chosen == []
 

@@ -312,8 +312,11 @@ that lists the row, or the question the row names); **no** – not possible, wit
   the element there and, after a reopen, the whole page's fingerprint: a moved point, another element (an overlay, a
   layer that appears on hover) or a changed page refuse it; the press itself is guarded - an event of it that reaches
   another element is stopped and the click refused (Review 1 passes 12 and 13, defect N), and a press that reached no
-  element of the page at all is refused as well, as is a `type` with `submit` whose Enter did not reach the page or
-  whose form an undefended Enter should have sent was not sent (defect P); the bridge's reads, refs and
+  element of the page at all is refused as well, as is a `type` with `submit` whose Enter did not reach the page
+  (defect P) or arrived, undefended, in a text-like `<input>` (text, search, tel, url, email, password, date, month,
+  week, time, datetime-local, number) whose form an Enter sends - a submit button, or its only such field - and the
+  form was not sent, each with its own text; an Enter in a `<textarea>` or a contenteditable element adds a line and,
+  delivered, is `ok` (Review 1 pass 18 at 07e8a55, defect Q); the bridge's reads, refs and
   fingerprints run in a world of its own, out of reach of the page's script - the cost: what a page held only in
   itself (text typed but not sent, the scroll position, a page that answered a form) is gone between operations, a
   form of several fields is filled and sent in one `evaluate` (or by a `type` that also sends it), and a page that

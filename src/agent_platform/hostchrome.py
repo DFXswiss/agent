@@ -18,10 +18,12 @@ that names another host or port is refused (`no_browser`). Without such a Chrome
 tabs are never driven or read. A windowed Chrome delivers no input to a page it holds hidden - a background tab, and
 every page once frozen - so while an operation's session lasts the bridge has the tab count as shown and focused
 (`SHOWN`, `Emulation.setFocusEmulationEnabled`; between operations the frozen empty page stays hidden), and a click or
-an Enter whose input did not reach the page all the same is refused - `UNDELIVERED`, `UNSENT` -, never answered `ok`
-(Review 1 pass 17 of #1044 at 8dea77d, defect P; a headless Chrome delivers either way). The tab has the owner's
-sign-ins (one profile), which is the purpose: a signed-in browser acts as the owner (the owner's confirmation per
-operation is the gate, ADR-904 section 4).
+an Enter whose input did not reach the page all the same is refused (`UNDELIVERED`, `UNREACHED`), as is an Enter that
+arrived in a text-like `<input>` whose form it should have sent and did not (`UNSUBMITTED`) - never answered `ok`
+(Review 1 pass 17 of #1044 at 8dea77d, defect P, and pass 18 at 07e8a55, defect Q; a headless Chrome delivers either
+way). An Enter in a `<textarea>` or a contenteditable element adds a line: delivered, it is `ok`. The tab has the
+owner's sign-ins (one profile), which is the purpose: a signed-in browser acts as the owner (the owner's confirmation
+per operation is the gate, ADR-904 section 4).
 
 **What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`,
 `Network`, `ServiceWorker`, `Browser` and `Emulation` domains - `Emulation` only to have its tab count as shown and
@@ -392,12 +394,15 @@ was let through and reached the page (it navigated)."""
 KEYS = "__agentDfxSwissKeys"
 """The bridge's own world's property that ends the watch of a typed Enter (`KEYS_JS`)."""
 KEYS_JS = r"""((KEYS) => {
-  const el = document.activeElement, form = el && el.form ? el.form : null;
-  const fields = form ? Array.from(form.elements).filter((c) => c.tagName === 'INPUT'
-    && !['hidden', 'button', 'checkbox', 'radio', 'submit', 'reset', 'image', 'file'].includes(c.type)) : [];
+  const TEXTLIKE = ['text', 'search', 'tel', 'url', 'email', 'password', 'date', 'month', 'week', 'time',
+    'datetime-local', 'number'];
+  const blocking = (c) => c.tagName === 'INPUT' && TEXTLIKE.includes(c.type);
+  const el = document.activeElement, form = el && blocking(el) && el.form ? el.form : null;
+  const owned = form ? Array.from(form.elements) : [];
+  const button = owned.some((c) => (c.tagName === 'BUTTON' && c.type === 'submit')
+    || (c.tagName === 'INPUT' && (c.type === 'submit' || c.type === 'image')));
   const state = {down: false, seen: false, prevented: false, submitted: false,
-    implicit: !!form && (form.querySelector('button:not([type]), button[type=submit], input[type=submit],'
-      + ' input[type=image]') !== null || fields.length === 1)};
+    implicit: !!form && (button || owned.filter(blocking).length === 1)};
   const down = (event) => { if (event.isTrusted && event.key === 'Enter') state.down = true; };
   const after = (event) => { if (event.isTrusted && event.key === 'Enter') { state.seen = true;
     state.prevented = event.defaultPrevented; } };
@@ -412,8 +417,11 @@ KEYS_JS = r"""((KEYS) => {
 })(%s)"""
 """Before the Enter of a `type` that submits (Review 1 pass 17 of #1044 at 8dea77d, defect P), in the bridge's own
 world: whether a trusted Enter reaches the page (`down`), whether it was let to the end of its way undefended
-(`seen`, `prevented`), whether a form was sent (`submitted`), and whether the focused field's form would be sent by an
-Enter at all (`implicit`: a submit button, or its only text field) - until `RELEASE_KEYS_JS` ends it."""
+(`seen`, `prevented`), whether a form was sent (`submitted`), and whether an Enter in the focused field sends its form
+at all (`implicit`, the HTML standard's implicit submission: only an `<input>` of a text-like type - text, search,
+tel, url, email, password, date, month, week, time, datetime-local, number - whose form has a submit button or that is
+its only such field; an Enter in a `<textarea>`, a contenteditable element or anything else adds a line or does what
+the page makes of it; Review 1 pass 18 at 07e8a55, defect Q) - until `RELEASE_KEYS_JS` ends it."""
 RELEASE_KEYS_JS = r"""(() => { const done = window[%s]; return typeof done === 'function' ? done() : null; })()"""
 """End the watch of a typed Enter: what it noted; null when the document changed meanwhile (the form was sent)."""
 WORLD = "agentDfxSwissBridge"
@@ -581,7 +589,7 @@ SHOWN = {"enabled": True}
 #1044 at 8dea77d, defect P): a windowed Chrome delivers no input to a page it holds hidden - a background tab, and every
 page once frozen (`Page.setWebLifecycleState`, which leaves it hidden also when made active again) - so a click or an
 Enter did nothing there. With it the page counts as shown and focused until the session ends; between operations the
-frozen `BLANK` stays hidden. Input the browser does not deliver all the same is refused (`UNDELIVERED`, `UNSENT`)."""
+frozen `BLANK` stays hidden. Input the browser does not deliver all the same is refused (`UNDELIVERED`, `UNREACHED`)."""
 CHILD = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
 """The tab's frames in processes of their own and its workers, attached paused (`Target.setAutoAttach` of the tab's
 session): a frame gets the tab's checks before it runs (`Browser.child`)."""
@@ -1677,8 +1685,9 @@ class Operation:
     def type(self, params: Mapping[str, Any]) -> dict[str, Any]:
         """Type the text into the target (focused, its content selected unless `clear` is false) and, with `submit`,
         press Enter: a watch in the bridge's own world (`KEYS_JS`) notes whether the Enter reached the page and the
-        form was sent; an Enter that did not reach it, or a form an undefended Enter should have sent and that was not
-        sent, is answered `UNSENT`, never `ok` (Review 1 pass 17 of #1044 at 8dea77d, defect P)."""
+        form was sent; an Enter that did not reach it is answered `UNREACHED`, a form an undefended Enter in a
+        text-like `<input>` should have sent and that was not sent `UNSUBMITTED` - never `ok` (Review 1 pass 17 of
+        #1044 at 8dea77d, defect P; pass 18 at 07e8a55, defect Q)."""
         snapshot = params.get("snapshot", True) is True
         if self.refused(params):
             return self.failed(REOPENED, True)
@@ -1693,26 +1702,27 @@ class Operation:
             self.browser.call("Input.dispatchKeyEvent", {"type": "keyDown", "text": "\r", **enter}, self.session)
             self.browser.call("Input.dispatchKeyEvent", {"type": "keyUp", **enter}, self.session)
             time.sleep(SETTLE_SECONDS)
-            if not self.sent():
-                return self.failed(UNSENT, snapshot)
+            refusal = self.unsent()
+            if refusal is not None:
+                return self.failed(refusal, snapshot)
         time.sleep(SETTLE_SECONDS)
         return self.page(snapshot)
 
-    def sent(self) -> bool:
-        """End the watch of a typed Enter (`RELEASE_KEYS_JS`): it reached the page, and a form it should have sent -
-        an implicit submission the page did not prevent - was sent; a new document meanwhile (sent) counts as sent, a
-        watch whose end cannot be read as not sent."""
+    def unsent(self) -> str | None:
+        """End the watch of a typed Enter (`RELEASE_KEYS_JS`): `UNREACHED` when the Enter did not reach the page (also
+        when the watch's end cannot be read), `UNSUBMITTED` when it did but a form it should have sent - an implicit
+        submission the page did not prevent - was not sent; None otherwise, also for a new document meanwhile."""
         try:
             found = self.value(RELEASE_KEYS_JS % json.dumps(KEYS))
         except (ProtocolError, Unavailable):
-            return False
+            return UNREACHED
         if found is None:
-            return True
+            return None
         noted: Mapping[str, Any] = found if isinstance(found, dict) else {}
         if noted.get("down") is not True:
-            return False
+            return UNREACHED
         expected = noted.get("implicit") is True and noted.get("seen") is True and noted.get("prevented") is not True
-        return noted.get("submitted") is True or not expected
+        return UNSUBMITTED if expected and noted.get("submitted") is not True else None
 
     def evaluate(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
@@ -1898,9 +1908,13 @@ HOLD_SECONDS = 1.5
 UNDELIVERED = "the click did not reach the page: the browser delivered no press to the tab, nothing was clicked"
 """The error of a `click` whose press reached no element of the page at all (Review 1 pass 17 of #1044 at 8dea77d,
 defect P: a windowed Chrome may deliver no input to a tab it does not show)."""
-UNSENT = "the Enter did not reach the page or the form was not sent: nothing was submitted"
-"""The error of a `type` with `submit` whose Enter reached no element of the page, or whose form - one an undefended
-Enter sends - was not sent (Review 1 pass 17 of #1044 at 8dea77d, defect P); the text itself was typed."""
+UNREACHED = "the Enter did not reach the page: nothing was submitted"
+"""The error of a `type` with `submit` whose Enter reached no element of the page (Review 1 pass 17 of #1044 at
+8dea77d, defect P); the text itself was typed."""
+UNSUBMITTED = "the form was not sent although the Enter arrived"
+"""The error of a `type` with `submit` whose Enter arrived in a text-like `<input>` that sends its form by an Enter
+(`KEYS_JS`, `implicit`), undefended by the page, and the form was not sent (Review 1 pass 18 of #1044 at 07e8a55,
+defect Q)."""
 REOPENED = "the page was opened again; text typed earlier is gone: take a new snapshot"
 """The error of a `click` or `type` after a reopen whose page does not read as the session last saw it; the answer
 carries the reopened page's snapshot, so the session has read it again."""
