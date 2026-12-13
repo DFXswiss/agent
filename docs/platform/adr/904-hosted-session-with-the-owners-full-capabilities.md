@@ -249,9 +249,14 @@ that lists the row, or the question the row names); **no** – not possible, wit
   to follow the tab's requests and navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel
   a download of the tab), never a cookie or password store, and a snapshot never shows a password field's value; while
   an operation runs the browser hands every one of its requests to the bridge at its start, and one of a frame that is
-  not the tab's - the owner's other tabs - goes on at once, untouched and unkept, after the bridge's next read of the
-  browser's messages (about 0.1 s at most; its responses alike) (Review 2 of #1044 at a349734, defect 1, and at d08ad41,
-  defect 2). The tab never reaches this computer - the browser's own developer endpoint, whose origin
+  not the tab's - the owner's other tabs and new pages - goes on untouched and unkept, without a lookup of its name, as
+  soon as the bridge reads it; the bridge never stops reading while an operation runs - it waits by reading, and resolves
+  the names of its tab's requests in threads of its own, at most 2 s each (a name not resolved by then fails its
+  request) - so measured in a headless and a windowed Chromium during a `type` with `submit` and during a `navigate` to a
+  page with four names whose lookups take 3 s each, an owner's page opened during the operation asked its site 0.03 s at
+  most after it was opened (0.9 s and 11.9 s at 3ffb8b6) and an owner's page already open paused 0.061 s at most at a
+  50 ms beat (its responses alike) (Review 2 of #1044 at a349734, defect 1, at d08ad41, defect 2, and at 3ffb8b6,
+  defects 1 and 2). The tab never reaches this computer - the browser's own developer endpoint, whose origin
   could read every cookie and tab, or the owner's local services: a `navigate` to an address of this computer
   (loopback, unspecified, link-local, its own addresses) or to the endpoint's port is refused, and while an operation
   runs every request of the tab is paused and failed when it goes to the endpoint's port, to such an address or to a

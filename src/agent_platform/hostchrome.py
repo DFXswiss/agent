@@ -38,9 +38,18 @@ documents with `NO_WORKERS` and `NO_CAPTURE` (the body passes through, nothing i
 registrations an operation made, `Browser` only to cancel a download of the tab - never a call that reads cookies,
 storage or other data, and never the password store. While an operation runs the browser hands every one of its
 requests to the bridge at its start (`BROWSER_PATTERNS`, defect 1 of Review 2 at a349734): one of a frame that is not
-the tab's - the owner's other tabs - goes on at once, untouched, and nothing of it is kept; it waits only for the
-bridge's next read of the browser's messages (about 0.1 s at most, measured by Review 2 at d08ad41). Its responses are
-paused as well (defect 2 of that review) and go on the same way.
+the tab's - the owner's other tabs - goes on untouched, without a lookup of its name, and nothing of it is kept. So do
+the owner's new pages (`Browser.opened`). They wait only for the bridge to read the browser's messages, and while an
+operation runs the bridge never stops reading: it waits by reading (`Browser.wait`, also between the reads of a target's
+position and after a click or a typed Enter), and the names of its tab's requests are resolved in threads of its own
+(`Browser.known`), at most `RESOLVE_SECONDS` each - a request whose name is not resolved by then is failed - while
+such a request waits apart (`Browser.parked`); this computer's own addresses are found again in a thread as well
+(`own_addresses`; Review 2 of #1044 at 3ffb8b6, defect 1). Measured in a headless and a windowed Chromium 160 during a
+`type` with `submit` and during a `navigate` to a page with images of four names whose lookups take 3 s each: an
+owner's page opened 0.15 s into the operation asked its site 0.03 s at most after it was opened (0.9 s and 11.9 s
+before), and an owner's page already open that asks its site every 50 ms paused 0.061 s at most (so at 3ffb8b6 as well:
+the bridge's pauses never held its requests; Review 2 at d08ad41 measured 0.11 s). The responses are paused as well
+(defect 2 of Review 2 at d08ad41) and go on the same way.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -200,6 +209,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import concurrent.futures
 import contextlib
 import dataclasses
 import inspect
@@ -208,6 +218,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
@@ -522,14 +533,26 @@ def local_host(host: str) -> bool:
 
 OWN_SECONDS = 30.0
 """How long `own_addresses` keeps what it found (a laptop changes networks)."""
-_own: dict[str, Any] = {"at": -OWN_SECONDS, "found": frozenset()}
+_own: dict[str, Any] = {"at": -OWN_SECONDS, "found": frozenset(), "asking": None}
 
 
 def own_addresses() -> frozenset[str]:
     """This computer's own addresses (best effort, kept `OWN_SECONDS`): those its name resolves to and those it would
-    send from towards the internet (IPv4 and IPv6, no packet is sent)."""
-    if time.monotonic() - _own["at"] < OWN_SECONDS:
-        return frozenset(_own["found"])
+    send from towards the internet (IPv4 and IPv6, no packet is sent). Found in place the first time; after that found
+    again in a thread of its own while the last ones stay in use - a lookup of the computer's own name can take seconds,
+    and the bridge answers the browser's paused requests meanwhile (Review 2 of #1044 at 3ffb8b6, defect 1)."""
+    if time.monotonic() - _own["at"] >= OWN_SECONDS:
+        asking = _own["asking"]
+        if _own["at"] < 0:
+            _find_own()
+        elif asking is None or not asking.is_alive():
+            _own["asking"] = threading.Thread(target=_find_own, daemon=True)
+            _own["asking"].start()
+    return frozenset(_own["found"])
+
+
+def _find_own() -> None:
+    """Find this computer's own addresses (`own_addresses`)."""
     found: set[str] = set()
     with contextlib.suppress(OSError):
         for name in {socket.gethostname(), socket.getfqdn()}:
@@ -539,7 +562,6 @@ def own_addresses() -> frozenset[str]:
             probe.connect((target, 9))
             found.add(str(probe.getsockname()[0]))
     _own.update(at=time.monotonic(), found=frozenset(address.split("%")[0] for address in found))
-    return frozenset(_own["found"])
 
 
 def local_address(text: str) -> bool:
@@ -568,11 +590,35 @@ def public_address(text: str) -> bool:
 
 def resolve(host: str) -> list[str]:
     """The addresses `host` resolves to on this computer, as the browser resolves it (the system's resolver); none when
-    it does not resolve."""
+    it does not resolve. Run in a thread of `Browser.resolver`, never where the bridge reads the browser's messages."""
     try:
         return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
     except (OSError, UnicodeError):
         return []
+
+
+def _named(url: str) -> str | None:
+    """The name of a request's address that is judged by what it resolves to (`Browser.reaches_here`,
+    `Browser.exempt`): its host - none for an address without one or a host of this computer (`local_host`), which is
+    judged without a lookup."""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return None
+    return None if local_host(host) else host
+
+
+RESOLVE_SECONDS = 2.0
+"""How long the bridge waits for the system to resolve one name of its tab's requests (`Browser.known`); a name not
+resolved by then counts as one that does not resolve, so its requests are failed (fail closed; Review 2 of #1044 at
+3ffb8b6, defect 1)."""
+LOOKUPS = 8
+"""How many names the bridge resolves at once (the threads of `Browser.resolver`)."""
+GRACE = 0.01
+"""How long the bridge waits in place for a lookup it just started (most come from the system's cache at once) before
+its request is set aside (`Browser.parked`)."""
+PARKED_STEP = 0.02
+"""How long one read of the browser's messages waits while a request waits for a lookup (`Browser.pump`)."""
 
 
 EXEMPT: frozenset[tuple[str, int]] = frozenset()
@@ -799,7 +845,7 @@ class Browser:
         self.violation: str | None = None
         """The address of a response or WebSocket that reached this computer although its request passed (a name
         that resolved differently for the browser): the operation ends and the tab is closed (`look`)."""
-        self.resolved: dict[str, list[str]] = {}
+        self.names()
         self.bodies: dict[int, Body] = {}
         """The documents whose body the bridge reads (`response`, `body`), by the ID of the call whose answer is due."""
         self.registrations: dict[str, dict[str, Any]] = {}
@@ -870,9 +916,64 @@ class Browser:
         `srcdoc` frame) and windows the tab opened (`opened`): their documents ran without `REFUSE_JS`, so every request
         of them is failed (`paused`, seen through `BROWSER_PATTERNS`)."""
 
+    def names(self) -> None:
+        """What the bridge keeps of the names of its tab's requests (Review 2 of #1044 at 3ffb8b6, defect 1)."""
+        self.resolved: dict[str, list[str]] = {}
+        """What the system resolved each name of the tab's requests to (`known`); none for a name that did not resolve
+        in `RESOLVE_SECONDS`."""
+        self.lookups: dict[str, tuple[float, concurrent.futures.Future[list[str]]]] = {}
+        """The lookups that run (`known`): when each started, and its answer to come."""
+        self.parked: list[tuple[Mapping[str, Any], Any]] = []
+        """The paused requests of the tab whose name is being resolved (`paused`): judged again at every read of the
+        browser's messages (`unpark`), so neither the bridge nor the owner's requests wait for a lookup."""
+        self.resolver = concurrent.futures.ThreadPoolExecutor(LOOKUPS, thread_name_prefix="hostchrome-lookup")
+
     def close(self) -> None:
+        self.resolver.shutdown(wait=False, cancel_futures=True)  # a lookup still running ends on its own
         with contextlib.suppress(Exception):
             self.stack.close()
+
+    def known(self, host: str) -> bool:
+        """What `host` resolves to is known (`resolved`): resolved, or given up after `RESOLVE_SECONDS` - then as a
+        name that does not resolve. Else its lookup runs in a thread of `resolver` (started here, waited for `GRACE`
+        at most) and the request waits apart (`parked`)."""
+        if host in self.resolved:
+            return True
+        if host not in self.lookups:
+            started = self.resolver.submit(resolve, host)
+            self.lookups[host] = (time.monotonic(), started)
+            concurrent.futures.wait([started], timeout=GRACE)
+        since, lookup = self.lookups[host]
+        if lookup.done():
+            self.resolved[host] = lookup.result()
+        elif time.monotonic() - since > RESOLVE_SECONDS:
+            self.resolved[host] = []  # not resolved in time: failed, as a name that does not resolve
+        else:
+            return False
+        del self.lookups[host]
+        return True
+
+    def unpark(self) -> None:
+        """Judge again the requests that wait for a lookup (`parked`): each whose lookup ended or ran out goes on or is
+        failed (`paused`), the others wait on."""
+        parked, self.parked = self.parked, []
+        for params, session in parked:
+            self.paused(params, session)
+
+    def wait(self, seconds: float) -> None:
+        """Wait `seconds` while reading and answering the browser's messages (`pump`): the owner's requests and pages
+        and the tab's own never wait for the bridge's pauses (Review 2 of #1044 at 3ffb8b6, defect 1)."""
+        until = time.monotonic() + seconds
+        while (left := until - time.monotonic()) > 0:
+            self.look()
+            self.pump(left)
+
+    def lookup(self, url: str) -> None:
+        """Wait, reading the browser's messages, until the name of `url` is known (`known`, at most
+        `RESOLVE_SECONDS`)."""
+        host = _named(url)
+        while host is not None and not self.known(host):
+            self.pump()
 
     def call(self, method: str, params: Mapping[str, Any] | None = None, session: str | None = None) -> dict[str, Any]:
         """The result of one call; `ProtocolError` for the browser's error, `failed` when the connection ends, `Stopped`
@@ -887,11 +988,12 @@ class Browser:
             until = min(self.deadline, time.monotonic() + CALL_SECONDS)
             while True:
                 self.look()
+                self.unpark()
                 left = until - time.monotonic()
                 if left <= 0:
                     raise Stopped("failed")
                 try:
-                    raw = self.socket.recv(timeout=min(STEP, left))
+                    raw = self.socket.recv(timeout=min(self.slice(), left))
                 except TimeoutError:
                     continue
                 found = json.loads(raw)
@@ -1131,9 +1233,7 @@ class Browser:
             return True
         if local_host(host):
             return (host.strip("[]"), port) not in EXEMPT
-        if host not in self.resolved:
-            self.resolved[host] = resolve(host)
-        addresses = self.resolved[host]
+        addresses = self.resolved.get(host, [])  # known (`paused`, `lookup`); a name never looked up: failed
         return not addresses or any(local_address(a) and (a, port) not in EXEMPT for a in addresses)
 
     def elsewhere(self, space: str | None, url: str) -> bool:
@@ -1151,7 +1251,7 @@ class Browser:
             host = (urlsplit(url).hostname or "").strip("[]")
         except ValueError:
             return True
-        addresses = self.resolved.get(host, [])  # resolved by `exempt` just now
+        addresses = self.resolved.get(host, [])  # known before the response is judged (`paused`)
         return bool(addresses) and all(public_address(address) for address in addresses)
 
     def exempt(self, url: str) -> bool:
@@ -1162,9 +1262,7 @@ class Browser:
         except ValueError:
             return False
         host = (parts.hostname or "").strip("[]")
-        if host not in self.resolved:
-            self.resolved[host] = resolve(host)
-        return any((address, port) in EXEMPT for address in [host, *self.resolved[host]])
+        return any((address, port) in EXEMPT for address in [host, *self.resolved.get(host, [])])
 
     def network(self, method: str, params: Mapping[str, Any]) -> None:
         """A `Network` event (`NETWORK`): a response that reached this computer all the same, and any WebSocket at all
@@ -1191,11 +1289,17 @@ class Browser:
         else:  # Network.webSocketCreated
             self.violation = str(params.get("url"))[:MAX_URL]
 
-    def pump(self) -> None:
-        """Read what the browser sends within one `STEP` (its events, kept in `events`); `failed` when the connection
-        ends."""
+    def slice(self) -> float:
+        """How long one read of the browser's messages waits: `STEP`, or `PARKED_STEP` while a request waits for a
+        lookup (`parked`)."""
+        return PARKED_STEP if self.parked else STEP
+
+    def pump(self, most: float | None = None) -> None:
+        """Judge again the requests that wait for a lookup (`unpark`) and read what the browser sends within one
+        `slice`, at most `most` (its events, kept in `events`); `failed` when the connection ends."""
         try:
-            found = json.loads(self.socket.recv(timeout=STEP))
+            self.unpark()
+            found = json.loads(self.socket.recv(timeout=self.slice() if most is None else min(self.slice(), most)))
             if isinstance(found, dict):
                 self.event(found)
         except TimeoutError:
@@ -1260,6 +1364,10 @@ class Browser:
             self.origins.add(_origin(url))
             self.last_document = time.monotonic()
         if self.judged(session, str(network), params):
+            return
+        host = _named(url)
+        if host is not None and not self.closing and not self.known(host):
+            self.parked.append((params, session))  # judged once its name is known (`unpark`)
             return
         # paused by the browser's session only, for a frame never attached waiting: its own checks do not stand
         unchecked = session is None and str(network) not in self.checked and frame not in self.guarded
@@ -1497,6 +1605,8 @@ def tab(browser: Browser, home: Home) -> str:
         main = frame.get("frame") if isinstance(frame, dict) else None
         url = str(main.get("url", "")) if isinstance(main, dict) else ""
         browser.origins.add(_origin(url))
+        if url.startswith(("http:", "https:")):
+            browser.lookup(url)
         if not (url.startswith(("http:", "https:")) and browser.reaches_here(url)):
             return session
         _close(browser, [kept])
@@ -1682,7 +1792,7 @@ class Operation:
             if time.monotonic() > until:
                 return MOVING
             last = found
-            time.sleep(STILL_SECONDS)
+            self.browser.wait(STILL_SECONDS)
 
     def click(self, params: Mapping[str, Any]) -> dict[str, Any]:
         """Press the middle of the target (module docstring): only once its position holds still (`still`), and only
@@ -1716,7 +1826,7 @@ class Operation:
             refusal = UNDELIVERED
         if refusal is not None:
             return self.failed(refusal, snapshot)
-        time.sleep(SETTLE_SECONDS)
+        self.browser.wait(SETTLE_SECONDS)
         return self.page(snapshot)
 
     def unsafe(self, found: Any, x: float, y: float) -> str | None:
@@ -1762,11 +1872,11 @@ class Operation:
             enter = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}
             self.browser.call("Input.dispatchKeyEvent", {"type": "keyDown", "text": "\r", **enter}, self.session)
             self.browser.call("Input.dispatchKeyEvent", {"type": "keyUp", **enter}, self.session)
-            time.sleep(SETTLE_SECONDS)
+            self.browser.wait(SETTLE_SECONDS)
             refusal = self.unsent()
             if refusal is not None:
                 return self.failed(refusal, snapshot)
-        time.sleep(SETTLE_SECONDS)
+        self.browser.wait(SETTLE_SECONDS)
         return self.page(snapshot)
 
     def unsent(self) -> str | None:

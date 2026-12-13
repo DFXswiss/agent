@@ -15,6 +15,7 @@ import hashlib
 import http.client
 import http.server
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -852,6 +853,8 @@ def test_an_exempt_address_of_this_computer_is_reached(
     monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", 8080)}))
     browser = hostchrome.Browser(chrome.url, time.monotonic() + 5)
     try:
+        assert browser.reaches_here("http://probe.test:8080/") is True  # a name never looked up: failed
+        browser.lookup("http://probe.test/")
         assert browser.reaches_here("http://probe.test:8080/") is False
         assert browser.reaches_here("http://127.0.0.1:8080/") is False
         assert browser.reaches_here("http://probe.test:8081/") is True
@@ -1033,6 +1036,98 @@ def test_a_connection_that_does_not_open_is_no_browser() -> None:
     with pytest.raises(Unavailable) as found:
         hostchrome.Browser("ws://127.0.0.1:1/devtools/browser/x", time.monotonic() + 5, opener)
     assert found.value.reason == "no_browser"
+
+
+def _answers(chrome: FakeChrome, request: str, within: float = 2.0) -> list[Json]:
+    """The bridge's answers to a paused request (`Fetch.continueRequest`, `Fetch.failRequest`), once the fake browser
+    got them (waited for `within` at most)."""
+    until = time.monotonic() + within
+    while True:
+        found = [call for call in list(chrome.calls) if call.get("params", {}).get("requestId") == request]
+        if found or time.monotonic() > until:
+            return found
+        time.sleep(0.01)
+
+
+def test_a_name_is_resolved_apart_and_its_request_waits_without_holding_anything_else(
+    chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1044 at 3ffb8b6, defect 1: the system resolves a name of the tab's requests in a thread of the
+    bridge's own; meanwhile its request waits apart (`parked`) and the bridge answers every other one - the owner's at
+    once, without a lookup -; once the name is known the request is judged; a name not resolved in `RESOLVE_SECONDS`
+    fails its request (fail closed), and so does every request at the end of the operation."""
+    gates = {"slow.example": threading.Event(), "never.example": threading.Event()}
+
+    def resolving(host: str) -> list[str]:
+        if host in gates:
+            gates[host].wait(5)
+        return ["203.0.113.9"] if host == "slow.example" else list(NAMES.get(host, []))
+
+    monkeypatch.setattr(hostchrome, "resolve", resolving)
+    monkeypatch.setattr(hostchrome, "RESOLVE_SECONDS", 1.0)
+    browser = hostchrome.Browser(chrome.url, time.monotonic() + 30)
+    browser.frames = {"F"}
+
+    def pause(request: str, url: str, frame: str = "F", session: str | None = "S1") -> None:
+        params = {"requestId": request, "networkId": request, "frameId": frame, "request": {"url": url}}
+        browser.paused({**params, "resourceType": "Image"}, session)
+
+    try:
+        pause("A", "https://slow.example/a.png")
+        assert [params["requestId"] for params, _ in browser.parked] == ["A"]
+        pause("O", "https://slow.example/owner.png", frame="OWNER-FRAME", session=None)  # the owner's: no lookup
+        pause("B", "https://example.com/b.png")  # from the system's cache at once (`GRACE`)
+        assert [call["method"] for call in _answers(chrome, "O") + _answers(chrome, "B")] == [
+            "Fetch.continueRequest",
+            "Fetch.continueRequest",
+        ]
+        assert _answers(chrome, "A", within=0.1) == []
+        gates["slow.example"].set()
+        browser.wait(0.3)
+        assert [call["method"] for call in _answers(chrome, "A")] == ["Fetch.continueRequest"]
+        pause("C", "https://never.example/c.png")
+        started = time.monotonic()
+        browser.lookup("https://never.example/")
+        assert 0.9 <= time.monotonic() - started < 2.0  # the bound, counted from the start of the lookup
+        assert browser.resolved["never.example"] == []
+        browser.wait(0.1)
+        failed = _answers(chrome, "C")
+        assert [(call["method"], call["params"]["errorReason"]) for call in failed] == [
+            ("Fetch.failRequest", "BlockedByClient")
+        ]
+        browser.lookup("https://never.example/")  # known: nothing to wait for
+        browser.lookup("http://[::1")  # no name to resolve
+        browser.closing = True
+        pause("D", "https://other.example/d.png")  # the end of the operation: failed without a lookup
+        assert [call["method"] for call in _answers(chrome, "D")] == ["Fetch.failRequest"]
+        assert "other.example" not in browser.lookups
+    finally:
+        for gate in gates.values():
+            gate.set()
+        browser.close()
+
+
+def test_own_addresses_are_found_again_apart_while_the_last_ones_stay_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1044 at 3ffb8b6, defect 1: once found, this computer's own addresses are found again in a thread of
+    their own (a lookup of the computer's own name can take seconds); meanwhile the last ones stay in use."""
+    gate = threading.Event()
+    asked: list[int] = []
+
+    def finding() -> None:
+        asked.append(1)
+        gate.wait(5)
+        hostchrome._own.update(at=time.monotonic(), found=frozenset({"192.0.2.9"}))
+
+    monkeypatch.setattr(hostchrome, "_find_own", finding)
+    monkeypatch.setitem(hostchrome._own, "found", frozenset({"192.0.2.8"}))
+    monkeypatch.setitem(hostchrome._own, "at", max(time.monotonic() - hostchrome.OWN_SECONDS - 1, 0.001))
+    monkeypatch.setitem(hostchrome._own, "asking", None)
+    assert hostchrome.own_addresses() == {"192.0.2.8"}  # at once: the last ones
+    assert hostchrome.own_addresses() == {"192.0.2.8"}  # still asking: no second lookup
+    gate.set()
+    hostchrome._own["asking"].join(5)
+    assert hostchrome.own_addresses() == {"192.0.2.9"}
+    assert asked == [1]
 
 
 def test_a_call_past_the_operations_time_fails(chrome: FakeChrome) -> None:
@@ -1375,6 +1470,13 @@ Promise.all([said(document.documentElement.requestFullscreen()),
 ">Big</button></body>"""
 """A button whose click asks for fullscreen, a keyboard lock and a pointer lock, and names the answers in the page's
 title (Review 2 of #1044 at d08ad41, defect 3)."""
+BEAT = b"""<!doctype html><title>beat</title><script>
+const beat = () => fetch('/beat-tick' + location.search).catch(() => 0); beat(); setInterval(beat, 50);
+</script>"""
+"""A page of the owner's that asks its site every 50 ms, tagged with its own query (Review 2 of #1044 at 3ffb8b6,
+defect 1)."""
+SLOW_NAMES = 4
+"""How many names of slow lookups the page `/names-of-slow-lookups` shows images of (`slow1.test`, ...)."""
 POLL_SECONDS = 8.0
 """How long `/poll` holds its answer (a long poll)."""
 LATE_REQUESTS = b"""<!doctype html><title>late requests</title><body>
@@ -1417,13 +1519,15 @@ class _Pages(http.server.BaseHTTPRequestHandler):
     """The requests to `/slow-redirect` (a request kept alive beyond its page, defect 1 of Review 2 at aab3c99)."""
     lan: ClassVar[list[str]] = []
     """The requests to the page on this computer's own address (`/lan...`, defect 3)."""
+    beats: ClassVar[list[tuple[str, float]]] = []
+    """The requests of the owner's pages to `/beat-tick` (their tag, when; `BEAT`)."""
 
     def do_POST(self) -> None:
         """A beacon or a hyperlink's `ping` (both are sent with `POST`)."""
         self.do_GET()
 
     def do_GET(self) -> None:
-        if self.slowly():
+        if self.slowly() or self.busy():
             return
         if self.path.startswith("/tick"):
             _Pages.ticks.append(time.monotonic())
@@ -1484,6 +1588,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/frame-back": ([("Content-Type", "text/html")], FRAME_BACK),
         "/handled": ([("Content-Type", "text/html")], HANDLED),
         "/fullscreen": ([("Content-Type", "text/html")], FULLSCREEN),
+        "/beat": ([("Content-Type", "text/html")], BEAT),
         **{
             path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
             for path, body in SHIFTING.items()
@@ -1525,6 +1630,21 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         service = self.path.partition("svc=")[2]
         port = cast(tuple[str, int], self.server.server_address)[1]
         return f"http://{HOST}:{port}/slow-redirect?svc={service}".encode()
+
+    def busy(self) -> bool:
+        """The pages of Review 2 of #1044 at 3ffb8b6, defect 1: notes the beats of the owner's pages (`/beat-tick`, then
+        answered by `ROUTES`) and answers `/names-of-slow-lookups` (True)."""
+        if self.path.startswith("/beat-tick"):
+            _Pages.beats.append((self.path.partition("?")[2], time.monotonic()))
+        if self.path != "/names-of-slow-lookups":
+            return False
+        port = cast(tuple[str, int], self.server.server_address)[1]
+        images = "".join(f'<img src="http://slow{n}.test:{port}/a">' for n in range(1, SLOW_NAMES + 1))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(f"<!doctype html><title>slow names</title>{images}".encode())
+        return True
 
     def routed(self) -> bool:
         found = next((route for path, route in _Pages.ROUTES.items() if self.path.startswith(path)), None)
@@ -3955,3 +4075,83 @@ def test_a_page_takes_no_fullscreen_and_no_lock_in_a_windowed_chrome(
     assert clicked["ok"] is True, clicked
     assert clicked["title"] == "refused,refused,refused", clicked
     assert _window_state(user_home, target) == "normal"
+
+
+OWNER_FIRST = 0.3
+"""How soon an owner's tab opened while an operation runs must ask its site: the reviewer's target (Review 2 of #1044
+at 3ffb8b6, defect 1; measured: 0.03 s at most)."""
+OWNER_GAP = 0.3
+"""The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs."""
+
+
+def _open_owner_tab(user_home: Path, url: str) -> float:
+    """Open a page of the owner's in the real Chromium at `url`, in a window of its own so it stays shown (a hidden
+    tab's timers are slowed by the browser itself), through a connection of its own to the browser's endpoint as
+    another program of the owner's would: when it was asked for."""
+    port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
+    asked = time.monotonic()
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+        made = {"id": 1, "method": "Target.createTarget", "params": {"url": url, "newWindow": True}}
+        owner.send(json.dumps(made))
+        assert "targetId" in json.loads(owner.recv(timeout=5.0))["result"]
+    return asked
+
+
+@pytest.mark.timing  # wall-clock bounds (CONTRIBUTING: `timing`)
+@pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
+@pytest.mark.parametrize("action", ["type", "navigate"])
+def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
+    home: Home, user_home: Path, request: pytest.FixtureRequest, kind: str, action: str
+) -> None:
+    """Review 2 of #1044 at 3ffb8b6, defect 1, in a headless and a windowed Chromium: while an operation runs, every new
+    page of the browser and every request of the browser passes the bridge first; the owner's go on only when the
+    bridge reads the browser's messages. At 3ffb8b6 the bridge did not read while it slept (a click's or a typed
+    Enter's settling) or while the system resolved a name of its tab's requests: an owner's tab opened 0.15 s into a
+    `type` with `submit` stood still for about a second, one opened during a `navigate` to a page with images of four
+    names whose lookups take 3 s each for about 12 s, and a tab already open paused as long. Now the bridge keeps
+    reading while it waits and resolves names in threads of its own, at most `RESOLVE_SECONDS` each (a name not resolved
+    by then fails its request): the new tab asks its site within `OWNER_FIRST` of being opened, the open one never
+    pauses longer than `OWNER_GAP`, and the `navigate` ends without waiting for the four lookups."""
+    base = str(request.getfixturevalue(kind))
+
+    def slow(host: str) -> list[str]:
+        if host.startswith("slow"):
+            time.sleep(3.0)
+        return list(NAMES.get(host, []))
+
+    cast(pytest.MonkeyPatch, request.getfixturevalue("monkeypatch")).setattr(hostchrome, "resolve", slow)
+    if action == "type":
+        page = operate(home, user_home, "host.browser.navigate", {"url": base.replace("/start", "/handled")})
+        params: Json = {"target": _ref(page["snapshot"], '- textbox "Alpha"'), "text": "x", "submit": True}
+        op_type = "host.browser.type"
+    else:
+        params = {"url": base.replace("/start", "/names-of-slow-lookups"), "snapshot": False}
+        op_type = "host.browser.navigate"
+    _open_owner_tab(user_home, base.replace("/start", "/beat?open"))
+    until = time.monotonic() + 10
+    while not any(tag == "open" for tag, _ in _Pages.beats):
+        assert time.monotonic() < until, "the owner's open tab never asked its site"
+        time.sleep(0.05)
+    opened: list[float] = []
+    fresh = base.replace("/start", "/beat?new")
+    later = threading.Timer(0.15, lambda: opened.append(_open_owner_tab(user_home, fresh)))
+    _Pages.beats.clear()
+    started = time.monotonic()
+    later.start()
+    answer = operate(home, user_home, op_type, params)
+    ended = time.monotonic()
+    later.join()
+    time.sleep(0.5)
+    beats = list(_Pages.beats)
+    new = [at for tag, at in beats if tag == "new"]
+    open_beats = [started, *(at for tag, at in beats if tag == "open" and started <= at <= ended), ended]
+    first = new[0] - opened[0] if new and opened else float("inf")
+    gap = max(after - before for before, after in itertools.pairwise(open_beats))
+    took = ended - started
+    measured = f"{kind} {action}: operation {took:.2f} s, new tab first {first:.3f} s, open tab gap {gap:.3f} s"
+    print("MEASURED", measured)
+    assert answer["ok"] is True, answer
+    assert first < OWNER_FIRST, measured
+    assert gap < OWNER_GAP, measured
+    if action == "navigate":
+        assert ended - started < hostchrome.RESOLVE_SECONDS + 3.0, measured  # never the four lookups one by one

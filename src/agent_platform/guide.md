@@ -1296,7 +1296,10 @@ addresses - is refused when it arrives, before the page gets it, and the operati
 other answer that comes from this computer all the same. If your Chrome uses a proxy, Chrome connects to the proxy and
 that first check does not apply; a proxy on this computer itself ends every operation. While an operation runs Chrome
 hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
-them is kept (they wait at most for the bridge's next read of Chrome's messages, about 0.1 s). The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
+them is kept. They wait only for the bridge to read Chrome's messages, which it does without pause while an operation
+runs (it resolves the names of its own tab's requests apart, at most 2 s each, and fails a request whose name does
+not resolve by then): measured, a tab you open during an operation loads at once (its first request after 0.03 s at
+most) and a tab already open pauses 0.06 s at most. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
 before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there, and a picture-in-picture window
 (`documentPictureInPicture.requestWindow`) is refused. And no request of a
 page outlives it: a request kept alive beyond the page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch,
