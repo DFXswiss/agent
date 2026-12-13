@@ -176,7 +176,8 @@ def test_a_runtime_item_is_at_most_one_hour_and_writes_a_bounded_number_of_hour_
     # above the bound by one millisecond, and a year: refused, nothing recorded, the counters unchanged
     for begin, end in ((base - timedelta(milliseconds=1), base + timedelta(hours=1)), (now - timedelta(days=365), now)):
         extra = {"from": format_time(begin), "to": format_time(end)}
-        assert costs.bill.runtime(session, 1000, extra=extra, **capacity) == ("rejected", "request_invalid")
+        answer = costs.bill.runtime(session, 1000, extra=extra, cpus=2, memory_mib=1024, disk_gib=10)
+        assert answer == ("rejected", "request_invalid")
         assert costs.cost_rows(session) == found
         after = costs.rows("SELECT resource, quantity FROM hub.reservation_counter WHERE session_id = %s", session)
         assert after == counters
