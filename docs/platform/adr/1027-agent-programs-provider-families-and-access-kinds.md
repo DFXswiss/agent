@@ -27,8 +27,9 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
   rules decided since (E-62 with ADR-538, ADR-791, ADR-818). Pull request #1027 replaces it; section 10 lists what
   was carried over.
 - On 2026-12-12 the owner decided the seven points of the next section. They are rule
-  [E-81](../KONZEPT.md#e-81) of KONZEPT part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
-  wording, KONZEPT part D rule 4).
+  [E-81](../KONZEPT.md#e-81) of [KONZEPT part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers),
+  which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its wording,
+  [KONZEPT part D](../KONZEPT.md#teil-d--pflege) rule 4).
 
 ## Decision
 
@@ -267,7 +268,7 @@ the owner's and are not decided here; each is applied in its most restrictive re
 
 ### 13. Tasks that run only the first agent program for now
 
-The hosted orchestrator, a captured task, an analysis, a window of the agent tool (`start: true`, KONZEPT E-56 and
+The hosted orchestrator, a captured task, an analysis, a window of the agent tool (`start: true`, [KONZEPT E-56](../KONZEPT.md#e-56) and
 ADR-544: the person attaches to the first program's terminal and types) and a session that becomes the main
 orchestrator run only `claude-code` for now: the orchestrator's second MCP server is wired for the first program only,
 and a window is that program's terminal. A request that names another program for such a task is `400

@@ -50,6 +50,7 @@ BOUNDS: dict[str, str] = {
         "structural: one chunk of an attachment (at most 1 MiB + 28 B)"
     ),
     "/v1/device/credentials/{owner}/{kind}": ONE,
+    "/v1/device/model-credentials/{owner}/{kind}": ONE,
     "/v1/device/github-identities": (
         "structural: the GitHub accounts of one owner, each one connected explicitly (an own one by a sign-in at"
         " GitHub, a company one by an admin: the organization's GitHub App registered with the agent tool, ADR-681, or"
@@ -118,6 +119,11 @@ BOUNDS: dict[str, str] = {
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
+    # ADR-1027: one record per model credential kind (closed list) and every valid central executor
+    "/v1/me/model-credentials": (
+        "structural: one record per model credential kind (closed list) and the valid central executors a record is"
+        " sealed to (administrative set, complete by design: a record is sealed to every one of them)"
+    ),
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
     "/v1/me/github-identities": (
         "structural: the GitHub accounts, each one connected explicitly (own ones by a sign-in at GitHub; company ones"

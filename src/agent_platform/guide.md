@@ -967,6 +967,8 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
+agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
 agent-platform profile set --wg <wg_id> --name triage --operation github.get_issue --reads task
 agent-platform profile delete --wg <wg_id> --name triage         # --org <org_id> for an organization's profile
