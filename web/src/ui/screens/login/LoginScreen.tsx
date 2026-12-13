@@ -120,7 +120,7 @@ export function LoginScreen() {
             </p>
           )}
           <Link className="min-h-11 self-start py-2 underline" to="/recover" data-testid="login.recover">
-            {t('recover.login-link')}
+            {t('recover-shell.login-link')}
           </Link>
         </>
       ) : (

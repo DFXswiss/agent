@@ -478,8 +478,8 @@ catalogs. None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, 
 | `*` | "to the start page" leads to the sign-in for a person who is not signed in; informal address while the other public pages are formal | the link leads to `/` without a sign-in and into the app with one |
 
 - **Files:** `web/src/ui/screens/landing/`, `login/`, `invite/`, `recover/`, `connect/`, `security/`, `notfound/`,
-  `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `catalog/recover`,
-  `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
+  `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `lazy/recover`,
+  `catalog/recover-shell`, `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
   `invite-agent.spec.ts`, `recover.spec.ts`, `connect.spec.ts`, `security.spec.ts`, `notfound.spec.ts`,
   `errors.spec.ts`, `web/e2e/volume/anonymous.spec.ts`, `security.spec.ts` and `unlock.spec.ts` there, and the unit
   tests of these screens.

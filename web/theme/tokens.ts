@@ -103,7 +103,12 @@ export const PALETTE_TOKENS: readonly PaletteToken[] = [
   text('blue-900', 'accent-text-strong', '#a9cdff'),
   border('blue-200', 'accent-border-subtle', '#1d4580'),
   border('blue-300', 'accent-border', '#2f66b8'),
-  { name: 'accent-border-strong', uses: { border: ['blue-700'], stroke: ['blue-600'] }, dark: '#4d94ff' },
+  // `decoration`: the underline of a pressed choice (the situation chips of `screens/home/Overview.tsx`)
+  {
+    name: 'accent-border-strong',
+    uses: { border: ['blue-700'], stroke: ['blue-600'], decoration: ['blue-700'] },
+    dark: '#4d94ff',
+  },
   // the focus ring (06-web.md section 12.3): always visible, 3:1 against the surface it stands on
   { name: 'focus', uses: { outline: ['blue-700'] }, dark: '#6aa5ff' },
   // danger: errors, refusals, destructive acts
