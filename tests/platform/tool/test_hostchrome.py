@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import http.client
 import http.server
 import ipaddress
 import json
@@ -25,6 +26,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -303,6 +305,7 @@ NAMES = {
     "lan.test": [".".join(["1"] * 4)],  # a public address (assembled at run time: `test_hygiene`)
     "lan6.test": ["2606:4700:4700::1111", ".".join(["1"] * 4)],
     "office.test": [PRIVATE],  # a host of a private network: not public, so its address space is no finding
+    "public.test": [".".join(["1"] * 4)],  # the test page behind the proxy of `proxied_chrome`
 }
 """What the system resolves names to (the tests' resolver: `hostchrome.resolve`); the browser of the real-browser tests
 maps the `.test` names with `--host-resolver-rules`. A name not listed does not resolve."""
@@ -728,7 +731,8 @@ def test_the_endpoints_port_is_refused_on_any_host_and_the_browser_fails_such_re
         ("continueRequest", "R9"),
         ("continueRequest", "R10"),
         ("continueRequest", "R11"),
-        ("failRequest", "RL"),
+        # paused by the browser's own session for a frame that is not the tab's: the owner's, let go of untouched
+        ("continueRequest", "RL"),
         ("failRequest", None),
     ]
     assert all(call["params"].get("errorReason", "BlockedByClient") == "BlockedByClient" for call in answered)
@@ -870,6 +874,7 @@ def test_the_tab_is_frozen_between_operations_and_its_requests_are_paused_before
     ]
     assert order == [
         ("Fetch.enable", None),
+        ("Fetch.enable", None),  # the browser's own session (`BROWSER_PATTERNS`)
         ("Network.enable", None),
         ("Page.setWebLifecycleState", "active"),
         ("Page.getFrameTree", None),
@@ -1318,6 +1323,31 @@ addEventListener('load', () => { const late = document.createElement('button'); 
 "Late" appears only at its own load (Review 2 of #1044 at aab3c99, defect 4)."""
 LAN_PAGE = b"<!doctype html><title>lan</title><script>fetch('/lan-ran')</script>"
 """A page served on this computer's own address in its network: its script reports that it ran (defect 3)."""
+SANDBOXED = (
+    b'<iframe sandbox="allow-scripts" srcdoc="<script>fetch(\'http://127.0.0.1:%(svc)s/direct\').catch(() => 0);'
+    b" fetch('%(slow)s', {keepalive: true, mode: 'no-cors'}).catch(() => 0); navigator.sendBeacon('%(slow)s', 'x');"
+    b'</script>"></iframe>'
+)
+"""A sandboxed `srcdoc` frame, which Chromium starts in a process of its own without waiting for the bridge: it reads
+the owner's local service directly and sends a request kept alive and a beacon to `/slow-redirect` (Review 2 of #1044
+at a349734, defect 1)."""
+POLL_SECONDS = 8.0
+"""How long `/poll` holds its answer (a long poll)."""
+LATE_REQUESTS = b"""<!doctype html><title>late requests</title><body>
+<button onclick="fetch('/act?what=keep')">Keep</button><script>
+fetch('/late?fetch').catch(() => 0);
+const xhr = new XMLHttpRequest(); xhr.open('GET', '/late?xhr'); xhr.send();
+fetch('/poll').catch(() => 0);
+</script></body>"""
+"""An ordinary page whose `fetch` and `XMLHttpRequest` answer `LATE_SECONDS` after its load, with a long poll
+(Review 2 of #1044 at a349734, defect 3)."""
+OPENING = b"""<button onclick="
+const w = window.open('about:blank'); w.fetch(SLOW, {keepalive: true, mode: 'no-cors'}).catch(() => 0);
+">Open</button><button onclick="
+const w = document.open('about:blank', 'other', ''); w.fetch(SLOW, {keepalive: true, mode: 'no-cors'}).catch(() => 0);
+">Write</button>"""
+"""A page whose buttons open a window - with `window.open`, or `document.open` with three arguments - and send a
+request kept alive from it (Review 2 at a349734, defect 2); `SLOW` is replaced by the address of `/slow-redirect`."""
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
@@ -1404,6 +1434,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/late-load": ([("Content-Type", "text/html")], LATE_LOAD),
         "/frame-quick": ([("Content-Type", "text/html")], b"<!doctype html><title>quick</title>"),
         "/lan-page": ([("Content-Type", "text/html")], LAN_PAGE),
+        "/late-requests": ([("Content-Type", "text/html")], LATE_REQUESTS),
         **{
             path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
             for path, body in SHIFTING.items()
@@ -1418,7 +1449,8 @@ class _Pages(http.server.BaseHTTPRequestHandler):
 
     def changing(self) -> bool:
         """The pages that change between loads: `/order` (Keep before Delete on its first load only) and the pages of
-        `SHUFFLED` (their two elements in one order on odd loads, in the other on even ones)."""
+        `SHUFFLED` (their two elements in one order on odd loads, in the other on even ones); and the pages made for the
+        request (`/sandboxed`, `/opening`: the service's port of their `svc`)."""
         path = self.path.split("?")[0]
         if path == "/order":
             _Pages.orders.append(1)
@@ -1427,6 +1459,10 @@ class _Pages(http.server.BaseHTTPRequestHandler):
             _Pages.loads[path] = _Pages.loads.get(path, 0) + 1
             first, second, head, tail = SHUFFLED[path]
             body = head + (first + second if _Pages.loads[path] % 2 else second + first) + tail
+        elif path == "/sandboxed":
+            body = SANDBOXED % {b"svc": self.path.partition("svc=")[2].encode(), b"slow": self.slow_url()}
+        elif path == "/opening":
+            body = OPENING.replace(b"SLOW", b"'" + self.slow_url() + b"'")
         else:
             return False
         self.send_response(200)
@@ -1434,6 +1470,12 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"<!doctype html><title>changing</title><body>" + body + b"</body>")
         return True
+
+    def slow_url(self) -> bytes:
+        """The address of `/slow-redirect` on this server, redirecting to the service named by `svc`."""
+        service = self.path.partition("svc=")[2]
+        port = cast(tuple[str, int], self.server.server_address)[1]
+        return f"http://{HOST}:{port}/slow-redirect?svc={service}".encode()
 
     def routed(self) -> bool:
         found = next((route for path, route in _Pages.ROUTES.items() if self.path.startswith(path)), None)
@@ -1453,6 +1495,14 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         after `LATE_SECONDS` an empty answer; True when answered here. Notes the requests of `/lan...`."""
         if self.path.startswith("/lan"):
             _Pages.lan.append(self.path)
+        if self.path.startswith(("/late?", "/poll")):  # a late answer, and a long poll (Review 2 at a349734, defect 3)
+            time.sleep(LATE_SECONDS if self.path.startswith("/late?") else POLL_SECONDS)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            with contextlib.suppress(OSError):  # the browser may have let go of it meanwhile
+                self.wfile.write(b"late")
+            return True
         if not self.path.startswith("/slow"):
             return False
         if self.path.startswith("/slow-image"):
@@ -1531,6 +1581,61 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
     the bridge's resolver (`NAMES`) map the `.test` names: `bridge.test` (the test pages, `EXEMPT` on their port only),
     `probe.test` and `probe6.test` to this computer, and `rebind.test`, which the system resolves elsewhere and the
     browser to this computer."""
+    with _chromium(user_home, monkeypatch) as (port, _):
+        yield f"http://{HOST}:{port}/start"
+
+
+class _Proxy(http.server.BaseHTTPRequestHandler):
+    """A forward proxy on this computer (Review 2 of #1044 at a349734, defect 4): every request it gets goes to the test
+    pages' server, whatever host it names."""
+
+    target: ClassVar[int] = 0
+    hosts: ClassVar[list[str]] = []
+
+    def do_GET(self) -> None:
+        parts = urlsplit(self.path)
+        _Proxy.hosts.append(parts.hostname or "")
+        upstream = http.client.HTTPConnection("127.0.0.1", _Proxy.target, timeout=10)
+        try:
+            skipped = ("proxy-connection", "connection", "host")
+            headers = {name: value for name, value in self.headers.items() if name.lower() not in skipped}
+            upstream.request("GET", parts.path + (f"?{parts.query}" if parts.query else ""), headers=headers)
+            answer = upstream.getresponse()
+            body = answer.read()
+        finally:
+            upstream.close()
+        self.send_response(answer.status)
+        for name, value in answer.getheaders():
+            if name.lower() not in ("transfer-encoding", "connection", "content-length"):
+                self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: Any) -> None:
+        return None
+
+
+@pytest.fixture
+def proxied_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """`real_chrome` behind a forward proxy on this computer (`--proxy-server`, `EXEMPT` on its port): the address of
+    a test page on `public.test`, a name the system resolves to a public address only."""
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    _Proxy.hosts.clear()
+    try:
+        with _chromium(user_home, monkeypatch, proxy=proxy.server_address[1]) as (port, _):
+            _Proxy.target = port
+            yield f"http://public.test:{port}/start"
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+
+
+@contextlib.contextmanager
+def _chromium(user_home: Path, monkeypatch: pytest.MonkeyPatch, *, proxy: int = 0) -> Iterator[tuple[int, Any]]:
+    """The headless Chromium of `real_chrome` and its test pages' server (their port), behind the forward proxy on the
+    port `proxy` if one is given."""
     with sync_playwright() as driver:
         executable = driver.chromium.executable_path
     lan = _lan()
@@ -1540,6 +1645,7 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
     pages = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
     threading.Thread(target=pages.serve_forever, daemon=True).start()
     port = pages.server_address[1]
+    proxied = [f"--proxy-server=http://127.0.0.1:{proxy}"] if proxy else []
     process = subprocess.Popen(
         [
             executable,
@@ -1561,14 +1667,16 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
             # a camera and microphone that grant without asking, as a page the owner allowed once would get them
             "--use-fake-device-for-media-stream",
             "--use-fake-ui-for-media-stream",
+            *proxied,
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         env={**os.environ, "HOME": str(user_home)},  # its downloads go to the owner's place (`~/Downloads`)
     )
+    exempt = {("127.0.0.1", port), *([("127.0.0.1", proxy)] if proxy else [])}
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
-    monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", pages.server_address[1])}), raising=False)
+    monkeypatch.setattr(hostchrome, "EXEMPT", frozenset(exempt), raising=False)
     monkeypatch.setattr(hostchrome, "KEPT", {}, raising=False)
     monkeypatch.setattr(hostchrome, "SEEN", {}, raising=False)
     try:
@@ -1577,7 +1685,7 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
             assert time.monotonic() < until, "Chromium wrote no DevToolsActivePort"
             time.sleep(0.1)
         _Pages.devtools = f"http://127.0.0.1:{_devtools_port(user_home)}/json/list"
-        yield f"http://{HOST}:{pages.server_address[1]}/start"
+        yield port, process
     finally:
         pages.shutdown()
         process.kill()
@@ -2327,14 +2435,101 @@ def test_requests_kept_alive_beyond_the_page_are_refused_and_every_request_let_t
     chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
     assert "Target.closeTarget" not in chrome.methods()
-    # one of a frame whose session ended
+    # one of a frame whose session ended is waited for all the same (Review 2 of #1044 at a349734, defect 2): the tab is
+    # closed, its address kept; an `XMLHttpRequest` and a subresource end with their document and are not waited for
+    chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
     chrome.after = {
-        "Page.getFrameTree": [{**_request("Q6"), "sessionId": "W-F"}],
+        "Page.getFrameTree": [
+            {**_request("Q6"), "sessionId": "W-F"},
+            {"method": "Network.requestWillBeSent", "params": {"requestId": "Q7", "type": "XHR"}},
+            _request("Q7", "XHR"),
+            _request("Q8", "Image"),
+        ],
         "Page.stopLoading": [{"method": "Target.detachedFromTarget", "params": {"sessionId": "W-F"}}],
     }
     chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
+    assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T2"}]
+    assert {str(home.path): "https://example.com/x"} == hostchrome.KEPT
+    reported = {"method": "Network.requestWillBeSent", "params": {"requestId": "Q7", "type": "XHR"}}
+    chrome.after = {"Page.getFrameTree": [reported, _request("Q7", "XHR"), _request("Q8", "Image")]}
+    operate(home, user_home, "host.browser.snapshot", {})  # a new tab, the address opened again
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
     assert "Target.closeTarget" not in chrome.methods()
+
+
+def _answered(request: str, code: int, headers: list[Json], *, kind: str = "Fetch") -> Json:
+    """A subresource of the tab paused at its response."""
+    params = {
+        "requestId": request,
+        "networkId": request,
+        "request": {"url": "https://example.com/data"},
+        "resourceType": kind,
+        "responseStatusCode": code,
+        "responseHeaders": headers,
+    }
+    return {"method": "Fetch.requestPaused", "params": params}
+
+
+def test_a_subresource_goes_on_without_the_endpoints_of_the_browsers_reports(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 2 of #1044 at a349734, defect 6: every response of the tab is paused; a subresource's goes on as it is,
+    without `NEL`, `Report-To` and `Reporting-Endpoints` (the browser would send its reports later, apart from the tab);
+    a redirect goes on and is paused again at its next request."""
+    plain = {"name": "Content-Type", "value": "text/plain"}
+    reporting = [{"name": "NEL", "value": "{}"}, {"name": "Report-To", "value": "{}"}, plain]
+    chrome.network = [_answered("S1", 302, []), _answered("S2", 200, reporting), _answered("S3", 200, [plain])]
+    assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+    assert {"requestId": "S1"} in _sent(chrome, "Fetch.continueRequest")
+    assert {"requestId": "S3"} in _sent(chrome, "Fetch.continueRequest")
+    answered = {"requestId": "S2", "responseCode": 200, "responseHeaders": [plain]}
+    assert _sent(chrome, "Fetch.continueResponse") == [answered]
+    enabled = [call for call in chrome.calls if call["method"] == "Fetch.enable"]
+    assert [(call["params"], call.get("sessionId")) for call in enabled] == [
+        ({"patterns": hostchrome.PATTERNS}, "S-T1"),
+        ({"patterns": hostchrome.BROWSER_PATTERNS}, None),
+    ]
+
+
+def test_a_frame_that_ran_before_the_checks_and_a_window_the_tab_opened_get_every_request_failed(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 2 of #1044 at a349734, defects 1 and 2: a frame the browser attached without waiting for the bridge (a
+    sandboxed `srcdoc` frame) and a window the tab opened ran without `REFUSE_JS`: every request of them - seen through
+    the browser's own session - is failed; the window gets `REFUSE_JS` and is closed. A request the browser's session
+    paused for a frame that is not the tab's - the owner's - goes on untouched."""
+
+    def browser_paused(request: str, frame: str, network: str = "") -> Json:
+        params: Json = {"requestId": request, "frameId": frame, "networkId": network or request}
+        params.update(request={"url": "https://example.com/x"}, resourceType="Image")
+        return {"method": "Fetch.requestPaused", "params": params, "sessionId": None}
+
+    tab_paused = {**_request("N1", "Image"), "sessionId": "S-T1"}
+    tab_paused["params"]["frameId"] = "T1"
+    chrome.after = {
+        "Page.navigate": [
+            {**_attached("iframe", "SB", "about:srcdoc", False), "sessionId": "S-T1"},
+            _page_attached("W1", "T1", True),
+            browser_paused("B1", "SB"),
+            browser_paused("B2", "W1"),
+            browser_paused("B3", "OWNER"),
+            tab_paused,
+            browser_paused("B4", "T1", "N1"),  # paused by the tab's own session first: judged as the tab's
+            browser_paused("B5", "T1"),  # paused by the browser's session only: its frame's checks do not stand
+        ]
+    }
+    assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+    failed = _sent(chrome, "Fetch.failRequest")
+    for request in ("B1", "B2", "B5"):
+        assert {"requestId": request, "errorReason": "BlockedByClient"} in failed
+    assert {"requestId": "B3"} in _sent(chrome, "Fetch.continueRequest")
+    assert {"requestId": "B4"} in _sent(chrome, "Fetch.continueRequest")
+    evaluated = [call for call in chrome.calls if call.get("sessionId") == "B-W1"]
+    assert [call["method"] for call in evaluated] == ["Runtime.evaluate"]
+    assert evaluated[0]["params"] == {"expression": hostchrome.REFUSE_JS}
+    assert {"targetId": "W1"} in _sent(chrome, "Target.closeTarget")
 
 
 def test_only_the_tabs_own_page_events_end_a_navigate(chrome: FakeChrome) -> None:
@@ -2368,7 +2563,7 @@ def test_the_tab_shows_blank_between_operations_and_the_next_operation_opens_its
     blanked = chrome.calls.index(next(call for call in chrome.calls if call["method"] == "Page.navigate"))
     freezing = [index for index, call in enumerate(chrome.calls) if call["params"].get("state") == "frozen"]
     assert blanked < freezing[0]
-    assert hostchrome.KEPT == {"T1": "https://example.com/x"}
+    assert {str(home.path): "https://example.com/x"} == hostchrome.KEPT
     # the next snapshot opens it again before it reads the page; a page without a web address is not kept
     chrome.calls.clear()
     chrome.history = {"currentIndex": 0, "entries": [{"url": hostchrome.BLANK}]}
@@ -2390,21 +2585,28 @@ def test_the_tab_shows_blank_between_operations_and_the_next_operation_opens_its
         chrome.history = odd
         operate(home, user_home, "host.browser.snapshot", {})
         assert hostchrome.KEPT == {}
-    # a `BLANK` that does not open: the tab is closed and its address forgotten
+    # a `BLANK` that does not open: the tab is closed; its address stays, and the next operation opens it again in a
+    # new tab (Review 2 of #1044 at a349734, defect 3)
     chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/z"}]}
     chrome.blanked = {"frameId": "F", "errorText": "net::ERR_ABORTED"}
     chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
     assert _sent(chrome, "Target.closeTarget") == [{"targetId": "T1"}]
-    assert hostchrome.KEPT == {}
+    assert {str(home.path): "https://example.com/z"} == hostchrome.KEPT
     assert not (home.path / hostchrome.TAB_FILE).exists()
+    assert hostchrome.reopening(home, "host.browser.snapshot") == "https://example.com/z"
     # one that does not load within `END_SECONDS`: closed as well
     chrome.blanked, chrome.blank_loads = {"frameId": "F"}, False
+    chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
+    assert _navigated(chrome)[0] == "https://example.com/z"  # in the new tab
     chrome.calls.clear()
     operate(home, user_home, "host.browser.snapshot", {})
     assert len(_sent(chrome, "Target.closeTarget")) == 1
     assert not (home.path / hostchrome.TAB_FILE).exists()
+    # off or the operation's time forgets it
+    assert refused(home, user_home, "host.browser.snapshot", {}, watch=Watch(after=1)) == "off"
+    assert hostchrome.KEPT == {}
 
 
 def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
@@ -2419,7 +2621,8 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     request = fresh(type="host.browser.click")
     assert "requests again" not in hostbridge.describe(request, {"target": "e1"}, home)  # no tab yet
     assert operate(home, user_home, "host.browser.snapshot", {})["snapshot"] == chrome.snapshot["text"]
-    assert {"T1": hostchrome.Read(chrome.snapshot["text"], {"e1": "P1"}, True, "PAGE1")} == hostchrome.SEEN
+    seen = hostchrome.Read(chrome.snapshot["text"], {"e1": "P1"}, True, "PAGE1")
+    assert {str(home.path): seen} == hostchrome.SEEN
     shown = hostbridge.describe(request, {"target": "e1"}, home)
     assert "First it requests again the page the last operation showed: https://example.com/x" in shown
     navigate = fresh(type="host.browser.navigate")
@@ -2454,9 +2657,11 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     ]
     for op_type, params in reading:
         assert operate(home, user_home, op_type, params)["ok"] is True
-    # a closed tab forgets what was seen
+    # a tab closed at the end of an operation keeps what was seen; off forgets it
     chrome.blanked = {"frameId": "F", "errorText": "net::ERR_ABORTED"}
     operate(home, user_home, "host.browser.snapshot", {})
+    assert str(home.path) in hostchrome.SEEN
+    assert refused(home, user_home, "host.browser.snapshot", {}, watch=Watch(after=1)) == "off"
     assert hostchrome.SEEN == {}
 
 
@@ -2858,12 +3063,17 @@ def test_a_document_the_browser_fetched_from_this_computer_is_never_shown(
     assert hostchrome.Browser.exempt(cast(Any, SimpleNamespace(resolved={})), "http://[::1") is False
     # Review 2 of #1044 at aab3c99, defect 3: from an address space other than `Public` although the system resolved
     # only public addresses (this computer's own address in its network): failed at its response, the tab closed
-    for space, name in (("Local", "lan.test"), ("Private", "lan6.test"), ("Unknown", "lan.test")):
+    for space, name in (("Local", "lan.test"), ("Private", "lan6.test")):
         chrome.calls.clear()
         chrome.network = fetched("N5", f"http://{name}/", space)
         assert refused(home, user_home, "host.browser.navigate", {"url": f"http://{name}/"}) == "failed", space
         assert {"requestId": "F-N5", "errorReason": "BlockedByClient"} in _sent(chrome, "Fetch.failRequest")
         assert not (home.path / hostchrome.TAB_FILE).exists()
+    # `Unknown` - a response through a proxy (Review 2 of #1044 at a349734, defect 4) - is no finding here
+    chrome.calls.clear()
+    chrome.network = fetched("N6", "http://lan.test/", "Unknown")
+    assert operate(home, user_home, "host.browser.navigate", {"url": "http://lan.test/"})["ok"] is True
+    assert [call["requestId"] for call in _sent(chrome, "Fetch.fulfillRequest")] == ["F-N6"]
 
 
 def test_which_documents_came_from_elsewhere_than_their_name_resolved_to(chrome: FakeChrome) -> None:
@@ -3353,3 +3563,95 @@ def test_navigate_waits_for_the_tabs_own_load_not_a_frames_in_the_real_chrome(
     button. Now only the tab's own session's load counts."""
     page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/late-load")})
     assert '- button "Late"' in page["snapshot"], page["snapshot"]
+
+
+def test_a_sandboxed_srcdoc_frame_reaches_nothing_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 2 of #1044 at a349734, defect 1, in real headless Chromium: a sandboxed `srcdoc` frame, which Chromium
+    starts in a process of its own without waiting for the bridge, reads the owner's local service and sends a request
+    kept alive and a beacon to a server whose redirect leads there. At a349734 its first requests were paused by
+    nothing and its script ran without `REFUSE_JS`: the service was reached. Now its requests are seen through the
+    browser's own session and every one of them is failed: 20 navigations, nothing reaches the service or the slow
+    server."""
+    port4, _ = service
+    _Pages.slow.clear()
+    sandboxed = real_chrome.replace("/start", f"/sandboxed?svc={port4}")
+    for _ in range(20):
+        assert operate(home, user_home, "host.browser.navigate", {"url": sandboxed, "snapshot": False})["ok"] is True
+    time.sleep(SLOW_SECONDS + 2.0)
+    assert (_Service.hits, _Pages.slow) == ([], [])
+
+
+@pytest.mark.parametrize("button", ["Open", "Write"])
+def test_a_window_the_tab_opens_sends_nothing_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int], button: str
+) -> None:
+    """Review 2 of #1044 at a349734, defect 2, in real headless Chromium: a clicked handler opens a window - with
+    `window.open`, or `document.open` with three arguments - and sends a request kept alive from that window's own
+    `fetch`, a document without `REFUSE_JS` (the browser attributes the request to the tab's own frame). At a349734 it
+    reached the slow server and its redirect the owner's local service, the click answered `ok`. Now both answer
+    `null` in the tab: no window, no request."""
+    port4, _ = service
+    _Pages.slow.clear()
+    opening = real_chrome.replace("/start", f"/opening?svc={port4}")
+    page = operate(home, user_home, "host.browser.navigate", {"url": opening})
+    operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], f'- button "{button}"')})
+    time.sleep(SLOW_SECONDS + 2.0)
+    assert (_Service.hits, _Pages.slow) == ([], [])
+    nulls = "[window.open('about:blank') === null, document.open('about:blank', 'x', '') === null]"
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": nulls})["value"] == "[true, true]"
+
+
+def test_a_page_with_requests_in_flight_keeps_working_across_operations_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 2 of #1044 at a349734, defect 3, in real headless Chromium: an ordinary page whose `fetch` and
+    `XMLHttpRequest` answer 1.5 s after its load, with a long poll. At a349734 the end of the operation waited for every
+    request (Chromium reports nothing of those cancelled with the page), closed the tab and forgot its address: the next
+    snapshot was empty. Now only a `fetch` is waited for, and a tab closed because one did not end keeps its address and
+    what the session saw: the next snapshot and click work on the page, opened again."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/late-requests")})
+    assert page["title"] == "late requests"
+    again = operate(home, user_home, "host.browser.snapshot", {})
+    assert again["title"] == "late requests", again
+    assert again["snapshot"] == page["snapshot"]
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(again["snapshot"], '- button "Keep"')})
+    assert clicked["ok"] is True, clicked
+    time.sleep(0.5)
+    assert _Pages.chosen == ["/act?what=keep"]
+
+
+def test_a_page_through_a_proxy_opens_in_the_real_chrome(home: Home, user_home: Path, proxied_chrome: str) -> None:
+    """Review 2 of #1044 at a349734, defect 4, in real headless Chromium behind a forward proxy: the browser reports the
+    address space `Unknown` for a response through a proxy. At a349734 that counted as a mismatch for a name the system
+    resolves to public addresses only: every public page failed. Now only the loopback and a local network count; the
+    response's own address is the proxy's."""
+    found = operate(home, user_home, "host.browser.navigate", {"url": proxied_chrome})
+    assert (found["ok"], found["title"]) == (True, "Start"), found
+    assert "public.test" in _Proxy.hosts
+
+
+def test_the_pages_assignments_in_strict_mode_work_and_the_refusals_hold_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 2 of #1044 at a349734, defect 5, in real headless Chromium: at a349734 the replacements of `REFUSE_JS`
+    were read-only, so a page that assigns its own `fetch`, `WebSocket`, `sendBeacon` or `open` in strict mode threw.
+    Now they are writable (and still not configurable): the assignments work, and a request kept alive through the
+    page's own `fetch` - which can only call the bridge's - is refused all the same."""
+    port4, _ = service
+    _Pages.slow.clear()
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    slow = json.dumps(real_chrome.replace("/start", f"/slow-redirect?svc={port4}"))
+    assigning = (
+        "(() => { 'use strict'; const before = window.fetch;"
+        " window.fetch = function (input, init) { return before(input, init); };"
+        " window.WebSocket = window.WebSocket; window.open = window.open; navigator.sendBeacon = navigator.sendBeacon;"
+        f" window.fetch({slow}, {{keepalive: true, mode: 'no-cors'}}).catch(() => 0);"
+        " return [Object.getOwnPropertyDescriptor(window, 'fetch').configurable, navigator.sendBeacon('/x', 'x')]; })()"
+    )
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": assigning, "snapshot": False})
+    assert (found["ok"], found.get("value")) == (True, "[false, false]"), found
+    time.sleep(1.0)
+    assert _Pages.slow == []

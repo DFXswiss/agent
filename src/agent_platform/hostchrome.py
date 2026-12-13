@@ -25,7 +25,10 @@ response, to notice a WebSocket, to follow the tab's requests and navigations an
 headers, which the bridge reads past and keeps nothing of), `Fetch` and `IO` also to read and fulfill the tab's
 documents with `NO_WORKERS` and `NO_CAPTURE` (the body passes through, nothing is kept), `ServiceWorker` for the
 registrations an operation made, `Browser` only to cancel a download of the tab - never a call that reads cookies,
-storage or other data, and never the password store.
+storage or other data, and never the password store. While an operation runs the browser hands every one of its
+requests to the bridge at its start (`BROWSER_PATTERNS`, defect 1 of Review 2 at a349734): one of a frame that is not
+the tab's - the owner's other tabs - goes on at once, untouched, and nothing of it is kept (it may wait for the bridge's
+next look, a fraction of a second).
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -36,22 +39,27 @@ while an operation runs every request of the tab is paused (`PATTERNS`) and cont
 computer (`Browser.reaches_here`: the endpoint's port, a host of this computer, or a name that resolves - as the
 browser resolves it, through the system - to an address of this computer or not at all are failed with
 `Fetch.failRequest`), so a redirect, a `location` set by `evaluate`, a `fetch`, a frame or a DNS name of this computer
-cannot reach it. A name the browser resolves otherwise than the system is caught at the document's response, before it
-runs (`Browser.elsewhere`, from the address space the browser reports in `Network.responseReceivedExtraInfo`, which
-comes before the pause; Review 2 at aab3c99, defect 3): a document from the loopback (`Loopback`), or from any other
-space than `Public` while every address the system resolved for its host is public - such as this computer's own
-address in its network -, is failed, the operation ends and the tab is closed (`violation`); such a request reached
-the service once. A response of any other kind that arrives from an address of this computer all the same
-(`Network.responseReceived`'s `remoteIPAddress`, after the response) ends the operation and closes the tab as well -
-a document from an own address that is public itself, or of a host the system resolved to a private address, is caught
-only so, after the browser received it. A
+cannot reach it. A name the browser resolves otherwise than the system is caught at the response, before the page gets
+it - every response of the tab is paused (`Browser.elsewhere`, from the address space the browser reports in
+`Network.responseReceivedExtraInfo`, which comes before the pause; Review 2 at aab3c99, defect 3): one from the loopback
+(`Loopback`), or from a local network (`Local`, `Private`) while every address the system resolved for its host is
+public - such as this computer's own address in its network -, is failed, the operation ends and the tab is closed
+(`violation`); such a request reached the service once. Behind a proxy the browser reports the space `Unknown` and
+connected to the proxy, not the host: this check does not apply there (Review 2 at a349734, defect 4). A response that
+arrives from an address of this computer all the same (`Network.responseReceived`'s `remoteIPAddress`, after the
+response; behind a proxy the proxy's, so a proxy on this computer ends every operation) ends the operation and closes
+the tab as well - a response from an own address that is public itself, or of a host the system resolved to a private
+address, is caught only so, after the browser received it. A
 tab found at such an address before an operation is closed (`tab`, after its requests are paused). `evaluate` runs
 without a user gesture. The connections to the endpoint never use a proxy (`trust_env=False`, `proxy=None`, defect 3).
 
-**No WebSocket, no request that outlives its page (Review 2 of #1044 at aab3c99, defects 1 and 2).** The protocol names
-no address a WebSocket connected to and `Fetch` does not pause it, so the tab opens none: every document of the tab
-and its frames gets `REFUSE_JS` before its own script, in its own world and fixed so the page can neither change nor
-remove it - `WebSocket`, `WebSocketStream` and `WebTransport` throw -, every document is fulfilled with a policy that
+**No WebSocket, no request that outlives its page (Review 2 of #1044 at aab3c99, defects 1 and 2; at a349734, defects 1
+to 6).** The protocol names no address a WebSocket connected to and `Fetch` does not pause it, so the tab opens none:
+every document of the tab and its frames gets `REFUSE_JS` before its own script, in its own world, not configurable
+(the page can neither redefine nor remove a replacement) but writable (a page's own assignment in strict mode works;
+its replacement can only call the bridge's, never the browser's native function) - `WebSocket`, `WebSocketStream` and
+`WebTransport` throw, `window.open` and `document.open(url, name, features)` open nothing and answer `null` -, every
+document is fulfilled with a policy that
 lets its connections go to web addresses only (`NO_SOCKETS`, in `POLICY`; frames without a response of their own
 inherit it), so the browser refuses a WebSocket before it connects also where `REFUSE_JS` did not run, and a WebSocket
 that appears all the same ends the operation and closes the tab (`network`). A page that needs a WebSocket cannot be
@@ -59,13 +67,27 @@ driven in the bridge's tab. A request the browser keeps alive beyond its page wo
 let go, unchecked: `REFUSE_JS` rejects a `fetch` whose
 request is `keepalive` (read with the browser's own getter), makes `navigator.sendBeacon` send nothing and
 `fetchLater` throw; a beacon, a hyperlink's `ping` and a policy's report that come all the same, a prefetch and a
-request of the type `Other` (the page's icon among them, which the browser neither cancels with the page nor reports
-as ended) are failed at their request (`REFUSED_TYPES`); a document's own report endpoints are dropped
-(`DROPPED_HEADERS`). And the end of an
-operation waits until every request the bridge let through was answered or ended (`continued`, `_settle`), failing
-every new one; one still open after `END_SECONDS` closes the tab. The residual: a request kept alive from a document
-`REFUSE_JS` did not reach that is still open when the tab is closed, or whose frame of another site was gone before it
-was answered, is no longer watched once the bridge let go - its redirect is then followed without the bridge's checks.
+request of the type `Other` (the page's icon among them, which the browser neither cancels with the page nor reports as
+ended, and a `<link rel=preload as=fetch>`, which Chromium 160 pauses as `Other`) are failed at their request
+(`REFUSED_TYPES`; an `<audio src>` sent no request in headless Chromium 160 - a media request would be a subresource
+like any other); the endpoints of the
+browser's own reports (`NEL`, `Report-To`, `Reporting-Endpoints`) are dropped from every response, a document's
+(`DROPPED_HEADERS`) and a subresource's (`REPORTS`, `Browser.answer`). A frame the browser starts in a process of its
+own without waiting for the bridge (a sandboxed `srcdoc` frame) runs before its own session's checks and `REFUSE_JS`
+stand: its requests are seen through the browser's own session (`BROWSER_PATTERNS`) and every one of them is failed
+(`unguarded`; also before the bridge saw that frame attach - a request of the tab's frames the browser's session
+pauses without a session of the tab having paused it first is failed, `checked`) - such a frame shows, but reaches
+nothing; the same holds for the requests the browser attributes to a
+window the tab opened, which gets `REFUSE_JS` and is closed (`opened`). And the
+end of an operation waits until every `fetch` the bridge let through was answered (its response) or ended (`continued`,
+`_settle`), also one of a window or frame gone meanwhile, failing every new request; an image, a script, an
+`XMLHttpRequest` or another subresource ends with its document and is not waited for (Chromium reports nothing of a
+request cancelled with its page). A `fetch` still open after `END_SECONDS` - an ordinary page's late answer or long
+poll as well - closes the tab; its address and what the session saw stay, and the next operation opens the page again
+in a new tab under every check. The residual: a request kept alive from a document `REFUSE_JS` did not reach - for
+example a window opened by a document without it, whose `fetch` the browser attributes to the tab's own frame -, still
+open when the tab is closed, is no longer watched once the bridge let go: its redirect is then followed without the
+bridge's checks.
 
 **No window of its own (pass 5 at 0f275f9, defect F).** A popup is a page of its own, outside the tab's paused requests,
 its policy and its freeze. So the tab opens none that runs: while an operation runs every new page of the browser is
@@ -83,12 +105,14 @@ document request of the tab and its frames is failed, the page's peer connection
 the tab is sent to `BLANK` (no script, `NO_WORKERS`), then frozen (`Page.setWebLifecycleState`, which holds after the
 connection ends) and its loading stopped, and the bridge waits until every navigation it let through was answered
 under its checks or ended; a tab it cannot show settled within `END_SECONDS`, or that does not open `BLANK`, is
-closed. The next operation that is no `navigate` first opens the kept address again (`operate`, as `navigate`, under
-every check; the owner's question names that address, `reopening`) and takes its snapshot again. A `click` or `type`
-then goes on only when the whole page is the one the session saw (`Operation.allowed`, `SEEN`; Review 1 passes 10 to
-12 at 1c9bab3, 9017e52 and 7933110, defects J, K and L): both snapshots whole (not cut at `MAX_SNAPSHOT`, no value
-cut) and of the same text, the same fingerprint of the whole page (SHA-256 of `document.documentElement.outerHTML` and
-every form control's value and checked state, in document order), and the target's element has the fingerprint
+closed - its kept address and what the session saw stay (by the bridge's state directory), only off and an operation
+stopped by its time forget them. The next operation that is no `navigate` first opens the kept address again
+(`operate`, as `navigate`, under every check; the owner's question names that address, `reopening`) and takes its
+snapshot again. A `click` or `type` then goes on only when the whole page is the one the session saw
+(`Operation.allowed`, `SEEN`; Review 1 passes 10 to 12 at 1c9bab3, 9017e52 and 7933110, defects J, K and L): both
+snapshots whole (not cut at `MAX_SNAPSHOT`, no value cut) and of the same text, the same fingerprint of the whole
+page (SHA-256 of `document.documentElement.outerHTML` and every form control's value and checked state, in document
+order), and the target's element has the fingerprint
 (`PRINT_JS`: SHA-256 of its index path, value and whole `outerHTML`) the session saw behind that ref, or for a
 selector one of the fingerprints of that snapshot's refs; else - any difference of the page between its loads (the
 order of a list, a hidden field of a form, data of a list item, a token that changes with every load), text typed
@@ -492,11 +516,18 @@ EXEMPT: frozenset[tuple[str, int]] = frozenset()
 server of their test pages here)."""
 PATTERNS = [
     {"urlPattern": "*", "requestStage": "Request"},
-    {"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"},
+    {"urlPattern": "*", "requestStage": "Response"},
 ]
 """Every request of the bridge's tab (and of its frames) is paused while an operation runs and continued only when it
-does not reach this computer (`Browser.reaches_here`); every document it loads is paused once more at its response,
-which the bridge fulfills with `NO_WORKERS` added (`Browser.response`)."""
+does not reach this computer (`Browser.reaches_here`); every response is paused once more: a document's, which the
+bridge fulfills with `POLICY` added, and any other's, which goes on without the browser's report endpoints
+(`Browser.response`)."""
+BROWSER_PATTERNS = [{"urlPattern": "*", "requestStage": "Request"}]
+"""Every request of the whole browser, paused at its request while an operation runs (`Fetch.enable` of the browser's
+own session; Review 2 of #1044 at a349734, defect 1): a frame the browser starts in a process of its own without waiting
+for the bridge (a sandboxed `srcdoc` frame) runs before its own session's checks stand - its requests are seen here. A
+request of a frame of the bridge's tab is judged (`Browser.paused`), every other one - the owner's - goes on at once,
+untouched and unkept."""
 NO_WORKERS = "worker-src 'none'"
 """The policy every document of the bridge's tab gets (Review 1 pass 4 of #1044 at ee5bd9b, defects C and D): no
 dedicated, shared or service worker can start from it - the browser refuses their scripts (also a `blob:` one) and
@@ -527,6 +558,9 @@ DROPPED_HEADERS = (
     "reporting-endpoints",
     "nel",
 )
+REPORTS = ("report-to", "reporting-endpoints", "nel")
+"""The headers that name endpoints of the browser's own reports, dropped from every response of the tab - a document's
+(`DROPPED_HEADERS`) and a subresource's (`Browser.answer`)."""
 """Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`), the document's own
 permissions policy, which `NO_CAPTURE` replaces (a malformed one would void the whole combined header), and the
 endpoints of the browser's own reports, which the browser sends apart from the tab, after the operation and unpaused
@@ -570,7 +604,7 @@ REFUSE_JS = r"""(() => {
   const alive = Made && Object.getOwnPropertyDescriptor(Made.prototype, 'keepalive');
   const refused = (what) => new TypeError(what + ' is refused in the bridge\'s tab');
   const fix = (owner, name, value) => { if (!owner || !(name in owner)) return;
-    try { Object.defineProperty(owner, name, {value: value, writable: false, configurable: false}); }
+    try { Object.defineProperty(owner, name, {value: value, writable: true, configurable: false}); }
     catch (error) {} };
   if (typeof Native === 'function' && alive && typeof alive.get === 'function') {
     fix(window, 'fetch', function fetch(input, init) {
@@ -581,15 +615,24 @@ REFUSE_JS = r"""(() => {
     });
   }
   fix(window.Navigator && Navigator.prototype, 'sendBeacon', function sendBeacon() { return false; });
+  fix(window, 'open', function open() { return null; });
+  const write = window.Document && Document.prototype.open;
+  if (typeof write === 'function')  // `document.open(url, name, features)` opens a window as `window.open` does
+    fix(Document.prototype, 'open', function open(...args) {
+      return args.length > 2 ? null : apply(write, this, args); });
   for (const name of ['fetchLater', 'WebSocket', 'WebSocketStream', 'WebTransport'])
     fix(window, name, function () { throw refused(name); });
 })()"""
 """Run in every document of the tab and its frames before its own script (`Page.addScriptToEvaluateOnNewDocument`, the
-page's own world; Review 2 of #1044 at aab3c99, defects 1 and 2), fixed so the page can neither change nor remove it:
-a `fetch` whose request is `keepalive` is rejected, `navigator.sendBeacon` sends nothing (`false`), and `fetchLater`,
-`WebSocket`, `WebSocketStream` and `WebTransport` throw - a request kept alive beyond its page outlives the operation,
-and a WebSocket is paused by no check. The request's `keepalive` is read with the browser's own getter, kept before
-the page runs."""
+page's own world; Review 2 of #1044 at aab3c99, defects 1 and 2, and at a349734, defects 2 and 5): a `fetch` whose
+request is `keepalive` is rejected, `navigator.sendBeacon` sends nothing (`false`), `window.open` and
+`document.open(url, name, features)` open nothing and answer `null` (a window of the page would be a document without
+this script, which the page could still script: the browser attributes such a window's `fetch` to the tab's frame),
+and `fetchLater`, `WebSocket`, `WebSocketStream` and `WebTransport` throw - a request kept alive beyond its page
+outlives the operation, and a WebSocket is paused by no check. Each replacement is not configurable (the page can
+neither redefine nor remove it) but writable (a page that assigns its own `fetch` in strict mode does not break); a
+page's own replacement can only call the bridge's, never the browser's native function, which the page never sees.
+The request's `keepalive` is read with the browser's own getter, kept before the page runs."""
 NO_SOCKETS = "connect-src http: https: data: blob:"
 """The policy that keeps every WebSocket of the tab from connecting (Review 2 of #1044 at aab3c99, defect 2): a page's
 connections may go to web addresses only - `http:` and `https:` match no `ws:` or `wss:` address -, so the browser
@@ -607,6 +650,15 @@ NETWORK = (
     "Network.loadingFailed",
 )
 """The `Network` events the bridge reads (`Browser.network`)."""
+LOCAL_SPACES = ("Local", "Private")
+"""The address spaces of a local network the browser reports for a response (`Private` in Chromium before 138)."""
+KEEPALIVE = ("Fetch",)
+"""The type `Network` reports for the requests the end of an operation waits for (`Browser.continued`): `fetch`, the
+only one the browser can keep alive beyond its page besides those it fails (`REFUSED_TYPES`). A subresource and an
+`XMLHttpRequest` end with their document (Review 2 of #1044 at a349734, defect 3)."""
+UNREPORTED = ("Fetch", "XHR")
+"""The paused types of a request `Network` has not reported yet that are waited for all the same (a `fetch` is paused
+as `XHR`): Chromium 160 reports each request before it pauses it, so this is a backstop."""
 REFUSED_TYPES = ("Ping", "CSPViolationReport", "Prefetch", "Other")
 """Requests of the tab the browser carries on beyond their page - a beacon, a hyperlink's `ping`, a policy's report, a
 prefetch, and a request of the type `Other` (the page's icon among them, which Chromium 160 neither cancels with the
@@ -689,13 +741,7 @@ class Browser:
         self.own: str | None = None
         """The protocol session of the bridge's tab (`_attach`): only its own page events end a `navigate` or the
         end of an operation (`events`; Review 2 of #1044 at aab3c99, defect 4)."""
-        self.types: dict[str, str] = {}
-        """The type `Network.requestWillBeSent` reported per request, before the browser pauses it (a prefetch is
-        paused as `Fetch` but reported as `Other`): judged with the paused type (`paused`, `REFUSED_TYPES`)."""
-        self.continued: dict[str, Any] = {}
-        """The requests other than documents the bridge let through and that were not yet answered (their final
-        response, `Network.responseReceived`) or ended (`Network` request ID: the session they came from): the end of an
-        operation waits for them (`_settle`; Review 2 of #1044 at aab3c99, defect 1)."""
+        self.requests()
         self.port = urlsplit(url).port or 0
         self.stack = contextlib.ExitStack()
         try:
@@ -704,6 +750,27 @@ class Browser:
             )
         except (OSError, WebSocketException, TimeoutError):
             raise Unavailable("no_browser") from None
+
+    def requests(self) -> None:
+        """What the bridge keeps of the requests of one operation (Review 2 of #1044 at aab3c99, defect 1, and at
+        a349734, defects 1 to 3)."""
+        self.types: dict[str, str] = {}
+        """The type `Network.requestWillBeSent` reported per request, before the browser pauses it (a prefetch is
+        paused as `Fetch` but reported as `Other`): judged with the paused type (`paused`, `REFUSED_TYPES`)."""
+        self.continued: dict[str, Any] = {}
+        """The requests made with `fetch` (the only kind besides those `REFUSED_TYPES` fails that the browser can keep
+        alive beyond its page) the bridge let through and that were not yet answered (their response) or ended
+        (`Network` request ID: the session they came from - also of a window or frame that is gone meanwhile): the end
+        of an operation waits for them (`_settle`). An image, a script, an `XMLHttpRequest` or another subresource ends
+        with its document."""
+        self.checked: set[str] = set()
+        """The requests a session of the tab or of one of its frames paused (`Network` request IDs): the browser's own
+        session pauses each of them after that one; a request of the tab's frames it pauses without that comes from a
+        frame whose own session's checks do not stand (yet) - failed (`paused`)."""
+        self.unguarded: set[str] = set()
+        """Frames the browser started in a process of their own without waiting for the bridge (`child`: a sandboxed
+        `srcdoc` frame) and windows the tab opened (`opened`): their documents ran without `REFUSE_JS`, so every request
+        of them is failed (`paused`, seen through `BROWSER_PATTERNS`)."""
 
     def close(self) -> None:
         with contextlib.suppress(Exception):
@@ -754,28 +821,36 @@ class Browser:
         return self.answered
 
     def response(self, params: Mapping[str, Any], session: Any) -> None:
-        """A document of the tab paused at its response (`PATTERNS`): a redirect or a failed load goes on as it is (the
-        next request is paused again); otherwise the bridge asks for its body to fulfill it with `NO_WORKERS`
-        (`fulfill`)."""
+        """A request of the tab paused at its response (`PATTERNS`): one from another address than its name resolved to
+        is failed (`elsewhere`); a redirect or a failed load goes on as it is (the next request is paused again); a
+        subresource goes on without the browser's report endpoints (`answer`); for a document the bridge asks for its
+        body to fulfill it with `POLICY` (`fulfill`)."""
         code = params.get("responseStatusCode")
         request = params.get("requestId")
         raw = params.get("request")
         url = str(raw.get("url")) if isinstance(raw, dict) else ""
-        self.pending.discard(str(params.get("networkId")))
+        network = str(params.get("networkId"))
+        document = params.get("resourceType") == "Document"
+        self.pending.discard(network)
         if self.closing:  # the operation is over: no document commits any more (`_settle`)
             self.send("Fetch.failRequest", {"requestId": request, "errorReason": "Aborted"}, session)
             return
-        if self.elsewhere(self.spaces.get(str(params.get("networkId"))), url):
+        if self.elsewhere(self.spaces.get(network), url):
             # a name the browser resolved to this computer although the system did not: never shown, tab closed
             self.violation = url[:MAX_URL]
             self.send("Fetch.failRequest", {"requestId": request, "errorReason": "BlockedByClient"}, session)
             return
         if not isinstance(code, int) or 300 <= code < 400:
             self.send("Fetch.continueRequest", {"requestId": request}, session)
-            self.pending.add(str(params.get("networkId")))  # a redirect: the navigation goes on
+            if document:
+                self.pending.add(network)  # a redirect: the navigation goes on
             return
         raw = params.get("responseHeaders")
         headers = raw if isinstance(raw, list) else []
+        if not document:
+            self.continued.pop(network, None)  # answered: it follows no redirect any more
+            self.answer(str(request), code, headers, session)
+            return
         document = Body(str(request), code, headers, session if isinstance(session, str) else None)
         if _length(headers) > MAX_DOCUMENT or _download(headers):  # too large by its own word, or a download
             self.drop(document)
@@ -818,6 +893,21 @@ class Browser:
         asked = self.send("IO.read", {"handle": document.stream, "size": CHUNK}, document.session)
         self.bodies[asked] = document
 
+    def answer(self, request: str, code: int, headers: list[Any], session: Any) -> None:
+        """A subresource's response goes on as it is, without the endpoints of the browser's own reports (`REPORTS`:
+        a `NEL` or `Report-To` of any response would have the browser send reports later, apart from the tab; Review 2
+        of #1044 at a349734, defect 6)."""
+        kept = [
+            header
+            for header in headers
+            if not (isinstance(header, dict) and str(header.get("name", "")).lower() in REPORTS)
+        ]
+        if len(kept) == len(headers):
+            self.send("Fetch.continueRequest", {"requestId": request}, session)
+            return
+        answered = {"requestId": request, "responseCode": code, "responseHeaders": kept}
+        self.send("Fetch.continueResponse", answered, session)
+
     def drop(self, document: Body) -> None:
         """Fail a document whose body the bridge does not show (too large, or not readable), and close its stream."""
         if document.stream:
@@ -847,7 +937,10 @@ class Browser:
         """A frame of the tab in a process of its own, or a worker, attached paused (`CHILD`): a frame gets the tab's
         checks - its requests paused, its responses watched, its own frames attached the same way - before it runs; a
         dedicated worker its requests paused; a shared or service worker (none of the tab can start, `NO_WORKERS`: one
-        the tab merely connects to is the owner's) is let go of untouched. Each runs on afterwards."""
+        the tab merely connects to is the owner's) is let go of untouched. Each runs on afterwards. A frame the browser
+        started without waiting for the bridge (a sandboxed `srcdoc` frame: `waitingForDebugger` false) ran before these
+        checks and `REFUSE_JS` stood: it is `unguarded`, and every request of it is failed (Review 2 of #1044 at
+        a349734, defect 1)."""
         raw = params.get("targetInfo")
         info: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
         session = params.get("sessionId")
@@ -857,6 +950,8 @@ class Browser:
         if info.get("type") == "iframe":
             self.family.add(str(info.get("targetId")))
             self.frames.add(str(info.get("targetId")))
+            if params.get("waitingForDebugger") is not True:
+                self.unguarded.add(str(info.get("targetId")))
             self.origins.add(_origin(str(info.get("url"))))
             if isinstance(session, str):
                 self.sessions.append(session)
@@ -872,14 +967,20 @@ class Browser:
     def opened(self, params: Mapping[str, Any]) -> None:
         """A page of the browser attached by `POPUPS` (Review 1 pass 5 of #1044 at 0f275f9, defect F): one the bridge's
         tab or one of its frames opened (`openerId`, which the browser names also for `noopener`) is closed while it
-        waits, before its first request; the bridge's own tab is left as it is; every other page - the owner's - is
-        let go of untouched (run on, detached)."""
+        waits, before its first request, with `REFUSE_JS` run in it first and every request the browser attributes to
+        it failed meanwhile (`unguarded`; Review 2 of #1044 at a349734, defect 2: `window.open` answers `null` in the
+        tab, and a `fetch` of such a window called by the tab's script is attributed to the tab's own frame - checked
+        and waited for as the tab's); the bridge's own tab is left as it is; every other
+        page - the owner's - is let go of untouched (run on, detached): the bridge runs nothing in the owner's pages."""
         raw = params.get("targetInfo")
         info: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
         target, session = str(info.get("targetId")), params.get("sessionId")
         if info.get("openerId") in self.family and target not in self.family:
             self.origins.add(_origin(str(info.get("url"))))
             self.closed = [*self.closed[-99:], target]
+            self.frames.add(target)
+            self.unguarded.add(target)
+            self.send("Runtime.evaluate", {"expression": REFUSE_JS}, session)
             self.send("Target.closeTarget", {"targetId": target})
             return
         if target in self.family:
@@ -936,12 +1037,13 @@ class Browser:
         return not addresses or any(local_address(a) and (a, port) not in EXEMPT for a in addresses)
 
     def elsewhere(self, space: str | None, url: str) -> bool:
-        """A document came from another address than the system resolved its name to (Review 2 of #1044 at aab3c99,
-        defect 3): the browser connected to this computer (`Loopback`), or to an address space other than `Public`
+        """A response came from another address than the system resolved its name to (Review 2 of #1044 at aab3c99,
+        defect 3): the browser connected to this computer (`Loopback`), or to a local network (`Local`, `Private`)
         although every address the system resolved for its host is public (such as this computer's own address in
-        its network) - unless the address and port are `EXEMPT`. No space reported: nothing to judge here (the
-        response's own address is judged when it arrives, `network`)."""
-        if space is None or space == "Public" or self.exempt(url):
+        its network) - unless the address and port are `EXEMPT`. No space reported, `Public` or `Unknown` - the space
+        of a response through a proxy (Review 2 at a349734, defect 4) -: nothing to judge here (the response's own
+        address is judged when it arrives, `network`; behind a proxy that is the proxy's)."""
+        if space not in ("Loopback", *LOCAL_SPACES) or self.exempt(url):
             return False
         if space == "Loopback":
             return True
@@ -1031,26 +1133,36 @@ class Browser:
             self.download(params)
         elif method == "Page.frameAttached":
             self.frames.add(str(params.get("frameId")))
-        elif method == "Target.detachedFromTarget":  # a frame gone: its requests are no longer reported
-            gone = params.get("sessionId")
-            self.continued = {key: kept for key, kept in self.continued.items() if kept != gone}
         elif session == self.own:  # a frame's load is no load of the tab (defect 4)
             self.events.append(method)
             del self.events[1000:]  # the first 1000 names are kept
 
     def paused(self, params: Mapping[str, Any], session: Any) -> None:
-        """A paused request of the tab or a frame: at its response a document (`response`); else failed when it
-        reaches this computer (`reaches_here`), is kept alive beyond its page (`REFUSED_TYPES`) or comes after the end
-        of the operation (`closing`), continued otherwise - and then waited for at the end (`pending`, `continued`)."""
+        """A paused request: one the browser's own session paused (`BROWSER_PATTERNS`) for a frame that is not the
+        tab's - the owner's - goes on at once, untouched. Of the tab, a frame or a window it opened: at its response
+        `response`; else failed when it reaches this computer (`reaches_here`), is kept alive beyond its page
+        (`REFUSED_TYPES`), comes from a document that ran without `REFUSE_JS` (`unguarded`) or one whose own session's
+        checks do not stand - paused by the browser's session only, not by a session of the tab first (`checked`) -,
+        or after the end of the operation (`closing`), continued otherwise - a navigation and a `fetch` then waited for
+        at the end (`pending`, `continued`)."""
+        frame = str(params.get("frameId"))
+        if session is None and frame not in self.frames:
+            self.send("Fetch.continueRequest", {"requestId": params.get("requestId")})
+            return
         raw = params.get("request")
         request: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
         url = str(request.get("url"))
         kind = params.get("resourceType")
+        network = params.get("networkId")
+        reported = self.types.get(str(network))
         document = kind == "Document"
         if document:
             self.origins.add(_origin(url))
             self.last_document = time.monotonic()
-        refused = kind in REFUSED_TYPES or self.types.get(str(params.get("networkId"))) in REFUSED_TYPES
+        if session is not None:
+            self.checked.add(str(network))
+        unchecked = session is None and str(network) not in self.checked  # its frame's own checks do not stand
+        refused = kind in REFUSED_TYPES or reported in REFUSED_TYPES or frame in self.unguarded or unchecked
         if "responseStatusCode" in params or "responseErrorReason" in params:
             self.response(params, session)
         elif self.reaches_here(url) or refused or self.closing:
@@ -1060,11 +1172,10 @@ class Browser:
             )
         else:
             self.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, session)
-            network = params.get("networkId")
             if document:  # a navigation in flight until its response is paused or it ends (`_settle`)
                 self.pending.add(str(network))
-            elif isinstance(network, str):  # any other request: until it is answered or ends (`_settle`)
-                self.continued[network] = session
+            elif isinstance(network, str) and (reported in KEEPALIVE if reported else kind in UNREPORTED):
+                self.continued[network] = session  # until answered or ended (`_settle`)
 
     def download(self, params: Mapping[str, Any]) -> None:
         """A download the browser begins (`Browser.downloadWillBegin`): one of a frame of the bridge's tab is cancelled
@@ -1215,6 +1326,8 @@ def _attach(browser: Browser, target: str) -> str:
     session = str(browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"])
     browser.own = session
     browser.call("Fetch.enable", {"patterns": PATTERNS}, session)
+    # the requests of a frame that runs before its own session's checks stand: seen through the browser's session
+    browser.call("Fetch.enable", {"patterns": BROWSER_PATTERNS})
     browser.call("Network.enable", None, session)
     # the tab's requests never go through a service worker of the site, whose own requests no check of the tab sees
     browser.call("Network.setBypassServiceWorker", {"bypass": True}, session)
@@ -1615,7 +1728,8 @@ def operate(
         session = tab(browser, home)
         target = str(_read_tab(home))
         operation = Operation(browser, session, watch, target)
-        kept, seen = KEPT.pop(target, None), SEEN.pop(target, None)
+        key = str(home.path)
+        kept, seen = KEPT.pop(key, None), SEEN.pop(key, None)
         if kept is not None and op_type != "host.browser.navigate":
             # the tab shows `BLANK` between operations (`_settle`): its page is opened again, under the checks; a
             # `click` or `type` goes on only on an element the session saw (`Operation.allowed`, passes 10 and 11)
@@ -1624,7 +1738,7 @@ def operate(
         result = ACTIONS[op_type](operation, params)
         read = operation.read
         if read is not None and result.get("snapshot") == read.text:  # what the session now saw of the page
-            SEEN[target] = read
+            SEEN[key] = read
         return result
     except ProtocolError:
         raise Unavailable("failed") from None
@@ -1677,11 +1791,14 @@ def _sweep(browser: Browser, session: str) -> None:
 
 
 KEPT: dict[str, str] = {}
-"""The address each bridge tab showed when its last operation ended (by target ID; `_settle`), reopened by the next
-operation that is no `navigate` (`operate`): between operations the tab shows `BLANK`. Only in this process's memory."""
+"""The address the bridge's tab showed when its last operation ended (by the bridge's state directory; `_settle`),
+reopened by the next operation that is no `navigate` (`operate`): between operations the tab shows `BLANK`. Kept also
+when the end of the operation closed the tab because a request did not end in time (`close_tab`): the next operation
+opens it again in a new tab. Only in this process's memory."""
 SEEN: dict[str, Read] = {}
-"""What the session last saw of its tab's page (by target ID): the snapshot the last operation answered of the page it
-left, with the fingerprints of its refs (`Read`), none when it answered none (`operate`). After a reopen a `click` or
+"""What the session last saw of its tab's page (by the bridge's state directory): the snapshot the last operation
+answered of the page it left, with the fingerprints of its refs (`Read`), none when it answered none (`operate`).
+After a reopen a `click` or
 `type` goes on only on an element the session saw (`Operation.allowed`; Review 1 pass 10 of #1044 at 1c9bab3, defect
 J, and pass 11 at 9017e52, defect K)."""
 COVERED = "another element covers the target where it would be clicked: take a new snapshot"
@@ -1702,41 +1819,42 @@ carries the reopened page's snapshot, so the session has read it again."""
 def reopening(home: Home, op_type: str) -> str | None:
     """The address an operation of `op_type` opens again before its action (`operate`), for the owner's question
     (`hostbridge.describe`): the kept address of the bridge's tab, none for `navigate` or without one."""
-    target = _read_tab(home)
-    return None if op_type == "host.browser.navigate" or target is None else KEPT.get(target)
+    return None if op_type == "host.browser.navigate" else KEPT.get(str(home.path))
 
 
-def _keep(browser: Browser, session: str, target: str) -> None:
+def _keep(browser: Browser, session: str, key: str) -> None:
     """Keep the address the tab's main frame shows (its navigation history, no script of the page): a web address
     only."""
-    KEPT.pop(target, None)
+    KEPT.pop(key, None)
     history = browser.call("Page.getNavigationHistory", None, session)
     entries, index = history.get("entries"), history.get("currentIndex")
     if isinstance(entries, list) and isinstance(index, int) and 0 <= index < len(entries):
         entry = entries[index]
         url = str(entry.get("url", "")) if isinstance(entry, dict) else ""
         if URL_RE.fullmatch(url):
-            KEPT[target] = url
+            KEPT[key] = url
 
 
-def _settle(browser: Browser, session: str, target: str) -> bool:
+def _settle(browser: Browser, session: str, key: str) -> bool:
     """The end of an operation (Review 2 of #1044 at 2eb6f0d, defect 1; Review 1 pass 9 at 866ff36, defect I): no
     navigation of the tab or its frames may commit after the bridge lets go, without `NO_WORKERS` and its checks, and no
     code of the page may outlive the operation - a frozen page wakes when the owner shows the tab. From now on every
     document request is failed (`Browser.closing`); the page's peer connections and media are closed
     (`CLOSE_PEERS_JS`); its address is kept (`_keep`) and the tab is sent to `BLANK`, so no page of a site is left in
     it; the tab is frozen and its loading stopped (`Page.stopLoading`); and the bridge waits until every document
-    request it let through was answered at its response (and failed there) or ended, every other request it let
-    through was answered or ended (`continued`: one kept alive beyond its page would follow a redirect after the bridge
-    let go; Review 2 of #1044 at aab3c99, defect 1) - every new request is failed meanwhile -, and no new document
-    request came for `QUIET_SECONDS`. True when the tab was shown settled within `END_SECONDS`; False - the tab is to
-    be closed - otherwise, also when the browser refused or did not answer a step or `BLANK` did not open."""
+    request it let through was answered at its response (and failed there) or ended, every `fetch` it let through was
+    answered or ended (`continued`: one kept alive beyond its page would follow a redirect after the bridge let go;
+    Review 2 of #1044 at aab3c99, defect 1; a subresource or an `XMLHttpRequest` ends with its document, and Chromium
+    reports nothing of a request cancelled with it, Review 2 at a349734, defect 3) - every new request is failed
+    meanwhile -, and no new document request came for `QUIET_SECONDS`. True when the tab was shown settled within
+    `END_SECONDS`; False - the tab is to be closed - otherwise, also when the browser refused or did not answer a step
+    or `BLANK` did not open."""
     browser.closing = True
     try:
         for each in [session, *browser.sessions]:
             with contextlib.suppress(ProtocolError):  # best effort: a frame gone meanwhile has nothing to close
                 browser.call("Runtime.evaluate", {"expression": CLOSE_PEERS_JS}, each)
-        _keep(browser, session, target)
+        _keep(browser, session, key)
         started = time.monotonic()
         until = started + END_SECONDS
         browser.events.clear()
@@ -1767,18 +1885,22 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
     browser that does not answer or a tab already closed leaves nothing more to do. Once the tab is frozen and before
     the connection ends, a backstop: every service worker registration that appeared while the operation ran is
     unregistered, whatever its state (`Browser.appeared`; `NO_WORKERS` lets the tab register none). Before the freeze
-    the tab's navigations are settled (`_settle`); a tab whose navigation cannot be shown stopped or ended is closed."""
+    the tab's navigations are settled (`_settle`); a tab whose navigation or `fetch` cannot be shown stopped or ended
+    is closed - its kept address and what the session saw stay, so the next operation opens the page again in a new tab,
+    under every check (Review 2 of #1044 at a349734, defect 3)."""
     target = _read_tab(home)
+    key = str(home.path)
     browser.watch, browser.violation = None, None
     browser.deadline = time.monotonic() + CLOSE_SECONDS
-    if not tab_too and session is not None and target is not None and not _settle(browser, session, target):
-        tab_too = True  # a navigation that may commit after the bridge let go: the tab is closed instead
+    forget = tab_too
+    if not tab_too and session is not None and target is not None and not _settle(browser, session, key):
+        tab_too = True  # a navigation or `fetch` that may go on after the bridge let go: the tab is closed instead
     if tab_too:
         with contextlib.suppress(OSError):
             (home.path / TAB_FILE).unlink()
-        if target is not None:
-            KEPT.pop(target, None)
-            SEEN.pop(target, None)
+    if forget:
+        KEPT.pop(key, None)
+        SEEN.pop(key, None)
     with contextlib.suppress(Unavailable):
         if target is None:
             return

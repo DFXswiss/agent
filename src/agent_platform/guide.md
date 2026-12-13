@@ -1283,16 +1283,21 @@ operation (or a standing permission of the category `browser`) is your gate. The
 password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
 `HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
 field's value. The tab never reaches this computer: an address of it (also a name that resolves to one, or Chrome's
-own developer port) is refused and its requests are failed while an operation runs; a page whose name Chrome resolved
-otherwise than the system - to this computer, or to an address that is not public while the system found only public
-ones - is refused when it arrives, before it runs, and the operation ends and closes the tab; so does any other answer
-that comes from this computer all the same. The tab opens no WebSocket at all (a site that needs one does not work in
-that tab): Chrome refuses it before it connects. And no request of a page outlives it: a request kept alive beyond the
-page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch, and the page's icon, which Chrome would fetch on
-past the page) is refused, and at the end of an operation the bridge waits
-until every request it let through was answered, else it closes the tab. What stays possible: such a request from a
-page the bridge's refusals did not reach that is still open then is no longer watched. Operations wait for the load of
-the page itself, never only of a frame in it. Between operations the tab shows an empty page of the
+own developer port) is refused and its requests are failed while an operation runs; an answer whose name Chrome
+resolved otherwise than the system - to this computer, or to your local network while the system found only public
+addresses - is refused when it arrives, before the page gets it, and the operation ends and closes the tab; so does any
+other answer that comes from this computer all the same. If your Chrome uses a proxy, Chrome connects to the proxy and
+that first check does not apply; a proxy on this computer itself ends every operation. While an operation runs Chrome
+hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
+them is kept. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
+before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there. And no request of a
+page outlives it: a request kept alive beyond the page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch,
+and the page's icon, which Chrome would fetch on past the page) is refused, the report addresses a site names (`NEL`,
+`Report-To`) are removed, and a frame Chrome starts before the bridge can check it (a sandboxed `srcdoc` frame) shows
+but reaches nothing. At the end of an operation the bridge waits until every `fetch` of the page was answered; if one
+is not - a late answer, a long poll - it closes the tab, keeps the address and opens the page again with the next
+operation. What stays possible: such a request from a page the bridge's refusals did not reach that is still open then
+is no longer watched. Operations wait for the load of the page itself, never only of a frame in it. Between operations the tab shows an empty page of the
 bridge's own - nothing of the site runs there, also when you switch to that tab: at the end of an operation the bridge
 stops every navigation of the tab, closes the page's peer connections and media streams, keeps the page's address in
 its memory and empties the tab (if a navigation cannot be stopped in time it closes the tab instead); the next
