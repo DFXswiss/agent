@@ -18,6 +18,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -90,8 +91,11 @@ class FakeChrome:
         }
         self.guarded: Any = None
         """What the page reads right before a press (`GUARD_JS`); None: the located point, free (`guard`)."""
-        self.blocked: Any = False
-        """Whether the guard of a click stopped an event (`RELEASE_JS`)."""
+        self.blocked: Any = {"blocked": False, "reached": True}
+        """What the guard of a click noted (`RELEASE_JS`): whether it stopped an event, whether a press reached the
+        element; None: the document changed meanwhile."""
+        self.keys: Any = {"down": True, "seen": True, "prevented": False, "submitted": True, "implicit": True}
+        """What the watch of a typed Enter noted (`RELEASE_KEYS_JS`); None: the document changed meanwhile."""
         self.world: Any = {"executionContextId": 7}
         """The answer of `Page.createIsolatedWorld` (the bridge's own world)."""
         self.navigated: Json = {"frameId": "F"}
@@ -255,17 +259,18 @@ class FakeChrome:
         return {"targetId": made}
 
     def evaluate(self, expression: str) -> Json:
-        if expression == hostchrome.PAGE_JS:
-            return {"result": {"value": self.page}}
-        if hostchrome.GUARD in expression and "addEventListener" in expression:  # right before a press
-            return {"result": {"value": self.guard()}}
-        if hostchrome.GUARD in expression:  # the guard's end: whether it stopped an event
-            return {"result": {"value": self.blocked}}
-        if hostchrome.REFS in expression and "walk" in expression:
-            return {"result": {"value": self.snapshot}}
-        if hostchrome.REFS in expression:
-            return {"result": {"value": self.located}}
-        return self.evaluated
+        starting = "addEventListener" in expression
+        answers: list[tuple[bool, Callable[[], Any]]] = [
+            (expression == hostchrome.PAGE_JS, lambda: self.page),
+            (hostchrome.GUARD in expression and starting, self.guard),  # right before a press
+            (hostchrome.GUARD in expression, lambda: self.blocked),  # the guard's end: what it noted
+            (hostchrome.KEYS in expression and starting, lambda: True),  # the watch of a typed Enter
+            (hostchrome.KEYS in expression, lambda: self.keys),
+            (hostchrome.REFS in expression and "walk" in expression, lambda: self.snapshot),
+            (hostchrome.REFS in expression, lambda: self.located),
+        ]
+        found = next((answer for matched, answer in answers if matched), None)
+        return self.evaluated if found is None else {"result": {"value": found()}}
 
 
 @pytest.fixture
@@ -415,7 +420,7 @@ def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home
         "truncated": False,
     }
     created = [call for call in chrome.calls if call["method"] == "Target.createTarget"]
-    assert [call["params"] for call in created] == [{"url": hostchrome.BLANK, "background": True}]
+    assert [call["params"] for call in created] == [hostchrome.NEW_TAB]
     assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T1"}
     # the owner's tab is never attached or driven
     attached = [call["params"]["targetId"] for call in chrome.calls if call["method"] == "Target.attachToTarget"]
@@ -433,9 +438,11 @@ def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home
     assert chrome.methods().count("Target.createTarget") == 5
     # the protocol domains the bridge uses: never Storage (cookies), Browser only for its downloads (no passwords)
     used = set(chrome.methods())
-    domains = {"Target", "Page", "Runtime", "Input", "Fetch", "Network", "ServiceWorker", "Browser"}
+    domains = {"Target", "Page", "Runtime", "Input", "Fetch", "Network", "ServiceWorker", "Browser", "Emulation"}
     assert {method.split(".")[0] for method in used} <= domains
     assert {method for method in used if method.startswith("Browser.")} == {"Browser.setDownloadBehavior"}
+    # Emulation: only to have the tab count as shown while an operation's session lasts (defect P)
+    assert {method for method in used if method.startswith("Emulation.")} == {"Emulation.setFocusEmulationEnabled"}
     # Network: its events and the bypass of the site's service workers; ServiceWorker: its events (and unregister)
     assert {method for method in used if method.startswith("Network.")} == {
         "Network.enable",
@@ -1331,6 +1338,11 @@ SANDBOXED = (
 """A sandboxed `srcdoc` frame, which Chromium starts in a process of its own without waiting for the bridge: it reads
 the owner's local service directly and sends a request kept alive and a beacon to `/slow-redirect` (Review 2 of #1044
 at a349734, defect 1)."""
+WINDOWED = b"""<!doctype html><title>windowed</title><body>
+<button onclick="fetch('/act?what=keep')">Keep</button>
+<form action="/sent"><input name="q" aria-label="Query"></form></body>"""
+"""A button whose click the site sees, and a form of one field an Enter sends (Review 1 pass 17 at 8dea77d, defect
+P)."""
 POLL_SECONDS = 8.0
 """How long `/poll` holds its answer (a long poll)."""
 LATE_REQUESTS = b"""<!doctype html><title>late requests</title><body>
@@ -1435,6 +1447,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/frame-quick": ([("Content-Type", "text/html")], b"<!doctype html><title>quick</title>"),
         "/lan-page": ([("Content-Type", "text/html")], LAN_PAGE),
         "/late-requests": ([("Content-Type", "text/html")], LATE_REQUESTS),
+        "/windowed": ([("Content-Type", "text/html")], WINDOWED),
         **{
             path: ([("Content-Type", "text/html")], b"<!doctype html><title>shifting</title><body>" + body + b"</body>")
             for path, body in SHIFTING.items()
@@ -1632,10 +1645,46 @@ def proxied_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
         proxy.server_close()
 
 
+@pytest.fixture
+def display() -> Iterator[str]:
+    """A display server for a windowed Chromium (Review 1 pass 17 of #1044 at 8dea77d, defect P: a headless Chromium
+    delivers input to a tab it does not show, a windowed one does not): a virtual X server (`Xvfb`) on a free display;
+    the test is skipped where none can be started."""
+    server = shutil.which("Xvfb")
+    if server is None:
+        pytest.skip("no display server can be started here: Xvfb is not installed (the windowed tests need one)")
+    readable, writable = os.pipe()
+    process = subprocess.Popen(  # Xvfb chooses a free display itself and names it on `-displayfd`
+        [server, "-displayfd", str(writable), "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        pass_fds=(writable,),
+    )
+    os.close(writable)
+    try:
+        with os.fdopen(readable) as named:
+            number = named.readline().strip()
+        if not number.isdigit():
+            pytest.skip("the display server Xvfb did not start here")
+        yield f":{number}"
+    finally:
+        process.terminate()  # Xvfb removes its lock file itself
+        process.wait()
+
+
+@pytest.fixture
+def windowed_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch, display: str) -> Iterator[str]:
+    """`real_chrome` with windows on a display (not headless), as the owner's Chrome runs."""
+    with _chromium(user_home, monkeypatch, display=display) as (port, _):
+        yield f"http://{HOST}:{port}/start"
+
+
 @contextlib.contextmanager
-def _chromium(user_home: Path, monkeypatch: pytest.MonkeyPatch, *, proxy: int = 0) -> Iterator[tuple[int, Any]]:
+def _chromium(
+    user_home: Path, monkeypatch: pytest.MonkeyPatch, *, proxy: int = 0, display: str = ""
+) -> Iterator[tuple[int, Any]]:
     """The headless Chromium of `real_chrome` and its test pages' server (their port), behind the forward proxy on the
-    port `proxy` if one is given."""
+    port `proxy` if one is given, or with windows on `display` if one is given."""
     with sync_playwright() as driver:
         executable = driver.chromium.executable_path
     lan = _lan()
@@ -1646,10 +1695,11 @@ def _chromium(user_home: Path, monkeypatch: pytest.MonkeyPatch, *, proxy: int = 
     threading.Thread(target=pages.serve_forever, daemon=True).start()
     port = pages.server_address[1]
     proxied = [f"--proxy-server=http://127.0.0.1:{proxy}"] if proxy else []
+    shown = {"DISPLAY": display} if display else {}
     process = subprocess.Popen(
         [
             executable,
-            "--headless=new",
+            *([] if display else ["--headless=new"]),
             "--no-sandbox",
             "--no-first-run",
             "--disable-gpu",
@@ -1672,7 +1722,7 @@ def _chromium(user_home: Path, monkeypatch: pytest.MonkeyPatch, *, proxy: int = 
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        env={**os.environ, "HOME": str(user_home)},  # its downloads go to the owner's place (`~/Downloads`)
+        env={**os.environ, "HOME": str(user_home), **shown},  # its downloads go to the owner's place (`~/Downloads`)
     )
     exempt = {("127.0.0.1", port), *([("127.0.0.1", proxy)] if proxy else [])}
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
@@ -1711,11 +1761,14 @@ def _ref(snapshot: str, line: str) -> str:
     return found.group(1)
 
 
+@pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
 def test_the_real_chrome_is_driven_through_its_developer_protocol(
-    home: Home, user_home: Path, real_chrome: str
+    home: Home, user_home: Path, request: pytest.FixtureRequest, kind: str
 ) -> None:
     """The real path end to end: the snapshot's refs, a typed text, a click, a submit, an evaluated value and a picture
-    in the bridge's own tab; the password field never shows its value, hidden elements are left out."""
+    in the bridge's own tab; the password field never shows its value, hidden elements are left out - in a headless
+    and in a windowed Chromium (Review 1 pass 17 of #1044 at 8dea77d, defect P)."""
+    real_chrome = str(request.getfixturevalue(kind))
     page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome})
     assert (page["ok"], page["url"], page["title"]) == (True, real_chrome, "Start")
     snapshot = page["snapshot"]
@@ -1781,14 +1834,17 @@ def _activate(user_home: Path, target: str) -> None:
         owner.recv(timeout=5.0)
 
 
+@pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
 def test_showing_the_bridges_tab_between_operations_or_after_off_wakes_nothing_in_the_real_chrome(
-    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+    home: Home, user_home: Path, service: tuple[int, int], request: pytest.FixtureRequest, kind: str
 ) -> None:
     """Review 1 pass 9 of #1044 at 866ff36, defect I, in real headless Chromium: a timer an operation planted was
     frozen, but `Target.activateTarget` on the bridge's tab - what the owner's switch to it does - woke it: at 866ff36
     its requests ran again, also to the owner's local service, outside every check. Now no page of a site is left in the
     tab between operations (`BLANK`): showing it wakes nothing, between operations and after `host off`; the next
-    operation works on the kept address."""
+    operation works on the kept address. The same in a windowed Chromium, where the tab is a window of its own
+    (Review 1 pass 17 at 8dea77d, defect P)."""
+    real_chrome = str(request.getfixturevalue(kind))
     port4, _ = service
     operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
     target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
@@ -2749,10 +2805,17 @@ def test_a_click_presses_only_a_target_that_held_still_and_is_free_at_the_press(
     ):
         found = clicked(guarded=guarded)
         assert (found["ok"], found["error"], pressed(), released()) == (False, error, False, True)
-    found = clicked(guarded=None, blocked=True)
+    found = clicked(guarded=None, blocked={"blocked": True, "reached": True})
     assert (found["ok"], found["error"], pressed(), released()) == (False, hostchrome.COVERED, True, True)
+    # a press that reached no element - the browser delivered nothing (Review 1 pass 17 at 8dea77d, defect P) - and a
+    # guard's end that does not read: never `ok`
+    for odd in ({"blocked": False, "reached": False}, "odd"):
+        found = clicked(blocked=odd)
+        assert (found["ok"], found["error"]) == (False, hostchrome.UNDELIVERED if odd != "odd" else hostchrome.COVERED)
+    # a new document meanwhile (the click navigated): reached
+    assert clicked(blocked=None)["ok"] is True
     # after a reopen: the page at the press must be the one seen
-    chrome.blocked = False
+    chrome.blocked = {"blocked": False, "reached": True}
     chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
     operate(home, user_home, "host.browser.snapshot", {})
     assert clicked()["ok"] is True
@@ -2770,7 +2833,49 @@ def test_a_click_presses_only_a_target_that_held_still_and_is_free_at_the_press(
         raise hostchrome.ProtocolError("gone")
 
     monkeypatch.setattr(operation, "value", failing)
-    assert operation.release() is True
+    assert operation.release() == (True, False)
+    assert operation.sent() is False  # a watch of an Enter whose end cannot be read: not sent
+
+
+def test_a_typed_enter_that_did_not_reach_the_page_or_send_its_form_is_never_answered_ok(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 17 of #1044 at 8dea77d, defect P: a `type` with `submit` watches its Enter in the bridge's own
+    world (`KEYS_JS`); an Enter that did not reach the page, or a form an undefended Enter should have sent and that was
+    not sent, is refused (`UNSENT`); a form the page kept from being sent, a field without a form to send, or a new
+    document meanwhile are `ok`."""
+    typing = {"target": "e1", "text": "x", "submit": True}
+    base = {"down": True, "seen": True, "prevented": False, "submitted": False, "implicit": True}
+    for keys, ok in (
+        (base, False),
+        ({**base, "down": False}, False),
+        ("odd", False),
+        ({**base, "submitted": True}, True),
+        ({**base, "prevented": True}, True),
+        ({**base, "seen": False}, True),
+        ({**base, "implicit": False}, True),
+        (None, True),
+    ):
+        chrome.keys = keys
+        found = operate(home, user_home, "host.browser.type", typing)
+        assert found["ok"] is ok, keys
+        if not ok:
+            assert found["error"] == hostchrome.UNSENT
+        assert any(hostchrome.KEYS in call["params"].get("expression", "") for call in chrome.calls)
+    # without `submit` no Enter is pressed and nothing is watched
+    chrome.calls.clear()
+    assert operate(home, user_home, "host.browser.type", {"target": "e1", "text": "x"})["ok"] is True
+    assert not any(hostchrome.KEYS in str(call["params"].get("expression", "")) for call in chrome.calls)
+
+
+def test_the_bridge_opens_its_tab_as_a_window_of_its_own_in_the_background(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 17 of #1044 at 8dea77d, defect P: the tab is a window of its own, never brought to the front."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    made = [call["params"] for call in chrome.calls if call["method"] == "Target.createTarget"]
+    assert made == [{"url": hostchrome.BLANK, "newWindow": True, "background": True}]
+    assert "Target.activateTarget" not in chrome.methods()
 
 
 def test_a_download_of_the_tab_is_failed_or_cancelled_and_the_owners_go_on(
@@ -3407,16 +3512,19 @@ def test_a_layer_over_the_target_takes_no_click_of_the_bridge_in_the_real_chrome
     assert _Pages.chosen == []
 
 
+@pytest.mark.parametrize("kind", ["real_chrome", "windowed_chrome"])
 @pytest.mark.parametrize("path", ["/shift", "/banner", "/pointer", "/hover"])
 def test_a_page_that_moves_after_the_bridge_looked_never_gets_the_click_elsewhere_in_the_real_chrome(
-    home: Home, user_home: Path, real_chrome: str, path: str
+    home: Home, user_home: Path, request: pytest.FixtureRequest, path: str, kind: str
 ) -> None:
     """Review 1 pass 13 of #1044 at 251ca05, defect N, in real headless Chromium: the layout changes after the bridge
     looked - a placeholder above "Keep" and "Delete" removed 300 ms after the load (`/shift`) or as the pointer arrives
     (`/pointer`), a banner inserted above them after 300 ms (`/banner`), a layer over "Keep" that appears only while
     it is hovered (`/hover`). At 251ca05 the press went to the old point and reached "Delete" or the banner. Now the
     target must hold still, the point, the element there and the page are read again with the pointer on it, and the
-    press is guarded: the click is refused, or it reaches "Keep" - never another element."""
+    press is guarded: the click is refused, or it reaches "Keep" - never another element. The same in a windowed
+    Chromium (Review 1 pass 17 at 8dea77d, defect P)."""
+    real_chrome = str(request.getfixturevalue(kind))
     _Pages.chosen.clear()
     page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", path)})
     clicked = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Keep"')})
@@ -3426,6 +3534,56 @@ def test_a_page_that_moves_after_the_bridge_looked_never_gets_the_click_elsewher
         assert _Pages.chosen == []
     else:
         assert _Pages.chosen == ["/act?what=keep"]
+
+
+def test_a_click_and_an_enter_reach_the_page_in_a_windowed_chrome(
+    home: Home, user_home: Path, windowed_chrome: str
+) -> None:
+    """Review 1 pass 17 of #1044 at 8dea77d, defect P, in a windowed Chromium on a virtual display: at 8dea77d the
+    bridge's tab was a background tab of the window that shows another tab, and the browser delivered no input to it -
+    a click answered `ok` and the site got nothing, a typed text with `submit` arrived but its form was never sent. Now
+    the tab is a window of its own, not brought to the front: the click and the Enter reach the page."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": windowed_chrome.replace("/start", "/windowed")})
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Keep"')})
+    time.sleep(0.5)
+    assert (clicked["ok"], _Pages.chosen) == (True, ["/act?what=keep"]), clicked
+    query = _ref(clicked["snapshot"], '- textbox "Query"')
+    typed = operate(home, user_home, "host.browser.type", {"target": query, "text": "hello", "submit": True})
+    time.sleep(0.5)
+    assert (typed["ok"], _Pages.chosen) == (True, ["/act?what=keep", "/sent?q=hello"]), typed
+
+
+def test_input_the_browser_does_not_deliver_is_never_answered_ok_in_a_windowed_chrome(
+    home: Home, user_home: Path, windowed_chrome: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 17 of #1044 at 8dea77d, defect P: where the browser delivers no input to the bridge's tab (here
+    forced as at 8dea77d: a background tab of the window that shows another tab, without the focus emulation that
+    shows it), a click and a typed `submit` are refused - `UNDELIVERED`, `UNSENT` -, never answered `ok`, and nothing
+    reaches the site."""
+    monkeypatch.setattr(hostchrome, "NEW_TAB", {"url": hostchrome.BLANK, "background": True}, raising=False)
+    monkeypatch.setattr(hostchrome, "SHOWN", {"enabled": False}, raising=False)
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": windowed_chrome.replace("/start", "/windowed")})
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Keep"')})
+    assert (clicked["ok"], clicked.get("error")) == (False, getattr(hostchrome, "UNDELIVERED", "undelivered")), clicked
+    query = _ref(clicked["snapshot"], '- textbox "Query"')
+    typed = operate(home, user_home, "host.browser.type", {"target": query, "text": "hello", "submit": True})
+    assert (typed["ok"], typed.get("error")) == (False, getattr(hostchrome, "UNSENT", "unsent")), typed
+    time.sleep(0.5)
+    assert _Pages.chosen == []
+
+
+def test_no_picture_in_picture_window_opens_in_the_real_chrome(home: Home, user_home: Path, real_chrome: str) -> None:
+    """Review 1 pass 17 of #1044 at 8dea77d: `documentPictureInPicture.requestWindow` opens a window without
+    `window.open`; `REFUSE_JS` rejects it."""
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    asking = (
+        "window.documentPictureInPicture ? documentPictureInPicture.requestWindow()"
+        ".then(() => 'opened', (error) => String(error.message)) : 'none'"
+    )
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": asking, "snapshot": False})
+    assert json.loads(found["value"]) in ("a picture-in-picture window is refused in the bridge's tab", "none"), found
 
 
 @pytest.mark.parametrize("text", ["", "abc", "x" * 55, "y" * 56, "z" * 64, "Grüße, 東京 " * 40])

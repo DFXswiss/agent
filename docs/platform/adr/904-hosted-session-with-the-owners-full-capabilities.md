@@ -238,10 +238,14 @@ that lists the row, or the question the row names); **no** – not possible, wit
   reaches only a developer protocol the owner opened on the laptop's loopback (Chrome's own switch
   "Allow remote debugging for this browser instance", whose port it reads from `DevToolsActivePort`, or a Chrome the
   owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
-  its own; a switch off ends a browser operation within a fraction of a second, also while a call waits for the
+  its own - a window of its own opened in the background, never brought to the front, which counts as shown and
+  focused while an operation's session lasts (focus emulation: a windowed Chrome delivers no input to a page it holds
+  hidden, a background tab or a page once frozen; Review 1 pass 17 of #1044 at 8dea77d, defect P), and a click or an
+  Enter whose input did not reach the page all the same is refused, never answered `ok`; a switch off ends a browser
+  operation within a fraction of a second, also while a call waits for the
   browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
-  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network`, `ServiceWorker` and
-  `Browser` domains (`Network` only for the remote address and address space of a response, to notice a WebSocket and
+  running; it uses only the `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`, `Network`, `ServiceWorker`, `Browser`
+  and `Emulation` domains (`Emulation` only for the focus emulation of its tab, `Network` only for the remote address and address space of a response, to notice a WebSocket and
   to follow the tab's requests and navigations, `IO` only for the body of the tab's documents, `Browser` only to cancel
   a download of the tab), never a cookie or password store, and a snapshot never shows a password field's value; while
   an operation runs the browser hands every one of its requests to the bridge at its start, and one of a frame that is
@@ -268,7 +272,8 @@ that lists the row, or the question the row names); **no** – not possible, wit
   inherit it), and a WebSocket that appears all the same ends the operation and closes the tab - a page that needs a
   WebSocket cannot be driven in the bridge's tab. No request outlives its page (defect 1): the same script rejects a
   `fetch` whose request is `keepalive`, makes `navigator.sendBeacon` send nothing and `fetchLater` throw, and makes
-  `window.open` and `document.open(url, name, features)` open nothing and answer `null` (Review 2 at a349734, defect 2:
+  `window.open` and `document.open(url, name, features)` open nothing and answer `null` and
+  `documentPictureInPicture.requestWindow` reject (Review 2 at a349734, defect 2, and Review 1 pass 17 at 8dea77d:
   a window's own `fetch`, called by the tab's script, is attributed by the browser to the tab's frame); a beacon, a
   hyperlink's `ping` or a policy's report that comes all the same, a prefetch and a request of the type `Other` (the
   page's icon among them, which the browser neither cancels with the page nor reports as ended, and a
@@ -306,7 +311,9 @@ that lists the row, or the question the row names); **no** – not possible, wit
   to be the target or inside it, and right before the press - with the pointer on it - reads again the target's middle,
   the element there and, after a reopen, the whole page's fingerprint: a moved point, another element (an overlay, a
   layer that appears on hover) or a changed page refuse it; the press itself is guarded - an event of it that reaches
-  another element is stopped and the click refused (Review 1 passes 12 and 13, defect N); the bridge's reads, refs and
+  another element is stopped and the click refused (Review 1 passes 12 and 13, defect N), and a press that reached no
+  element of the page at all is refused as well, as is a `type` with `submit` whose Enter did not reach the page or
+  whose form an undefended Enter should have sent was not sent (defect P); the bridge's reads, refs and
   fingerprints run in a world of its own, out of reach of the page's script - the cost: what a page held only in
   itself (text typed but not sent, the scroll position, a page that answered a form) is gone between operations, a
   form of several fields is filled and sent in one `evaluate` (or by a `type` that also sends it), and a page that

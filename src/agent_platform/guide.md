@@ -1277,8 +1277,11 @@ Settings, Privacy & Security); that is your decision there.
 `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` drive your own Chrome with the
 shape of the platform browser's tools: every answer is the page after the action (address, title and a snapshot whose
 lines name elements as `[ref=e12]`), and a failed action is `ok: false` with the reason. The bridge works in a tab of
-its own (opened in the background on first use, kept in `host-browser.json` of this tool's state directory) and never
-drives or reads your other tabs. That tab has your sign-ins - it acts as you, which is its purpose; the question per
+its own - a window of its own, opened in the background on first use and never brought to the front, kept in
+`host-browser.json` of this tool's state directory - and never drives or reads your other tabs. While an operation
+runs, Chrome treats that window as shown and focused, so a click or a typed Enter reaches the page; if one does not
+reach it all the same, the operation says so (`the click did not reach the page...`, `the Enter did not reach the page
+or the form was not sent...`) instead of answering `ok`. That tab has your sign-ins - it acts as you, which is its purpose; the question per
 operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
 password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
 `HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
@@ -1290,7 +1293,8 @@ other answer that comes from this computer all the same. If your Chrome uses a p
 that first check does not apply; a proxy on this computer itself ends every operation. While an operation runs Chrome
 hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
 them is kept. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
-before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there. And no request of a
+before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there, and a picture-in-picture window
+(`documentPictureInPicture.requestWindow`) is refused. And no request of a
 page outlives it: a request kept alive beyond the page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch,
 and the page's icon, which Chrome would fetch on past the page) is refused, the report addresses a site names (`NEL`,
 `Report-To`) are removed, and a frame Chrome starts before the bridge can check it (a sandboxed `srcdoc` frame) shows

@@ -13,13 +13,19 @@ the owner opened once (the guide): either Chrome's own switch "Allow remote debu
 The bridge never starts Chrome, never connects to another address and follows no redirect: a `webSocketDebuggerUrl`
 that names another host or port is refused (`no_browser`). Without such a Chrome the operation answers `no_browser`.
 
-**Its own tab.** The bridge works in a tab of its own, opened on first use in the background and kept in `TAB_FILE`
-(the agent tool's state directory); the owner's other tabs are never driven or read. The tab has the owner's
+**Its own tab.** The bridge works in a tab of its own, opened on first use as a window of its own in the background
+(`NEW_TAB`, never brought to the front) and kept in `TAB_FILE` (the agent tool's state directory); the owner's other
+tabs are never driven or read. A windowed Chrome delivers no input to a page it holds hidden - a background tab, and
+every page once frozen - so while an operation's session lasts the bridge has the tab count as shown and focused
+(`SHOWN`, `Emulation.setFocusEmulationEnabled`; between operations the frozen empty page stays hidden), and a click or
+an Enter whose input did not reach the page all the same is refused - `UNDELIVERED`, `UNSENT` -, never answered `ok`
+(Review 1 pass 17 of #1044 at 8dea77d, defect P; a headless Chrome delivers either way). The tab has the owner's
 sign-ins (one profile), which is the purpose: a signed-in browser acts as the owner (the owner's confirmation per
 operation is the gate, ADR-904 section 4).
 
 **What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`, `IO`,
-`Network`, `ServiceWorker` and `Browser` domains - `Network` only for the remote address and address space of a
+`Network`, `ServiceWorker`, `Browser` and `Emulation` domains - `Emulation` only to have its tab count as shown and
+focused while an operation's session lasts (`SHOWN`), `Network` only for the remote address and address space of a
 response, to notice a WebSocket, to follow the tab's requests and navigations and to bypass a site's service workers
 (`event`; its events also carry
 headers, which the bridge reads past and keeps nothing of), `Fetch` and `IO` also to read and fulfill the tab's
@@ -362,23 +368,54 @@ GUARD_JS = r"""((target) => {
   if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
   const hit = document.elementFromPoint(x, y);
-  const state = {blocked: false};
+  const state = {blocked: false, reached: false};
   const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-  const guard = (event) => { if (event.isTrusted && !(event.target instanceof Node
-      && (event.target === el || el.contains(event.target)))) {
-    event.preventDefault(); event.stopImmediatePropagation(); state.blocked = true; } };
+  const guard = (event) => { if (!event.isTrusted) return;
+    if (!(event.target instanceof Node && (event.target === el || el.contains(event.target)))) {
+      event.preventDefault(); event.stopImmediatePropagation(); state.blocked = true; }
+    else if (event.type !== 'pointerup' && event.type !== 'mouseup') state.reached = true; };
   if (typeof window[GUARD] === 'function') window[GUARD]();
   for (const type of types) window.addEventListener(type, guard, true);
   window[GUARD] = () => { for (const type of types) window.removeEventListener(type, guard, true);
-    delete window[GUARD]; return state.blocked; };
+    delete window[GUARD]; return state; };
   return {x: x, y: y, covered: !(hit && (hit === el || el.contains(hit))), page: pagePrint()};
 })(%s)"""
 """Right before the press of a click (Review 1 pass 13 of #1044 at 251ca05, defect N): the target's middle, whether
 another element is there, and the whole page's fingerprint, read again after the pointer arrived; and a guard on the
 window, in the bridge's own world, that stops every trusted press, release and click whose target is not the element
-or inside it (`preventDefault`, `stopImmediatePropagation`) and notes it - until `RELEASE_JS` ends it."""
-RELEASE_JS = r"""(() => { const done = window[%s]; return typeof done === 'function' ? done() : false; })()"""
-"""End the guard of a click: whether it stopped an event (none when the document changed - it was let through)."""
+or inside it (`preventDefault`, `stopImmediatePropagation`) and notes it, and notes whether a trusted press or click
+reached the element at all (Review 1 pass 17 at 8dea77d, defect P: a windowed Chrome may deliver no input to a tab
+that is not shown) - until `RELEASE_JS` ends it."""
+RELEASE_JS = r"""(() => { const done = window[%s]; return typeof done === 'function' ? done() : null; })()"""
+"""End the guard of a click: what it noted (`blocked`, `reached`); null when the document changed meanwhile - the click
+was let through and reached the page (it navigated)."""
+KEYS = "__agentDfxSwissKeys"
+"""The bridge's own world's property that ends the watch of a typed Enter (`KEYS_JS`)."""
+KEYS_JS = r"""((KEYS) => {
+  const el = document.activeElement, form = el && el.form ? el.form : null;
+  const fields = form ? Array.from(form.elements).filter((c) => c.tagName === 'INPUT'
+    && !['hidden', 'button', 'checkbox', 'radio', 'submit', 'reset', 'image', 'file'].includes(c.type)) : [];
+  const state = {down: false, seen: false, prevented: false, submitted: false,
+    implicit: !!form && (form.querySelector('button:not([type]), button[type=submit], input[type=submit],'
+      + ' input[type=image]') !== null || fields.length === 1)};
+  const down = (event) => { if (event.isTrusted && event.key === 'Enter') state.down = true; };
+  const after = (event) => { if (event.isTrusted && event.key === 'Enter') { state.seen = true;
+    state.prevented = event.defaultPrevented; } };
+  const sent = () => { state.submitted = true; };
+  if (typeof window[KEYS] === 'function') window[KEYS]();
+  window.addEventListener('keydown', down, true); window.addEventListener('keydown', after, false);
+  window.addEventListener('submit', sent, true);
+  window[KEYS] = () => { window.removeEventListener('keydown', down, true);
+    window.removeEventListener('keydown', after, false); window.removeEventListener('submit', sent, true);
+    delete window[KEYS]; return state; };
+  return true;
+})(%s)"""
+"""Before the Enter of a `type` that submits (Review 1 pass 17 of #1044 at 8dea77d, defect P), in the bridge's own
+world: whether a trusted Enter reaches the page (`down`), whether it was let to the end of its way undefended
+(`seen`, `prevented`), whether a form was sent (`submitted`), and whether the focused field's form would be sent by an
+Enter at all (`implicit`: a submit button, or its only text field) - until `RELEASE_KEYS_JS` ends it."""
+RELEASE_KEYS_JS = r"""(() => { const done = window[%s]; return typeof done === 'function' ? done() : null; })()"""
+"""End the watch of a typed Enter: what it noted; null when the document changed meanwhile (the form was sent)."""
 WORLD = "agentDfxSwissBridge"
 """The bridge's own world in the tab's page (`Page.createIsolatedWorld`): its reads of the page, its refs and the
 fingerprints run there, out of reach of the page's script (its getters, prototypes and globals)."""
@@ -535,6 +572,16 @@ dedicated, shared or service worker can start from it - the browser refuses thei
 `srcdoc`, `data:`, `blob:` frames) inherit it from the document that made them."""
 BLANK = "data:text/html,<meta%20http-equiv=%22Content-Security-Policy%22%20content=%22worker-src%20'none'%22>"
 """The first page of a new bridge tab: empty, with `NO_WORKERS` (an `about:blank` tab would have no policy)."""
+NEW_TAB = {"url": BLANK, "newWindow": True, "background": True}
+"""How the bridge opens its tab (`tab`, and the spare tab of `recover`): a window of its own, not brought to the front
+(Review 1 pass 17 of #1044 at 8dea77d, defect P) - not one of the tabs of the owner's window; never activated: showing
+the tab would wake it (defect I)."""
+SHOWN = {"enabled": True}
+"""The focus emulation the bridge asks for its tab while an operation's session lasts (`_attach`, Review 1 pass 17 of
+#1044 at 8dea77d, defect P): a windowed Chrome delivers no input to a page it holds hidden - a background tab, and every
+page once frozen (`Page.setWebLifecycleState`, which leaves it hidden also when made active again) - so a click or an
+Enter did nothing there. With it the page counts as shown and focused until the session ends; between operations the
+frozen `BLANK` stays hidden. Input the browser does not deliver all the same is refused (`UNDELIVERED`, `UNSENT`)."""
 CHILD = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
 """The tab's frames in processes of their own and its workers, attached paused (`Target.setAutoAttach` of the tab's
 session): a frame gets the tab's checks before it runs (`Browser.child`)."""
@@ -616,6 +663,8 @@ REFUSE_JS = r"""(() => {
   }
   fix(window.Navigator && Navigator.prototype, 'sendBeacon', function sendBeacon() { return false; });
   fix(window, 'open', function open() { return null; });
+  fix(window.DocumentPictureInPicture && DocumentPictureInPicture.prototype, 'requestWindow',
+    function requestWindow() { return reject(refused('a picture-in-picture window')); });
   const write = window.Document && Document.prototype.open;
   if (typeof write === 'function')  // `document.open(url, name, features)` opens a window as `window.open` does
     fix(Document.prototype, 'open', function open(...args) {
@@ -626,8 +675,9 @@ REFUSE_JS = r"""(() => {
 """Run in every document of the tab and its frames before its own script (`Page.addScriptToEvaluateOnNewDocument`, the
 page's own world; Review 2 of #1044 at aab3c99, defects 1 and 2, and at a349734, defects 2 and 5): a `fetch` whose
 request is `keepalive` is rejected, `navigator.sendBeacon` sends nothing (`false`), `window.open` and
-`document.open(url, name, features)` open nothing and answer `null` (a window of the page would be a document without
-this script, which the page could still script: the browser attributes such a window's `fetch` to the tab's frame),
+`document.open(url, name, features)` open nothing and answer `null`, and `documentPictureInPicture.requestWindow` is
+rejected (a window of the page would be a document without this script, which the page could still script: the
+browser attributes such a window's `fetch` to the tab's frame; Review 1 pass 17 at 8dea77d for the last),
 and `fetchLater`, `WebSocket`, `WebSocketStream` and `WebTransport` throw - a request kept alive beyond its page
 outlives the operation, and a WebSocket is paused by no check. Each replacement is not configurable (the page can
 neither redefine nor remove it) but writable (a page that assigns its own `fetch` in strict mode does not break); a
@@ -1347,6 +1397,8 @@ def _attach(browser: Browser, target: str) -> str:
     browser.before = {key for key, kept in browser.registrations.items() if not kept["deleted"]}
     browser.counted = True
     browser.call("Page.setWebLifecycleState", {"state": "active"}, session)
+    # shown to the browser while this session lasts, so it delivers input: a page frozen once stays hidden (defect P)
+    browser.call("Emulation.setFocusEmulationEnabled", SHOWN, session)
     return session
 
 
@@ -1379,7 +1431,7 @@ def tab(browser: Browser, home: Home) -> str:
         if not (url.startswith(("http:", "https:")) and browser.reaches_here(url)):
             return session
         _close(browser, [kept])
-    kept = str(browser.call("Target.createTarget", {"url": BLANK, "background": True})["targetId"])
+    kept = str(browser.call("Target.createTarget", NEW_TAB)["targetId"])
     _write_tab(home, kept)
     return _attach(browser, kept)
 
@@ -1567,7 +1619,8 @@ class Operation:
         """Press the middle of the target (module docstring): only once its position holds still (`still`), and only
         when, with the pointer on it, that point still is the target's middle, the element there is the target or in
         it and the page is the one seen; the press itself is guarded (`GUARD_JS`): an event that reaches another
-        element is stopped and the click answered `COVERED`."""
+        element is stopped and the click answered `COVERED`, and a press that reached no element at all - the browser
+        delivered nothing to the tab - is answered `UNDELIVERED`, never `ok` (Review 1 pass 17 at 8dea77d, defect P)."""
         snapshot = params.get("snapshot", True) is True
         if self.refused(params):  # an element the session did not see behind that target: never acted on
             return self.failed(REOPENED, True)
@@ -1587,9 +1640,11 @@ class Operation:
                 pressed = {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1}
                 self.browser.call("Input.dispatchMouseEvent", pressed, self.session)
         finally:
-            blocked = self.release()
+            blocked, reached = self.release()
         if refusal is None and blocked:
             refusal = COVERED
+        elif refusal is None and not reached:
+            refusal = UNDELIVERED
         if refusal is not None:
             return self.failed(refusal, snapshot)
         time.sleep(SETTLE_SECONDS)
@@ -1606,15 +1661,24 @@ class Operation:
             return REOPENED
         return None
 
-    def release(self) -> bool:
-        """End the guard of a click (`RELEASE_JS`): whether it stopped an event; one whose end cannot be read counts as
-        stopped."""
+    def release(self) -> tuple[bool, bool]:
+        """End the guard of a click (`RELEASE_JS`): whether it stopped an event, and whether a press or click reached
+        the element; a new document meanwhile (the click navigated) stopped nothing and was reached; a guard whose end
+        cannot be read counts as one that stopped."""
         try:
-            return self.value(RELEASE_JS % json.dumps(GUARD)) is not False
+            found = self.value(RELEASE_JS % json.dumps(GUARD))
         except (ProtocolError, Unavailable):
-            return True
+            return True, False
+        if found is None:
+            return False, True
+        noted: Mapping[str, Any] = found if isinstance(found, dict) else {}
+        return noted.get("blocked") is not False, noted.get("reached") is True
 
     def type(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Type the text into the target (focused, its content selected unless `clear` is false) and, with `submit`,
+        press Enter: a watch in the bridge's own world (`KEYS_JS`) notes whether the Enter reached the page and the
+        form was sent; an Enter that did not reach it, or a form an undefended Enter should have sent and that was not
+        sent, is answered `UNSENT`, never `ok` (Review 1 pass 17 of #1044 at 8dea77d, defect P)."""
         snapshot = params.get("snapshot", True) is True
         if self.refused(params):
             return self.failed(REOPENED, True)
@@ -1624,11 +1688,31 @@ class Operation:
         self.step()
         self.browser.call("Input.insertText", {"text": params["text"]}, self.session)
         if params.get("submit") is True:
+            self.value(KEYS_JS % json.dumps(KEYS))
             enter = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}
             self.browser.call("Input.dispatchKeyEvent", {"type": "keyDown", "text": "\r", **enter}, self.session)
             self.browser.call("Input.dispatchKeyEvent", {"type": "keyUp", **enter}, self.session)
+            time.sleep(SETTLE_SECONDS)
+            if not self.sent():
+                return self.failed(UNSENT, snapshot)
         time.sleep(SETTLE_SECONDS)
         return self.page(snapshot)
+
+    def sent(self) -> bool:
+        """End the watch of a typed Enter (`RELEASE_KEYS_JS`): it reached the page, and a form it should have sent -
+        an implicit submission the page did not prevent - was sent; a new document meanwhile (sent) counts as sent, a
+        watch whose end cannot be read as not sent."""
+        try:
+            found = self.value(RELEASE_KEYS_JS % json.dumps(KEYS))
+        except (ProtocolError, Unavailable):
+            return False
+        if found is None:
+            return True
+        noted: Mapping[str, Any] = found if isinstance(found, dict) else {}
+        if noted.get("down") is not True:
+            return False
+        expected = noted.get("implicit") is True and noted.get("seen") is True and noted.get("prevented") is not True
+        return noted.get("submitted") is True or not expected
 
     def evaluate(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
@@ -1771,7 +1855,7 @@ def recover(lost: Browser, url: str, home: Home, opener: Callable[..., ClientCon
             return
         fresh.origins, fresh.before = set(lost.origins), set(lost.before)
         with contextlib.suppress(Unavailable, ProtocolError):
-            spare = str(fresh.call("Target.createTarget", {"url": BLANK, "background": True})["targetId"])
+            spare = str(fresh.call("Target.createTarget", NEW_TAB)["targetId"])
             try:
                 session = str(fresh.call("Target.attachToTarget", {"targetId": spare, "flatten": True})["sessionId"])
                 fresh.call("ServiceWorker.enable", None, session)
@@ -1811,6 +1895,12 @@ STILL_SECONDS = 0.1
 """The time between two reads of a target's position before a click: two alike in a row, and it holds still."""
 HOLD_SECONDS = 1.5
 """How long a click waits for its target to hold still before it is refused (`MOVING`)."""
+UNDELIVERED = "the click did not reach the page: the browser delivered no press to the tab, nothing was clicked"
+"""The error of a `click` whose press reached no element of the page at all (Review 1 pass 17 of #1044 at 8dea77d,
+defect P: a windowed Chrome may deliver no input to a tab it does not show)."""
+UNSENT = "the Enter did not reach the page or the form was not sent: nothing was submitted"
+"""The error of a `type` with `submit` whose Enter reached no element of the page, or whose form - one an undefended
+Enter sends - was not sent (Review 1 pass 17 of #1044 at 8dea77d, defect P); the text itself was typed."""
 REOPENED = "the page was opened again; text typed earlier is gone: take a new snapshot"
 """The error of a `click` or `type` after a reopen whose page does not read as the session last saw it; the answer
 carries the reopened page's snapshot, so the session has read it again."""
