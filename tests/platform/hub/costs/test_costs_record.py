@@ -210,6 +210,109 @@ def test_a_zero_interval_runtime_goes_to_its_hour(bill: Bill) -> None:
     ]
 
 
+def _balanced(costs: Costs, session: str) -> dict[str, int]:
+    """The hour rows of the session add up to its `reservation_counter` rows, per resource and price: none lost or
+    counted twice; the counters as `resource:price_id`."""
+    totals = dict(
+        costs.rows(
+            "SELECT resource || ':' || price_id, quantity FROM hub.reservation_counter WHERE session_id = %s", session
+        )
+    )
+    summed: dict[str, int] = {}
+    for _hour_start, source, _model, price, quantity, _value, _spread in costs.cost_rows(session):
+        assert quantity > 0
+        summed[f"{source}:{price}"] = summed.get(f"{source}:{price}", 0) + quantity
+    assert summed == totals
+    return totals
+
+
+def test_a_price_change_inside_a_millisecond_never_stops_the_outbox(costs: Costs) -> None:
+    """Review 2 (noted): a market price may start at any microsecond (the operator's `now`), an item's times are whole
+    milliseconds. A price starting inside an item of one millisecond left both parts shorter than a millisecond; the
+    split returned one share for two periods and `record_reservation` raised, so the device's outbox stuck. Every such
+    item is booked now, split by the exact length of its parts, and its hour rows add up to its counters."""
+    base = _hour(costs.now()) - timedelta(hours=2)
+    old = costs.price("vcpu", "0.036", base - timedelta(hours=1))
+    new = costs.price("vcpu", "0.072", base + timedelta(minutes=10, microseconds=250))
+    _task, session = costs.session()
+    start = base + timedelta(minutes=10)
+    costs.runtime(session, start, start + timedelta(milliseconds=1), cpus=2, memory_mib=1024)
+    # 250 us of the old price, 750 us of the new: the one millisecond goes to the larger part, the old price gets none
+    assert _balanced(costs, session) == {"held:0": 1, f"vcpu:{new}": 2, "memory:0": 1024}
+    assert old not in {row[3] for row in costs.cost_rows(session)}
+    assert {row[0] for row in costs.cost_rows(session)} == {base}
+
+
+def test_sub_millisecond_parts_across_a_whole_hour_and_two_price_changes(costs: Costs) -> None:
+    """Two prices starting less than a millisecond before and after a whole hour: the middle period of the item
+    crosses the hour with two parts shorter than a millisecond each (the hour split raised as well); the outer periods
+    are shorter than a millisecond. Each is booked by its exact length, and the hours add up to the counters."""
+    whole = _hour(costs.now()) - timedelta(hours=1)
+    first = costs.price("vcpu", "0.036", whole - timedelta(hours=2))
+    second = costs.price("vcpu", "0.048", whole - timedelta(microseconds=700))
+    third = costs.price("vcpu", "0.060", whole + timedelta(microseconds=800))
+    _task, session = costs.session()
+    # [whole - 1 ms, whole + 2 ms): 300 us, 1 500 us (700 + 800 across the hour) and 1 200 us
+    costs.runtime(session, whole - timedelta(milliseconds=1), whole + timedelta(milliseconds=2), cpus=1, memory_mib=1)
+    totals = _balanced(costs, session)
+    assert totals == {"held:0": 3, f"vcpu:{second}": 2, f"vcpu:{third}": 1, "memory:0": 3}
+    assert first not in {row[3] for row in costs.cost_rows(session)}
+    hours = {(row[0], row[1], row[3]): row[4] for row in costs.cost_rows(session)}
+    # the second price's two vCPU-ms: 700 us before the hour and 800 us after it -> one each
+    assert hours[(whole - timedelta(hours=1), "vcpu", second)] == 1
+    assert hours[(whole, "vcpu", second)] == 1
+    # [whole - 1 ms, whole + 1 ms): 300 us, 1 500 us and 200 us - the middle period takes both milliseconds
+    _task, other = costs.session()
+    costs.runtime(other, whole - timedelta(milliseconds=1), whole + timedelta(milliseconds=1), cpus=4, memory_mib=1)
+    assert _balanced(costs, other) == {"held:0": 2, f"vcpu:{second}": 8, "memory:0": 2}
+    assert {(row[0], row[4]) for row in costs.cost_rows(other) if row[1] == "vcpu"} == {
+        (whole - timedelta(hours=1), 4),
+        (whole, 4),
+    }
+
+
+def test_price_changes_at_the_edges_of_an_item_and_at_a_whole_hour(costs: Costs) -> None:
+    """A price starting exactly at an item's start is the item's only price; one starting exactly at its end does not
+    touch it; one starting at a whole hour splits the item there; an item of exactly one hour with two price changes
+    keeps every millisecond. (An item of no length is no valid `runtime` item: its `runtime_ms` is positive.)"""
+    base = _hour(costs.now()) - timedelta(hours=4)
+    costs.price("vcpu", "0.036", base - timedelta(hours=1))
+    at_start = costs.price("vcpu", "0.040", base + timedelta(minutes=30))
+    at_end = costs.price("vcpu", "0.044", base + timedelta(minutes=40))
+    _task, session = costs.session()
+    costs.runtime(session, base + timedelta(minutes=30), base + timedelta(minutes=40), cpus=1, memory_mib=1)
+    assert _balanced(costs, session) == {"held:0": 600_000, f"vcpu:{at_start}": 600_000, "memory:0": 600_000}
+    # a price at the whole hour: the item's part before it and after it, each in its own hour
+    hourly = costs.price("vcpu", "0.050", base + timedelta(hours=1))
+    _task, crossing = costs.session()
+    costs.runtime(crossing, base + timedelta(minutes=50), base + timedelta(minutes=70), cpus=1, memory_mib=1)
+    assert _balanced(costs, crossing) == {
+        "held:0": 1_200_000,
+        f"vcpu:{at_end}": 600_000,
+        f"vcpu:{hourly}": 600_000,
+        "memory:0": 1_200_000,
+    }
+    assert {(row[0], row[3]) for row in costs.cost_rows(crossing) if row[1] == "vcpu"} == {
+        (base, at_end),
+        (base + timedelta(hours=1), hourly),
+    }
+    # exactly one hour [09:40, 10:40), across 10:00, with two price changes off the millisecond inside it
+    one = costs.price("vcpu", "0.060", base + timedelta(hours=1, minutes=50, microseconds=1))
+    two = costs.price("vcpu", "0.070", base + timedelta(hours=2, minutes=10, microseconds=999))
+    _task, hour_long = costs.session()
+    start = base + timedelta(hours=1, minutes=40)
+    costs.runtime(hour_long, start, start + timedelta(hours=1), ms=1_800_001, cpus=3, memory_mib=1)
+    totals = _balanced(costs, hour_long)
+    assert totals["held:0"] == totals["memory:0"] == 1_800_001
+    assert set(totals) == {"held:0", "memory:0", f"vcpu:{hourly}", f"vcpu:{one}", f"vcpu:{two}"}
+    assert totals[f"vcpu:{hourly}"] + totals[f"vcpu:{one}"] + totals[f"vcpu:{two}"] == 3 * 1_800_001
+    # the middle price lies on both sides of 10:00
+    assert {row[0] for row in costs.cost_rows(hour_long) if row[3] == one} == {
+        base + timedelta(hours=1),
+        base + timedelta(hours=2),
+    }
+
+
 def test_the_egress_fold_adds_each_bucket_to_its_hour(costs: Costs) -> None:
     now = costs.now()
     start = rollup.bucket_start(now - timedelta(hours=3, minutes=10))  # 08:50

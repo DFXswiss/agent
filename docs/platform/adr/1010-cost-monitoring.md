@@ -140,7 +140,10 @@ always agree:
 - the `runtime` item (`agent_hub.consumption.outbox.record_reservation`): every row it adds to `reservation_counter`,
   split over the UTC hours `[from, to)` covers in proportion to their length (largest remainder, as
   `prices.shares`), so the parts add up to the item's quantity; a resource whose price changes inside the interval is
-  split over the hours of the part its price was in force. **One item is at most one hour** (`to - from`), the bound of
+  split over the hours of the part its price was in force. The split measures each part in microseconds and gives
+  every part a share, also one of nothing: a market price starts at any microsecond, so a part may be shorter than the
+  item's milliseconds (a price starting inside an item of one millisecond, or two prices around a whole hour), and
+  such an item is recorded like any other instead of stopping the device's outbox. **One item is at most one hour** (`to - from`), the bound of
   the contract (`contracts/outbox/objects.json` `body_runtime`): the runner sends a longer gap in pieces of one hour
   (`agent_runner.billing.meter.pieces`, `MAX_ITEM_MS`), and the base handler `agent_hub.billing.outbox.book_runtime`
   refuses a longer interval (`request_invalid`, `MAX_INTERVAL`) before this extension writes anything - the outbox's

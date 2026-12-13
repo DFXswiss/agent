@@ -195,6 +195,15 @@ def test_periods_and_shares() -> None:
     assert prices.shares(10, periods) == [(1, 3), (2, 7)]
     assert prices.shares(2, [(0, start, start)]) == [(0, 2)]
     assert sum(share for _id, share in prices.shares(1001, [(1, start, third), (2, third, end)])) == 1001
+    # one share per period, also for parts shorter than a millisecond (a price may start at any microsecond): split by
+    # their exact length, never one share for several periods
+    quarter = start + timedelta(microseconds=250)
+    assert prices.shares(1, [(1, start, quarter), (2, quarter, start + timedelta(milliseconds=1))]) == [(1, 0), (2, 1)]
+    assert prices.shares(4, [(1, start, quarter), (2, quarter, start + timedelta(milliseconds=1))]) == [(1, 1), (2, 3)]
+    # periods of no length at all: the whole total to the last one, a share of nothing to every other one
+    assert prices.shares(3, [(1, start, start), (2, start, start)]) == [(1, 0), (2, 3)]
+    # a period that ends before it starts counts as no length
+    assert prices.shares(5, [(1, third, start), (2, start, end)]) == [(1, 0), (2, 5)]
 
 
 def test_price_entries_are_checked_and_never_back_dated(bill: Bill) -> None:

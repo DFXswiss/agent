@@ -66,7 +66,7 @@ def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
     for resource, amount in capacity(body).items():
         periods = prices.in_force(item.connection, resource, start, end)
-        # one share per period: the item's times are whole milliseconds, so every period has a length
+        # one share per period, also for a part shorter than a millisecond (a price starts at any microsecond)
         for (price_id, share), (_id, begin, until) in zip(
             prices.shares(body.runtime_ms, periods), periods, strict=True
         ):
