@@ -1,0 +1,6 @@
+{
+  "agent_program": "other",
+  "provider_family": "claude",
+  "access_kind": "subscription",
+  "model_id": null
+}

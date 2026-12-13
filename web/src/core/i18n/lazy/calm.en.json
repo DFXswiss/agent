@@ -6,6 +6,7 @@
   "list.count.one": "1 entry",
   "list.count.filtered": "{shown} of {total} entries",
   "list.none": "No entry matches this selection.",
+  "list.none.loaded": "No entry loaded so far matches this selection.",
   "filter.label": "Filters",
   "filter.all": "All",
   "filter.more": "More filters",

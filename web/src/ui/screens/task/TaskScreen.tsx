@@ -12,7 +12,9 @@
 // that was short of room (TaskMoveNote, ADR-631 section 9), and the newest switch of the model access (ModelSwitchLine,
 // ADR-081 section 5).
 // The send sequence of the home screen navigates here at once (WEB-04); the countdown is part of the chat. The header
-// names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6).
+// names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6). Below it the agent the task is
+// pinned to (`TaskCombination`, ADR-1027) with what is missing when it cannot run; a task of another agent program
+// than Claude Code has no tab "Claude Code" and opens the chat where an address asks for the terminal.
 // The task's GitHub identity is shown below it; writers change it (`TaskIdentity.tsx`, ADR-078). Below the title the
 // name and handle of the task's main agent, with "Rename" for writers (`TaskAgent.tsx`, ADR-095).
 // An analysis task carries the badge "Analysis" next to its state (ADR-097 section 6). Below identity and profile the
@@ -57,6 +59,8 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { sessionVm } from '../../../core/tasks/placement';
 import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
+import { TaskCombination } from '../../combination/TaskCombination';
+import { otherProgram } from '../../../core/tasks/combination';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
 
@@ -242,8 +246,14 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   // the task's attention record for its one state in the head (absent: the main session and the row decide)
   const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
   const now = useNow(false);
-  const tabs = TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
-  const active = TABS.find((tab) => tab.id === activeTab(location.search, tabs))!;
+  // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
+  // shared chat (ADR-1027), also when an address asks for the terminal
+  const other = otherProgram(row);
+  const shown = other ? TABS.filter((tab) => tab.id !== 'terminal') : TABS;
+  const tabs = shown.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
+  const asked = new URLSearchParams(location.search).get('tab');
+  const selected = other && asked === 'terminal' ? 'chat' : activeTab(location.search, tabs);
+  const active = shown.find((tab) => tab.id === selected)!;
   const heading = (
     <>
       {title.status === 'verified' && title.text}
@@ -258,7 +268,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       <ProtocolPage
         row={row}
         heading={heading}
-        tabs={<Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" />}
+        tabs={<Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" activeId={selected} />}
       >
         <Unlocking org={row.org_id} wg={row.wg_id}>
           <active.Component orgId={row.org_id} taskId={row.task_id} />
@@ -288,6 +298,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
           </span>
           <TaskRuntime row={row} />
           <TaskPlacement row={row} />
+          <TaskCombination row={row} />
           <div className="flex flex-wrap items-start gap-x-4">
             <TaskIdentity row={row} writer={may('set_identity')} orgName={directory.orgName} />
             <TaskProfile row={row} writer={writer} />
@@ -302,7 +313,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       <DeviceFailureNotice row={row} />
       <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
-      <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" />
+      <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" activeId={selected} />
       {active.id === 'details' ? (
         // the tab holds the task's metadata (number, state, fields of the hub): the line stands above it, as above a
         // task list; the tab waits for the key itself where it reads sealed content (its pull requests)

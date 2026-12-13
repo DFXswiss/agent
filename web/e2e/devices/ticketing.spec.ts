@@ -16,7 +16,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { freshUser } from '../helpers/tasks.ts';
+import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
 /** Opens the dashboard the way a user does: the bottom bar on a phone, else the main navigation. */
@@ -25,15 +25,10 @@ async function openTasks(page: Page): Promise<void> {
   if (await bottom.isVisible()) await bottom.click();
   // the main navigation shows Tasks as a page of its category (ADR-642)
   else await openPage(page, 'tasks');
+  // "Tasks" is the calm landing page (ADR-796); its figure "All tasks" leads to the full list, the dashboard
+  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await page.getByTestId('tasks.summary.link.total').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
-}
-
-/** Opens the card that owns the secondary task filters when the current screen has it collapsed. */
-async function openMoreFilters(page: Page): Promise<void> {
-  const more = page.getByTestId('tasks.filters.more');
-  if ((await more.count()) === 0 || (await more.getAttribute('open')) !== null) return;
-  await more.locator('summary').click();
-  await expect(more).toHaveAttribute('open', '');
 }
 
 /** No layout problem and no horizontal scroll of the page. */
@@ -214,11 +209,15 @@ test('defines fields, labels and links, shows the history and the table of the l
   await labelFilter.click();
   await backend.check();
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);
+  // the chosen label stands in the address by its ID (the list's state, ADR-796 C4), and leaves it with the filter
+  await expect(page).toHaveURL(/[?&]labels=[0-9a-f-]{36}(&|$)/);
   await backend.uncheck();
+  await expect(page).not.toHaveURL(/[?&]labels=/);
   await labelFilter.click();
 
   // the table of the list: ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Security' });
+  await closeMoreFilters(page);
   await page.getByTestId('tasks.mode.table').click();
   await expect(page.getByTestId('table')).toBeVisible();
   await page.getByTestId('table.columns').click();
@@ -287,9 +286,9 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.goto(new URL(page.url()).pathname);
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
-  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+  await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'list');
   await view(page, 'Security list (shared)').click();
-  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+  await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
   // the view kept the column names and the order too: Dringlichkeit descending
   await expect(page.getByTestId('table.header')).toHaveText([
     'ID',
@@ -311,6 +310,7 @@ test('defines fields, labels and links, shows the history and the table of the l
   await page.getByTestId('tasks.mode.list').click();
   await openMoreFilters(page);
   await page.getByTestId('tickets.filter.topic').selectOption('');
+  await closeMoreFilters(page);
   await page.getByTestId('tasks.group.topic').click();
   await expect(page.getByTestId('tasks.group.header').first()).toHaveText('▾Security (2)');
   await expect(page.getByTestId('tasks.group.section').first().getByTestId('tasks.row')).toHaveCount(2);
@@ -387,6 +387,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   // the table of the topic with both fields and the creation time
   await openMoreFilters(page);
   await page.getByTestId('tickets.filter.topic').selectOption({ label: 'Ops' });
+  await closeMoreFilters(page);
   await page.getByTestId('tasks.mode.table').click();
   await page.getByTestId('table.columns').click();
   const item = (name: string) => page.getByTestId('table.columns.item').filter({ hasText: name });
@@ -405,10 +406,13 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(table.first()).toHaveAttribute('data-task', patch);
   // the list keeps the table's filter, named above it, and clears it there
   await page.getByTestId('tasks.mode.list').click();
-  const activeFilters = page.getByTestId('tasks.active-filters.item');
+  // (a chip of the filter bar per active filter: the topic and the range of the field; a click removes one)
+  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="topic"]')).toContainText('Ops');
+  const activeFilters = page.locator('[data-testid="calm.filter.chip"][data-key^="field:"]');
   await expect(activeFilters).toHaveCount(1);
+  await expect(activeFilters).toContainText('Points');
   await expect(page.getByTestId('tasks.row')).toHaveCount(1);
-  await activeFilters.getByTestId('tasks.active-filters.clear').click();
+  await activeFilters.click();
   await expect(activeFilters).toHaveCount(0);
   await expect(page.getByTestId('tasks.row')).toHaveCount(2);
   await page.getByTestId('tasks.mode.table').click();
@@ -427,11 +431,15 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await points.getByTestId('table.edit.save').click();
   await expect(points.getByTestId('table.value')).toHaveText('4');
   await expect(cellOf(runbook, 'created').getByTestId('table.edit.open')).toHaveCount(0);
-  // captured moments ago: the time of day to the millisecond, after the date once midnight passed meanwhile
-  // (`formatEventTime`: the date of the locale, for example 12/07/2026 or 07.12.2026, then the time)
-  await expect(cellOf(runbook, 'created').getByTestId('table.value')).toHaveText(
-    /^(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4} )?\d{2}:\d{2}:\d{2}\.\d{3}$/,
-  );
+  // captured moments ago: a relative time without milliseconds (ADR-796 C7); a click on it shows the exact local date
+  // and time to the minute beside it (the date of the locale, for example 12/07/2026 or 07.12.2026, then the time)
+  const created = cellOf(runbook, 'created').getByTestId('table.value');
+  await expect(created.getByTestId('table.value.toggle')).toHaveText(/^(now|\d+ min\. ago)$/);
+  await expect(created.getByTestId('table.value.exact')).toBeHidden();
+  await created.getByTestId('table.value.toggle').click();
+  await expect(created.getByTestId('table.value.exact')).toHaveText(/^\d{1,4}[./-]\d{1,2}[./-]\d{1,4},? \d{2}:\d{2}$/);
+  await created.getByTestId('table.value.toggle').click();
+  await expect(created.getByTestId('table.value.exact')).toBeHidden();
   // the status of "Patch the server" and its person, for the history and the grouping
   const status = cellOf(patch, 'status');
   await status.getByTestId('table.edit.open').click();
@@ -508,7 +516,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await page.reload();
   await page.getByTestId('login.submit').click();
   await expect(chosen).toHaveText('Applied view: Ops board');
-  await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
+  await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
   await expect(grid.nth(pointsIndex)).toHaveAttribute('style', 'width: 280px;');
   await expect(table).toHaveCount(2);
   await page.getByTestId('views.delete').click();

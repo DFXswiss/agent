@@ -15,12 +15,13 @@ kind of the hub's order (ADR-818 section 5) it has an *injection*:
 `upstream_headers(incoming, injection, secret)` is the one place where a credential enters a request: it removes
 whatever the request carries that could name a credential or a connection (`STRIPPED`), then adds the injection.
 
-ADR-1027 registers its families with `register` (or as entries of `FAMILIES` in its own change); nothing else of the
+ADR-1027 registers its families with `register` (`program_families`, at the end of this module); nothing else of the
 relay changes for a new family.
 """
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -144,3 +145,10 @@ def upstream_headers(incoming: Iterable[tuple[str, str]], inject: Injection, sec
         out.append(("anthropic-beta", ",".join(betas)))
     out.extend(inject.headers(secret))
     return out
+
+
+# ADR-1027: the families `openai` and `google` of the further agent programs (`program_families`), entered with
+# `register` once this module is complete - every relay of this release serves them
+from agent_runner.relay import program_families  # noqa: E402 - it registers into this module
+
+program_families.ensure_registered(sys.modules[__name__], wires)

@@ -799,6 +799,7 @@ covers that.
 | `src/agent_guest/api_routes/mcp.py` | GU-07 |
 | `src/agent_guest/api_routes/model.py` | GU-12 |
 | `src/agent_guest/api_routes/orchestrator_mcp.py` | none - forwards to tool |
+| `src/agent_guest/antigravity_runtime.py` | none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04) |
 | `src/agent_guest/apisock.py` | none - local socket transport |
 | `src/agent_guest/attach.py` | none - ssh/tmux mechanics |
 | `src/agent_guest/authguard.py` | GU-08 |
@@ -806,6 +807,8 @@ covers that.
 | `src/agent_guest/capacity.py` | GU-14 |
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
+| `src/agent_guest/codex_runtime.py` | none - fixed configuration of the second agent program and its stdio transport (ADR-1027) |
+| `src/agent_guest/codex_stdio.py` | none - bounded stdio protocol of the second agent program; its answer timeout is transport |
 | `src/agent_guest/config.py` | GU-16, GU-26, GU-29 |
 | `src/agent_guest/contentfree.py` | none - the contract's form of a tool or file record: metadata, no file content (owner decision of 2026-12-12; format) |
 | `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35 |
@@ -910,6 +913,8 @@ covers that.
 | `src/agent_guest/profiles.py` | GU-03, GU-06 |
 | `src/agent_guest/prompts.py` | GU-18 |
 | `src/agent_guest/registry.py` | none - module discovery only |
+| `src/agent_guest/relay.py` | none - fixed rules of ADR-1027 and E-62 (program to family, no plaintext provider key, relay only); chooses nothing |
+| `src/agent_guest/relay_gateway.py` | none - checks a request against its wire and hands it to the relay upstream |
 | `src/agent_guest/relay_grant.py` | none - opens the session grant with the boot key (a cryptographic format) |
 | `src/agent_guest/routing.py` | GU-14 |
 | `src/agent_guest/sandbox/__init__.py` | none - empty file |
@@ -930,6 +935,7 @@ covers that.
 | `src/agent_guest/transcribe.py` | EC-01, EC-02 |
 | `src/agent_guest/transcript.py` | AG-04, GU-26 |
 | `src/agent_guest/waiting.py` | GU-23 |
+| `src/agent_guest/wires.py` | none - protocol shapes of the further programs' wires |
 | `src/agent_runner/__init__.py` | none - version constant only |
 | `src/agent_runner/__main__.py` | none - entry point only |
 | `src/agent_runner/admission.py` | SE-01, SE-02, SE-03, SE-04, SE-05, SE-06 |
@@ -957,6 +963,10 @@ covers that.
 | `src/agent_runner/cfpages/executors.py` | CR-44, CR-45 |
 | `src/agent_runner/cfpages/files.py` | CR-46 |
 | `src/agent_runner/cfpages/op_prechecks.py` | CR-43 |
+| `src/agent_runner/central_models/__init__.py` | none - docstring only |
+| `src/agent_runner/central_models/checks.py` | none - central executor only (ADR-1027): asks the provider whether a key works and reports its answer (transport) |
+| `src/agent_runner/central_models/handlers.py` | none - central executor only (ADR-1027): carries out `model.check` and `model.login` the hub routed to it, refuses on any other device |
+| `src/agent_runner/central_models/records.py` | none - central executor only (ADR-1027): opens and seals the records with its device key (crypto, format) |
 | `src/agent_runner/ci/__init__.py` | none - docstring only |
 | `src/agent_runner/ci/aggregate.py` | MQ-11 |
 | `src/agent_runner/ci/area.py` | EA-03, EE-04, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17 |
@@ -1015,6 +1025,7 @@ covers that.
 | `src/agent_runner/crypto/browserframe.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/bundle.py` | none - format only |
 | `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py |
+| `src/agent_runner/crypto/central_credential.py` | none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models` |
 | `src/agent_runner/crypto/centralsecrets/__init__.py` | none - docstring only (package marker) |
 | `src/agent_runner/crypto/centralsecrets/secretformat.py` | none - byte copy of the hub's central secret format, used by the vector section only (format, crypto) |
 | `src/agent_runner/crypto/centralsecrets/vectors.py` | none - test vectors only (copy of the hub's central secret vector section, crypto) |
@@ -1283,6 +1294,7 @@ covers that.
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
 | `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
+| `src/agent_runner/relay/program_families.py` | none - registry entries of the central model relay (ADR-1027 section 7) and how the executor opens their records, used by the central executor only |
 | `src/agent_runner/model/relay.py` | none - carries out the hub's order in the relay form of ADR-538 section 3a: puts the grant the hub lists for the guest's boot key into the provisioning, reports the key the guest named (once per key, transport), and waits for the hub's answer for at most `GRANT_WAIT_S` (transport, `not-decisions.json`; the start then fails with the hub's code); the access, the model and the grant are the hub's and the central executor's |
 | `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |
