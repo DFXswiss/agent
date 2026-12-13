@@ -210,6 +210,15 @@ def test_a_full_topic_takes_no_further_task_and_says_so(desk: Desk) -> None:
     # the CHECKs carry the bound for every writer
     with pytest.raises(psycopg.errors.CheckViolation):
         desk.execute("UPDATE hub.topic_key_counter SET last = %s WHERE topic_id = %s", MAX + 1, subject)
+    with pytest.raises(psycopg.errors.CheckViolation) as beyond:
+        desk.execute(
+            "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at) VALUES (%s, %s, %s, %s, now())",
+            new_id(),
+            MAX + 1,
+            loner,
+            desk.org,
+        )
+    assert beyond.value.diag.constraint_name == "task_key_number_check"
 
 
 def test_the_previous_hub_code_moving_a_task_is_numbered(desk: Desk) -> None:
