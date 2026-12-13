@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -217,8 +218,8 @@ def run_release_gate(
     fail: list[str] | None = None,
     unfiltered: bool = False,
     unfiltered_pulls: bool = False,
-    event: str = "pull_request",
-    ref: str = "refs/pull/7/merge",
+    event: str = "issue_comment",
+    ref: str = "refs/heads/develop",
     event_pr: str = "7",
     event_head: str = HEAD,
     ok: bool | None = None,
@@ -272,7 +273,15 @@ def run_release_gate(
     )
     statuses = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     finals = {status["path"]: status["state"] for status in statuses}
-    green = all(state == "success" for state in finals.values()) and (bool(finals) or event != "pull_request")
+    # the required run (`pull_request`) posts only `failure`: it judged and passed when it printed its success line
+    passed_quietly = (
+        event == "pull_request"
+        and not finals
+        and re.search(r"release gate: [0-9a-f]{40} success", done.stdout) is not None
+    )
+    green = all(state == "success" for state in finals.values()) and (
+        bool(finals) or event != "pull_request" or passed_quietly
+    )
     assert (done.returncode == 0) is (green if ok is None else ok), done.stdout + done.stderr
     if output is not None:
         output.append(done.stdout + done.stderr)
@@ -303,7 +312,13 @@ def final(statuses: list[dict[str, str]], head: str = HEAD) -> str:
 def test_a_complete_stage_3_is_success(tmp_path: Path, event: str, ref: str) -> None:
     """Every event judges the open release pull request found through the API: a completed manual suite run on staging
     names no pull request, a record comment may be on another pull request, and a dispatch names none."""
-    statuses = run_release_gate(tmp_path, event=event, ref=ref)
+    output: list[str] = []
+    statuses = run_release_gate(tmp_path, event=event, ref=ref, ok=True, output=output)
+    if event == "pull_request":
+        # the required run passes by its job alone and posts no status (see the shared-group test below)
+        assert statuses == []
+        assert f"release gate: {HEAD} success" in output[0]
+        return
     assert [status["state"] for status in statuses] == ["pending", "success"]
     assert all(status["path"] == f"repos/{REPO}/statuses/{HEAD}" for status in statuses)
     assert all(len(status["description"]) <= 140 for status in statuses)
@@ -342,7 +357,7 @@ def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path
     the `pull_request` run of such a pull request judged nothing and ends red."""
     assert run_release_gate(tmp_path, pulls=[pull], unfiltered_pulls=True, event="issue_comment", ok=True) == []
     output: list[str] = []
-    assert run_release_gate(tmp_path / "pr", pulls=[pull], ok=False, output=output) == []
+    assert run_release_gate(tmp_path / "pr", pulls=[pull], event="pull_request", ok=False, output=output) == []
     assert "pull request 7 is not open into main; nothing posted" in output[0]
 
 
@@ -383,17 +398,32 @@ def test_every_open_release_pull_request_is_judged_on_its_own(tmp_path: Path) ->
 
 def test_a_pull_request_run_judges_exactly_its_own_pull_request(tmp_path: Path) -> None:
     """The required run judges the pull request and head of its event, not every release pull request: pull request
-    7 fails, but the run of pull request 8 posts only on 8's head and ends green."""
-    statuses = run_release_gate(tmp_path, event_pr="8", event_head=OTHER, ok=True, **_two_release_pulls())
-    assert final(statuses, OTHER) == "success"
-    assert final(statuses, HEAD) == "missing"
+    7 fails, but the run of pull request 8 judges only 8, posts nothing (it passed) and ends green."""
+    output: list[str] = []
+    statuses = run_release_gate(
+        tmp_path, event="pull_request", event_pr="8", event_head=OTHER, ok=True, output=output, **_two_release_pulls()
+    )
+    assert statuses == []
+    assert f"release gate: {OTHER} success" in output[0]
+    assert f"release gate: {HEAD}" not in output[0]
+
+
+def test_the_required_run_posts_only_failure(tmp_path: Path) -> None:
+    """The required run is in its own group, next to the shared `release` group: its `pending` or `success` could
+    overwrite a newer `failure` a `release` run posted meanwhile, so it posts neither, only `failure`. A passing
+    required run is green by its job and leaves the status to the `release` runs."""
+    output: list[str] = []
+    assert run_release_gate(tmp_path, event="pull_request", ok=True, output=output) == []
+    assert "the required run posts no success status" in output[0]
+    statuses = run_release_gate(tmp_path / "fail", event="pull_request", comments=[], ok=False)
+    assert [status["state"] for status in statuses] == ["failure"]
 
 
 def test_a_pull_request_run_whose_head_moved_ends_red_without_a_status(tmp_path: Path) -> None:
     """The event names an older head than the pull request has now: the run judges nothing and ends red; the newer
     head's own run judges it."""
     output: list[str] = []
-    assert run_release_gate(tmp_path, event_head=OLDER, ok=False, output=output) == []
+    assert run_release_gate(tmp_path, event="pull_request", event_head=OLDER, ok=False, output=output) == []
     assert f"pull request 7 moved from {OLDER} to {HEAD}; the newer run judges" in output[0]
 
 
@@ -401,7 +431,8 @@ def test_a_pull_request_run_whose_head_moved_ends_red_without_a_status(tmp_path:
 def test_a_pull_request_run_without_its_pull_request_and_head_ends_red(
     tmp_path: Path, event_pr: str, event_head: str
 ) -> None:
-    assert run_release_gate(tmp_path, event_pr=event_pr, event_head=event_head, ok=False) == []
+    statuses = run_release_gate(tmp_path, event="pull_request", event_pr=event_pr, event_head=event_head, ok=False)
+    assert statuses == []
 
 
 @pytest.mark.parametrize("event", ["pull_request", "issue_comment", "workflow_run", "workflow_dispatch"])
@@ -871,9 +902,12 @@ def test_a_malformed_record_does_not_count(tmp_path: Path, label: str) -> None:
 def test_a_read_error_fails_the_run_and_leaves_the_status_pending(tmp_path: Path, path: str) -> None:
     """Fail closed: the run breaks after `pending` (or before any status), which blocks the merge."""
     before = path in ("pulls?state=open", "pulls/7")
-    event = "issue_comment" if path == "pulls?state=open" else "pull_request"
+    event = "pull_request" if path == "pulls/7" else "issue_comment"
     statuses = run_release_gate(tmp_path, fail=[path], event=event, ok=False)
     assert final(statuses) == ("missing" if before else "pending")
+    if not before:
+        # the required run posts no `pending`: a read error there leaves no status of its own, and its job is red
+        assert run_release_gate(tmp_path / "pr", fail=[path], event="pull_request", ok=False) == []
 
 
 def test_a_failed_post_of_pending_posts_no_verdict(tmp_path: Path) -> None:
@@ -1075,6 +1109,8 @@ MUTATIONS = (
     ),
     ("no-failure-exit", "if not all(passed):", "if False:"),
     ("event-pr-ignored", 'if event == "pull_request":', "if False:"),
+    ("required-run-posts-pending", "if not required_run:", "if True:"),
+    ("required-run-posts-success", "if required_run:", "if False:"),
     ("no-moved-head-check", 'if pull["head"]["sha"] != event_head:', "if False:"),
     ("no-recorder-check", "if not listed:", "if False:"),
     ("any-event", 'and run.get("event") in EVENTS', ""),
@@ -1442,13 +1478,22 @@ def failure_ends_red(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def only_the_event_pull_request(tmp_path: Path, script: str) -> bool:
-    statuses = run_release_gate(tmp_path, event_pr="8", event_head=OTHER, script=script, **_two_release_pulls())
-    return final(statuses, HEAD) == "missing" and final(statuses, OTHER) == "success"
+    statuses = run_release_gate(
+        tmp_path, event="pull_request", event_pr="8", event_head=OTHER, script=script, **_two_release_pulls()
+    )
+    return statuses == []
 
 
 @scenario
 def moved_head(tmp_path: Path, script: str) -> bool:
-    return run_release_gate(tmp_path, event_head=OLDER, ok=False, script=script) == []
+    return run_release_gate(tmp_path, event="pull_request", event_head=OLDER, ok=False, script=script) == []
+
+
+@scenario
+def required_run_posts_nothing_when_it_passes(tmp_path: Path, script: str) -> bool:
+    """A passing required run posts neither `pending` nor `success`, which could overwrite a newer `failure` of the
+    shared `release` group."""
+    return run_release_gate(tmp_path, event="pull_request", ok=True, script=script) == []
 
 
 @scenario
@@ -1508,6 +1553,8 @@ MUTATION_SCENARIO = {
     "block-never-lifted": "renewed_after_taint",
     "no-failure-exit": "failure_ends_red",
     "event-pr-ignored": "only_the_event_pull_request",
+    "required-run-posts-pending": "required_run_posts_nothing_when_it_passes",
+    "required-run-posts-success": "required_run_posts_nothing_when_it_passes",
     "no-moved-head-check": "moved_head",
     "no-recorder-check": "unlisted_admin_record",
     "any-event": "green_pull_request_run",

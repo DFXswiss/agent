@@ -50,13 +50,15 @@
 # Concurrency: the `pull_request` runs of a pull request are in the group `<workflow>-pr-<number>`, the other judging
 # runs in `<workflow>-release`, and every skipped run in a group of its own (`none-<run id>`). So a comment or suite
 # run never cancels the required run, and a newer head's run cancels the older head's run
-# (`cancel-in-progress: true`); within `release` the newest judges last. Between the two groups the newest-started run
-# does not always post last: a status can lag behind one judgement until the next event judges again. Decided so:
-# the required run must never be cancelled by another trigger; the status is the forgeable part anyway.
+# (`cancel-in-progress: true`); within `release` the newest judges last. The two groups run side by side, so the
+# required run posts only `failure` and never `pending` or `success`: its `success` could overwrite a newer `failure`
+# that a `release` run posted meanwhile. `pending` and `success` come only from the `release` runs, the newest of which
+# posts last; the required run's own verdict is the green or red of its job. Decided so: the required run must never
+# be cancelled by another trigger.
 #
-# Every judgement first sets the status of the head it reads to `pending`, then to `success` or `failure`; a run that
-# breaks leaves `pending`, which blocks the merge (fail closed). The status belongs to the commit, so a newer head
-# starts without one: a missing required status blocks the merge as well.
+# Every judgement of the `release` group first sets the status of the head it reads to `pending`, then to `success` or
+# `failure`; a run that breaks leaves `pending`, which blocks the merge (fail closed). The status belongs to the commit,
+# so a newer head starts without one: a missing required status blocks the merge as well.
 #
 # Passed means, for the head SHA the run read: (1) the pull request is open, comes from staging of this repository
 # and targets main; (2) for each light workflow (platform-static, platform-pr-check) and each heavy suite (test,
@@ -361,10 +363,14 @@ jobs:
               return reasons
 
 
-          def verdict(repo, pull, allowed):
-              """Judge one pull request, post `pending` and then its verdict; True when it passed."""
+          def verdict(repo, pull, allowed, required_run):
+              """Judge one pull request and post its status; True when it passed. The required run (the
+              `pull_request` run, in its own group) posts only `failure`: a `pending` or `success` of it could overwrite
+              a newer `failure` that a run of the shared `release` group posted meanwhile, so those two states come only
+              from the runs of that group, where the newest judges last. The required run's verdict is its job."""
               head = pull["head"]["sha"]
-              post(repo, head, "pending", "A38 stage 3: judging this head")
+              if not required_run:
+                  post(repo, head, "pending", "A38 stage 3: judging this head")
               reasons = judge(repo, pull, allowed)
               for reason in reasons:
                   print(f"release gate: pull request {pull['number']}: {reason}")
@@ -372,7 +378,10 @@ jobs:
                   post(repo, head, "failure", f"A38 stage 3 incomplete: {reasons[0]}")
                   print(f"release gate: {head} failure ({len(reasons)} open)")
                   return False
-              post(repo, head, "success", "A38 stage 3 complete: suites, release review, Cloudflare review")
+              if required_run:
+                  print("release gate: the required run posts no success status; the release group's runs post it")
+              else:
+                  post(repo, head, "success", "A38 stage 3 complete: suites, release review, Cloudflare review")
               print(f"release gate: {head} success")
               return True
 
@@ -408,7 +417,7 @@ jobs:
                       print("release gate: no open release pull request staging -> main; nothing posted")
                       return
               allowed = recorders()
-              passed = [verdict(repo, pull, allowed) for pull in pulls]
+              passed = [verdict(repo, pull, allowed, event == "pull_request") for pull in pulls]
               if not all(passed):
                   sys.exit(1)
 
