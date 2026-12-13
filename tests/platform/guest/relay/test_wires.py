@@ -112,6 +112,57 @@ def test_a_responses_request_with_a_tool_the_provider_runs_is_refused(changes: d
     assert (error.value.status, error.value.code) == (400, "request_invalid")
 
 
+INNER = {"type": "function", "name": "get_context", "description": "", "strict": False, "parameters": {}}
+NAMESPACE = {"type": "namespace", "name": "mcp__platform", "description": "platform", "tools": [INNER, CUSTOM]}
+"""The platform's MCP tools as the second program's pinned version offers them: one namespace of local tools."""
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [
+        [NAMESPACE],
+        [FUNCTION, CUSTOM, NAMESPACE],
+        [{**NAMESPACE, "tools": [INNER]}],
+        [NAMESPACE, {**NAMESPACE, "name": "other"}],
+    ],
+)
+def test_a_namespace_of_local_tools_only_is_offered(tools: list[object]) -> None:
+    assert wire_for("openai").request("/v1/responses", raw({**RESPONSES, "tools": tools})).model == "gpt-6-codex"
+
+
+@pytest.mark.parametrize(
+    "namespace",
+    [
+        {**NAMESPACE, "tools": [INNER, {"type": "web_search"}]},
+        {**NAMESPACE, "tools": [{"type": "file_search", "vector_store_ids": ["v"]}]},
+        {**NAMESPACE, "tools": [{"type": "code_interpreter", "container": {"type": "auto"}}]},
+        {**NAMESPACE, "tools": [{"type": "mcp", "server_url": "https://example.com/mcp"}]},
+        {**NAMESPACE, "tools": [{"type": "local_shell"}]},
+        {**NAMESPACE, "tools": [{"type": "no-such-type"}]},
+        {**NAMESPACE, "tools": [INNER, NAMESPACE]},  # no namespace inside a namespace
+        {**NAMESPACE, "tools": []},
+        {**NAMESPACE, "tools": None},
+        {**NAMESPACE, "tools": {"type": "function"}},
+        {**NAMESPACE, "tools": ["function"]},
+        {**NAMESPACE, "tools": [{}]},
+        {k: v for k, v in NAMESPACE.items() if k != "tools"},
+        {k: v for k, v in NAMESPACE.items() if k != "name"},
+        {**NAMESPACE, "name": ""},
+        {**NAMESPACE, "name": 7},
+    ],
+)
+def test_a_namespace_with_a_provider_run_or_malformed_tool_is_refused(namespace: dict[str, object]) -> None:
+    with pytest.raises(WireRefused) as error:
+        wire_for("openai").request("/v1/responses", raw({**RESPONSES, "tools": [FUNCTION, namespace]}))
+    assert (error.value.status, error.value.code) == (400, "request_invalid")
+
+
+def test_a_namespace_is_no_tool_choice() -> None:
+    with pytest.raises(WireRefused) as error:
+        wire_for("openai").request("/v1/responses", raw({**RESPONSES, "tools": [NAMESPACE], "tool_choice": NAMESPACE}))
+    assert (error.value.status, error.value.code) == (400, "request_invalid")
+
+
 GEMINI = "/v1beta/models/gemini-4-neon-high:streamGenerateContent"
 
 

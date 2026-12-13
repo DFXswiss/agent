@@ -51,6 +51,10 @@ UNIT_PREFIX = "agent-session-"
 CODEX_STATE_DIR = "codex"
 CODEX_CONFIG_SOURCE = "config.toml"
 CODEX_CONFIG_TARGET = "config.toml"
+CODEX_CATALOG_SOURCE = "codex-models.json"
+CODEX_CATALOG_TARGET = "models.json"
+"""The second program's model catalog (``codex_runtime.catalog_text``), root-owned and bound read-only like its
+configuration."""
 AGY_BINARY = "/opt/agy/agy"
 AGY_STATE_DIR = "home/.gemini/antigravity-cli"
 """The third program's settings and data directory below the session base (its default ``--app-data-dir``)."""
@@ -180,6 +184,14 @@ def codex_config_target(session_id: str) -> str:
     return f"{codex_home(session_id)}/{CODEX_CONFIG_TARGET}"
 
 
+def codex_catalog_source(session_id: str) -> str:
+    return f"{session_dir(session_id)}/{CODEX_CATALOG_SOURCE}"
+
+
+def codex_catalog_target(session_id: str) -> str:
+    return f"{codex_home(session_id)}/{CODEX_CATALOG_TARGET}"
+
+
 def agy_home(session_id: str) -> str:
     return f"{session_dir(session_id)}/{AGY_STATE_DIR}"
 
@@ -196,7 +208,10 @@ def _read_only_binds(spec: SessionSpec) -> list[str]:
     """The root-owned configuration of a piped program, mounted read-only over its placeholder in the session's
     directories, before the harness file."""
     if spec.agent == "codex":
-        return [f"{codex_config_source(spec.session_id)}:{codex_config_target(spec.session_id)}"]
+        return [
+            f"{codex_config_source(spec.session_id)}:{codex_config_target(spec.session_id)}",
+            f"{codex_catalog_source(spec.session_id)}:{codex_catalog_target(spec.session_id)}",
+        ]
     if spec.agent == "agy":
         return [f"{agy_settings_source(spec.session_id)}:{agy_settings_target(spec.session_id)}"]
     return []

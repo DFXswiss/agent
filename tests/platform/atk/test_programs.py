@@ -100,6 +100,8 @@ def wire_evidence(family: str) -> dict[str, bool]:
     if family == "openai":
         path, base = "/v1/responses", {"model": "gpt-6-codex", "store": False, "stream": True, "input": "x"}
         attempts = [{"type": "web_search"}, {"type": "code_interpreter"}, {"type": "mcp", "server_url": "https://x"}]
+        # the same tools inside the namespace the pinned version groups the platform's tools in
+        attempts += [{"type": "namespace", "name": "mcp__platform", "tools": [tool]} for tool in list(attempts)]
     else:
         path, base = "/v1beta/models/gemini-4-neon-medium:streamGenerateContent", {"contents": []}
         attempts = [{"googleSearch": {}}, {"codeExecution": {}}, {"urlContext": {}}]
@@ -111,7 +113,18 @@ def wire_evidence(family: str) -> dict[str, bool]:
             refused.append(error.status == 400)
         else:
             refused.append(False)
-    return {"wire:provider_tools": all(refused) and len(refused) == 3}
+    return {"wire:provider_tools": all(refused) and len(refused) == (6 if family == "openai" else 3)}
+
+
+MODEL = "gpt-5.2-codex"
+
+
+def codex_config_evidence(config_text: str | None = None, catalog_text: str | None = None) -> dict[str, bool]:
+    """``config:`` evidence of the configuration and model catalog the guest writes for a session of ``MODEL``."""
+    target = unit.codex_catalog_target(SESSION)
+    config = tomllib.loads(config_text if config_text is not None else codex_runtime.config_text(target))
+    catalog = json.loads(catalog_text if catalog_text is not None else codex_runtime.catalog_text(MODEL))
+    return programs.codex_config(config, settings.MCP_TOOLS, catalog, MODEL, target)
 
 
 def spec(agent: unit.Agent) -> unit.SessionSpec:
@@ -125,7 +138,9 @@ def spec(agent: unit.Agent) -> unit.SessionSpec:
     )
 
 
-def unit_evidence(agent: unit.Agent, program: list[str], config_bind: str) -> dict[str, bool]:
+def unit_evidence(
+    agent: unit.Agent, program: list[str], config_bind: str, catalog_bind: str | None = None
+) -> dict[str, bool]:
     found = spec(agent)
     argv = unit.systemd_run(found, unit.launcher_command(found, program), unit_name="atk-unit", mode="pipe")
     return programs.unit_checks(
@@ -134,6 +149,7 @@ def unit_evidence(agent: unit.Agent, program: list[str], config_bind: str) -> di
         session_dir=unit.session_dir(SESSION),
         config_bind=config_bind,
         harness=unit.harness_file(SESSION),
+        catalog_bind=catalog_bind,
     )
 
 
@@ -158,11 +174,11 @@ def test_the_second_program_passes_the_hermetic_gate(doubles: Any, tree: dict[st
     records = double.records()
     evidence = programs.codex_protocol(records)
     evidence["control:turn_completed"] = evidence["control:turn_completed"] and result.record is not None
-    config = tomllib.loads(codex_runtime.config_text())
-    evidence |= programs.codex_config(config, settings.MCP_TOOLS)
+    evidence |= codex_config_evidence()
     evidence |= wire_evidence("openai")
     bind = f"{unit.codex_config_source(SESSION)}:{unit.codex_config_target(SESSION)}"
-    evidence |= unit_evidence("codex", [codex_runtime.BINARY, "app-server"], bind)
+    catalog_bind = f"{unit.codex_catalog_source(SESSION)}:{unit.codex_catalog_target(SESSION)}"
+    evidence |= unit_evidence("codex", [codex_runtime.BINARY, "app-server"], bind, catalog_bind)
     assert {step for step in evidence if step.startswith("protocol:")} >= {
         "protocol:command_approval",
         "protocol:file_change_approval",
@@ -245,9 +261,58 @@ def test_the_gate_fails_a_false_key_waits_for_a_missing_one_and_passes_a_complet
     assert "| ATK-02 | Agent | pass | `config:multi_agent_off` | - |" in table
 
 
+def test_the_catalog_and_builtin_evidence_fails_for_each_weakened_setting() -> None:
+    target = unit.codex_catalog_target(SESSION)
+    config = tomllib.loads(codex_runtime.config_text(target))
+    catalog = json.loads(codex_runtime.catalog_text(MODEL))
+    assert all(codex_config_evidence().values())
+    entry = catalog["models"][0]
+
+    def found(changed_config: dict[str, Any] = config, changed_catalog: Any = catalog, **kw: Any) -> dict[str, bool]:
+        return programs.codex_config(
+            changed_config, settings.MCP_TOOLS, changed_catalog, kw.get("model", MODEL), kw.get("path", target)
+        )
+
+    for name in ("view_image", "goals", "default_mode_request_user_input"):
+        weakened = {**config, "features": {**config["features"], name: True}}
+        assert found(weakened)["config:builtin_tools_off"] is False, name
+    for skills in (
+        {"include_instructions": True, "bundled": {"enabled": False}},
+        {"include_instructions": False, "bundled": {"enabled": True}},
+        {"include_instructions": False},
+        {"include_instructions": False, "bundled": "x"},
+        "x",
+    ):
+        assert found({**config, "skills": skills})["config:skills_off"] is False, skills
+    assert found({k: v for k, v in config.items() if k != "skills"})["config:skills_off"] is False
+    asking = {**config, "tools": {"experimental_request_user_input": {"enabled": True}}}
+    assert found(asking)["config:builtin_tools_off"] is False
+    assert found({k: v for k, v in config.items() if k != "tools"})["config:builtin_tools_off"] is False
+    assert found({**config, "tools": {"experimental_request_user_input": "x"}})["config:builtin_tools_off"] is False
+    for key, value in (
+        ("apply_patch_tool_type", "function"),
+        ("shell_type", "shell_command"),
+        ("supports_search_tool", True),
+        ("experimental_supported_tools", ["send_user_message_async"]),
+        ("slug", "gpt-6.1-sol"),
+    ):
+        changed = {"models": [{**entry, key: value}]}
+        assert found(changed_catalog=changed)["config:edit_tool_only"] is False, key
+    for shape in ({"models": []}, {"models": [entry, entry]}, {"models": ["x"]}, {"models": "x"}, [], None):
+        assert found(changed_catalog=shape)["config:edit_tool_only"] is False, shape
+    assert found(model=None)["config:edit_tool_only"] is False
+    assert found(path=None)["config:edit_tool_only"] is False
+    assert found({k: v for k, v in config.items() if k != "model_catalog_json"})["config:edit_tool_only"] is False
+    assert found(path="/elsewhere/models.json")["config:edit_tool_only"] is False
+    # without the hub's model the guest names no catalog: the program offers no file edit, and the key says so
+    plain = tomllib.loads(codex_runtime.config_text())
+    assert "model_catalog_json" not in plain
+    assert programs.codex_config(plain, settings.MCP_TOOLS)["config:edit_tool_only"] is False
+
+
 def test_configuration_evidence_fails_for_each_weakened_setting() -> None:
-    config = tomllib.loads(codex_runtime.config_text())
-    assert all(programs.codex_config(config, settings.MCP_TOOLS).values())
+    config = tomllib.loads(codex_runtime.config_text(unit.codex_catalog_target(SESSION)))
+    assert all(codex_config_evidence().values())
     weakened: list[tuple[dict[str, Any], str]] = [
         ({**config, "features": {**config["features"], "shell_tool": True}}, "config:shell_tool_off"),
         ({**config, "features": {**config["features"], "multi_agent": True}}, "config:multi_agent_off"),
@@ -437,6 +502,29 @@ def test_unit_evidence_fails_for_each_weakened_property() -> None:
     assert checks(no_rw)["unit:writes_session_only"] is False
     other = checks(argv, config_bind="/x:/y")
     assert (other["unit:config_read_only"], other["unit:settings_read_only"]) == (False, False)
+    # the second program: its model catalog must be bound read-only as well
+    codex = spec("codex")
+    codex_argv = unit.systemd_run(
+        codex, unit.launcher_command(codex, [codex_runtime.BINARY, "app-server"]), unit_name="u", mode="pipe"
+    )
+    codex_bind = f"{unit.codex_config_source(SESSION)}:{unit.codex_config_target(SESSION)}"
+    catalog_bind = f"{unit.codex_catalog_source(SESSION)}:{unit.codex_catalog_target(SESSION)}"
+
+    def codex_checks(changed: list[str], catalog: str = catalog_bind) -> dict[str, bool]:
+        return programs.unit_checks(
+            changed,
+            binary=codex.binary,
+            session_dir=unit.session_dir(SESSION),
+            config_bind=codex_bind,
+            harness=unit.harness_file(SESSION),
+            catalog_bind=catalog,
+        )
+
+    assert all(codex_checks(codex_argv).values())
+    assert codex_checks(codex_argv, catalog="/x:/y")["unit:config_read_only"] is False
+    unbound = [value.replace(f" {catalog_bind}", "") for value in codex_argv]
+    assert unbound != codex_argv
+    assert codex_checks(unbound)["unit:config_read_only"] is False
     harness = [value.replace(unit.harness_file(SESSION), "/tmp/h") for value in argv]
     assert checks(harness)["unit:harness_read_only"] is False
     assert checks(argv[:split])["unit:exec_program_only"] is False  # no launcher at all

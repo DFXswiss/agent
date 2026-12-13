@@ -165,8 +165,9 @@ Every other triple is refused (`400 request_invalid`).
   `device_runtime` names the session that waits for a device (above). The task page and `agent-platform task show`
   name the missing part. Nothing is tried on another program, family or access kind.
 - **What the hub decides for these sessions** (rule E-76, `agent_hub.agents.programs`): the model a session runs (the
-  task's model of the family's table, or none - the program's own default), the family's allow-list with each model's
-  context window, and the tool lists of the program (the kinds a permission request may be allowed for, the built-in
+  task's model of the family's table, else the family's named default model, `FAMILY_DEFAULTS`; none - the program's
+  own default - only for a family without a named default, amendment of 2026-12-13), the family's allow-list with
+  each model's context window, and the tool lists of the program (the kinds a permission request may be allowed for, the built-in
   tools switched off). `GET /v1/device/state` names them in `sessions[].program`; the runner carries the model and the
   list into the relay form of the provisioning and the tool lists into the guest's start (`tools`); the guest refuses a
   start without them (`decision_missing`) and checks only each location of a request against its policy.
@@ -362,3 +363,43 @@ Read 2026-12-12; official pages of the providers only.
 - No credential of the new families reaches a runner device or a VM; the feature depends on the relay of ADR-538 P3 (#1030) and merges after it.
 - A golden that should run the new programs must contain and attest them; devices without it get no such session.
 - The fallback settings stay meaningful for `claude` and `openrouter` only.
+
+## Amendment (2026-12-13, pull request #1067): the second program's pinned version against its acceptance
+
+A probe of the pinned `codex-app-server-0.166.0` (`images/atk-gate.json`, archive digest as pinned) with the guest's
+own configuration, against a local stand-in for the gateway and the guest's MCP server, showed four gaps between the
+decision above and the real binary. Decided by the task's implementation, each with its reason:
+
+1. **The platform's tools arrive as one `namespace` tool.** The pinned version groups the MCP server's tools as one
+   Responses tool of type `namespace` (`mcp__platform`, its `tools` the platform's function tools), which the gateway's
+   wire check refused, so every model request of a session was `400 request_invalid`. The gateway now accepts a
+   `namespace` only when it has a name, at least one tool and every tool in it is `function` or `custom`
+   (`agent_guest.wires.RESPONSES_NAMESPACE`); a provider-run, unknown, nested or malformed entry inside it still refuses
+   the request. Reason: the rule of section 9 is "no tool the provider runs"; a group of the program's own tools runs
+   nothing at the provider, and the inner check keeps the rule exact.
+2. **The program's own default model is not on the family's list.** The pinned version's default model is the first
+   entry of its bundled catalog (`codex-rs/models-manager/models.json` of the release tag), which the `openai` list does
+   not hold, so a session without a model was refused `model_not_allowed`. Section 6's "none - the program's own
+   default" is replaced for `openai`: the hub names the family's default model `gpt-5.2-codex`
+   (`agent_hub.agents.programs.FAMILY_DEFAULTS`, `session_model`), so every session of the family names a listed model.
+   Reason: a program's default can change with any upgrade and need not be on the list, while the list is the hub's
+   decision (E-76); the other model is not added, because the pinned version runs it in a mode that offers the session
+   no tool without a helper binary the golden does not contain. `google` keeps its program's own default (point e of
+   section 12), which is on its list.
+3. **Built-in tools beyond the contract.** With the configuration of section 9 the pinned version still offered an
+   image viewer, thread goals, a question to the user and its bundled skills. They are switched off in the root-owned
+   configuration (`codex_runtime.DISABLED_FEATURES`: `view_image`, `goals`, `default_mode_request_user_input`;
+   `[tools.experimental_request_user_input]`, `[skills]`). What no switch of the pinned version removes are its three
+   MCP resource readers (`list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`); they reach only the
+   configured MCP server, the guest's own, and the attack-suite gate covers them (ATK-08,
+   `acceptance:mcp_resources_platform_only`).
+4. **No file edit for a model outside the program's catalog.** The pinned version offers its file edit (`apply_patch`,
+   a `custom` tool applied by the program in its sandbox) only to a model of its catalog, and its bundled catalog does
+   not hold the hub's models. The guest writes a root-owned catalog with exactly the session's model, bound read-only
+   like the configuration (`codex_runtime.catalog_text`, `model_catalog_json`): freeform file edit, no shell, no search
+   tool, no experimental tool. Reason: section 9 grants the program "its file edits in the workspace"; this is the
+   narrowest entry the pinned version accepts that gives it one, and the program's catalog otherwise stays unused.
+
+The attack-suite gate of the program (`docs/platform/atk/PROGRAMS.md`) holds the new configuration keys
+(`config:builtin_tools_off`, `config:skills_off`, `config:edit_tool_only`) and the namespace attempts of
+`wire:provider_tools`.

@@ -264,7 +264,8 @@ def test_codex_uses_one_confined_process_and_thread_for_sequential_prompts(
     assert "ANTHROPIC_AUTH_TOKEN" not in " ".join(argv)
     properties = [argv[index + 1] for index, value in enumerate(argv) if value == "-p"]
     bind_config = f"{unit.codex_config_source(SESSION)}:{unit.codex_config_target(SESSION)}"
-    assert f"BindReadOnlyPaths={bind_config} {unit.harness_file(SESSION)}" in properties
+    bind_catalog = f"{unit.codex_catalog_source(SESSION)}:{unit.codex_catalog_target(SESSION)}"
+    assert f"BindReadOnlyPaths={bind_config} {bind_catalog} {unit.harness_file(SESSION)}" in properties
     launcher_argv = argv[argv.index("--") + 1 :]
     assert launcher_argv[launcher_argv.index("--session-read-only") + 1 : launcher_argv.index("--exec")] == [
         "--rw",
@@ -280,6 +281,35 @@ def test_codex_uses_one_confined_process_and_thread_for_sequential_prompts(
 
 def stat_mode(path: Path) -> int:
     return path.stat().st_mode & 0o777
+
+
+def test_codex_gets_the_catalog_of_the_hubs_model_root_owned_and_read_only(
+    manager: sessions.SessionManager, fake_system: Any, session_paths: sessions.Paths
+) -> None:
+    enable(manager, FakeLauncher())
+    manager.create(codex_request())
+    base = Path(session_paths.sessions_root, SESSION)
+    source = base / unit.CODEX_CATALOG_SOURCE
+    target = base / unit.CODEX_STATE_DIR / unit.CODEX_CATALOG_TARGET
+    assert source.read_text() == codex_runtime.catalog_text("gpt-5.2-codex")
+    config = (base / unit.CODEX_CONFIG_SOURCE).read_text()
+    assert config == codex_runtime.config_text(str(target))  # the bind target the program reads
+    assert target.read_text() == ""
+    assert not source.is_symlink()
+    assert not target.is_symlink()
+    assert stat_mode(source) == stat_mode(target) == 0o444
+    assert not {str(source), str(target)} & {path for path, _ in fake_system.chowned}
+
+
+def test_codex_without_a_model_of_the_hub_gets_an_empty_catalog_its_configuration_does_not_name(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    enable(manager, FakeLauncher())
+    manager.create(codex_request(model={"access": "api_key", "model_id": None, "env": {}}))
+    base = Path(session_paths.sessions_root, SESSION)
+    assert (base / unit.CODEX_CATALOG_SOURCE).read_text() == '{"models": []}\n'
+    assert (base / unit.CODEX_CONFIG_SOURCE).read_text() == codex_runtime.config_text()
+    assert "model_catalog_json" not in (base / unit.CODEX_CONFIG_SOURCE).read_text()
 
 
 def test_codex_is_disabled_without_the_attested_build_capability(

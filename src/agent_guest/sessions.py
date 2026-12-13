@@ -771,7 +771,7 @@ class SessionManager:
         for sub in ("work", "home", *runtime):
             os.mkdir(f"{base}/{sub}", 0o700)
         owned = [f"{base}/work", f"{base}/home"]
-        self._seed_runtime(base, start.agent, owned)
+        self._seed_runtime(base, start.agent, owned, start.model_id)
         for path in owned:
             self.system.chown(path, uid)
         if staged is not None:
@@ -781,7 +781,7 @@ class SessionManager:
             skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
 
     @staticmethod
-    def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str]) -> None:
+    def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str], model_id: str | None = None) -> None:
         if agent == "claude":
             seeded = f"{base}/home/.claude/.claude.json"
             Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
@@ -803,12 +803,20 @@ class SessionManager:
         state = f"{base}/{unit.CODEX_STATE_DIR}"
         source = f"{base}/{unit.CODEX_CONFIG_SOURCE}"
         target = f"{state}/{unit.CODEX_CONFIG_TARGET}"
-        # State is session-owned; the root-owned source is mounted read-only over this ordinary root-owned target.
-        Path(source).write_text(codex_runtime.config_text(), encoding="utf-8")
-        Path(target).touch(mode=0o444, exist_ok=False)
+        catalog_source = f"{base}/{unit.CODEX_CATALOG_SOURCE}"
+        catalog_target = f"{state}/{unit.CODEX_CATALOG_TARGET}"
+        # State is session-owned; the root-owned sources are mounted read-only over these ordinary root-owned
+        # targets. The catalog names the hub's model (`codex_runtime.catalog_text`); a start without one gets an
+        # empty catalog the configuration does not name (the program then offers no file edit).
+        catalog = None if model_id is None else catalog_target
+        Path(source).write_text(codex_runtime.config_text(catalog), encoding="utf-8")
+        listed = '{"models": []}\n' if model_id is None else codex_runtime.catalog_text(model_id)
+        Path(catalog_source).write_text(listed, encoding="utf-8")
+        for placeholder in (target, catalog_target):
+            Path(placeholder).touch(mode=0o444, exist_ok=False)
         os.chmod(state, 0o700)
-        os.chmod(source, 0o444)
-        os.chmod(target, 0o444)
+        for path in (source, target, catalog_source, catalog_target):
+            os.chmod(path, 0o444)
         owned.append(state)
 
     def _fail_new(self, session_id: str) -> None:
