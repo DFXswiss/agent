@@ -2369,6 +2369,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
                 "monitor.alert",  # ADR-940, migration 20261211141501_monitor
+                "host.waiting",  # ADR-904 stage S4b, migration 20261212145433_host_bridge_apps
                 # ADR-906 section 9, migration 20261211180947_work_watchers: the kinds of the watchers, and the
                 # kinds admitted for the packages of their data (a due day, a sprint, an offer, a rule's notice)
                 "task.assigned",

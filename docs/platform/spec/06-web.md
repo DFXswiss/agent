@@ -2206,6 +2206,8 @@ Names and bodies are opened with the workgroup key; a row without its key reads 
 - Toasts for live notifications (auto-dismiss 6 s, accessible live region).
 - `prompt.waiting_for_device` (KOR-46): "Your instruction in task Y waits for the device of its session", opening the
   task.
+- `host.waiting` (ADR-904 stage S4b): "A session of task Y wants your laptop – switch the laptop bridge on", opening
+  the task; pushed to the installed app with the variant `laptop` ("A session wants your laptop.", `sw.js`).
 
 ## 7. Organization management
 
