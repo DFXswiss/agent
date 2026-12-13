@@ -225,6 +225,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
         "task_link": ("entity", "one per link between two tasks; goes with its tasks (ADR-455)"),
+        "task_combination": ("entity", "at most one per task: the combination it was created with (ADR-1027)"),
+        "wg_agent_default": ("latest", "one row per workgroup: its default combination (ADR-1027)"),
         "workflow": ("entity", "one per workflow of an organization, archived ones kept (ADR-906 section 1)"),
         "workflow_status": ("entity", "one per status of a workflow, at most 100 per workflow (ADR-906 section 1)"),
         "workflow_transition": (
@@ -248,6 +250,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
+        "central_credential": (
+            "entity",
+            "one per model-access record of a user sealed only to the central executor (at most one live per kind);"
+            " a removed one stays, marked removed_at (ADR-1027, E-66)",
+        ),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
         "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),

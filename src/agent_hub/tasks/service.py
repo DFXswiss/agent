@@ -69,7 +69,8 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.agents import hosted
+from agent_hub.agents import combinations, defaults, hosted, pinning
+from agent_hub.agents.combinations import Combination
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
@@ -81,12 +82,13 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
-from agent_hub.features import Switches
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.github import identities
 from agent_hub.handling import task as handling_task
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
-from agent_hub.models.allowed import check as check_model
+from agent_hub.models.allowed import check as check_catalog_model
+from agent_hub.models.allowed import check_task as check_model
 from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -192,6 +194,26 @@ class Given:
     """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
     handling: str | None = None
     """The handling the request named (ADR-1012 section 1): a repetition that names one names the stored one."""
+    combination: pinning.Requested = pinning.NONE
+    """The combination fields the request named (ADR-1027): a repetition names the same combination; one that names
+    none repeats a task whose model came from its workgroup's default as well."""
+
+
+def _same_combination(
+    connection: Connection, task_id: UUID, wg_id: UUID, given: Given, stored_model: str | None
+) -> bool:
+    """A repeated `POST /v1/tasks` names what the task holds: the same combination when it names one, and the same
+    model - for a pinned task that names neither a combination nor a model, the model of its workgroup's default
+    (ADR-1027: the model the first request took from it)."""
+    pinned = pinning.of_task(connection, task_id)
+    if given.combination.names_combination:
+        named = tuple(given.combination.values.get(name) for name in combinations.FIELDS)
+        if pinned is None or (pinned.program, pinned.family, pinned.kind) != named:
+            return False
+    if stored_model == given.model_id:
+        return True
+    defaulted = given.model_id is None and pinned is not None and not given.combination.names_combination
+    return defaulted and stored_model == defaults.of(connection, wg_id)[1]
 
 
 IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
@@ -222,10 +244,13 @@ def _replayed_create(
     ).fetchone()
     if found is None or (found[0], found[1], found[2]) != (wg_id, user, given.github_identity):
         raise HubError("id_conflict")
-    # a request without a model matches no model or the role model the hub stored for it, whatever the
-    # organization's setting says now (ADR-1012 section 4); a request with one matches only that model
-    same_model = found[9] == given.model_id if given.model_id is not None else found[9] is None or found[11]
-    if not same_model or given.handling not in (None, found[10]):
+    # a request without a model matches the role model the hub stored for it as no model, whatever the
+    # organization's setting says now (ADR-1012 section 4); the rest is the rule of the combination (ADR-1027)
+    stored_model = None if given.model_id is None and found[11] else found[9]
+    if not _same_combination(connection, task_id, wg_id, given, stored_model) or given.handling not in (
+        None,
+        found[10],
+    ):
         raise HubError("id_conflict")
     if tuple(found[6:9]) != given.ticket.stored():
         raise HubError("id_conflict")
@@ -344,14 +369,17 @@ def _placed(
     now: datetime,
     captured: bool,
     model: bool,  # the task's model is chosen (`load.with_model`)
+    combination: Combination | None = None,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
-    (ADR-107)."""
+    (ADR-107). A pinned program that not every runner runs places only on a device that announces its runtime
+    (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
     pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
+    runtime = None if combination is None else combination.runtime_feature
     online = context.config.device_online_seconds
-    return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, model=model)
+    return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, runtime=runtime, model=model)
 
 
 def _handling(
@@ -419,6 +447,7 @@ def create_task(
     model_id: str | None = None,
     imported: bool = False,
     handling: str | None = None,
+    combination: pinning.Requested = pinning.NONE,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -440,7 +469,10 @@ def create_task(
     captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
     for any other task). `handling` (ADR-1012 section 1, `agent_hub.handling.task`): how the task is handled, checked
     for its form (`400 request_invalid` at `/handling`), stored by the rule of that section and named in the audit
-    row; a task with its prompt or `start` and no `model_id` stores the organization's role model."""
+    row; a task with its prompt or `start` and no `model_id` stores the organization's role model. `combination`
+    (ADR-1027, only while the feature `multi_agent` is on; the route refuses it otherwise): the task's agent program,
+    provider family and access kind, else its workgroup's default - stored with the task and kept for its whole life
+    (`agent_hub.agents.pinning`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -453,6 +485,7 @@ def create_task(
         model_id=model_id,
         imported=imported,
         handling=handling,
+        combination=combination,
     )
     actor = Actor("user", user)
     switches = context.config.features
@@ -471,6 +504,18 @@ def create_task(
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
+        pinned, model_id = _pin_for_new_task(
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            combination=combination,
+            model_id=model_id,
+            orchestrator=orchestrator,
+            # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into the
+            # first program's terminal) run only the first program for now (ADR-1027 section 13)
+            first_only=captured or start or analysis is not None,
+        )
         if github_identity is not None:
             identities.require_choice(
                 connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
@@ -492,6 +537,7 @@ def create_task(
             now=now,
             captured=captured,
             model=model_id is not None,
+            combination=pinned,
         )
         stored = append_events(
             connection,
@@ -547,6 +593,7 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
+        _store_pin(connection, task_id, pinned, now)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(
             checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported, handling=named
@@ -586,6 +633,44 @@ def create_task(
             "events": [item.result() for item in stored],
         }
     return outcome
+
+
+def _pin_for_new_task(
+    context: HubContext,
+    connection: Connection,
+    *,
+    user: UUID,
+    wg_id: UUID,
+    combination: pinning.Requested,
+    model_id: str | None,
+    orchestrator: bool,
+    first_only: bool,
+) -> tuple[Combination | None, str | None]:
+    """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
+    none and the model unchanged while the feature `multi_agent` is off. A model of a relayed family
+    (`check_model`, `agent_hub.models.allowed.check_task`) only for a task pinned to that family: else `400
+    params_invalid` at `/model_id`."""
+    found: tuple[Combination | None, str | None] = (None, model_id)
+    if context.config.features.enabled(MULTI_AGENT):
+        found = pinning.for_new_task(
+            connection,
+            wg_id,
+            combination,
+            model_id,
+            context.config.model_catalog,
+            creator=pinning.Creator(user, context.config.platform_root_key),
+            orchestrator=orchestrator,
+            first_only=first_only,
+        )
+    if found[0] is None or not found[0].relayed:
+        check_catalog_model(context.config.model_catalog, found[1])
+    return found
+
+
+def _store_pin(connection: Connection, task_id: UUID, pinned: Combination | None, now: datetime) -> None:
+    """Store the pinned combination of a new task (ADR-1027); nothing for a task without a pin."""
+    if pinned is not None:
+        pinning.store(connection, task_id, pinned, now)
 
 
 def waits_for_device(decision: Decision) -> bool:
@@ -667,6 +752,7 @@ def _follow_up_placement(
         window,
         pin=load.task_pin(connection, task.id),
         owner=task.owner_id,
+        task=task.id,
         model=load.task_model(connection, task.id),
     )
 

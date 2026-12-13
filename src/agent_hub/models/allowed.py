@@ -13,6 +13,7 @@ in the whole organization.
 
 from __future__ import annotations
 
+from agent_hub.agents import programs
 from agent_hub.config import ModelCatalog
 from agent_hub.errors import HubError
 
@@ -20,4 +21,12 @@ from agent_hub.errors import HubError
 def check(catalog: ModelCatalog, model_id: str | None) -> None:
     """`400 params_invalid` at `/model_id` for a model the catalog allows for no access kind (module docstring)."""
     if model_id is not None and not catalog.offered(model_id):
+        raise HubError("params_invalid", detail={"pointers": ["/model_id"]})
+
+
+def check_task(catalog: ModelCatalog, model_id: str | None) -> None:
+    """`check` for a task's model, which may also be a model of a relayed provider family
+    (`agent_hub.agents.programs.FAMILY_MODELS`, ADR-1027): the task's pin then decides whether it fits
+    (`agent_hub.agents.pinning`) - such a model is refused for a task that is not pinned to its family."""
+    if model_id is not None and not catalog.offered(model_id) and not programs.offered(model_id):
         raise HubError("params_invalid", detail={"pointers": ["/model_id"]})

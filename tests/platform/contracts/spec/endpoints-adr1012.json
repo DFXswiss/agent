@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-1012 (KONZEPT E-81): how a task is handled and the organization's role models (03-api.md section 4.15a, feature switch task_handling).",
+  "description": "Endpoints added by ADR-1012 (KONZEPT E-82): how a task is handled and the organization's role models (03-api.md section 4.15a, feature switch task_handling).",
   "rights": [
     "task:write",
     "org:member",

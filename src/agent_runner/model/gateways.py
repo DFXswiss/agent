@@ -244,7 +244,9 @@ async def relay_target(
             await ordered.report(env, session.id, order, refused.reason)
             return REFUSED
     kind = str(order.kind)
-    policy: dict[str, Any] = {"models_allowed": provision.models_of(env.catalog, kind)}
+    # a further program's session: the hub's allow-list of its family (`Desired.program`, rule E-76)
+    models = provision.models_of(env.catalog, kind) if wanted is None else ordered.models_allowed(env, wanted, kind)
+    policy: dict[str, Any] = {"models_allowed": models}
     budget = None
     if kind == "platform":
         found, budget = await access.platform_body(env, session.org_id, None, session.vm_id)

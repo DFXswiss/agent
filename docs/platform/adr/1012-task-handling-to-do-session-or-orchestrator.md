@@ -4,7 +4,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 §1 (the built-in profile `task_orchestrator` restricts only the session it is computed for, section 3) and
 [ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4)
 
-- [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
+- [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
 - Summary: Whoever creates a task chooses how it is handled: `todo` (only the task, nothing starts), `session` (one session works on it) or `orchestrator` (a main session that writes no code itself: the platform's built-in profile `task_orchestrator` refuses every operation and tool that writes or runs code and keeps coordination – subagents, reviews, comments, pull-request reads, merge under the existing merge rule, questions). The task stores the choice (`hub.task.handling`), shows it and filters by it. The models of the three roles (orchestrator, executor, single session) and the preselected handling of a new task are a setting of the organization (`hub.org_task_handling`, an admin's page); without a row the defaults are DFX's: orchestrator `claude-fable-5-2`, executor and single session `claude-opus-5-5`, handling `session`. Everything new is behind the feature switch `task_handling` (on in `dev` and `local`).
 
@@ -12,7 +12,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 
 ## Context
 
-- **The order** (the owner, 2026-12-12, [E-81](../KONZEPT.md#e-81)): when a task is created the person decides between
+- **The order** (the owner, 2026-12-12, [E-82](../KONZEPT.md#e-82)): when a task is created the person decides between
   1. to-do only - just a task, nothing happens (today's capture without an agent, ADR-107);
   2. give it to a session - one session works on it directly (today's task);
   3. give it to an orchestrator session - a session that is forbidden to write code itself; it only coordinates, starts

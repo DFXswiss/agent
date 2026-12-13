@@ -40,6 +40,7 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
+from agent_hub.agents import combinations, pinning
 from agent_hub.agents.identity import actor
 from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS
@@ -111,6 +112,16 @@ class CreateTaskRequest(BaseModel):
     handling: str | None = None
     """How the task is handled (ADR-1012 section 1, feature `task_handling`); omitted: by the rule of the service.
     Null is no handling."""
+    agent_program: Any = None
+    provider_family: Any = None
+    access_kind: Any = None
+    """The task's combination (ADR-1027, `agent_hub.agents.pinning`): all three or none, only while the feature
+    `multi_agent` is on; checked by the service against the one table (`agent_hub.agents.combinations`)."""
+
+    def combination(self) -> pinning.Requested:
+        """The combination fields the request named."""
+        given = frozenset(name for name in combinations.FIELDS if name in self.model_fields_set)
+        return pinning.Requested({name: getattr(self, name) for name in given}, given)
 
 
 class LinkRequest(BaseModel):
@@ -203,6 +214,8 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
     for name in ("model_id", "handling"):
         if name in body.model_fields_set and getattr(body, name) is None:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    combination = body.combination()
+    pinning.refused_fields(combination, context.config.features)
     ticket = service.Ticket(
         urgency=fields.URGENCIES[1]
         if body.urgency is None
@@ -224,6 +237,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         model_id=body.model_id,
         imported=body.imported,
         handling=body.handling,
+        combination=combination,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 

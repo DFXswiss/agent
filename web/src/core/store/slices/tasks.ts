@@ -76,6 +76,9 @@ export interface TaskRow {
   /** How the task is handled: `todo`, `session` or `orchestrator` (ADR-1012, `core/tasks/handling.ts`); absent from an
    *  older hub. */
   readonly handling?: string;
+  /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
+   *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
+  readonly combination?: unknown;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */
@@ -119,6 +122,10 @@ export interface SessionRow {
   readonly model_id?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
+  /** What is missing while the session waits or failed with `combination_unavailable` (ADR-1027 section 6:
+   *  `device_runtime`, `credential`, `relay`, `feature_off`; section 13: `subagents`, `profile`, `restore`;
+   *  `api/objects.json#/$defs/session_row`); absent otherwise and from an older hub. */
+  readonly combination_detail?: string;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

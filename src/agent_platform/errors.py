@@ -430,6 +430,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: use the task commands that exist "
         "(`agent-platform task list`, `agent-platform task edit`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "multi_agent_off"): (
+        "The choice of agent program, provider family and access kind is switched off on this hub, or the hub does not "
+        "have it yet; nothing was changed. Every task runs on the first agent program as before. It is switched per "
+        "environment by the platform, not by a setting of yours: run the command again once it is switched on."
+    ),
     ("hub_refused", "task_handling_off"): (
         "Task handling (to-do only, one session or an orchestrator session, and the organization's role models) is "
         "switched off on this hub, or the hub does not have it yet; nothing was changed. It is switched per "
