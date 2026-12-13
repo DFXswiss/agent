@@ -142,12 +142,15 @@ always agree:
   `prices.shares`), so the parts add up to the item's quantity; a resource whose price changes inside the interval is
   split over the hours of the part its price was in force. The split measures each part in microseconds and gives
   every part a share, also one of nothing: a market price starts at any microsecond, so a part may be shorter than the
-  item's milliseconds (a price starting inside an item of one millisecond, or two prices around a whole hour), and
-  such an item is recorded like any other instead of stopping the device's outbox. The split before measured each
-  part as `int((until - begin).total_seconds() * 1000)`, whose float rounding also lost up to one millisecond per part
-  on some lengths of whole milliseconds (4 095 ms measured 4 094, as did 23 602 of the lengths up to one hour); the
-  exact split corrects this, so the shares of an item with price changes inside it may move by up to one millisecond
-  per price change, and the item's total is unchanged. **One item is at most one hour** (`to - from`), the
+  item's milliseconds (a price starting inside an item of one millisecond, or two prices around a whole hour). The
+  split on `develop` measured each part as `int((until - begin).total_seconds() * 1000)`: an item whose parts were all
+  shorter than a millisecond gave its whole quantity to the last price, and it is now split by the exact length of its
+  parts. The float rounding of that measure also lost up to one millisecond per part on some lengths of whole
+  milliseconds (4 095 ms measured 4 094, as did 23 602 of the lengths up to one hour); the exact split corrects this,
+  so the shares of an item with price changes inside it may move by up to one millisecond per price change, and the
+  item's total is unchanged. The changed split applies only to items booked after it: the `reservation_counter` rows
+  written before keep their stored shares, nothing is recomputed, and a later item only adds its own shares to them
+  (`tests/platform/hub/billing/test_reservations.py`, `test_a_counter_row_written_before_is_only_added_to`). **One item is at most one hour** (`to - from`), the
   bound of the contract (`contracts/outbox/objects.json` `body_runtime`): the runner sends a longer gap in pieces of
   one hour (`agent_runner.billing.meter.pieces`, `MAX_ITEM_MS`), and the base handler
   `agent_hub.billing.outbox.book_runtime` refuses a longer interval (`request_invalid`, `MAX_INTERVAL`) before this

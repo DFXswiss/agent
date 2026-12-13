@@ -147,6 +147,37 @@ def test_a_part_of_no_time_is_not_recorded(bill: Bill) -> None:
     assert rows == [("vcpu", later, 1)]  # the larger part (600 ms of 1000) gets the millisecond
 
 
+def test_a_counter_row_written_before_is_only_added_to(bill: Bill) -> None:
+    """A row an earlier split wrote keeps its stored quantity: nothing is recomputed, a later item only adds its share
+    to it (ADR-1010 section 4)."""
+    now = bill.hub.clock()
+    first = _price(bill, "vcpu", "0.036", now - timedelta(hours=1))
+    later = _price(bill, "vcpu", "0.072", now - timedelta(milliseconds=600))
+    _task, session = bill.meter.session("platform")
+    # the stored values of an earlier item, as an earlier split wrote them (one millisecond off its exact share)
+    for resource, price_id, quantity in (("held", 0, 4_095), ("vcpu", first, 2 * 4_094)):
+        bill.execute(
+            "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+            " VALUES (%s, 'vm-0000abcd', 'session', %s, %s, %s)",
+            session,
+            resource,
+            price_id,
+            quantity,
+        )
+    interval = {"from": format_time(now - timedelta(seconds=1)), "to": format_time(now)}
+    assert bill.runtime(session, 1000, cpus=2, memory_mib=512, extra=interval) == ("ok", None)
+    rows = bill.rows(
+        "SELECT resource, price_id, quantity FROM hub.reservation_counter"
+        " WHERE session_id = %s AND resource IN ('held', 'vcpu') ORDER BY 1, 2",
+        session,
+    )
+    assert rows == [
+        ("held", 0, 4_095 + 1_000),
+        ("vcpu", first, 2 * 4_094 + 2 * 400),  # the old value plus the new share (400 ms of 1000 before the change)
+        ("vcpu", later, 2 * 600),
+    ]
+
+
 def test_macs_old_runners_and_org_devices(bill: Bill) -> None:
     task, session = bill.meter.session("platform")  # an org device: nothing is charged, the equivalent counts
     assert bill.runtime(session, 60_000, vm_id="mac-0a1b2c3d", vm_kind="mac", size="mac") == ("ok", None)
