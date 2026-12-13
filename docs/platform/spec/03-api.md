@@ -1157,18 +1157,24 @@ fields. The hub holds IDs, codes, numbers and times; the name of an own type and
 | `POST /v1/orgs/{org}/issue-types/{type_id}/archive`, `…/unarchive` | org:admin | `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types |
 | `GET /v1/orgs/{org}/topics/{topic}/types` | org:member | → `{topic: {topic_id, listed, types:[{issue_type, type_id\|null, hidden}], offered, hidden}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT). A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through |
 | `PUT /v1/orgs/{org}/topics/{topic}/types` | org:admin | `{types:[{issue_type, type_id?, hidden?}]}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`) |
-| `POST /v1/orgs/{org}/topics/{topic}/keys/start` | org:admin | `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start); every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on. It names no last number |
-| `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | org:member | → `{task_id, current}`: the task the key names, by its current key or one it had before it left the topic (`current` false), for a caller who reads the task; anything else, also a number out of form, `404 not_found` |
+| `POST /v1/orgs/{org}/topics/{topic}/keys/start` | org:admin | `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start); every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on. A number is 1 to 999999999 (`task_key_number`; above it `400` at the item); a start whose numbers would pass 999999999 - the highest named number plus the topic's other tasks - is `409 conflict` with `detail.reason` `keys_exhausted` and writes nothing. It names no last number |
+| `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | org:member | → `{task_id, current}`: the task the key names, by its current key or one it had before it left the topic (`current` false), for a caller who reads the task; anything else, also a number out of form - not 1 to 999999999 in decimal digits without a leading zero, judged by its length before it is converted, whatever its length - `404 not_found` |
 
 **The task fields.** `PUT /v1/tasks/{task}/fields` (§4.6) takes `issue_type` (`epic`, `story`, `task`, `bug`,
 `subtask`, or `custom` with `type_id`, an own type of the organization; a built-in code clears `type_id`), `parent_id`
 (a task of the same workgroup, `400` at `/parent_id` for another workgroup, an unknown task or the task itself) and
 `color` (an epic's badge colour, `400` at `/color` on another level). A type the task does not hold yet must be offered
-by its topic (`400` at `/issue_type` or `/type_id`). The hierarchy has three levels: a parent is exactly one level
-above (epic → standard → sub-task), a sub-task has a parent and its parent's topic, an epic has none, a task with
-children keeps its level - else `409 conflict` with `detail.reason` `hierarchy`. A parent holds at most 500 children
-(`413 quota_exceeded`, scope `task`). A task that moves to another topic takes its sub-tasks with it (audit `task.fields`
-with `cause` `parent_moved` on each); a task that leaves the level epic loses its colour in the same request.
+by its topic (`400` at `/issue_type` or `/type_id`); a topic whose list offers only own types archived since offers
+like a topic without a list (the five built-in types and the live own types), so archiving a type never leaves a
+topic offering nothing. The hierarchy has three levels: a parent is exactly one level above (epic → standard →
+sub-task), a sub-task has a parent and its parent's topic, an epic has none, a task with children keeps its level -
+else `409 conflict` with `detail.reason` `hierarchy`. A parent holds at most 500 children (`413 quota_exceeded`, scope
+`task`). A task that moves to another topic takes its sub-tasks with it: each gets an audit row `task.fields` with
+`cause` `parent_moved`, the topic and every other value the move changed on it - `status`, `status_id` and
+`resolution_id` (the workflow of the new topic) and `key_number` (its key in the new topic, null for none); the moved
+task's own row names `key_number` likewise, and a status the workflow set without the request naming it. A task that
+leaves the level epic loses its colour in the same request (audited as `color: null`); `epic_id` is derived when a row
+is read and stored nowhere.
 **Watchers (ADR-906 §9):** a change of any of the four fields tells the task's watchers `task.changed` (the field
 registry's `notifies`, no `notify_kind`), once per request; a sub-task that follows its parent to another topic, and a
 sub-task whose epic changes with its story, tell their watchers nothing - no person changed them.
@@ -1186,7 +1192,9 @@ catalog of §4.6.7.
 workgroup's advisory lock of its trees, then the organization's lock of its keys, then the base's order of
 `append_events` and the rows of tasks, and the global audit lock last. The trigger `task_tree` takes the tree lock for
 every change of a parent, a level or a topic, the trigger `task_key_assign` the keys lock for every insert with a topic
-and every topic change; the routes take them first: `PUT /v1/tasks/{task}/fields` before the task's row - the tree
+and every topic change; the routes take them first: `PUT /v1/tasks/{task}/fields` - after it checked that the task
+exists and that the caller may write it (`404`, `403`, without a lock, so a caller without the right takes no lock of
+a foreign workgroup or organization; checked again under the task's row lock) - before the task's row - the tree
 lock only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or `color`, the keys lock only for
 one that names `topic_id` or `parent_id`; `POST /v1/tasks` with a `topic_id` the keys lock before its events and its
 audit row; a start of keys the keys lock before its reads. Every other write of a task's fields (status, urgency,
@@ -1208,13 +1216,23 @@ and a parent's move takes its sub-tasks along, each audited with `cause` `parent
 **Keys for every writer.** A task that enters a topic with started keys gets its next number from the trigger
 `task_key_assign`, whoever writes it; one that leaves ends its key, which keeps resolving to it; a number is never
 given twice. A start and an insert or move run one wholly before the other (the organization's lock of its keys). A
-key is written `<prefix>-<number>` as the grammar of ADR-906 §6 has it: leading zeros of the number are taken
-(`SEC-012` names the number 12). A topic keeps at most ten former prefixes: a rename beyond that drops the oldest, whose
-keys in old texts then resolve no more.
+key number is 1 to 999999999 for every writer - the route, the contract `task_key_number`, the CHECKs of
+`hub.task_key.number` and `hub.topic_key_counter.last`, the trigger and the agent tool hold the same value: nine
+digits a person reads and types, room for any adopted number list, and within a 32-bit integer for every client. A
+topic whose numbers reached it numbers no further task: a task that would enter it - `PUT /v1/tasks/{task}/fields`
+with `topic_id` or `parent_id` (also for the sub-tasks that follow), `POST /v1/tasks` with a `topic_id`, any statement
+of another writer - is refused (`409 conflict`, `detail.reason` `keys_exhausted`; the trigger's constraint
+`task_key_exhausted`), never numbered beyond it and never left without a key. A key is written `<prefix>-<number>` as
+the grammar of ADR-906 §6 has it: leading zeros of the number are taken (`SEC-012` names the number 12). A topic keeps
+at most ten former prefixes: a rename beyond that drops the oldest, whose keys in old texts then resolve no more. The
+agent tool resolves a key through the topic that holds its prefix now before one that held it before; two topics that
+hold it alike are an error naming both (`key_ambiguous`), never a guess.
 
-**Audit:** `issue_type.put`, `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start` on the
-organization, target the type or topic; the reads append `read.org.issue_types`, `read.org.topic.types` and
-`read.org.topic.key`. The new fields of a task are audited in `task.fields`.
+**Audit:** `issue_type.put`, `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start`
+(`adopted`, the named tasks, and `numbered`, the others it numbered) on the organization, target the type or topic;
+the reads append `read.org.issue_types`, `read.org.topic.types` and `read.org.topic.key`. The new fields of a task, and
+what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
+`key_number`), are audited in `task.fields`.
 
 ### 4.7 Operations (read-only for browsers)
 

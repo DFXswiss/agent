@@ -157,6 +157,24 @@ def test_a_write_of_other_fields_waits_for_no_tree(desk: Desk) -> None:
     assert answer.status_code == 200, answer.text
 
 
+def test_a_caller_without_the_right_takes_no_lock_of_the_workgroup(desk: Desk) -> None:
+    """The right is checked before the locks: a reader who may not write the task, and a caller who names a task that
+    does not exist, are answered at once while another connection holds the tree and the keys lock."""
+    task, subject = capture(desk), topic(desk)
+    with (
+        _held(desk, "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", store.TREE_LOCK, desk.wg),
+        _held(desk, "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", store.KEY_LOCK, desk.org),
+    ):
+        refused = _Run(
+            lambda: [
+                fields(desk, task, {"topic_id": subject}, actor=desk.scene.reader),
+                fields(desk, new_id(), {"topic_id": subject}),
+            ]
+        ).done()
+        assert [refusal(answer)[:2] for answer in refused] == [(403, "forbidden"), (404, "not_found")]
+        assert _waiting(desk) == 0
+
+
 @switched_off
 def test_switched_off_only_a_topic_takes_the_locks(desk: Desk) -> None:
     task, subject = capture(desk), topic(desk)

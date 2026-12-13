@@ -311,7 +311,9 @@ the contract changes `contracts/changes/WM-03.md`).
   `agent_hub.workitems.codes.ICONS` (16 codes, the five built-in types' own among them), checked by the migration and
   by the route; the colour names are the eight of the labels. An own type's level is set once. A topic's offer is
   `hub.topic_type`, a full list written whole; a type is hidden, never removed. A type a task does not hold yet must be
-  offered by its topic; a type it holds stays.
+  offered by its topic; a type it holds stays. A list whose every offered entry is an own type archived since offers
+  like no list (the five built-in types and the live own types): archiving a type never leaves a topic offering
+  nothing, and archiving needs no check of the topics.
 - **Hierarchy.** `task.parent_id`, judged with the type of one request together (`agent_hub.workitems.task_fields.settle`,
   through the new hook `TASK_SETTLE` of the fields route, beside its `TASK_AFTER`): a parent of the task's own workgroup
   exactly one level above; a sub-task always has a parent and its parent's topic; an epic has none; a task with
@@ -320,15 +322,21 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle. The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
   trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
-  `cause` `parent_moved`) and sends its frame. Invariant 3 needs no exception.
+  `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
+  `resolution_id` of the new topic's workflow, `key_number`) and sends its frame; the moved task's own row names its
+  `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change a request makes is in an audit
+  row that names it (invariant 5). The epic of a task is derived when its row is read and stored nowhere. Invariant 3
+  needs no exception.
 - **Concurrent writes.** One lock order for every writer, written once in `agent_hub.workitems.store.LOCK_ORDER` and
   cited by the routes, the triggers and the migration: (1) the workgroup's lock of its trees (`TREE_LOCK`; a tree lives
   in one workgroup), (2) the organization's lock of its keys (`KEY_LOCK`), (3) the base's order of
   `agent_hub.events.store.append_events` (organization rows, the creation lock of a task, `scope_head` rows) and the
   rows of tasks, (4) the global audit lock, always last. The trigger `task_tree` takes (1) for every change of a parent,
   a level or a topic, the trigger `task_key_assign` (2) for every insert with a topic and every topic change - for every
-  writer. The paths of this release take them first, so the triggers find them held: the fields route before the
-  task's row (`lock_fields`) - (1) only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or
+  writer. The paths of this release take them first, so the triggers find them held: the fields route, once it
+  checked that the task exists and that the caller may write it (without a lock, so a caller without the right takes no
+  lock of a foreign workgroup or organization; checked again under the row lock), before the task's row
+  (`lock_fields`) - (1) only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or
   `color` (the columns of `task_tree`), (2) only for one that names `topic_id` or `parent_id` (a sub-task follows its
   parent's topic); the create of a task with a topic (2) before `append_events` (`lock_create`; no insert names a
   parent, WM-18); a start of keys (2) before its reads and its audit row. A captured task of a person request has
@@ -371,9 +379,24 @@ the contract changes `contracts/changes/WM-03.md`).
   topic ends with exactly one open key and no number twice (it races them, it does not force an order; the order of
   the locks is the one of "Concurrent writes"). The answer of a start names no last number. A key is written as the
   grammar of section 6 writes it: leading zeros of the number are taken (`SEC-012` names 12).
+- **The highest key number** is 999999999 (`agent_hub.workitems.store.KEY_NUMBER_MAX`), one value for every writer:
+  the CHECKs of `hub.task_key.number` and `hub.topic_key_counter.last`, the trigger `task_key_assign`, the route's path
+  and body, the contract `task_key_number` and the agent tool (a test compares them). Nine digits, because a key is
+  read and typed by people and every adopted number list of a tracker fits far below it, and within a 32-bit integer,
+  so every client and the database agree; the base's `2^53 - 1` of IDs and counters would let a start that adopts a
+  number near it push the next numbers beyond what any reader takes, and a start happens once and numbers are never
+  reused. A start whose numbers would pass it (the highest named number plus the topic's other tasks) is refused
+  (`409 conflict`, `keys_exhausted`) and writes nothing; a task that would enter a topic whose counter reached it is
+  refused by the trigger (constraint `task_key_exhausted`, answered `409 conflict`, `keys_exhausted` by the fields
+  route and the create with a topic) - never numbered beyond it, never left without a key. A number in a path is judged
+  by its length before it is converted, so no text of any length answers anything but `404`; the start's audit row
+  names `adopted` and `numbered`, every key it gave.
 - **What the hub holds about a key** is the topic and the number; the prefix is the sealed `topic.key` `{key,
   former_keys}` (the key of the grammar of section 6, at most ten letters or digits, at most ten former prefixes - a
-  rename beyond that drops the oldest, whose keys in old texts then resolve no more), whose form and uniqueness in the organization the agent tool checks before it seals (`agent_platform.taskkeys`).
+  rename beyond that drops the oldest, whose keys in old texts then resolve no more), whose form and uniqueness in the
+  organization the agent tool checks before it seals (`agent_platform.taskkeys`). The tool resolves a key through the
+  topic that holds its prefix now before one that held it before; two topics that hold it alike (two current, or no
+  current and two former) are `invalid_argument`, `key_ambiguous`, naming both, never a guess.
 - **The query.** Fields `type`, `own_type`, `parent`, `epic` and `key` (the number of the current key; a key written
   for `key` names its task) and the list function `childrenOf(task)`; the condition `children_done` joins the catalog
   of section 1.

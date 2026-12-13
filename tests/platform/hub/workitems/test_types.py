@@ -104,6 +104,23 @@ def test_only_an_admin_configures_and_only_members_read(desk: Desk) -> None:
     )
 
 
+def test_a_list_that_offers_only_archived_types_offers_like_no_list(desk: Desk) -> None:
+    """ADR-906 section 2: archiving never leaves a topic offering nothing - a list whose every offered entry is an own
+    type archived since offers what a topic without a list offers (the five built-in types and the live own types)."""
+    org, admin = desk.org, desk.scene.admin.browser
+    only, other = own_type(desk), own_type(desk)
+    subject = topic(desk)
+    assert offer(desk, subject, [{"issue_type": "custom", "type_id": only}]).status_code == 200
+    task = capture(desk)
+    assert fields(desk, task, {"topic_id": subject}).status_code == 200
+    assert refusal(typed(desk, task, "bug")) == (400, "request_invalid", {"pointers": ["/issue_type"]})
+    assert admin.post(f"/v1/orgs/{org}/issue-types/{only}/archive", json={}).status_code == 200
+    assert typed(desk, task, "bug").status_code == 200
+    assert typed(desk, task, "custom", type_id=other).status_code == 200
+    # the archived type itself is offered no more
+    assert refusal(typed(desk, capture(desk), "custom", type_id=only, topic_id=subject))[:2] == (400, "request_invalid")
+
+
 def test_archived_types_stay_on_their_tasks_and_bound_the_organization(desk: Desk, monkeypatch: Any) -> None:
     org, admin, reader = desk.org, desk.scene.admin.browser, desk.scene.reader.browser
     kept = own_type(desk)
