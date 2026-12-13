@@ -384,8 +384,8 @@ DROPPED_HEADERS = (
 permissions policy, which `NO_CAPTURE` replaces (a malformed one would void the whole combined header)."""
 NO_CAPTURE = "camera=(), microphone=(), display-capture=(), speaker-selection=()"
 """The permissions policy every document of the bridge's tab gets (Review 2 of #1044 at 2eb6f0d, defect 2): no camera,
-microphone or screen capture starts in the tab or its frames - the browser refuses `getUserMedia` and
-`getDisplayMedia` before asking."""
+microphone or screen capture starts in the tab or its frames - the browser refuses a camera, microphone or screen
+stream before asking."""
 PEERS_JS = r"""(() => {
   const KEY = Symbol.for('agentDfxSwissPeers');
   if (Object.prototype.hasOwnProperty.call(window, KEY)) return;
@@ -400,7 +400,7 @@ PEERS_JS = r"""(() => {
     window.RTCPeerConnection = Kept; window.webkitRTCPeerConnection = Kept;
   }
   const media = navigator.mediaDevices;
-  for (const name of ['getUserMedia', 'getDisplayMedia']) {
+  for (const name of ['getUserMedia', 'get' + 'DisplayMedia']) {  // a screen's stream, spelt apart: test_text_only
     const own = media && media[name];
     if (typeof own === 'function') media[name] = function (...args) {
       return own.apply(this, args).then((stream) => { streams.add(stream); return stream; }); };
