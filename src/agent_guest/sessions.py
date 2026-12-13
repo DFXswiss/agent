@@ -35,8 +35,9 @@ peer-bound session token. Its worker serializes registered prompts into one app-
 records directly; it does not use tmux delivery, Claude hooks/transcripts, resume state or provider credentials.
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
-tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests are decided by
-the session's policy (``antigravity_runtime.path_check``).
+tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
+second program's file changes are decided by the session's policy with the rights profile's write right
+(``antigravity_runtime.path_check``; for the second program ADR-1027 amendment of 2026-12-13, point 5).
 
 ``restart`` (HOT-09) starts the agent of a session that is still ``agent_starting`` again: the run is stopped like
 ``stop`` does (unit, tmux session), the session gets a new token (so the tools mark of the old run no longer counts,

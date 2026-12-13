@@ -8,8 +8,13 @@ enabled runtime.  Image and sandbox acceptance remain independent requirements u
 
 The protocol is one JSON object per UTF-8 line.  Initialization starts one thread with fixed provider, approval and
 sandbox selections.  Prompt text is used only as the text item of ``turn/start``; it cannot select a thread, model,
-provider or permission.  Server requests are never executed.  A representable request id receives one generic
-``Unsupported`` error without reflecting its method, parameters or diagnostics.
+provider or permission.  The guest executes no server request itself (ADR-1027 amendment of 2026-12-13, point 5): a
+file change approval (``item/fileChange/requestApproval``) is answered ``accept`` only when every location the
+program announced for that item (``item/started``, ``item/updated``: each path and each rename target) passes the
+session's path check, the rights profile's write right included (``paths``), and ``decline`` otherwise - also when
+the item, its thread or its locations cannot be matched (fail closed); the program then applies or drops the change.
+Every other server request with a representable id receives one generic ``Unsupported`` error without reflecting its
+method, parameters or diagnostics.
 
 Every public failure is a ``ProtocolFailure`` containing only a typed code.  In particular, app-server errors and
 ``response.failed`` payloads are never forwarded.  Lines, messages, prompts, remembered prompt ids and normalized
@@ -407,7 +412,7 @@ class CodexStdioSession:
                 return self._finish_turn(active, failure, truncated=truncated, terminal=True)
             method = message.get("method")
             if isinstance(method, str) and "id" in message:
-                continue  # server request; it was denied above and is never executed as a notification
+                continue  # a server request, answered above (file change decision or generic error); no notification
             params = message.get("params")
             if method == "response.failed":
                 if isinstance(params, dict):
@@ -509,7 +514,7 @@ class CodexStdioSession:
             if failure is not None:
                 return failure
             if isinstance(message.get("method"), str) and "id" in message:
-                continue  # a denied or unrepresentable server request is never also a response to our request
+                continue  # an answered or unrepresentable server request is never also a response to our request
             if message.get("method") == "response.failed":
                 params = message.get("params")
                 if isinstance(params, dict) and ("threadId" in params or "turnId" in params):
