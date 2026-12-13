@@ -227,8 +227,9 @@ conversation.
 `unread` (per conversation and in total) counts the messages to the caller without `read_at`; `total` is the number of
 all the caller's conversations in the org, which the hub counts in the database at every answer, independent of the
 page and `limit`; `next_before` is the `with` of the last conversation of the page when more follow (the `before` of the
-next page), else null, and `complete` is true exactly when `next_before` is null. The caller must be an active member
-of the org (`403 forbidden`).
+next page), else null, and `complete` is true exactly when `next_before` is null. The caller must be an active admin or
+member of the org, as the hub's rights API checks `org:member` (`agent_hub.orgs.rights.require`; a device is none);
+otherwise `404 not_found`, as for every read (03-api.md section 1). The same holds for `GET /v1/direct-messages`.
 
 **`GET /v1/direct-messages?org=<org>&with=<user>&before=<message>&limit=<n>`** - one conversation, newest first,
 `limit` 1–100 (default 50); `before` a message ID of the conversation (`400 request_invalid` otherwise).
@@ -245,11 +246,13 @@ does not depend on the page, `limit` or the bound of the conversation list (a cl
 `unread` counts the messages of the conversation to the caller without `read_at`.
 
 **`GET /v1/direct-messages/{id}`** - one message: `{"message": <row as above>}`; `404 not_found` unless the caller's
-person is its sender or its recipient and an active member of its org.
+person is its sender or its recipient and an active admin or member of its org (`org:member`).
 
 **`PUT /v1/direct-messages/read`** - `{"org": "…", "with": "<user>", "until": "<message>"}` → `{"org", "with",
 "unread", "marked"}`: sets `read_at` on every unread message from `with` to the caller up to and including `until` (a
 message of that conversation sent to the caller, else `400 request_invalid`); `marked` the number of rows set; idempotent.
+The caller must hold `org:member` in the org, a write of the rights API: `403 forbidden` on a known org, `404 not_found`
+on an unknown one.
 
 Errors: `400 request_invalid`, `400 header_invalid`, `401 signature_invalid`, `403 forbidden`, `404 not_found`, `409
 conflict` (`readers_changed`), `409 id_conflict`, `413 size_exceeded`, `429 rate_limited`. No new error code.

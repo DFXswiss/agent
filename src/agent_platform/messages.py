@@ -14,7 +14,7 @@
   with it one page of the conversation, newest first (`--before` the message of `next_before`), each message verified
   (the author's key from the verified log, the header against the row - `id`, `org`, `author`, `to`, `reply_to` -, the
   author acting for the sender, the reader set: both persons and nobody but them and their agents, and the row being
-  a message between the user and `--with`) and opened with the actor's key; a message that fails any check is
+  a message between the user and `--with` in `--org`) and opened with the actor's key; a message that fails any check is
   `verified: false` and carries no text.
 - `message read --org <org> --with <user> --until <message>`: marks the messages from `--with` as read up to
   `--until` (`PUT /v1/direct-messages/read`).
@@ -186,9 +186,13 @@ def _agrees(state: OrgState, row: dict[str, Any], header: dict[str, Any]) -> boo
     )
 
 
-def opened(account: Account, row: dict[str, Any], pair: tuple[str, str] | None = None) -> dict[str, Any]:
+def opened(
+    account: Account, row: dict[str, Any], pair: tuple[str, str] | None = None, org: str | None = None
+) -> dict[str, Any]:
     """The row with its verified text, or `verified: false` and no text (module docstring). `pair` (the user and the
-    other person of a requested conversation) also requires the row to be a message between exactly those two."""
+    other person of a requested conversation) also requires the row to be a message between exactly those two, and
+    `org` (the organization of a requested conversation) a message of that organization: a genuine message of the same
+    two persons in another organization they share is no message of the conversation asked for."""
     item = {key: row[key] for key in ("id", "org", "from", "author", "to", "reply_to", "thread", "created_at")}
     item["read_at"] = row["read_at"]
     try:
@@ -197,7 +201,8 @@ def opened(account: Account, row: dict[str, Any], pair: tuple[str, str] | None =
         header = row["message"].get("header")
         if author is None or not isinstance(header, dict):
             raise CryptoError("signature_invalid")
-        between = pair is None or (row["from"], row["to"]) in (pair, pair[::-1])
+        in_org = org is None or row["org"] == org
+        between = in_org and (pair is None or (row["from"], row["to"]) in (pair, pair[::-1]))
         if not (between and _agrees(state, row, header)):
             raise CryptoError("header_invalid")
         body = directmessage.open_message(
@@ -281,7 +286,7 @@ def conversation(account: Account, org: str, other: str, before: str | None) -> 
         "total": answer["total"],
         "unread": answer["unread"],
         "next_before": after,
-        "messages": [opened(account, _row(row), (account.user_id, other)) for row in rows],
+        "messages": [opened(account, _row(row), (account.user_id, other), org) for row in rows],
     }
 
 

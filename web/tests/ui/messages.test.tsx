@@ -178,6 +178,35 @@ describe('the landing page of the conversations', () => {
     expect(screen.queryByTestId('direct.overview.show-all')).toBeNull();
   });
 
+  it.each([
+    ['the landing page', ''],
+    ['the full list', '/all'],
+  ])(
+    'shows nothing of the organization before on %s of another one while its read is pending',
+    async (_name, suffix) => {
+      const w = await setup();
+      const pending: ((value: unknown) => void)[] = [];
+      // A answers at once, B's read waits: the same screen stays mounted, only the organization of the address moves
+      w.client.on('GET /v1/direct-messages/conversations', (_body, target) =>
+        target.includes(`org=${w.org}&`)
+          ? page(w.org, [conversation(w.bob.id, { unread: 7 })], { unread: 7 })
+          : new Promise((resolve) => pending.push(resolve)),
+      );
+      const { router } = open(w, `/o/${w.org}/messages${suffix}`);
+      expect(await screen.findByTestId('direct.conversation')).toBeInTheDocument();
+      await act(() => router.navigate(`/o/other-org/messages${suffix}`));
+      await waitFor(() => expect(pending).toHaveLength(1));
+      expect(screen.getAllByTestId('direct.loading').length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('direct.conversation')).toBeNull();
+      expect(screen.queryByTestId('direct.overview.figure.unread')).toBeNull();
+      expect(screen.queryByText('7')).toBeNull();
+      // B's own answer is shown once it is there
+      await act(async () => pending[0]!(page('other-org', [conversation(w.carol.id)], { unread: 0 })));
+      const [row] = await screen.findAllByTestId('direct.conversation');
+      expect(row).toHaveAttribute('href', `/o/other-org/messages/${w.carol.id}`);
+    },
+  );
+
   it('shows a failure with "Try again", and reads again on the live frame and after a reconnect', async () => {
     const w = await setup();
     const answers: unknown[] = [new HubError('unavailable', 503)];

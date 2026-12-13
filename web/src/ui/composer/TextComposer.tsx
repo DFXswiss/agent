@@ -3,7 +3,8 @@
 // the limit. The text is cleaned like a community text (`cleanText`) and handed to `onSend`; a refused send keeps the
 // text and shows the refusal - `429` with the wait time, everything else from the error catalog. What was typed while
 // the text was sent stays. The caller adds what is its own above the field (`children`: the community's name, the
-// message a reply answers) and names its texts and the test IDs (`testId`, `.text`, `.send`, `.counter`, `.error`).
+// message a reply answers) and names its own texts (label, placeholder, the button while sending) and the test IDs
+// (`testId`, `.text`, `.send`, `.counter`, `.error`); the texts every composer shares are the start catalog's `chat`.
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { cleanText } from '../../core/crypto/community';
 import { HubError } from '../../core/net/signedFetch';
@@ -15,19 +16,13 @@ import { useAppEnv } from '../shell/context';
 /** The counter appears when at most this share of the limit is left. */
 export const NEAR_LIMIT = 0.1;
 
-/** The message keys of a composer's texts (`left` and `over` take `{count}`, `rate` takes `{seconds}`). */
+/** The message keys of the texts that are a caller's own; everything identical in every composer (the button, the
+ *  hint, the counter, the rate limit) is the shared area `chat` of the start catalog. */
 export interface ComposerTexts {
   readonly label: string;
   readonly placeholder: string;
-  readonly send: string;
-  /** The button while a send runs; without it the button keeps `send`. */
+  /** The button while a send runs; without it the button keeps `chat.send`. */
   readonly sending?: string;
-  readonly offline: string;
-  readonly hint: string;
-  readonly left: string;
-  readonly over: string;
-  readonly rate: string;
-  readonly rateShort: string;
 }
 
 export interface TextComposerProps {
@@ -89,7 +84,7 @@ export function TextComposer(props: TextComposerProps) {
     void send();
   };
 
-  const label = !online ? texts.offline : sending && texts.sending !== undefined ? texts.sending : texts.send;
+  const label = !online ? 'chat.offline' : sending && texts.sending !== undefined ? texts.sending : 'chat.send';
   return (
     <form
       ref={form}
@@ -125,7 +120,7 @@ export function TextComposer(props: TextComposerProps) {
           {t(label)}
         </button>
         <span id={`${fieldId}-hint`} className="text-xs text-gray-600">
-          {t(texts.hint)}
+          {t('chat.hint')}
         </span>
         {left <= limit * NEAR_LIMIT && (
           <span
@@ -133,7 +128,7 @@ export function TextComposer(props: TextComposerProps) {
             aria-live="polite"
             data-testid={`${testId}.counter`}
           >
-            {left < 0 ? t(texts.over, { count: -left }) : t(texts.left, { count: left })}
+            {left < 0 ? t('chat.over', { count: -left }) : t('chat.left', { count: left })}
           </span>
         )}
       </div>
@@ -147,8 +142,8 @@ export function TextComposer(props: TextComposerProps) {
           {status.code === 'rate_limited' ? (
             <p>
               {status.retryAfter === null
-                ? t(texts.rateShort)
-                : t(texts.rate, { seconds: Math.max(1, status.retryAfter) })}
+                ? t('chat.rate.short')
+                : t('chat.rate', { seconds: Math.max(1, status.retryAfter) })}
             </p>
           ) : (
             <>

@@ -183,10 +183,12 @@ def test_a_person_outside_the_org_is_refused(scene: Scene) -> None:
     assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
     dave = scene.dave.client
     assert dave is not None
-    assert dave.get("/v1/direct-messages/conversations", params={"org": scene.org.id}).status_code == 403
-    assert dave.get("/v1/direct-messages", params={"org": scene.org.id, "with": scene.bob.id}).status_code == 403
+    # reads answer `404 not_found` when refused (rights.require, 03-api.md section 1); the read position is a write
+    assert dave.get("/v1/direct-messages/conversations", params={"org": scene.org.id}).status_code == 404
+    assert dave.get("/v1/direct-messages", params={"org": scene.org.id, "with": scene.bob.id}).status_code == 404
     body = {"org": scene.org.id, "with": scene.bob.id, "until": uuid7()}
     assert dave.put("/v1/direct-messages/read", json=body).status_code == 403
+    assert dave.put("/v1/direct-messages/read", json={**body, "org": uuid7()}).status_code == 404
     # and Alice cannot write to Dave, who is no member of her org
     refused = scene.send(scene.alice, scene.seal(scene.alice, scene.dave, readers=[scene.alice, scene.dave]))
     assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})
@@ -202,6 +204,25 @@ def test_a_former_member_reads_nothing_of_the_org(scene: Scene) -> None:
         )
     assert scene.bob.client is not None
     assert scene.bob.client.get(f"/v1/direct-messages/{message['header']['id']}").status_code == 404
+
+
+def test_a_device_member_reads_nothing(scene: Scene) -> None:
+    """`org:member` of the rights API admits an admin and a member only: a principal whose membership is a device's
+    gets no read and no read position, also for a message it is named in."""
+    message = scene.seal(scene.alice, scene.bob)
+    scene.send(scene.alice, message)
+    with scene.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.org_member SET kind = 'device', role = 'device' WHERE org_id = %s AND principal_id = %s",
+            (scene.org.id, scene.bob.id),
+        )
+    bob = scene.bob.client
+    assert bob is not None
+    assert bob.get(f"/v1/direct-messages/{message['header']['id']}").status_code == 404
+    assert bob.get("/v1/direct-messages/conversations", params={"org": scene.org.id}).status_code == 404
+    assert bob.get("/v1/direct-messages", params={"org": scene.org.id, "with": scene.alice.id}).status_code == 404
+    body = {"org": scene.org.id, "with": scene.alice.id, "until": message["header"]["id"]}
+    assert (bob.put("/v1/direct-messages/read", json=body).json()) == {"error": "forbidden"}
 
 
 def test_send_checks_in_order(scene: Scene) -> None:

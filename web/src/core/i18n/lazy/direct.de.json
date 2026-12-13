@@ -30,7 +30,6 @@
   "message.you": "Du",
   "message.agent": "{name} (von einem Agenten gesendet)",
   "message.new": "Neu",
-  "message.unverifiable": "Nachricht konnte nicht überprüft werden",
   "message.reply": "Antworten",
   "message.reply.label": "Auf die Nachricht von {time} antworten",
   "reply.to": "Antwort auf: {text}",
@@ -39,12 +38,5 @@
   "replying.cancel": "Antwort abbrechen",
   "composer.label": "Nachricht an {name}",
   "composer.placeholder": "Nachricht schreiben…",
-  "composer.send": "Senden",
-  "composer.sending": "Wird gesendet…",
-  "composer.offline": "Offline",
-  "composer.hint": "Enter sendet, Shift+Enter beginnt eine neue Zeile.",
-  "composer.left": "Noch {count} Zeichen",
-  "composer.over": "{count} Zeichen zu viel",
-  "rate": "Du schreibst sehr schnell. Bitte warte {seconds} Sekunden und sende dann erneut.",
-  "rate.short": "Du schreibst sehr schnell. Bitte warte einen Moment und sende dann erneut."
+  "composer.sending": "Wird gesendet…"
 }

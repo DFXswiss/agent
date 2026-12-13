@@ -23,13 +23,18 @@ export type Load<T> =
   | { readonly status: 'error'; readonly code: string }
   | { readonly status: 'ready'; readonly data: T };
 
+const LOADING = { status: 'loading' } as const;
+
 /**
  * Reads with `read` (a new function reads again; null: not yet), again whenever `signal` moves, on `again` and after
- * every reconnect of the live channel; a newer read replaces an older one that has not answered yet.
+ * every reconnect of the live channel; a newer read replaces an older one that has not answered yet. An answer is
+ * bound to the read it answers, as `usePagedList` (`../members/usePagedList.ts`) binds its rows: a new `read` (another
+ * organization or conversation) shows `loading` and nothing of the previous answer until its own answer is there; a
+ * new answer of the same read (a frame, a reconnect) replaces the shown one without a loading state in between.
  */
 function useRead<T>(read: (() => Promise<T>) | null, signal: number): [Load<T>, () => void] {
   const { app } = useAppEnv();
-  const [load, setLoad] = useState<Load<T>>({ status: 'loading' });
+  const [answered, setAnswered] = useState<{ readonly read: () => Promise<T>; readonly load: Load<T> } | null>(null);
   const [round, setRound] = useState(0);
   const again = useCallback(() => setRound((value) => value + 1), []);
   useEffect(() => {
@@ -37,10 +42,10 @@ function useRead<T>(read: (() => Promise<T>) | null, signal: number): [Load<T>, 
     let current = true;
     read().then(
       (data) => {
-        if (current) setLoad({ status: 'ready', data });
+        if (current) setAnswered({ read, load: { status: 'ready', data } });
       },
       (error: unknown) => {
-        if (current) setLoad({ status: 'error', code: sendErrorCode(error) });
+        if (current) setAnswered({ read, load: { status: 'error', code: sendErrorCode(error) } });
       },
     );
     return () => {
@@ -48,7 +53,7 @@ function useRead<T>(read: (() => Promise<T>) | null, signal: number): [Load<T>, 
     };
   }, [read, signal, round]);
   useLiveReload(app.store, again);
-  return [load, again];
+  return [answered !== null && answered.read === read ? answered.load : LOADING, again];
 }
 
 /** How `usePaged` reads the items of a page the hub pages and puts the loaded items back into it. */

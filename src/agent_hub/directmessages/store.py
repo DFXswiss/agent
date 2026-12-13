@@ -9,8 +9,8 @@ for a refusal. The hub never sees a text: a message is checked (format, size, au
 - **The readers** of a message between the persons A and B in org O are A, B and the active agents of both in the
   verified log of O (`readers`); `header.keys` must name exactly them (`409 conflict`, reason `readers_changed`, with
   the expected readers: a client whose log is behind reads it again and seals once more).
-- **Reading** is for the two persons of a message only, while they are active members of its organization
-  (`require_member`); a third person gets nothing, also an admin.
+- **Reading** is for the two persons of a message only, while they are active admins or members of its organization
+  (`agent_hub.orgs.rights.require` with `org:member`; a device is none); a third person gets nothing, also an admin.
 - **Nothing is deleted** (E-66): the only change of a row is its `read_at`, set once (`mark_read`); the migration's
   trigger refuses every other change.
 """
@@ -33,9 +33,8 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.log.state import USER, OrgState
 from agent_hub.notifications.rules import Notification, direct_message_rule
-from agent_hub.orgs import logs
+from agent_hub.orgs import logs, rights
 from agent_hub.orgs.append import Appender
-from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
 MAX_CT_CHARS = (directmessage.MAX_CT_BYTES * 4 + 2) // 3
@@ -281,14 +280,6 @@ def store(connection: Connection, checked: Checked, now: datetime) -> Sent:
     )
 
 
-def require_member(connection: Connection, org: UUID, person: UUID) -> None:
-    """`403 forbidden` unless `person` is an active member of `org` (`agent_hub.orgs.rights.org_role`). The person of a
-    request with `auth="browser"` is always a user ID (`Principal.principal_id` of a session or an agent), so an
-    active member row is a user's."""
-    if org_role(connection, org, person) is None:
-        raise HubError("forbidden")
-
-
 def _row(values: tuple[Any, ...]) -> dict[str, Any]:
     message_id, org, sender, author, recipient, reply_to, thread, created_at, read_at, header, ct, sig = values
     return {
@@ -429,10 +420,7 @@ def message(connection: Connection, person: UUID, message_id: UUID) -> dict[str,
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    try:
-        require_member(connection, row[1], person)
-    except HubError:
-        raise HubError("not_found") from None
+    rights.require(connection, person, rights.ORG_MEMBER, org_id=row[1])  # a read: `404 not_found` when refused
     return {"message": _row(tuple(row))}
 
 

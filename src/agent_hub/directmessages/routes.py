@@ -2,11 +2,14 @@
 
 Every route is a signed request of a browser session or of the user's agent (`auth="browser"`, KOR-24), right `user`,
 and exists only while the feature `direct_messages` is on in the hub's environment (`agent_hub.features`): otherwise
-its path is answered like any unknown one. Request bodies are closed (`extra="forbid"`, strict types). The person of a
-request is its user (`principal_id`; an agent acts for its user, ADR-082); the cryptographic actor - who must be the
-author of a sent message - is `agent_hub.agents.identity.actor`. Database work runs in a worker thread inside one
-transaction (`agent_hub.community.routes.in_transaction`); the notification row and the frame `direct_message` go out
-after the commit.
+its path is answered like any unknown one. The membership the reads and the read position need is the hub's rights API
+(`agent_hub.orgs.rights.require` with `org:member`: an active admin or member, never a device): a read answers `404
+not_found` when refused (03-api.md section 1), `PUT /v1/direct-messages/read` `403 forbidden` on a known org. Request
+bodies are closed (`extra="forbid"`, strict types). The person of a request is its user (`principal_id`; an agent acts
+for its user, ADR-082); the cryptographic actor - who must be the author of a sent message - is
+`agent_hub.agents.identity.actor`. Database work runs in a worker thread inside one transaction
+(`agent_hub.community.routes.in_transaction`); the notification row and the frame `direct_message` go out after the
+commit.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from agent_hub.features import DIRECT_MESSAGES
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import publish_rows_async
+from agent_hub.orgs import rights
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.workgroups.routes import path_id
 
@@ -138,7 +142,7 @@ async def get_conversations(
     count = parse_count(limit, DEFAULT_PAGE, 1, MAX_PAGE)
 
     def work(connection: Any) -> dict[str, Any]:
-        store.require_member(connection, org_id, person)
+        rights.require(connection, person, rights.ORG_MEMBER, org_id=org_id)
         return store.conversations(connection, org_id, person, before=start, limit=count)
 
     return await in_transaction(context, work)
@@ -161,7 +165,7 @@ async def get_messages(
     count = parse_count(limit, DEFAULT_PAGE, 1, MAX_PAGE)
 
     def work(connection: Any) -> dict[str, Any]:
-        store.require_member(connection, org_id, person)
+        rights.require(connection, person, rights.ORG_MEMBER, org_id=org_id)
         return store.messages(connection, org_id, person, other, before=start, limit=count)
 
     return await in_transaction(context, work)
@@ -185,7 +189,7 @@ async def put_read(body: ReadPut, context: Context, principal: CurrentPrincipal)
     org, other, until = UUID(body.org), UUID(body.with_), UUID(body.until)
 
     def work(connection: Any) -> dict[str, Any]:
-        store.require_member(connection, org, person)
+        rights.require(connection, person, rights.ORG_MEMBER, org_id=org, write=True)
         return store.mark_read(connection, org, person, other, until=until, now=now)
 
     return await in_transaction(context, work)

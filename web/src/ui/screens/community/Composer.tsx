@@ -19,13 +19,6 @@ const length = (text: string): number => [...text].length;
 const TEXTS: ComposerTexts = {
   label: 'community.composer.label',
   placeholder: 'community.composer.placeholder',
-  send: 'community.composer.send',
-  offline: 'community.composer.offline',
-  hint: 'community.composer.hint',
-  left: 'community.composer.left',
-  over: 'community.composer.over',
-  rate: 'community.rate',
-  rateShort: 'community.rate.short',
 };
 
 export function Composer({ engine, firstPost }: { readonly engine: Community; readonly firstPost: boolean }) {

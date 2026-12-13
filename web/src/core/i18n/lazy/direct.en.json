@@ -30,7 +30,6 @@
   "message.you": "You",
   "message.agent": "{name} (sent by an agent)",
   "message.new": "New",
-  "message.unverifiable": "Message could not be verified",
   "message.reply": "Reply",
   "message.reply.label": "Reply to the message of {time}",
   "reply.to": "In reply to: {text}",
@@ -39,12 +38,5 @@
   "replying.cancel": "Cancel reply",
   "composer.label": "Message to {name}",
   "composer.placeholder": "Write a message…",
-  "composer.send": "Send",
-  "composer.sending": "Sending…",
-  "composer.offline": "Offline",
-  "composer.hint": "Enter sends, Shift+Enter starts a new line.",
-  "composer.left": "{count} characters left",
-  "composer.over": "{count} characters too many",
-  "rate": "You are writing very fast. Please wait {seconds} seconds, then send again.",
-  "rate.short": "You are writing very fast. Please wait a moment, then send again."
+  "composer.sending": "Sending…"
 }

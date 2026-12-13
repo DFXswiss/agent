@@ -152,7 +152,7 @@ function MessageRow({ item }: RowProps<Item>) {
       <Answered item={item} />
       {message.status !== 'verified' ? (
         <p className="italic text-gray-600" data-testid="direct.message.unverifiable">
-          {t('direct.message.unverifiable')}
+          {t('chat.unverifiable')}
         </p>
       ) : (
         short === null && <MessageText text={message.text!} />
@@ -177,14 +177,7 @@ function useConversation() {
 const TEXTS: ComposerTexts = {
   label: 'direct.composer.label',
   placeholder: 'direct.composer.placeholder',
-  send: 'direct.composer.send',
   sending: 'direct.composer.sending',
-  offline: 'direct.composer.offline',
-  hint: 'direct.composer.hint',
-  left: 'direct.composer.left',
-  over: 'direct.composer.over',
-  rate: 'direct.rate',
-  rateShort: 'direct.rate.short',
 };
 
 /** A sealed message whose send failed with an unknown outcome, with the draft it was sealed from. */

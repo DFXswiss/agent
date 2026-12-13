@@ -296,6 +296,33 @@ def test_a_conversation_answered_with_rows_of_another_pair_carries_no_text(
     assert [(m["verified"], m["text"], m["code"]) for m in page["messages"]] == [(False, None, "header_invalid")]
 
 
+def test_a_conversation_answered_with_a_message_of_another_shared_org_carries_no_text(
+    real: RealHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ada, bob, _carol, org = _org(real)
+    # Ada and Bob share a second organization; the message there is genuine, signed and sealed for both of them
+    other = str(run_ok(ada.tool, "org", "create", "--name", "Beta", "--display-name", "Ada")["org_id"])
+    invited = run_ok(ada.tool, "org", "invite", "--org", other)
+    run_ok(bob.tool, "org", "join", "--display-name", "Bob", stdin=invited["invite_link"])
+    run_ok(ada.tool, "message", "send", "--org", other, "--to", bob.id, "--text", "in Beta")
+    assert [m["text"] for m in run_ok(ada.tool, "message", "list", "--org", other, "--with", bob.id)["messages"]] == [
+        "in Beta"
+    ]
+
+    def elsewhere(method: str, path: str, real_call: Call, _account: Account, _body: Any) -> Any:
+        if method == "GET" and path.startswith(messages.ROUTE + "?") and f"org={org}" in path:
+            # the hub answers the conversation in Acme by the conversation of the same two persons in Beta
+            return {**real_call_for(path.replace(org, other)), "org": org}
+        return real_call()
+
+    real_call_for = _caller(Account.call, ada)
+    answering(monkeypatch, elsewhere)
+    page = run_ok(ada.tool, "message", "list", "--org", org, "--with", bob.id)
+    assert [(m["org"], m["verified"], m["text"], m["code"]) for m in page["messages"]] == [
+        (other, False, None, "header_invalid")
+    ]
+
+
 def _caller(real_call: Callable[..., dict[str, Any]], who: Any) -> Callable[[str], dict[str, Any]]:
     def call(path: str) -> dict[str, Any]:
         account = Account.open(Home.from_env(who.tool.env))

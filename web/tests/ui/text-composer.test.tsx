@@ -22,13 +22,6 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 const TEXTS: ComposerTexts = {
   label: 'direct.composer.label',
   placeholder: 'direct.composer.placeholder',
-  send: 'direct.composer.send',
-  offline: 'direct.composer.offline',
-  hint: 'direct.composer.hint',
-  left: 'direct.composer.left',
-  over: 'direct.composer.over',
-  rate: 'direct.rate',
-  rateShort: 'direct.rate.short',
 };
 
 function mount(props: Partial<TextComposerProps> = {}) {
