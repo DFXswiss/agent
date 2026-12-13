@@ -55,8 +55,16 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "restore_reports": True,  # agent_hub.contexts.start_failures
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     "contexts": {"api": 1, "max_object_bytes": 32 * 1024 * 1024, "log_max_object_bytes": 8 * 1024**3},
-    # ADR-538 step P1: without a central executor no function is central
-    "central": {"api": 1, "functions": [], "executor": False, "certificates": [], "operations": [], "routed": []},
+    # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`
+    "central": {
+        "api": 2,
+        "functions": [],
+        "executor": False,
+        "certificates": [],
+        "operations": [],
+        "routed": [],
+        "renewals": [],
+    },
     "queue_move": {"api": 1},  # ADR-953 decision 4: always, also without the gate of ADR-631
 }
 
