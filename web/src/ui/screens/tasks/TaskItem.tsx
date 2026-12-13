@@ -1,11 +1,14 @@
 // One row of a task list (06-web.md sections 5.1, 12.4): the decrypted title (or the neutral "unverifiable" label
-// with its code) with the name and handle of the task's main agent below it (section 4.0a), the workgroup in lists of
+// with its code), shown once – below it the handle of the task's main agent and its name only when a person gave it
+// one (the automatic name is the title again, section 4.0a; rule E-70) –, the workgroup in lists of
 // several workgroups (KOR-32), the hub situation's status mark, the owner's display name (the signed author of the
-// task's first user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04), and the last activity as absolute
-// local time with
-// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
-// names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
-// tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
+// task's first user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04), and the last activity as a relative
+// time without milliseconds (the calm time label, ADR-796 C7: a button that shows the exact local time on a press, by
+// keyboard and by touch; it stands beside the row's link, never inside it). An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
+// names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time: ten minutes after
+// its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md). The badge is a small
+// control below the row's link – never inside it – that shows what it means and since when on a press, by keyboard
+// and by touch (C7: nothing is reachable by hover only); in the detail of a situation entry it is plain text.
 // The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
 // section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each
 // with its name:
@@ -22,10 +25,13 @@
 // line, 06-web.md section 4.0).
 import { memo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { rowFigures } from '../../../core/consumption/figures';
+import { exactTime } from '../../../core/calm/time';
+import { type Figure, rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
 import { formatBytes, formatDuration } from '../../../core/monitoring/units';
+import { Disclosure } from '../../calm/Disclosure';
+import { TimeLabel } from '../../calm/TimeLabel';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
@@ -49,25 +55,6 @@ const UNITS: readonly [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60_000],
 ];
 
-const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
-
-function relativeFormat(locale: string): Intl.RelativeTimeFormat {
-  let format = relativeFormats.get(locale);
-  if (format === undefined) {
-    format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' });
-    relativeFormats.set(locale, format);
-  }
-  return format;
-}
-
-/** "2 min ago" style label (seconds below one minute). */
-export function relativeLabel(locale: string, ms: number): string {
-  const format = relativeFormat(locale);
-  const past = Math.max(0, ms);
-  for (const [unit, size] of UNITS) if (past >= size) return format.format(-Math.floor(past / size), unit);
-  return format.format(-Math.floor(past / 1000), 'second');
-}
-
 /** "5 min" style duration (the largest whole unit, seconds below one minute). */
 export function durationLabel(locale: string, ms: number): string {
   const past = Math.max(0, ms);
@@ -79,32 +66,60 @@ export function durationLabel(locale: string, ms: number): string {
 }
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
+/**
+ * A list row on a phone: a grid of two columns and two lines. The row's link spans all of it and takes its tracks
+ * (a subgrid): the title and the ticket fields use the full width, the other facts the first column of the second
+ * line, and the last activity - a control of its own, beside the link in the document, never inside it - stands in
+ * the second column of that line. So the time costs no width of the title (ADR-796 C2). From `sm` the row is the
+ * line of columns it was.
+ */
+const ROW_FRAME = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pr-2 sm:flex';
+const ROW_LINK =
+  'max-sm:col-span-2 max-sm:col-start-1 max-sm:row-span-2 max-sm:row-start-1 max-sm:grid max-sm:grid-cols-subgrid max-sm:grid-rows-subgrid';
+const ROW_ACTIVITY = 'shrink-0 max-sm:relative max-sm:col-start-2 max-sm:row-start-2';
 const OVERVIEW_CELL =
   'flex min-h-11 min-w-0 items-center gap-2 text-right before:mr-auto before:shrink-0 before:text-left before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] md:block md:min-h-0 md:text-left md:before:content-none';
 
 /**
- * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
+ * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7; one figure per row,
+ * ADR-796 C6): the figure the list is ordered by, and behind "All figures" the six of them – the USD equivalent at
  * market prices, tokens, the comparison value (never money charged), CPU core time, memory peak and runtime of the
- * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them.
+ * sessions ("not measured" for a CPU or memory never measured, never 0); nothing for a row without them. It stands
+ * below the row's link: a control never stands inside a link.
  */
-function RowFigures({ row }: { readonly row: TaskRow }) {
+function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Figure }) {
   const { t, locale } = useI18n();
   const figures = rowFigures(row.consumption);
   if (figures === null) return null;
+  const shown = {
+    equivalent: formatMoney(figures.equivalent / 1_000_000, locale),
+    tokens: formatNumber(figures.tokens, locale),
+    value: formatMoney(figures.value / 1_000_000, locale),
+    core_time:
+      figures.core_time === null
+        ? t('tasks.row.not-measured')
+        : t('tasks.row.core', { core: formatDuration(figures.core_time / 1000) }),
+    memory_peak: figures.memory_peak === null ? t('tasks.row.not-measured') : formatBytes(figures.memory_peak, locale),
+    runtime: formatDuration(figures.runtime / 1000),
+  };
   return (
-    <span className="text-xs text-gray-700" data-testid="tasks.row.consumption">
-      {t('tasks.row.consumption', {
-        equivalent: formatMoney(figures.equivalent / 1_000_000, locale),
-        tokens: formatNumber(figures.tokens, locale),
-        value: formatMoney(figures.value / 1_000_000, locale),
-        cpu:
-          figures.core_time === null
-            ? t('tasks.row.not-measured')
-            : t('tasks.row.core', { core: formatDuration(figures.core_time / 1000) }),
-        memory: figures.memory_peak === null ? t('tasks.row.not-measured') : formatBytes(figures.memory_peak, locale),
-        runtime: formatDuration(figures.runtime / 1000),
-      })}
-    </span>
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-3 px-4 text-xs text-gray-700"
+      data-testid="tasks.row.consumption"
+      data-order={order}
+    >
+      <span data-testid="tasks.row.figure">{t(`tasks.row.figure.${order}`, { value: shown[order] })}</span>
+      <Disclosure inline summary={t('tasks.row.figures')} testId="tasks.row.figures">
+        {t('tasks.row.consumption', {
+          equivalent: shown.equivalent,
+          tokens: shown.tokens,
+          value: shown.value,
+          cpu: shown.core_time,
+          memory: shown.memory_peak,
+          runtime: shown.runtime,
+        })}
+      </Disclosure>
+    </div>
   );
 }
 
@@ -142,9 +157,9 @@ export interface TaskItemData {
   readonly assignee?: string | null;
   /** The name of the task's topic (ADR-107), null or absent: none. */
   readonly topic?: string | null;
-  /** The list is ordered by a consumption figure (ADR-477 section 4): only then the row shows the figures, which the
-   * store keeps from such a list (they are not refreshed in another order). */
-  readonly figures?: boolean;
+  /** The consumption figure the list is ordered by (ADR-477 section 4), null or absent in any other order: only then
+   * the row shows the figures, which the store keeps from such a list (they are not refreshed in another order). */
+  readonly figures?: Figure | null;
   /** The table/card presentation of the organization overview. */
   readonly overview?: boolean;
 }
@@ -178,6 +193,52 @@ export const ROW_AGENT: AgentNameIds = {
   handle: 'tasks.row.agent.handle',
 };
 
+const NO_PR = 'rounded bg-red-100 px-2 text-xs text-red-900';
+
+/** What "No PR" means for the row and since when, once the row's clock reached the hub's time; null before that and
+ *  for a row the hub names no time for. */
+function useNoPr(item: TaskItemData): string | null {
+  const { t, locale } = useI18n();
+  const marked = item.row.no_pr_at;
+  if (marked === undefined || item.now < parseTime(marked)) return null;
+  return t('tasks.no-pr.title', { time: exactTime(parseTime(marked), { locale, timeZone: localTimeZone() }) });
+}
+
+/**
+ * "No PR" of a row that is one link: the badge as a small control below the link (a control never stands inside a
+ * link) that opens what it means and since when (C7: by keyboard and by touch, not by hover).
+ */
+function NoPr({ text }: { readonly text: string }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 px-4 text-xs text-gray-700">
+      <Disclosure
+        inline
+        summary={<span className={`inline-block ${NO_PR}`}>{t('tasks.no-pr')}</span>}
+        testId="tasks.row.no_pr"
+      >
+        {text}
+      </Disclosure>
+    </div>
+  );
+}
+
+/**
+ * The last activity of a row: the relative time as the calm time label, whose button shows the exact local time (C7).
+ * In the overview it is the row's last cell (labelled on a phone, where the cells stand one below the other).
+ */
+function Activity({ item }: { readonly item: TaskItemData }) {
+  const { t } = useI18n();
+  return (
+    <span
+      className={`${item.overview === true ? OVERVIEW_CELL : ROW_ACTIVITY} text-xs text-gray-600`}
+      data-label={item.overview === true ? t('tasks.column.activity') : undefined}
+    >
+      <TimeLabel at={parseTime(item.row.last_activity_at)} now={item.now} testId="tasks.row.activity" />
+    </span>
+  );
+}
+
 /**
  * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
  * ticket status and the status mark: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
@@ -186,68 +247,62 @@ function Columns({
   item,
   agentIds = ROW_AGENT,
   card = false,
+  link = false,
+  untitled = false,
 }: {
   readonly item: TaskItemData;
   readonly agentIds?: AgentNameIds;
   readonly card?: boolean;
+  /** The columns stand inside the row's link: the last activity, a control of its own, stands beside the link then
+   *  (`Activity`), never inside it. */
+  readonly link?: boolean;
+  /** The caller shows the title itself (the entry of the situation view): the title is never shown twice. */
+  readonly untitled?: boolean;
 }) {
-  const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null, figures = false } = item;
-  const activity = parseTime(row.last_activity_at);
+  const { t } = useI18n();
+  const { row, title, owner, workgroup, assignee = null, topic = null } = item;
+  const noPr = useNoPr(item);
   // The hub situation and its status mark from the task's attention record; loading while the hub has no record.
   const attention = item.attention;
   const titleFacts = (
     <span className="flex min-w-0 flex-col gap-1">
-      <TaskTitle title={title} overview={item.overview === true} />
-      <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
-      <ModeChips row={row} testId="tasks.row.modes" />
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
-        {!card && <StatusBadge row={row} testId="tasks.row.status" />}
-        <UrgencyBadge row={row} testId="tasks.row.urgency" />
-        {assignee !== null && (
-          <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
-            {t('tickets.row.person', { name: assignee })}
-          </span>
-        )}
-        {topic !== null && (
-          <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
-            {t('tickets.row.topic', { name: topic })}
-          </span>
-        )}
-      </span>
-      <span className="flex flex-wrap items-center gap-2">
+      {!untitled && <TaskTitle title={title} overview={item.overview === true} />}
+      {/* one wrapping line of what the task is besides its title: the agent's handle (its name only when a person
+          gave it one), the working modes, the ticket fields and the badges */}
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" titled />
+        <ModeChips row={row} testId="tasks.row.modes" />
+        <span className="contents" data-testid="tasks.row.ticket">
+          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
+          <UrgencyBadge row={row} testId="tasks.row.urgency" />
+          {assignee !== null && (
+            <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
+              {t('tickets.row.person', { name: assignee })}
+            </span>
+          )}
+          {topic !== null && (
+            <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
+              {t('tickets.row.topic', { name: topic })}
+            </span>
+          )}
+        </span>
         <AnalysisBadge row={row} testId="tasks.row.analysis" />
-        {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
-          <span
-            className="self-start rounded bg-red-100 px-2 text-xs text-red-900"
-            data-testid="tasks.row.no_pr"
-            title={t('tasks.no-pr.title', {
-              time: formatEventTime(parseTime(row.no_pr_at), { locale, timeZone: localTimeZone(), now }),
-            })}
-          >
-            {t('tasks.no-pr')}
-          </span>
+        {/* outside a link (the detail of a situation entry) the mark and what it means are plain text; a row that
+            is one link shows them below the link (`NoPr`) */}
+        {!link && noPr !== null && (
+          <>
+            <span className={`self-start ${NO_PR}`} data-testid="tasks.row.no_pr">
+              {t('tasks.no-pr')}
+            </span>
+            <span className="text-xs text-gray-700" data-testid="tasks.row.no_pr.text">
+              {noPr}
+            </span>
+          </>
         )}
       </span>
-      {figures && <RowFigures row={row} />}
     </span>
   );
-  const activityText = formatEventTime(activity, { locale, timeZone: localTimeZone(), now });
-  const relativeActivity = relativeLabel(locale, now - activity);
-  const activityCell = (
-    <span
-      className={`${item.overview === true ? OVERVIEW_CELL : ''} text-xs text-gray-600`}
-      data-label={item.overview === true ? t('tasks.column.activity') : undefined}
-      aria-label={
-        item.overview === true ? `${t('tasks.column.activity')}: ${activityText} (${relativeActivity})` : undefined
-      }
-    >
-      <time dateTime={row.last_activity_at} data-testid="tasks.row.activity">
-        {activityText}
-      </time>{' '}
-      ({relativeActivity})
-    </span>
-  );
+  const activityCell = link ? null : <Activity item={item} />;
   if (item.overview === true) {
     const workgroupLabel = t('tasks.column.workgroup');
     const ownerLabel = t('tasks.column.owner');
@@ -278,38 +333,72 @@ function Columns({
   }
   return (
     <>
-      <span className="flex min-w-0 flex-1 flex-col">{titleFacts}</span>
-      {workgroup !== null && (
-        <span
-          className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
-          data-testid="tasks.row.wg"
-          data-wg={row.wg_id}
-        >
-          {workgroup}
+      <span className="flex min-w-0 flex-1 flex-col max-sm:col-span-2">{titleFacts}</span>
+      {/* on a phone the other facts share one wrapping line below the title; from `sm` they are the row's columns */}
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 max-sm:col-start-1 sm:contents">
+        {workgroup !== null && (
+          <span
+            className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
+            data-testid="tasks.row.wg"
+            data-wg={row.wg_id}
+          >
+            {workgroup}
+          </span>
+        )}
+        {!card && <StatusMark row={row} attention={attention} testId="tasks.row.state" />}
+        <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="tasks.row.owner">
+          {owner ?? t('tasks.owner.unknown')}
         </span>
-      )}
-      {!card && <StatusMark row={row} attention={attention} testId="tasks.row.state" />}
-      <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="tasks.row.owner">
-        {owner ?? t('tasks.owner.unknown')}
+        {activityCell}
       </span>
-      {activityCell}
     </>
   );
 }
 
-/** The row of a windowed task list: one link to the task's tab "Details" (06-web.md section 5.2b). */
+const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+/** The columns of an overview row from `md` (the header of `TaskTable` has the same ones). */
+const OVERVIEW_COLUMNS =
+  'md:grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)]';
+
+/**
+ * The row of a task list: the link to the task's tab "Details" (06-web.md section 5.2b) over every column but the
+ * last activity, which stands beside it as a control of its own (the exact time on a press, C7: no control inside a
+ * link) and, below it, "No PR" where the hub marks the task (`NoPr`) and, in a list ordered by a consumption figure,
+ * that figure with the other five on request (`RowFigures`). In the overview the row is a card on a phone and the columns of the table from `md`: the link spans
+ * the first four of them and takes their widths from the row (a subgrid).
+ */
 export function TaskItem({ item }: RowProps<TaskItemData>) {
+  const noPr = useNoPr(item);
+  const to = `/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`;
+  const row =
+    item.overview === true ? (
+      <div
+        className={`grid grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 ${OVERVIEW_COLUMNS} md:items-center md:gap-4 md:rounded-none md:border-0`}
+      >
+        <Link
+          className={`grid min-h-11 min-w-0 grid-cols-1 gap-2 rounded ${FOCUS} md:col-span-4 md:items-center md:gap-4 md:[grid-template-columns:subgrid]`}
+          to={to}
+        >
+          <Columns item={item} link />
+        </Link>
+        <Activity item={item} />
+      </div>
+    ) : (
+      <div className={ROW_FRAME}>
+        <Link className={`${ROW} ${ROW_LINK} min-w-0 flex-1`} to={to}>
+          <Columns item={item} link />
+        </Link>
+        <Activity item={item} />
+      </div>
+    );
+  const figures = item.figures ?? null;
+  if (noPr === null && figures === null) return row;
   return (
-    <Link
-      className={
-        item.overview === true
-          ? 'grid min-h-11 grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] md:items-center md:gap-4 md:rounded-none md:border-0'
-          : ROW
-      }
-      to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
-    >
-      <Columns item={item} />
-    </Link>
+    <div className="flex min-w-0 flex-col">
+      {row}
+      {noPr !== null && <NoPr text={noPr} />}
+      {figures !== null && <RowFigures row={item.row} order={figures} />}
+    </div>
   );
 }
 
@@ -319,13 +408,14 @@ interface BoardCardProps {
   readonly setsize: number;
 }
 
-/** One board card: the same loaded row, reduced to the facts the board needs. */
+/** One board card: the same loaded row, reduced to the facts the board needs. The card's link holds the title, the
+ *  workgroup, the state and the owner; the last activity stands below it, a control of its own (C7). */
 function BoardCard({ item, position, setsize }: BoardCardProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const activity = parseTime(item.row.last_activity_at);
   return (
     <div
-      className="min-w-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+      className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white ${FOCUS}`}
       data-key={item.row.task_id}
       role="listitem"
       tabIndex={-1}
@@ -333,7 +423,7 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
       aria-posinset={position}
     >
       <Link
-        className="flex min-h-11 min-w-0 flex-col gap-2 rounded-lg border border-gray-200 bg-white p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+        className={`flex min-h-11 min-w-0 flex-col gap-2 rounded-lg px-3 pt-3 ${FOCUS}`}
         to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
         data-testid="tasks.board.card"
         data-task={item.row.task_id}
@@ -341,13 +431,13 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
         <TaskTitle title={item.title} overview />
         <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
         <StatusMark row={item.row} attention={item.attention} />
-        <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-600">
-          <span className="min-w-0 [overflow-wrap:anywhere]">{item.owner ?? t('tasks.owner.unknown')}</span>
-          <time className="ml-auto shrink-0" dateTime={item.row.last_activity_at}>
-            {formatEventTime(activity, { locale, timeZone: localTimeZone(), now: item.now })}
-          </time>
+        <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">
+          {item.owner ?? t('tasks.owner.unknown')}
         </span>
       </Link>
+      <span className="flex min-w-0 justify-end px-3 pb-2 text-xs text-gray-600">
+        <TimeLabel at={activity} now={item.now} testId="tasks.board.card.activity" />
+      </span>
     </div>
   );
 }
@@ -358,8 +448,12 @@ export const TaskBoardCard = memo(
 );
 
 /**
- * One task outside a task list (the situation view's entry): reads its title and owner itself; the columns are
- * followed by `children` and the row is not a link.
+ * One task outside a task list (the situation view's entry, an agent of the person view): reads its title and owner
+ * itself. The entry is one calm line (ADR-796): the title once, as the link to the task, and beside it what the
+ * caller says about it now (`summary`: its one state, since when). Everything else is the entry's detail, closed
+ * until it is asked for (C6): the other columns of a task row (the agent's handle, the working modes, the ticket
+ * fields, the workgroup, the owner, the last activity) followed by `children` (the next step, the pull requests, the
+ * agent tree).
  */
 export function TaskEntry({
   org,
@@ -369,19 +463,36 @@ export function TaskEntry({
   workgroup,
   testId = 'tasks.row',
   agentIds = ROW_AGENT,
+  openId,
+  summary,
+  detail,
+  as: Tag = 'li',
+  plain = false,
   children,
 }: {
+  /** The entry's element: an item of the caller's list (the default), or the content of a row the shared windowed
+   *  list renders (`div`). */
+  readonly as?: 'li' | 'div';
+  /** The entry is the content of an item of a list that frames its items itself (the calm overview list): no line
+   *  and no padding of its own. */
+  readonly plain?: boolean;
   readonly org: string;
   readonly row: TaskRow;
   readonly directory: Directory;
   readonly now: number;
   /** The name of the row's workgroup (the situation view lists several workgroups). */
   readonly workgroup: string;
-  /** The test ID of the row (the situation view's entries are `attention.item`). */
+  /** The test ID of the row (the situation view's entries are `attention.item`); the detail is `<testId>.detail`. */
   readonly testId?: string;
+  /** The test ID of the title's link to the task (default `<testId>.open`). */
+  readonly openId?: string;
   /** The test IDs of the agent label (the person view's agents have their own). */
   readonly agentIds?: AgentNameIds;
-  /** Content below the columns (the situation view). */
+  /** Beside the title: what the entry says at first sight. */
+  readonly summary: ReactNode;
+  /** The words of the control that opens the detail (default "Details"). */
+  readonly detail?: string;
+  /** The detail below the task's other columns. */
   readonly children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -399,11 +510,29 @@ export function TaskEntry({
     attention,
   };
   return (
-    <li className="border-b border-gray-100" data-testid={testId} data-task={row.task_id}>
-      <div className={ROW}>
-        <Columns item={item} agentIds={agentIds} card />
+    <Tag
+      className={plain ? 'min-w-0' : 'min-w-0 border-b border-gray-100 px-2 py-1'}
+      data-testid={testId}
+      data-task={row.task_id}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <Link
+          className="inline-flex min-h-11 min-w-0 items-center text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}`}
+          data-testid={openId ?? `${testId}.open`}
+        >
+          <TaskTitle title={title} overview />
+        </Link>
+        {summary}
+        <Disclosure inline summary={detail ?? t('tasks.entry.details')} testId={`${testId}.detail`}>
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className={ROW}>
+              <Columns item={item} agentIds={agentIds} card untitled />
+            </div>
+            {children}
+          </div>
+        </Disclosure>
       </div>
-      {children}
-    </li>
+    </Tag>
   );
 }

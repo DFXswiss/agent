@@ -1,8 +1,10 @@
 // Home screen and the first task (06-web.md sections 4.0-4.3) against the real hub and the device double: the first
 // task assigns a platform device, chips fill and never send, the workgroup choice lists only writable workgroups. The
-// composer stays at the top of the situation view (KOR-39); the view itself has its own spec (`attention.spec.ts`).
+// composer stands behind "New task" right below the summary (calm pages, ADR-796), open while the organization has no
+// task yet; the view itself has its own spec (`attention.spec.ts`).
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { showTile, tileOf } from '../helpers/home.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -15,9 +17,12 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('home.screen')).toBeVisible();
   await expect(page.getByTestId('home.org')).toHaveText('Privat Ada Lovelace');
   await expect(page.getByTestId('home.wg')).toHaveValue(/.+/);
-  // a new organization: the overview counts no task, its first list is empty and the suggestions are open
+  // a new organization: the overview counts no task, its first list is empty, and "New task" stands open with the
+  // suggestions
   await expect(page.getByTestId('overview.total')).toHaveAttribute('data-count', '0');
   await expect(page.getByTestId('attention.empty')).toHaveCount(1);
+  await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+  await expect(page.getByTestId('home.new.toggle')).toHaveText('New task');
   await expect(page.getByTestId('composer.chips')).toBeVisible();
   const task = await sendPrompt(page, 'What is 2+2?', 'terminal');
   expect(posts).toEqual(expect.arrayContaining([`/v1/orgs/${user.org}/log`, '/v1/wraps', '/v1/tasks']));
@@ -39,12 +44,18 @@ test('the first task assigns a platform device and lands on the task page', asyn
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
   // the second task needs no assignment
   await page.getByTestId('shell.nav.home').click();
-  // the task runs: the overview counts it under "Running", whose list shows it
-  await expect(page.getByTestId('overview.count.working')).toHaveAttribute('data-count', '1');
-  await page.getByTestId('overview.count.working').click();
+  // the task runs: the overview counts it under "Running" (behind "More situations"), whose list shows it
+  await expect(await tileOf(page, 'working')).toHaveAttribute('data-count', '1');
+  await showTile(page, 'working');
   await expect(page.getByTestId('attention.item')).toHaveCount(1);
   await expect(page.getByTestId('attention.item').getByTestId('tasks.row.title')).toHaveText('What is 2+2?');
-  // with a task the suggestions wait behind their toggle
+  // with a task the composer waits behind "New task" (`?new=1` names it in the address) …
+  await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+  await expect(page.getByTestId('composer.prompt')).toHaveCount(0);
+  await page.getByTestId('home.new.toggle').click();
+  await expect(page).toHaveURL(/[?&]new=1(&|$)/);
+  await expect(page.getByTestId('composer.prompt')).toBeVisible();
+  // … and the suggestions behind their toggle
   await expect(page.getByTestId('composer.chips')).toHaveCount(0);
   await page.getByTestId('home.suggestions').click();
   await expect(page.getByTestId('composer.chips')).toBeVisible();
