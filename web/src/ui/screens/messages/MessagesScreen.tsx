@@ -81,12 +81,24 @@ export function LoadState({ load, retry }: { readonly load: Load<unknown>; reado
   return <LoadError code={load.code} testId="direct.error" retry={retry} />;
 }
 
+/** A failed "Load more" of a full list, above the rows it keeps: the error catalog's title in an alert, as the paged
+ *  lists of `usePagedList` show their `code` (members' invites, devices); "Load more" stays to try again. */
+export function MoreError({ code, testId }: { readonly code: string | null; readonly testId: string }) {
+  const { error } = useI18n();
+  if (code === null) return null;
+  return (
+    <p role="alert" className="text-red-800" data-testid={testId} data-code={code}>
+      {error(code).title}
+    </p>
+  );
+}
+
 /** The loaded conversations of `org` with the names of the other persons (`all`: the full list's pages). */
 function useItems(org: string, all = false) {
   const { t } = useI18n();
   const view = useOrgView(org);
   const directory = useDirectory(org, view.state !== null);
-  const { load, reload: retry, more, busy } = useConversations(org, all);
+  const { load, reload: retry, more, busy, moreError } = useConversations(org, all);
   const items = useMemo(
     () =>
       load.status === 'ready'
@@ -98,7 +110,7 @@ function useItems(org: string, all = false) {
         : [],
     [load, org, t, directory],
   );
-  return { load, retry, more, busy, items };
+  return { load, retry, more, busy, moreError, items };
 }
 
 /** "Write to": the other active members of the organization, and the way into the conversation with the chosen one. */
@@ -211,7 +223,7 @@ const byNewest = (a: Item, b: Item): number =>
 export function ConversationsScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t, locale } = useI18n();
-  const { load, retry, more, busy, items } = useItems(org, true);
+  const { load, retry, more, busy, moreError, items } = useItems(org, true);
   const sorts = useMemo(
     (): SortDef<Item>[] => [
       { id: 'newest', label: t('direct.sort.newest'), compare: byNewest },
@@ -223,6 +235,7 @@ export function ConversationsScreen() {
     <FullListPage<Item>
       title={t('direct.all.title')}
       back={{ to: messagesPath(org), label: t('direct.title') }}
+      intro={<MoreError code={moreError} testId="direct.all.more-error" />}
       listId="messages.conversations"
       items={items}
       getKey={keyOf}

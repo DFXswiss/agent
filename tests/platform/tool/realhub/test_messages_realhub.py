@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_platform import connector, messages
-from agent_platform.account import Account
+from agent_platform.account import Account, LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto import directmessage
@@ -321,6 +321,57 @@ def test_a_conversation_answered_with_a_message_of_another_shared_org_carries_no
     assert [(m["org"], m["verified"], m["text"], m["code"]) for m in page["messages"]] == [
         (other, False, None, "header_invalid")
     ]
+
+
+LOG_FAILURES: tuple[tuple[str, Callable[[], PlatformError]], ...] = (
+    ("unreachable", lambda: PlatformError("hub_unreachable")),
+    ("rate limited", lambda: PlatformError("hub_refused", hub_error="rate_limited", status=429)),
+    ("server error", lambda: PlatformError("hub_refused", hub_error="internal", status=500)),
+)
+
+
+@pytest.mark.parametrize(("name", "failure"), LOG_FAILURES, ids=[name for name, _ in LOG_FAILURES])
+def test_a_log_that_cannot_be_read_ends_the_command(
+    real: RealHub, monkeypatch: pytest.MonkeyPatch, name: str, failure: Callable[[], PlatformError]
+) -> None:
+    """A failure to read the organization's log says nothing about a message: `list --with`, `reply` and the MCP tool
+    end with that failure - no message is `verified: false`, nothing is sent."""
+    ada, bob, _carol, org = _org(real)
+    sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "echt")
+    posts: list[Any] = []
+
+    def failing(method: str, path: str, real_call: Call, _account: Account, body: Any) -> Any:
+        if method == "POST" and path == messages.ROUTE:
+            posts.append(body)
+        if path.startswith(f"/v1/orgs/{org}/log"):
+            raise failure()
+        return real_call()
+
+    answering(monkeypatch, failing)
+    expected = failure().to_json()
+    for argv in (("list", "--org", org, "--with", ada.id), ("reply", "--message", sent["id"], "--text", "x")):
+        code, refused = bob.tool.run("message", *argv)
+        assert (code, refused) == (1, expected), (name, argv)
+    assert _tool_call(bob.tool.env, {"reply_to": sent["id"], "text": "über MCP"}) == expected
+    assert posts == []
+
+
+def test_a_log_served_that_does_not_verify_leaves_the_messages_unverified(
+    real: RealHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log the hub served for the organization does not verify: that is the messages' own failure, each one is
+    `verified: false` with `log_unverifiable`, and the command ends ok; a reply to such a message sends nothing."""
+    ada, bob, _carol, org = _org(real)
+    sent = run_ok(ada.tool, "message", "send", "--org", org, "--to", bob.id, "--text", "echt")
+
+    def broken(self: Account, asked: str) -> Any:
+        raise LogUnverifiable("hub_refused", reason="log_chain")
+
+    monkeypatch.setattr(Account, "org_log", broken)
+    page = run_ok(bob.tool, "message", "list", "--org", org, "--with", ada.id)
+    assert [(m["verified"], m["text"], m["code"]) for m in page["messages"]] == [(False, None, "log_unverifiable")]
+    code, refused = bob.tool.run("message", "reply", "--message", sent["id"], "--text", "x")
+    assert (code, refused["reason"], refused["cause"]) == (1, "message_unverified", "log_unverifiable")
 
 
 def _caller(real_call: Callable[..., dict[str, Any]], who: Any) -> Callable[[str], dict[str, Any]]:

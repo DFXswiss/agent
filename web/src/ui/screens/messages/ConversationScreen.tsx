@@ -37,7 +37,7 @@ import { usePageVisible } from '../community/CommunityScreen';
 import { MessageText } from '../community/parts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useThread } from './data';
-import { LoadState } from './MessagesScreen';
+import { LoadState, MoreError } from './MessagesScreen';
 import { conversationPath, messagesPath } from './paths';
 
 /** The most characters of the message a reply quotes. */
@@ -254,18 +254,26 @@ function Composer(props: {
  * The read position: while the page is visible, the newest unread message from `other` among the `shown` ones (the
  * newest ten of the landing page) is sent once as `until`; the hub marks it and every older message of that person as
  * read (a read position, not a set of messages), and the hub's figures follow. Without an unread message from `other`
- * among the shown ones the position does not move.
+ * among the shown ones the position does not move. A message is sent once; a mark that failed is tried again with the
+ * next answer of the hub (a live frame, a reconnect, "Try again") that still names the message unread - never twice
+ * for the same answer, and never again after a mark that succeeded.
  */
 function useMarkRead(org: string, other: string, shown: readonly DirectMessage[], reload: () => void): void {
   const { app } = useAppEnv();
   const visible = usePageVisible();
-  const tried = useRef<string | null>(null);
+  // the message sent last, the answer it was sent for and, once it failed, `failed`
+  const tried = useRef<{ readonly id: string; readonly shown: readonly DirectMessage[]; failed: boolean } | null>(null);
   const newest = shown.find((message) => message.unread && message.from === other)?.id ?? null;
   useEffect(() => {
-    if (!visible || newest === null || tried.current === newest) return;
-    tried.current = newest;
-    markRead(app.tasks, org, other, newest).then(reload, () => undefined);
-  }, [app, org, other, newest, visible, reload]);
+    const last = tried.current;
+    if (!visible || newest === null) return;
+    if (last !== null && last.id === newest && (!last.failed || last.shown === shown)) return;
+    const attempt = { id: newest, shown, failed: false };
+    tried.current = attempt;
+    markRead(app.tasks, org, other, newest).then(reload, () => {
+      attempt.failed = true;
+    });
+  }, [app, org, other, newest, visible, reload, shown]);
 }
 
 const byId = (messages: readonly DirectMessage[]): ReadonlyMap<string, DirectMessage> =>
@@ -380,7 +388,7 @@ export const ConversationScreen = perConversation(Conversation);
 function ThreadPage() {
   const { org, member, me, name, thread } = useConversation();
   const { t } = useI18n();
-  const { load, reload, more, busy } = thread;
+  const { load, reload, more, busy, moreError } = thread;
   const messages = useMemo(() => (load.status === 'ready' ? load.data.messages : []), [load]);
   const items = useMemo(() => {
     const known = byId(messages);
@@ -397,6 +405,7 @@ function ThreadPage() {
     <FullListPage<Item>
       title={t('direct.messages.all.title', { name })}
       back={{ to: conversationPath(org, member), label: t('direct.conversation.title', { name }) }}
+      intro={<MoreError code={moreError} testId="direct.thread.all.more-error" />}
       listId="messages.thread"
       items={items}
       getKey={keyOf}

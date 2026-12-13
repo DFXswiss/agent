@@ -276,6 +276,31 @@ describe('the full list of the conversations', () => {
     expect(screen.queryByTestId('direct.all.rows.load-more')).toBeNull();
   });
 
+  it('says when "Load more" failed, keeps the rows and loads the page on the next try', async () => {
+    const w = await setup();
+    const older = await idOf('an older one');
+    let fail = true;
+    w.client.on('GET /v1/direct-messages/conversations', (_body, target) => {
+      if (!target.includes('before=')) return { ...conversationsPaged, org: w.org };
+      if (fail) throw new HubError('unavailable', 503);
+      return page(w.org, [conversation(older)], { unread: 0, total: 2 });
+    });
+    open(w, `/o/${w.org}/messages/all`);
+    expect(await screen.findAllByTestId('direct.conversation')).toHaveLength(1);
+    expect(screen.queryByTestId('direct.all.more-error')).toBeNull();
+    fireEvent.click(screen.getByTestId('direct.all.rows.load-more'));
+    const alert = await screen.findByTestId('direct.all.more-error');
+    // the error catalog's title of the code, as the paged lists of the members and devices say it
+    expect(alert).toHaveAttribute('data-code', 'unavailable');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert.textContent).not.toBe('');
+    expect(screen.getAllByTestId('direct.conversation')).toHaveLength(1);
+    fail = false;
+    fireEvent.click(screen.getByTestId('direct.all.rows.load-more'));
+    await waitFor(() => expect(screen.getAllByTestId('direct.conversation')).toHaveLength(2));
+    expect(screen.queryByTestId('direct.all.more-error')).toBeNull();
+  });
+
   it('shows the loading state and the failure in place of the list, and the empty list', async () => {
     const w = await setup();
     w.client.on('GET /v1/direct-messages/conversations', () => {
@@ -386,12 +411,30 @@ describe('a conversation', () => {
       with: w.bob.id,
       until: lost.id,
     });
-    // a failed attempt is not repeated for the same message; a success reads the conversation again
-    fail = false;
+    // a failed mark is not repeated for the same answer of the hub, also when the page is hidden and shown again
     const reads = w.client.of('GET /v1/direct-messages').length;
-    act(() => pulse(w.store, w.org, w.bob.id));
-    await waitFor(() => expect(w.client.of('GET /v1/direct-messages').length).toBe(reads + 1));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    for (const state of ['hidden', 'visible'] as const) {
+      visibility.mockReturnValue(state);
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    }
+    await act(async () => undefined);
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(1);
+    // the next answer (a live frame) still names the message unread: the mark is tried again, and its success reads
+    // the conversation again
+    fail = false;
+    act(() => pulse(w.store, w.org, w.bob.id));
+    await waitFor(() => expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(2));
+    expect(w.client.of('PUT /v1/direct-messages/read')[1]!.body).toEqual({
+      org: w.org,
+      with: w.bob.id,
+      until: lost.id,
+    });
+    await waitFor(() => expect(w.client.of('GET /v1/direct-messages').length).toBe(reads + 2));
+    // a mark that succeeded is not sent again, also when a later answer still names the message unread
+    act(() => pulse(w.store, w.org, w.bob.id));
+    await waitFor(() => expect(w.client.of('GET /v1/direct-messages').length).toBe(reads + 3));
+    expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(2);
   });
 
   it('moves no read position without an unread message of the other person among the ten shown', async () => {
@@ -765,6 +808,31 @@ describe('the full list of a conversation', () => {
     // a new frame reads the newest page again and drops the older pages
     act(() => pulse(w.store, w.org, w.bob.id));
     await waitFor(async () => expect(await texts()).toHaveLength(5));
+  });
+
+  it('says when "Load more" of the messages failed, until the newest page is read again', async () => {
+    const w = await setup();
+    const one = await w.seal(w.bob, w.ada, 'eins', { minutes: 1 });
+    w.client.on('GET /v1/direct-messages', (_body, target) => {
+      if (target.includes('before=')) throw new HubError('unavailable', 503);
+      return {
+        org: w.org,
+        with: w.bob.id,
+        unread: 0,
+        total: 2,
+        next_before: 'page-2',
+        messages: [w.row(one, w.bob, w.bob, w.ada, { read_at: '2026-11-21T12:30:00.000Z' })],
+      };
+    });
+    open(w, `/o/${w.org}/messages/${w.bob.id}/all`);
+    expect(await screen.findAllByTestId('direct.message')).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('direct.thread.all.rows.load-more'));
+    expect(await screen.findByTestId('direct.thread.all.more-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('direct.message')).toHaveLength(1);
+    // a new read of the newest page (a live frame) starts the pages again, without the failure of the one before
+    act(() => pulse(w.store, w.org, w.bob.id));
+    await waitFor(() => expect(screen.queryByTestId('direct.thread.all.more-error')).toBeNull());
+    expect(screen.getAllByTestId('direct.message')).toHaveLength(1);
   });
 
   it('shows the failure in place of the list, and an empty conversation', async () => {

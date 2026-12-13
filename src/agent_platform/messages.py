@@ -15,7 +15,9 @@
   (the author's key from the verified log, the header against the row - `id`, `org`, `author`, `to`, `reply_to` -, the
   author acting for the sender, the reader set: both persons and nobody but them and their agents, and the row being
   a message between the user and `--with` in `--org`) and opened with the actor's key; a message that fails any check is
-  `verified: false` and carries no text.
+  `verified: false` and carries no text. Only a failure that belongs to the message is such a check: a log the hub
+  served that does not verify, or the refused log of an organization only the row names. A log that could not be read
+  (an unreachable hub, a rate limit, a server error) ends the command with that error, as for `reply`.
 - `message read --org <org> --with <user> --until <message>`: marks the messages from `--with` as read up to
   `--until` (`PUT /v1/direct-messages/read`).
 
@@ -31,7 +33,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform.account import Account, unverified
+from agent_platform.account import Account, LogUnverifiable, unverified
 from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.community import clean_text
 from agent_platform.errors import PlatformError
@@ -53,6 +55,8 @@ CONVERSATIONS_KEYS = frozenset({"org", "unread", "total", "complete", "next_befo
 CONVERSATION_KEYS = frozenset({"with", "last_id", "last_at", "unread", "messages"})
 READ_KEYS = frozenset({"org", "with", "unread", "marked"})
 MAX_PAGE = 100
+FOREIGN_LOG = frozenset({"not_found", "forbidden"})
+"""The hub's refusals of the log of an organization a row names on its own: the row's failure, not the command's."""
 ROW_KEYS = frozenset({"id", "org", "from", "author", "to", "reply_to", "thread", "created_at", "read_at", "message"})
 
 
@@ -186,32 +190,59 @@ def _agrees(state: OrgState, row: dict[str, Any], header: dict[str, Any]) -> boo
     )
 
 
-def opened(
-    account: Account, row: dict[str, Any], pair: tuple[str, str] | None = None, org: str | None = None
-) -> dict[str, Any]:
-    """The row with its verified text, or `verified: false` and no text (module docstring). `pair` (the user and the
-    other person of a requested conversation) also requires the row to be a message between exactly those two, and
-    `org` (the organization of a requested conversation) a message of that organization: a genuine message of the same
-    two persons in another organization they share is no message of the conversation asked for."""
-    item = {key: row[key] for key in ("id", "org", "from", "author", "to", "reply_to", "thread", "created_at")}
-    item["read_at"] = row["read_at"]
+def log_state(account: Account, org: str, *, asked: bool) -> OrgState | None:
+    """The verified membership log of `org`, or None when the failure is the row's own: a log the hub served that does
+    not verify (`account.LogUnverifiable`) or - for the organization a row names that nobody asked for (`asked`
+    false) - the hub's `not_found`/`forbidden` for its log (an organization the user is no member of). Every other
+    failure (an unreachable hub, a rate limit, a server error, an answer out of form, a refusal of the organization
+    asked for) says nothing about a message and ends the command with it."""
     try:
-        state = account.org_log(str(row["org"])).state
+        return account.org_log(org).state
+    except LogUnverifiable:
+        return None
+    except PlatformError as error:
+        if asked or error.fields.get("hub_error") not in FOREIGN_LOG:
+            raise
+        return None
+
+
+def _item(row: dict[str, Any]) -> dict[str, Any]:
+    keys = ("id", "org", "from", "author", "to", "reply_to", "thread", "created_at", "read_at")
+    return {key: row[key] for key in keys}
+
+
+def _unverified(row: dict[str, Any], code: str) -> dict[str, Any]:
+    return {**_item(row), "verified": False, "text": None, "code": code}
+
+
+def checked(
+    account: Account, row: dict[str, Any], state: OrgState | None, pair: tuple[str, str] | None = None
+) -> dict[str, Any]:
+    """The row with its verified text under the log `state` of its organization, or `verified: false` and no text
+    (`log_unverifiable` without a log; module docstring). `pair` (the user and the other person of a requested
+    conversation) also requires the row to be a message between exactly those two."""
+    if state is None:
+        return _unverified(row, "log_unverifiable")
+    try:
         author = state.principals.get(str(row["author"]))
         header = row["message"].get("header")
         if author is None or not isinstance(header, dict):
             raise CryptoError("signature_invalid")
-        in_org = org is None or row["org"] == org
-        between = in_org and (pair is None or (row["from"], row["to"]) in (pair, pair[::-1]))
+        between = pair is None or (row["from"], row["to"]) in (pair, pair[::-1])
         if not (between and _agrees(state, row, header)):
             raise CryptoError("header_invalid")
         body = directmessage.open_message(
             account.signer.kem, account.actor, row["message"], b64u_decode(author.sig, 32)
         )
-    except (CryptoError, PlatformError) as error:
-        code = error.code if isinstance(error, CryptoError) else "log_unverifiable"
-        return {**item, "verified": False, "text": None, "code": code}
-    return {**item, "verified": True, "text": body["text"]}
+    except CryptoError as error:
+        return _unverified(row, error.code)
+    return {**_item(row), "verified": True, "text": body["text"]}
+
+
+def opened(account: Account, row: dict[str, Any], pair: tuple[str, str] | None = None) -> dict[str, Any]:
+    """A row that names its own organization (nobody asked for one: `message reply`), checked under that
+    organization's log (`log_state`, `checked`)."""
+    return checked(account, row, log_state(account, str(row["org"]), asked=False), pair)
 
 
 def is_count(value: object) -> bool:
@@ -264,9 +295,12 @@ def conversations(account: Account, org: str, before: str | None = None) -> dict
 
 
 def conversation(account: Account, org: str, other: str, before: str | None) -> dict[str, Any]:
-    """One page of the conversation with `other`, each message verified (`opened`); an answer out of contract (org and
-    other person as asked, `total` and `unread` counts, `next_before` an ID or null, at most `MAX_PAGE` rows) is
-    `hub_refused`, `response_invalid`."""
+    """One page of the conversation with `other`, each message verified (`checked`) under the log of `org`, read once
+    before the page (a failure to read it ends the command, `log_state`); a row of another organization - also a
+    genuine message of the same two persons in another organization they share - is no message of this conversation
+    and fails before any log is read. An answer out of contract (org and other person as asked, `total` and `unread`
+    counts, `next_before` an ID or null, at most `MAX_PAGE` rows) is `hub_refused`, `response_invalid`."""
+    state = log_state(account, org, asked=True)
     query = {"org": org, "with": other, **({} if before is None else {"before": before})}
     answer = account.call("GET", f"{ROUTE}?{urlencode(query)}")
     rows, after = answer.get("messages"), answer.get("next_before")
@@ -280,13 +314,18 @@ def conversation(account: Account, org: str, other: str, before: str | None) -> 
         and (after is None or is_uuid7(after))
     ):
         raise unverified("response_invalid")
+    pair = (account.user_id, other)
+    listed = [_row(row) for row in rows]
     return {
         "org": org,
         "with": other,
         "total": answer["total"],
         "unread": answer["unread"],
         "next_before": after,
-        "messages": [opened(account, _row(row), (account.user_id, other), org) for row in rows],
+        "messages": [
+            checked(account, row, state, pair) if row["org"] == org else _unverified(row, "header_invalid")
+            for row in listed
+        ],
     }
 
 

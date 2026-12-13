@@ -72,12 +72,15 @@ export interface PagedLoad<P> {
   readonly reload: () => void;
   readonly more: () => void;
   readonly busy: boolean;
+  /** The error code of the last "Load more" that failed (the error catalog's key), null otherwise. */
+  readonly moreError: string | null;
 }
 
 /**
  * The newest page (`load`) and `more` to read the next older page into the view, one at a time; older pages belong to
  * the newest page they were read after, so a new read of it starts again from there. A failed older page keeps the
- * view.
+ * view and says so (`moreError`, as the paged lists of `usePagedList` keep their `code`) until the next "Load more"
+ * or a new read of the newest page.
  */
 function usePaged<P extends { readonly nextBefore: string | null }, T>(
   load: Load<P>,
@@ -86,11 +89,13 @@ function usePaged<P extends { readonly nextBefore: string | null }, T>(
 ): PagedLoad<P> {
   const [older, setOlder] = useState<{ readonly base: P; readonly view: P } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<{ readonly base: P; readonly code: string } | null>(null);
   const base = load.status === 'ready' ? load.data : null;
   const view = older !== null && older.base === base ? older.view : base;
   const more = () => {
     if (base === null || view === null || view.nextBefore === null || busy) return;
     setBusy(true);
+    setFailed(null);
     pages
       .page(view.nextBefore)
       .then((next) => {
@@ -99,11 +104,12 @@ function usePaged<P extends { readonly nextBefore: string | null }, T>(
         const items = [...loaded, ...pages.items(next).filter((item) => !known.has(pages.id(item)))];
         setOlder({ base, view: pages.withItems(view, items, next.nextBefore) });
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => setFailed({ base, code: sendErrorCode(error) }))
       .finally(() => setBusy(false));
   };
   const shown = useMemo((): Load<P> => (view === null ? load : { status: 'ready', data: view }), [load, view]);
-  return { load: shown, reload, more, busy };
+  const moreError = failed !== null && failed.base === base ? failed.code : null;
+  return { load: shown, reload, more, busy, moreError };
 }
 
 /**
