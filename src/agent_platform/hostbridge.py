@@ -651,10 +651,14 @@ BROWSER_ACTIONS = {
 }
 
 
-def _browser_lines(op_type: str, params: Mapping[str, Any]) -> list[str]:
+def _browser_lines(op_type: str, params: Mapping[str, Any], home: Home | None = None) -> list[str]:
     """The question of a `host.browser.*` operation: what it does and every parameter, escaped (`visible`); the
-    expression of `evaluate` whole, line by line like a script."""
+    expression of `evaluate` whole, line by line like a script; the address it first requests again when the bridge's
+    tab has one kept (`hostchrome.reopening`, Review 1 pass 10 of #1044)."""
     lines = [BROWSER_ACTIONS[op_type]]
+    again = None if home is None else hostchrome.reopening(home, op_type)
+    if again is not None:
+        lines.append(f"First it requests again the page the last operation showed: {visible(again)}")
     for name in ("url", "target", "wait_until", "clear", "submit", "full_page", "snapshot"):
         if name in params:
             lines.append(f"{name.replace('_', ' ').capitalize()}: {visible(params[name])}")
@@ -665,7 +669,7 @@ def _browser_lines(op_type: str, params: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
+def describe(request: Mapping[str, Any], params: Mapping[str, Any], home: Home | None = None) -> str:
     """The question to the owner (only on the laptop): the task, the operation and everything it carries - the whole
     command, the working directory, the size and the start of standard input or of the content to write - with every
     invisible or control character escaped (`visible`), so nothing can hide behind padding or a reordered line."""
@@ -680,7 +684,7 @@ def describe(request: Mapping[str, Any], params: Mapping[str, Any]) -> str:
         lines.append("run an AppleScript in your account (it can control your apps).")
         lines.extend(_script_lines(str(params.get("script", ""))))
     elif request["type"] in hostgate.BROWSER_TYPES:
-        lines.extend(_browser_lines(request["type"], params))
+        lines.extend(_browser_lines(request["type"], params, home))
     elif params.get("action") == "write":
         lines.append(f"write the file {visible(params.get('path'))}.")
         lines.append(_block(f"Content ({visible(params.get('encoding', 'utf8'))})", params.get("content", "")))
@@ -709,7 +713,7 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
         if _refused(request["type"], params):
             raise Refusal("refused_tool")
         if settings.confirm and not hostgate.permitted(settings, str(request["task_id"]), request["type"], _now()):
-            said = hostgate.ask(home, environ, describe(request, params), watch=watch)
+            said = hostgate.ask(home, environ, describe(request, params, home), watch=watch)
             if said != hostgate.ALLOW:
                 raise Refusal(hostgate.OFF if said == hostgate.OFF else "denied")
         result = _carried_out(account, request, params, environ=environ, user_home=user_home, watch=watch)

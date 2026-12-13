@@ -1288,8 +1288,11 @@ computer all the same ends the operation and closes the tab. Between operations 
 bridge's own - nothing of the site runs there, also when you switch to that tab: at the end of an operation the bridge
 stops every navigation of the tab, closes the page's peer connections and media streams, keeps the page's address in
 its memory and empties the tab (if a navigation cannot be stopped in time it closes the tab instead); the next
-operation opens the address again. What a page held only in itself - text typed but not sent, the scroll position, a
-page that answered a form - is gone between operations; your sign-ins stay. No camera, microphone or
+operation opens the address again (the question says so and names the address). What a page held only in itself - text
+typed but not sent, the scroll position, a page that answered a form - is gone between operations; your sign-ins stay.
+So that the bridge never clicks another element than the one the session saw, or sends a form without the text typed
+into it, a click or typed text after such a reopen goes on only when the page reads exactly as the session last saw
+it; otherwise it is refused and the session gets the page as it is now. No camera, microphone or
 screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), and the tab saves no
 file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
 opens during an operation (a link or form with `target=_blank`, `window.open`) is closed

@@ -249,6 +249,7 @@ def chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeChr
     monkeypatch.setattr(hostchrome, "QUIET_SECONDS", 0.0)
     monkeypatch.setattr(hostchrome, "END_SECONDS", 0.3)
     monkeypatch.setattr(hostchrome, "KEPT", {})
+    monkeypatch.setattr(hostchrome, "SEEN", {})
     monkeypatch.setattr(hostchrome, "STEP", 0.0)
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     yield found
@@ -1203,11 +1204,20 @@ document.body.append(frame);
 """A page whose cross-site frame answers `LATE_SECONDS` late: its navigation is in flight when an operation that waited
 only for `domcontentloaded` ends."""
 DOWNLOAD_BODY = b"the bridge's tab must never save this"
+KEEP = b"<button onclick=\"fetch('/chosen?keep')\">Keep</button>"
+DELETE = b"<button onclick=\"fetch('/chosen?delete')\">Delete</button>"
+TRANSFER = b"""<!doctype html><title>transfer</title><form action="/sent">
+<input name="amount" value="1000" aria-label="Amount"><button>Transfer</button></form>"""
+"""A form whose amount is filled in already (Review 1 pass 10 of #1044, defect J)."""
 LARGE = 34 * 1024 * 1024
 """A document larger than `MAX_MESSAGE` (as the reviewer's probe), and so larger than `MAX_DOCUMENT`."""
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
+    chosen: ClassVar[list[str]] = []
+    """What the owner's actions sent to the site (`/chosen...`, `/sent...`)."""
+    orders: ClassVar[list[int]] = []
+    """The loads of `/order`: the first shows Keep before Delete, every later one Delete before Keep."""
     opened: ClassVar[list[str]] = []
     """The requests of a page a window of the tab opened (`/opened...`): any is a defect."""
     ran: ClassVar[list[str]] = []
@@ -1234,6 +1244,16 @@ class _Pages(http.server.BaseHTTPRequestHandler):
             _Pages.ran.append(self.path)
         if self.path.startswith("/large"):
             self.large()
+            return
+        if self.path.startswith(("/chosen", "/sent")):
+            _Pages.chosen.append(self.path)
+        if self.path.startswith("/order"):
+            _Pages.orders.append(1)
+            buttons = KEEP + DELETE if len(_Pages.orders) == 1 else DELETE + KEEP
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<!doctype html><title>order</title><body>" + buttons + b"</body>")
             return
         if self.routed():
             return
@@ -1267,6 +1287,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/leaky": ([("Content-Type", "text/html")], LEAKY),
         "/getter": ([("Content-Type", "text/html")], GETTER),
         "/framing": ([("Content-Type", "text/html")], FRAMING),
+        "/transfer": ([("Content-Type", "text/html")], TRANSFER),
         "/attachment": (
             [("Content-Type", "text/plain"), ("Content-Disposition", 'attachment; filename="secret.txt"')],
             DOWNLOAD_BODY,
@@ -1387,6 +1408,7 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
     monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", pages.server_address[1])}), raising=False)
     monkeypatch.setattr(hostchrome, "KEPT", {}, raising=False)
+    monkeypatch.setattr(hostchrome, "SEEN", {}, raising=False)
     try:
         until = time.monotonic() + 30
         while not (user_home / hostchrome.ACTIVE_PORT).exists():
@@ -1423,13 +1445,19 @@ def test_the_real_chrome_is_driven_through_its_developer_protocol(
     assert '- text: "Some text"' in snapshot
     typed = operate(home, user_home, "host.browser.type", {"target": "e2", "text": "new"})
     assert '[value="new"]' in typed["snapshot"]
-    # between operations the tab shows `BLANK` (Review 1 pass 9, defect I): the next operation opens the page again,
-    # its refs name the same elements, and text typed but not sent is gone (the stated cost)
+    # between operations the tab shows `BLANK` (Review 1 pass 9, defect I): the next operation opens the page again and
+    # the text typed is gone, so the click is refused - never a click on the page without it (pass 10, defect J);
+    # the answer carries the reopened page
     clicked = operate(home, user_home, "host.browser.click", {"target": _ref(typed["snapshot"], '- button "Go"')})
-    assert clicked["title"] == "Clicked old"
+    assert (clicked["ok"], clicked["error"], clicked["title"]) == (False, hostchrome.REOPENED, "Start")
+    assert '[value="old"]' in clicked["snapshot"]
+    # the page as the session saw it last: the click goes on
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(clicked["snapshot"], '- button "Go"')})
+    assert (clicked["ok"], clicked["title"]) == (True, "Clicked old")
     name = _ref(clicked["snapshot"], '- textbox "Name"')
     submitted = operate(home, user_home, "host.browser.type", {"target": name, "text": "Ada", "submit": True})
-    assert submitted["title"] == "Submitted Ada"
+    assert submitted["title"] == "Submitted Ada"  # typed and sent in one operation
+    operate(home, user_home, "host.browser.snapshot", {})  # the page as it is now: the next click goes on
     selector = operate(home, user_home, "host.browser.click", {"target": "#nothing"})
     assert selector["ok"] is False
     bad = operate(home, user_home, "host.browser.click", {"target": "[[["})
@@ -2119,6 +2147,59 @@ def test_the_tab_shows_blank_between_operations_and_the_next_operation_opens_its
     assert not (home.path / hostchrome.TAB_FILE).exists()
 
 
+def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 10 of #1044 at 1c9bab3, defect J: after the kept address is opened again, a `click` or `type` goes
+    on only when the reopened page's snapshot is the one the session last saw; else it is refused (`REOPENED`) with
+    the reopened page's snapshot, which the session has then seen; one without a snapshot seen is refused as well;
+    `snapshot`, `screenshot`, `evaluate` and `navigate` go on; the owner's question names the address requested
+    again."""
+    chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
+    request = fresh(type="host.browser.click")
+    assert "requests again" not in hostbridge.describe(request, {"target": "e1"}, home)  # no tab yet
+    assert operate(home, user_home, "host.browser.snapshot", {})["snapshot"] == chrome.snapshot["text"]
+    assert {"T1": chrome.snapshot["text"]} == hostchrome.SEEN
+    shown = hostbridge.describe(request, {"target": "e1"}, home)
+    assert "First it requests again the page the last operation showed: https://example.com/x" in shown
+    navigate = fresh(type="host.browser.navigate")
+    assert "requests again" not in hostbridge.describe(navigate, {"url": "https://example.com/"}, home)
+    # the same page: the click goes on
+    chrome.calls.clear()
+    assert operate(home, user_home, "host.browser.click", {"target": "e1"})["ok"] is True
+    assert "Input.dispatchMouseEvent" in chrome.methods()
+    # a page that reads otherwise: refused, with its snapshot - and that one is what the session saw
+    chrome.snapshot = {"text": '- button "Delete" [ref=e1]', "truncated": False}
+    chrome.calls.clear()
+    acting: list[tuple[str, Json]] = [
+        ("host.browser.click", {"target": "e1"}),
+        ("host.browser.type", {"target": "e1", "text": "x"}),
+    ]
+    for op_type, params in acting:
+        found = operate(home, user_home, op_type, params)
+        shown_now = chrome.snapshot["text"]
+        assert (found["ok"], found["error"], found["snapshot"]) == (False, hostchrome.REOPENED, shown_now)
+        chrome.snapshot = {"text": '- button "Keep" [ref=e1]', "truncated": False}
+    assert "Input.dispatchMouseEvent" not in chrome.methods()
+    assert "Input.insertText" not in chrome.methods()
+    assert operate(home, user_home, "host.browser.type", {"target": "e1", "text": "x", "snapshot": False})["ok"]
+    # nothing seen (the last answer had no snapshot): refused; the reading operations go on
+    assert operate(home, user_home, "host.browser.click", {"target": "e1"})["error"] == hostchrome.REOPENED
+    chrome.images = ["iVBORw0KGgo="]
+    reading: list[tuple[str, Json]] = [
+        ("host.browser.evaluate", {"expression": "1", "snapshot": False}),
+        ("host.browser.screenshot", {}),
+        ("host.browser.snapshot", {}),
+        ("host.browser.navigate", {"url": "https://example.com/"}),
+    ]
+    for op_type, params in reading:
+        assert operate(home, user_home, op_type, params)["ok"] is True
+    # a closed tab forgets what was seen
+    chrome.blanked = {"frameId": "F", "errorText": "net::ERR_ABORTED"}
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert hostchrome.SEEN == {}
+
+
 def test_a_download_of_the_tab_is_failed_or_cancelled_and_the_owners_go_on(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
@@ -2584,3 +2665,42 @@ def test_the_real_tab_never_saves_a_file(home: Home, user_home: Path, real_chrom
     ]
     assert saved == [], saved
     assert not downloads.exists() or list(downloads.iterdir()) == []
+
+
+def test_a_ref_of_a_page_that_reads_otherwise_after_its_reopen_is_never_clicked_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 10 of #1044 at 1c9bab3, defect J, in real headless Chromium: a list whose order changes between
+    loads. At 1c9bab3 the ref of "Keep" from the last snapshot was clicked on the reopened page and hit "Delete" with
+    `ok: true`. Now the click after the reopen is refused (the page does not read as the session saw it) and its
+    answer carries the reopened page; a click on a ref of that snapshot hits the right element."""
+    _Pages.orders.clear()
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/order")})
+    refused = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Keep"')})
+    assert (refused["ok"], refused["error"]) == (False, hostchrome.REOPENED)
+    time.sleep(0.5)
+    assert _Pages.chosen == []
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(refused["snapshot"], '- button "Keep"')})
+    assert clicked["ok"] is True
+    time.sleep(0.5)
+    assert _Pages.chosen == ["/chosen?keep"]
+
+
+def test_a_form_whose_typed_text_is_gone_with_the_reopen_is_never_sent_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 10 of #1044 at 1c9bab3, defect J, in real headless Chromium: a transfer form prefilled with 1000;
+    the session typed 10, then clicked "Transfer" in the next operation. At 1c9bab3 the reopen had reset the field and
+    the site received `amount=1000` with `ok: true`. Now the click is refused and nothing reaches the site."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/transfer")})
+    typed = operate(
+        home, user_home, "host.browser.type", {"target": _ref(page["snapshot"], '- textbox "Amount"'), "text": "10"}
+    )
+    assert '[value="10"]' in typed["snapshot"]
+    sent = operate(home, user_home, "host.browser.click", {"target": _ref(typed["snapshot"], '- button "Transfer"')})
+    assert (sent["ok"], sent["error"]) == (False, hostchrome.REOPENED)
+    assert '[value="1000"]' in sent["snapshot"]
+    time.sleep(0.5)
+    assert _Pages.chosen == []

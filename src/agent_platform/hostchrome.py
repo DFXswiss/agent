@@ -59,8 +59,15 @@ the tab is sent to `BLANK` (no script, `NO_WORKERS`), then frozen (`Page.setWebL
 connection ends) and its loading stopped, and the bridge waits until every navigation it let through was answered
 under its checks or ended; a tab it cannot show settled within `END_SECONDS`, or that does not open `BLANK`, is
 closed. The next operation that is no `navigate` first opens the kept address again (`operate`, as `navigate`, under
-every check) and takes its snapshot again, so a ref of the last snapshot names the same element of a page that renders
-the same. The cost: what a page held only in itself - text typed but not sent, the scroll position, a page that
+every check; the owner's question names that address, `reopening`) and takes its snapshot again. A `click` or `type`
+then goes on only when the reopened page reads exactly as the session last saw it (`SEEN`, the snapshot the last
+operation answered of the page it left); else - a page that renders otherwise on every load (the order of a list),
+text typed earlier and gone with the reopen, or no snapshot seen - it is refused with `REOPENED`, and its answer
+carries the reopened page's snapshot (Review 1 pass 10 at 1c9bab3, defect J): a ref or selector never acts on another
+element than the one the session saw, and a form is never sent without the text typed into it. `snapshot`,
+`screenshot`, `evaluate` and `navigate` go on directly. A form of several fields is therefore filled and sent in one
+`evaluate` (which the owner's question shows whole), or field by field only while each `type` also sends it. The
+cost: what a page held only in itself - text typed but not sent, the scroll position, a page that
 was the answer to a form - is gone between operations (the address is opened again with `GET`); the sign-ins stay (they
 are the profile's). The kept address lives only in the bridge's memory: after a restart of the bridge (which closes
 the tab anyway) a new tab starts empty. No camera, microphone or screen capture starts in the tab at all
@@ -1046,6 +1053,9 @@ class Operation:
         self.browser = browser
         self.session = session
         self.watch = watch
+        self.reopened = False
+        """The page was opened again before the action and does not read as the session last saw it (`operate`):
+        `click` and `type` are refused (`REOPENED`)."""
 
     def step(self) -> None:
         """Between two steps: `off` when the bridge was switched off, `failed` past the operation's time."""
@@ -1111,6 +1121,8 @@ class Operation:
 
     def click(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
+        if self.reopened:  # a ref or selector of a page that is no longer the one the session saw: never acted on
+            return self.failed(REOPENED, True)
         found = self.locate(params)
         if isinstance(found, str):
             return self.failed(found, snapshot)
@@ -1124,6 +1136,8 @@ class Operation:
 
     def type(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
+        if self.reopened:
+            return self.failed(REOPENED, True)
         found = self.locate(params, focus=True)
         if isinstance(found, str):
             return self.failed(found, snapshot)
@@ -1233,12 +1247,17 @@ def operate(
     try:
         session = tab(browser, home)
         operation = Operation(browser, session, watch)
-        kept = KEPT.pop(str(_read_tab(home)), None)
+        target = str(_read_tab(home))
+        kept, seen = KEPT.pop(target, None), SEEN.pop(target, None)
         if kept is not None and op_type != "host.browser.navigate":
-            # the tab shows `BLANK` between operations (`_settle`): its page is opened again, under the checks, and
-            # its snapshot taken again, so the refs of the last snapshot name the same elements again
-            operation.navigate({"url": kept})
-        return ACTIONS[op_type](operation, params)
+            # the tab shows `BLANK` between operations (`_settle`): its page is opened again, under the checks; a
+            # `click` or `type` goes on only when it reads exactly as the session last saw it (Review 1 pass 10)
+            reopened = operation.navigate({"url": kept})
+            operation.reopened = seen is None or reopened.get("snapshot") != seen
+        result = ACTIONS[op_type](operation, params)
+        if isinstance(result.get("snapshot"), str):  # what the session now saw of the page
+            SEEN[target] = result["snapshot"]
+        return result
     except ProtocolError:
         raise Unavailable("failed") from None
     except Stopped:
@@ -1292,6 +1311,20 @@ def _sweep(browser: Browser, session: str) -> None:
 KEPT: dict[str, str] = {}
 """The address each bridge tab showed when its last operation ended (by target ID; `_settle`), reopened by the next
 operation that is no `navigate` (`operate`): between operations the tab shows `BLANK`. Only in this process's memory."""
+SEEN: dict[str, str] = {}
+"""The snapshot of the page the session last saw (by target ID): the one the last operation answered of the page it
+left (`operate`), none when it answered none. After a reopen a `click` or `type` goes on only when the reopened page
+reads exactly so (Review 1 pass 10 of #1044 at 1c9bab3, defect J)."""
+REOPENED = "the page was opened again; text typed earlier is gone: take a new snapshot"
+"""The error of a `click` or `type` after a reopen whose page does not read as the session last saw it; the answer
+carries the reopened page's snapshot, so the session has read it again."""
+
+
+def reopening(home: Home, op_type: str) -> str | None:
+    """The address an operation of `op_type` opens again before its action (`operate`), for the owner's question
+    (`hostbridge.describe`): the kept address of the bridge's tab, none for `navigate` or without one."""
+    target = _read_tab(home)
+    return None if op_type == "host.browser.navigate" or target is None else KEPT.get(target)
 
 
 def _keep(browser: Browser, session: str, target: str) -> None:
@@ -1364,6 +1397,7 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
             (home.path / TAB_FILE).unlink()
         if target is not None:
             KEPT.pop(target, None)
+            SEEN.pop(target, None)
     with contextlib.suppress(Unavailable):
         if target is None:
             return
