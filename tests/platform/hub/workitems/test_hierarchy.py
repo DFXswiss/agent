@@ -14,15 +14,17 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.workitems import task_fields
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, frames
-from tests.platform.hub.workflows.support import Flow, assign, move
+from tests.platform.hub.workflows.support import Flow, assign, move, status
 from tests.platform.hub.workitems.support import (
     audited,
     capture,
     fields,
+    keys,
     own_type,
     refusal,
     row,
     second_wg,
+    start,
     stored,
     task_of,
     topic,
@@ -192,6 +194,49 @@ def test_children_done_is_a_condition_of_the_catalog(desk: Desk) -> None:
     assert fields(desk, epic, {"status": "completed"}).status_code == 200
     moves = desk.scene.reader.browser.get(f"/v1/tasks/{epic}/transitions").json()
     assert moves["task_id"] == epic
+
+
+def test_a_sub_task_that_follows_its_parent_has_every_changed_value_audited(desk: Desk) -> None:
+    """The reviewer's reproduction (invariant 5): topic A uses a workflow with an extra inProgress status X, topic B
+    another workflow; a story of A and its sub-task both in X; the story moves to B. The workflow of B takes X from
+    both, and B's keys number both: the sub-task's audit row names its topic, status and key, the story's row its key -
+    each value the database changed with the request, and nothing it did not change."""
+    review = new_id()
+    first = Flow(desk, statuses=[status(review, "inProgress")])
+    first.transitions = [move(new_id(), None, review)]
+    first.saved()
+    second = Flow(desk).saved()
+    a, b = topic(desk), topic(desk)
+    assert assign(desk, a, first.id).status_code == 200
+    assert assign(desk, b, second.id).status_code == 200
+    assert start(desk, b).status_code == 200
+    story = task_of(desk, "story", task_of(desk, "epic"), topic_id=a)
+    sub = task_of(desk, "subtask", story)
+    for task in (story, sub):
+        assert fields(desk, task, {"status": "inProgress", "status_id": review}).status_code == 200
+    moved = fields(desk, story, {"topic_id": b})
+    assert moved.status_code == 200, moved.text
+    rows_after = {
+        task: desk.rows("SELECT status, status_id, resolution_id FROM hub.task WHERE id = %s", task)[0]
+        for task in (story, sub)
+    }
+    # the workflow of B has no status X: both are in the default status of inProgress now, without a key before
+    assert rows_after == {story: ("inProgress", None, None), sub: ("inProgress", None, None)}
+    assert (keys(desk, story), keys(desk, sub)) == ([(b, 1, True)], [(b, 2, True)])
+    story_row, sub_row = (
+        [entry[3] for entry in audited(desk, "task.fields") if entry[2] == task][-1] for task in (story, sub)
+    )
+    assert story_row == {"topic_id": b, "status_id": None, "key_number": 1}
+    assert sub_row == {"topic_id": b, "cause": "parent_moved", "status_id": None, "key_number": 2}
+    # back to A, which has no keys: both keys end, and the rows say so (null: no key now)
+    assert fields(desk, story, {"topic_id": a}).status_code == 200
+    story_row, sub_row = (
+        [entry[3] for entry in audited(desk, "task.fields") if entry[2] == task][-1] for task in (story, sub)
+    )
+    assert (story_row["key_number"], sub_row["key_number"]) == (None, None)
+    # a request that moves nothing else names no key
+    assert fields(desk, story, {"urgency": "high"}).status_code == 200
+    assert "key_number" not in [entry[3] for entry in audited(desk, "task.fields") if entry[2] == story][-1]
 
 
 def test_the_guards_of_the_row_hold_for_every_writer(desk: Desk) -> None:
