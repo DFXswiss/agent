@@ -60,11 +60,17 @@ connection ends) and its loading stopped, and the bridge waits until every navig
 under its checks or ended; a tab it cannot show settled within `END_SECONDS`, or that does not open `BLANK`, is
 closed. The next operation that is no `navigate` first opens the kept address again (`operate`, as `navigate`, under
 every check; the owner's question names that address, `reopening`) and takes its snapshot again. A `click` or `type`
-then goes on only when the reopened page reads exactly as the session last saw it (`SEEN`, the snapshot the last
-operation answered of the page it left); else - a page that renders otherwise on every load (the order of a list),
-text typed earlier and gone with the reopen, or no snapshot seen - it is refused with `REOPENED`, and its answer
-carries the reopened page's snapshot (Review 1 pass 10 at 1c9bab3, defect J): a ref or selector never acts on another
-element than the one the session saw, and a form is never sent without the text typed into it. `snapshot`,
+then goes on only on an element the session saw (`Operation.allowed`): both snapshots whole (not cut at
+`MAX_SNAPSHOT`, no value cut) and of the same text, and the target's element has the fingerprint (`PRINT_JS`: SHA-256 of
+its index path, value and whole `outerHTML` - `href`, form `action`, `src`, `data-*`, inline handlers) the session saw
+behind that ref, or for a selector one of the fingerprints of that snapshot's refs (`SEEN`, Review 1 pass 10 at
+1c9bab3, defect J, and pass 11 at 9017e52, defect K); else - a page that renders otherwise on every load (the order of
+a list, links that differ only in their address), text typed earlier and gone with the reopen, an element outside the
+snapshot, or no snapshot seen - it is refused with `REOPENED`, and its answer carries the reopened page's snapshot. The
+bridge's own reads of the page, its refs and the fingerprints run in a world of its own (`WORLD`), out of reach of the
+page's script. Behaviour a page attaches by script (an event listener, a closure) is no part of an element's
+fingerprint: a page that gives identical elements different actions in a varying order is driven with `evaluate`,
+which the owner sees whole. `snapshot`,
 `screenshot`, `evaluate` and `navigate` go on directly. A form of several fields is therefore filled and sent in one
 `evaluate` (which the owner's question shows whole), or field by field only while each `type` also sends it. The
 cost: what a page held only in itself - text typed but not sent, the scroll position, a page that
@@ -180,9 +186,47 @@ NO_PROXY: dict[str, Any] = {"proxy": None} if "proxy" in inspect.signature(conne
 FAILED_REQUEST = 1_000_000_000
 """The first ID of the bridge's own answers to `Fetch.requestPaused` (apart from the IDs of its calls)."""
 
+PRINT_JS = r"""
+  const sha256 = (text) => {
+    const data = new TextEncoder().encode(text), K = [], H = [];
+    const prime = (x) => { for (let i = 2; i * i <= x; i++) if (x % i === 0) return false; return true; };
+    const frac = (x) => ((x - Math.floor(x)) * 4294967296) >>> 0;
+    for (let n = 2; K.length < 64; n++) if (prime(n)) { if (H.length < 8) H.push(frac(Math.sqrt(n)));
+      K.push(frac(Math.cbrt(n))); }
+    const total = ((data.length + 9 + 63) >> 6) << 6, block = new Uint8Array(total);
+    block.set(data); block[data.length] = 0x80;
+    const view = new DataView(block.buffer), W = new Uint32Array(64);
+    view.setUint32(total - 4, (data.length * 8) >>> 0); view.setUint32(total - 8, Math.floor(data.length / 536870912));
+    const rot = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let at = 0; at < total; at += 64) {
+      for (let i = 0; i < 16; i++) W[i] = view.getUint32(at + i * 4);
+      for (let i = 16; i < 64; i++) W[i] = W[i - 16] + (rot(W[i - 15], 7) ^ rot(W[i - 15], 18) ^ (W[i - 15] >>> 3))
+        + W[i - 7] + (rot(W[i - 2], 17) ^ rot(W[i - 2], 19) ^ (W[i - 2] >>> 10));
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) >>> 0;
+        const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+  };
+  const print = (el) => { const path = [];
+    for (let node = el; node.parentElement; node = node.parentElement)
+      path.push(Array.prototype.indexOf.call(node.parentElement.children, node));
+    const state = ('value' in el ? String(el.value) : '') + '|' + (el.checked ? 'checked' : '');
+    return sha256(path.reverse().join('.') + '\n' + state + '\n' + el.outerHTML); };
+"""
+"""The fingerprint of an element (Review 1 pass 11 of #1044 at 9017e52, defect K): SHA-256 of its index path in the
+document, its current value and checked state, and its whole `outerHTML` (attributes such as `href`, `action`, `src`,
+`data-*` and inline handlers, and its content) - computed in the bridge's own world (`Operation.value`)."""
 SNAPSHOT_JS = r"""(() => {
   const MAX = %d, KEY = %s;
+  %s
   const refs = new Map(); window[KEY] = refs;
+  const prints = {}; let partial = false;
   const out = []; let size = 0, cut = false, count = 0;
   const ROLES = {BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', IMG: 'img', SUMMARY: 'button',
     OPTION: 'option', H1: 'heading', H2: 'heading', H3: 'heading', H4: 'heading', H5: 'heading', H6: 'heading'};
@@ -210,12 +254,14 @@ SNAPSHOT_JS = r"""(() => {
     if (r && shown(el)) {
       let line = '- ' + r + ' ' + JSON.stringify(name(el));
       if (r === 'heading') line += ' [level=' + el.tagName.slice(1) + ']';
-      if (ACT.has(r)) { count += 1; const ref = 'e' + count; refs.set(ref, el); line += ' [ref=' + ref + ']'; }
+      if (ACT.has(r)) { count += 1; const ref = 'e' + count; refs.set(ref, el); line += ' [ref=' + ref + ']';
+        prints[ref] = print(el); }
       if (el.disabled) line += ' [disabled]';
       if (el.checked) line += ' [checked]';
       if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password') line += ' [password]';
-      else if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && el.value)
-        line += ' [value=' + JSON.stringify(clean(el.value)) + ']';
+      else if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && el.value) {
+        if (String(el.value).replace(/\s+/g, ' ').trim().length > 200) partial = true;
+        line += ' [value=' + JSON.stringify(clean(el.value)) + ']'; }
       add(line);
       if (ACT.has(r) || r === 'img' || r === 'heading') return;
     } else if (shown(el)) {
@@ -225,20 +271,25 @@ SNAPSHOT_JS = r"""(() => {
     for (const child of el.children) walk(child);
   };
   if (document.body) walk(document.body);
-  return {text: out.join('\n'), truncated: cut};
+  return {text: out.join('\n'), truncated: cut, prints: prints, partial: partial || cut};
 })()"""
-LOCATE_JS = r"""((target, focus, clear) => {
+LOCATE_JS = r"""((target, focus, clear, peek) => {
+  %s
   let el = null;
   if (/^e[1-9][0-9]{0,5}$/.test(target)) { const refs = window[%s]; el = refs ? refs.get(target) || null : null;
     if (el && !el.isConnected) el = null; }
   else { try { el = document.querySelector(target); } catch (error) { return {error: 'selector'}; } }
   if (!el) return null;
+  if (peek) return {print: print(el)};
   el.scrollIntoView({block: 'center', inline: 'center'});
   if (focus) { el.focus(); if (clear) { if (typeof el.select === 'function') el.select();
     else window.getSelection().selectAllChildren(el); } }
   const r = el.getBoundingClientRect();
   return {x: r.left + r.width / 2, y: r.top + r.height / 2};
-})(%s, %s, %s)"""
+})(%s, %s, %s, %s)"""
+WORLD = "agentDfxSwissBridge"
+"""The bridge's own world in the tab's page (`Page.createIsolatedWorld`): its reads of the page, its refs and the
+fingerprints run there, out of reach of the page's script (its getters, prototypes and globals)."""
 PAGE_JS = "[String(location.href), String(document.title)]"
 LOADED, INTERACTIVE = "Page.loadEventFired", "Page.domContentEventFired"
 """The events of the tab's new document that end a `navigate` (`wait_until` `load` or `domcontentloaded`)."""
@@ -1036,26 +1087,46 @@ def tab(browser: Browser, home: Home) -> str:
     return _attach(browser, kept)
 
 
-def _value(browser: Browser, session: str, expression: str) -> Any:
-    """The value of an expression the bridge itself runs in the page; `failed` when it throws."""
-    found = browser.call(
-        "Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True}, session
-    )
+def _value(browser: Browser, session: str, expression: str, context: int) -> Any:
+    """The value of an expression the bridge itself runs in the page, in its own world `context` (`WORLD`); `failed`
+    when it throws."""
+    params = {"expression": expression, "returnByValue": True, "awaitPromise": True, "contextId": context}
+    found = browser.call("Runtime.evaluate", params, session)
     if "exceptionDetails" in found:
         raise Unavailable("failed")
     return found.get("result", {}).get("value")
 
 
+@dataclasses.dataclass(frozen=True)
+class Read:
+    """What a snapshot showed of a page (`Operation.page`): its text, the fingerprint of each ref's element
+    (`PRINT_JS`) and whether it is whole - neither cut at `MAX_SNAPSHOT` nor a value cut in its lines."""
+
+    text: str
+    prints: Mapping[str, str]
+    whole: bool
+
+
 class Operation:
     """One `host.browser.*` operation on the bridge's tab."""
 
-    def __init__(self, browser: Browser, session: str, watch: hostgate.OffWatch) -> None:
+    def __init__(self, browser: Browser, session: str, watch: hostgate.OffWatch, frame: str = "") -> None:
         self.browser = browser
         self.session = session
         self.watch = watch
+        self.frame = frame
+        """The tab's main frame (its target ID), where the bridge's own world is made (`value`)."""
+        self.context: int | None = None
+        """The bridge's own world in the current document (`WORLD`), made again after a navigation."""
+        self.read: Read | None = None
+        """The last snapshot this operation took (`page`)."""
         self.reopened = False
-        """The page was opened again before the action and does not read as the session last saw it (`operate`):
-        `click` and `type` are refused (`REOPENED`)."""
+        """The page was opened again before the action (`operate`): a `click` or `type` goes on only on an element the
+        session saw (`allowed`)."""
+        self.seen: Read | None = None
+        """What the session saw of the page before the reopen (`SEEN`)."""
+        self.now: Read | None = None
+        """What the reopened page reads (its snapshot right after the reopen)."""
 
     def step(self) -> None:
         """Between two steps: `off` when the bridge was switched off, `failed` past the operation's time."""
@@ -1065,8 +1136,26 @@ class Operation:
             raise Stopped("failed")
 
     def value(self, expression: str) -> Any:
+        """The value of one of the bridge's own expressions, run in its own world of the current document (made once
+        per document; made again when the browser no longer knows it, as after a navigation)."""
         self.step()
-        return _value(self.browser, self.session, expression)
+        try:
+            return _value(self.browser, self.session, expression, self.world())
+        except ProtocolError:
+            self.context = None
+            return _value(self.browser, self.session, expression, self.world())
+
+    def world(self) -> int:
+        """The bridge's own world in the current document (`WORLD`), made when there is none."""
+        if self.context is None:
+            made = self.browser.call(
+                "Page.createIsolatedWorld", {"frameId": self.frame, "worldName": WORLD}, self.session
+            )
+            world = made.get("executionContextId")
+            if not isinstance(world, int):
+                raise Unavailable("failed")
+            self.context = world
+        return self.context
 
     def page(self, snapshot: bool, **extra: Any) -> dict[str, Any]:
         """The page after the action: `ok`, `url`, `title`, the snapshot (null without) and `extra`."""
@@ -1081,11 +1170,27 @@ class Operation:
             **extra,
         }
         if snapshot:
-            shot = self.value(SNAPSHOT_JS % (MAX_SNAPSHOT, json.dumps(REFS)))
+            shot = self.value(SNAPSHOT_JS % (MAX_SNAPSHOT, json.dumps(REFS), PRINT_JS))
             shot = shot if isinstance(shot, dict) else {}
             result["snapshot"] = str(shot.get("text", ""))[:MAX_SNAPSHOT]
             result["truncated"] = shot.get("truncated") is True
+            raw = shot.get("prints")
+            prints = {str(ref): str(made) for ref, made in raw.items()} if isinstance(raw, dict) else {}
+            whole = shot.get("partial") is not True and not result["truncated"]
+            self.read = Read(result["snapshot"], prints, whole)
         return result
+
+    def allowed(self, target: str, found: str | None) -> bool:
+        """After a reopen (`reopened`), whether a `click` or `type` may act on the element `found` (its fingerprint) for
+        `target` (Review 1 pass 11 of #1044 at 9017e52, defect K): only when the session saw the page as it reads now -
+        both snapshots whole and of the same text - and the element is one the session saw: for a ref, the one behind
+        that ref then; for a selector, any element of that snapshot's refs (`refused` asks only after a reopen)."""
+        seen, now = self.seen, self.now
+        if seen is None or now is None or not (seen.whole and now.whole) or seen.text != now.text or found is None:
+            return False
+        if REF_RE.fullmatch(target):
+            return seen.prints.get(target) == found
+        return found in seen.prints.values()
 
     def failed(self, error: str, snapshot: bool) -> dict[str, Any]:
         return {**self.page(snapshot), "ok": False, "error": error[:MAX_ERROR]}
@@ -1100,6 +1205,7 @@ class Operation:
         self.browser.call("Page.enable", None, self.session)
         self.browser.events.clear()
         found = self.browser.call("Page.navigate", {"url": params["url"]}, self.session)
+        self.context = None  # a new document: the bridge's world is made again in it
         if found.get("errorText"):
             return self.failed(f"the page did not open: {found['errorText']}", snapshot)
         wanted = LOADED if params.get("wait_until", "load") == "load" else INTERACTIVE
@@ -1108,11 +1214,25 @@ class Operation:
             self.browser.pump()
         return self.page(snapshot)
 
+    def _locate(self, params: Mapping[str, Any], *, focus: bool, peek: bool) -> Any:
+        clear = params.get("clear", True) is True
+        args = (PRINT_JS, json.dumps(REFS), json.dumps(params["target"]), json.dumps(focus), json.dumps(clear))
+        return self.value(LOCATE_JS % (*args, json.dumps(peek)))
+
+    def refused(self, params: Mapping[str, Any]) -> bool:
+        """After a reopen, whether the target's element is none the session saw (`allowed`) - looked at without
+        touching it (no scroll, no focus)."""
+        if not self.reopened:
+            return False
+        found = self._locate(params, focus=False, peek=True)
+        if isinstance(found, dict) and found.get("error") == "selector":
+            return False  # no valid selector: `locate` says so, nothing is acted on
+        made = found.get("print") if isinstance(found, dict) else None
+        return not self.allowed(str(params["target"]), made if isinstance(made, str) else None)
+
     def locate(self, params: Mapping[str, Any], *, focus: bool = False) -> tuple[float, float] | str:
         """The middle of the target in the viewport (scrolled into view), or the error of a failed action."""
-        clear = params.get("clear", True) is True
-        args = (json.dumps(REFS), json.dumps(params["target"]), json.dumps(focus), json.dumps(clear))
-        found = self.value(LOCATE_JS % args)
+        found = self._locate(params, focus=focus, peek=False)
         if isinstance(found, dict) and found.get("error") == "selector":
             return "the target is no ref of the last snapshot and no valid CSS selector"
         if not isinstance(found, dict) or not all(isinstance(found.get(axis), int | float) for axis in ("x", "y")):
@@ -1121,7 +1241,7 @@ class Operation:
 
     def click(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
-        if self.reopened:  # a ref or selector of a page that is no longer the one the session saw: never acted on
+        if self.refused(params):  # an element the session did not see behind that target: never acted on
             return self.failed(REOPENED, True)
         found = self.locate(params)
         if isinstance(found, str):
@@ -1136,7 +1256,7 @@ class Operation:
 
     def type(self, params: Mapping[str, Any]) -> dict[str, Any]:
         snapshot = params.get("snapshot", True) is True
-        if self.reopened:
+        if self.refused(params):
             return self.failed(REOPENED, True)
         found = self.locate(params, focus=True)
         if isinstance(found, str):
@@ -1246,17 +1366,18 @@ def operate(
     stopped, session = False, None
     try:
         session = tab(browser, home)
-        operation = Operation(browser, session, watch)
         target = str(_read_tab(home))
+        operation = Operation(browser, session, watch, target)
         kept, seen = KEPT.pop(target, None), SEEN.pop(target, None)
         if kept is not None and op_type != "host.browser.navigate":
             # the tab shows `BLANK` between operations (`_settle`): its page is opened again, under the checks; a
-            # `click` or `type` goes on only when it reads exactly as the session last saw it (Review 1 pass 10)
-            reopened = operation.navigate({"url": kept})
-            operation.reopened = seen is None or reopened.get("snapshot") != seen
+            # `click` or `type` goes on only on an element the session saw (`Operation.allowed`, passes 10 and 11)
+            operation.navigate({"url": kept})
+            operation.reopened, operation.seen, operation.now = True, seen, operation.read
         result = ACTIONS[op_type](operation, params)
-        if isinstance(result.get("snapshot"), str):  # what the session now saw of the page
-            SEEN[target] = result["snapshot"]
+        read = operation.read
+        if read is not None and result.get("snapshot") == read.text:  # what the session now saw of the page
+            SEEN[target] = read
         return result
     except ProtocolError:
         raise Unavailable("failed") from None
@@ -1311,10 +1432,11 @@ def _sweep(browser: Browser, session: str) -> None:
 KEPT: dict[str, str] = {}
 """The address each bridge tab showed when its last operation ended (by target ID; `_settle`), reopened by the next
 operation that is no `navigate` (`operate`): between operations the tab shows `BLANK`. Only in this process's memory."""
-SEEN: dict[str, str] = {}
-"""The snapshot of the page the session last saw (by target ID): the one the last operation answered of the page it
-left (`operate`), none when it answered none. After a reopen a `click` or `type` goes on only when the reopened page
-reads exactly so (Review 1 pass 10 of #1044 at 1c9bab3, defect J)."""
+SEEN: dict[str, Read] = {}
+"""What the session last saw of its tab's page (by target ID): the snapshot the last operation answered of the page it
+left, with the fingerprints of its refs (`Read`), none when it answered none (`operate`). After a reopen a `click` or
+`type` goes on only on an element the session saw (`Operation.allowed`; Review 1 pass 10 of #1044 at 1c9bab3, defect
+J, and pass 11 at 9017e52, defect K)."""
 REOPENED = "the page was opened again; text typed earlier is gone: take a new snapshot"
 """The error of a `click` or `type` after a reopen whose page does not read as the session last saw it; the answer
 carries the reopened page's snapshot, so the session has read it again."""

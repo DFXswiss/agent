@@ -1292,7 +1292,9 @@ operation opens the address again (the question says so and names the address). 
 typed but not sent, the scroll position, a page that answered a form - is gone between operations; your sign-ins stay.
 So that the bridge never clicks another element than the one the session saw, or sends a form without the text typed
 into it, a click or typed text after such a reopen goes on only when the page reads exactly as the session last saw
-it; otherwise it is refused and the session gets the page as it is now. No camera, microphone or
+it and the element - by its place, its value and its whole markup such as a link's address - is the one the session
+saw; otherwise it is refused and the session gets the page as it is now. A page that renders differently on every load
+cannot be clicked that way; a session drives it with `evaluate`, which you see in full. No camera, microphone or
 screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), and the tab saves no
 file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
 opens during an operation (a link or form with `target=_blank`, `window.open`) is closed

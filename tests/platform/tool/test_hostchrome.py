@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import http.server
 import json
 import os
@@ -76,9 +77,11 @@ class FakeChrome:
         self.page = ["https://example.com/", "Example"]
         self.loaded = ["Page.frameStartedLoading", "[]", hostchrome.INTERACTIVE, hostchrome.LOADED]
         """The events after a navigation (`[]` stands for a message that is no object)."""
-        self.located: Any = {"x": 10, "y": 20.5}
+        self.located: Any = {"x": 10, "y": 20.5, "print": "P1"}
         self.evaluated: Json = {"result": {"type": "number", "value": 3}}
-        self.snapshot: Any = {"text": '- link "More" [ref=e1]', "truncated": False}
+        self.snapshot: Any = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
+        self.world: Any = {"executionContextId": 7}
+        """The answer of `Page.createIsolatedWorld` (the bridge's own world)."""
         self.navigated: Json = {"frameId": "F"}
         self.blanked: Json = {"frameId": "F"}
         """The answer to the bridge's navigation to `BLANK` at the end of an operation."""
@@ -88,6 +91,8 @@ class FakeChrome:
         """The answer of `Page.getNavigationHistory` (the address the bridge keeps)."""
         self.images: list[str] = ["iVBORw0KGgo="]
         self.errors: dict[str, Json] = {}
+        self.once: dict[str, Json] = {}
+        """Errors the browser answers to the next call of a method only."""
         self.hang: set[str] = set()
         self.close: set[str] = set()
         self.network: list[Json] = []
@@ -137,8 +142,9 @@ class FakeChrome:
             connection.send(json.dumps({"method": "Page.frameNavigated", "params": {}}))
             connection.send("[]")
             connection.send(json.dumps({"id": -1, "result": {}}))  # the answer to a call the bridge never made
-            if method in self.errors:
-                connection.send(json.dumps({"id": call["id"], "error": self.errors[method]}))
+            if method in self.errors or method in self.once:
+                error = self.errors.get(method) or self.once.pop(method)
+                connection.send(json.dumps({"id": call["id"], "error": error}))
                 continue
             if method == "Page.navigate" and call.get("params", {}).get("url") == hostchrome.BLANK:
                 # the bridge's empty page at the end of an operation: no request, no event of a site
@@ -203,6 +209,7 @@ class FakeChrome:
             "Input.insertText": lambda: [],  # an answer that is no object counts as empty
             "Fetch.takeResponseBodyAsStream": self.take,
             "Page.getNavigationHistory": lambda: self.history,
+            "Page.createIsolatedWorld": lambda: self.world,
             "IO.read": lambda: self.read(str(params["handle"]), int(params["size"])),
         }
         return answers.get(method, dict)()
@@ -463,7 +470,7 @@ def test_click_presses_the_middle_of_the_target(home: Home, user_home: Path, chr
         ("mouseReleased", 10.0, 20.5, "left"),
     ]
     locate = next(call for call in chrome.calls if hostchrome.REFS in call["params"].get("expression", ""))
-    assert '("e1", false, true)' in locate["params"]["expression"]  # the target as JSON, never spliced as code
+    assert '("e1", false, true, false)' in locate["params"]["expression"]  # the target as JSON, never as code
     for located, error in (
         (None, "no element of that target on the page: take a new snapshot"),
         ({"x": "1", "y": 2}, "no element of that target on the page: take a new snapshot"),
@@ -495,11 +502,11 @@ def test_type_inserts_the_text_and_may_submit(home: Home, user_home: Path, chrom
     assert [call["params"] for call in chrome.calls if call["method"] == "Input.insertText"] == [{"text": "hello"}]
     keys = [call["params"] for call in chrome.calls if call["method"] == "Input.dispatchKeyEvent"]
     assert [(key["type"], key["key"]) for key in keys] == [("keyDown", "Enter"), ("keyUp", "Enter")]
-    assert '("e2", true, true)' in _located(chrome)  # focused and cleared
+    assert '("e2", true, true, false)' in _located(chrome)  # focused and cleared
     chrome.calls.clear()
     operate(home, user_home, "host.browser.type", {"target": "e2", "text": "more", "clear": False})
     assert "Input.dispatchKeyEvent" not in chrome.methods()
-    assert '("e2", true, false)' in _located(chrome)
+    assert '("e2", true, false, false)' in _located(chrome)
     chrome.located = None
     chrome.calls.clear()
     missing = operate(home, user_home, "host.browser.type", {"target": "e7", "text": "x"})
@@ -1206,6 +1213,14 @@ only for `domcontentloaded` ends."""
 DOWNLOAD_BODY = b"the bridge's tab must never save this"
 KEEP = b"<button onclick=\"fetch('/chosen?keep')\">Keep</button>"
 DELETE = b"<button onclick=\"fetch('/chosen?delete')\">Delete</button>"
+VIEW = b'<a href="/act?what=view">Open</a>'
+REMOVE = b'<a href="/act?what=delete">Open</a>'
+KEEP_ICON = b'<button onclick="fetch(\'/act?what=keep\')"><img src="/keep.png" width=20 height=20></button>'
+TRASH_ICON = b'<button onclick="fetch(\'/act?what=trash\')"><img src="/trash.png" width=20 height=20></button>'
+SECRET = b"""<button>Go</button>
+<div id="secret" style="width:60px;height:60px" onclick="fetch('/act?what=secret')">x</div>"""
+SHUFFLED: dict[str, tuple[bytes, bytes]] = {"/links": (VIEW, REMOVE), "/icons": (KEEP_ICON, TRASH_ICON)}
+"""Pages whose two elements read alike and swap places on every load (Review 1 pass 11 of #1044, defect K)."""
 TRANSFER = b"""<!doctype html><title>transfer</title><form action="/sent">
 <input name="amount" value="1000" aria-label="Amount"><button>Transfer</button></form>"""
 """A form whose amount is filled in already (Review 1 pass 10 of #1044, defect J)."""
@@ -1216,6 +1231,8 @@ LARGE = 34 * 1024 * 1024
 class _Pages(http.server.BaseHTTPRequestHandler):
     chosen: ClassVar[list[str]] = []
     """What the owner's actions sent to the site (`/chosen...`, `/sent...`)."""
+    loads: ClassVar[dict[str, int]] = {}
+    """The loads of each page of `SHUFFLED`."""
     orders: ClassVar[list[int]] = []
     """The loads of `/order`: the first shows Keep before Delete, every later one Delete before Keep."""
     opened: ClassVar[list[str]] = []
@@ -1245,17 +1262,9 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/large"):
             self.large()
             return
-        if self.path.startswith(("/chosen", "/sent")):
+        if self.path.startswith(("/chosen", "/sent", "/act")):
             _Pages.chosen.append(self.path)
-        if self.path.startswith("/order"):
-            _Pages.orders.append(1)
-            buttons = KEEP + DELETE if len(_Pages.orders) == 1 else DELETE + KEEP
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html")
-            self.end_headers()
-            self.wfile.write(b"<!doctype html><title>order</title><body>" + buttons + b"</body>")
-            return
-        if self.routed():
+        if self.changing() or self.routed():
             return
         if self.path == "/redirect":
             self.send_response(302)
@@ -1288,6 +1297,7 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/getter": ([("Content-Type", "text/html")], GETTER),
         "/framing": ([("Content-Type", "text/html")], FRAMING),
         "/transfer": ([("Content-Type", "text/html")], TRANSFER),
+        "/secret": ([("Content-Type", "text/html")], b"<!doctype html><title>secret</title><body>" + SECRET),
         "/attachment": (
             [("Content-Type", "text/plain"), ("Content-Disposition", 'attachment; filename="secret.txt"')],
             DOWNLOAD_BODY,
@@ -1295,6 +1305,25 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         "/binary": ([("Content-Type", "application/octet-stream")], DOWNLOAD_BODY),
     }
     """Pages of a fixed answer by the start of their path (`/leaky` answers `LATE_SECONDS` late)."""
+
+    def changing(self) -> bool:
+        """The pages that change between loads: `/order` (Keep before Delete on its first load only) and the pages of
+        `SHUFFLED` (their two elements in one order on odd loads, in the other on even ones)."""
+        path = self.path.split("?")[0]
+        if path == "/order":
+            _Pages.orders.append(1)
+            body = KEEP + DELETE if len(_Pages.orders) == 1 else DELETE + KEEP
+        elif path in SHUFFLED:
+            _Pages.loads[path] = _Pages.loads.get(path, 0) + 1
+            first, second = SHUFFLED[path]
+            body = first + second if _Pages.loads[path] % 2 else second + first
+        else:
+            return False
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<!doctype html><title>changing</title><body>" + body + b"</body>")
+        return True
 
     def routed(self) -> bool:
         found = next((route for path, route in _Pages.ROUTES.items() if self.path.startswith(path)), None)
@@ -2159,7 +2188,7 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     request = fresh(type="host.browser.click")
     assert "requests again" not in hostbridge.describe(request, {"target": "e1"}, home)  # no tab yet
     assert operate(home, user_home, "host.browser.snapshot", {})["snapshot"] == chrome.snapshot["text"]
-    assert {"T1": chrome.snapshot["text"]} == hostchrome.SEEN
+    assert {"T1": hostchrome.Read(chrome.snapshot["text"], {"e1": "P1"}, True)} == hostchrome.SEEN
     shown = hostbridge.describe(request, {"target": "e1"}, home)
     assert "First it requests again the page the last operation showed: https://example.com/x" in shown
     navigate = fresh(type="host.browser.navigate")
@@ -2169,7 +2198,7 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     assert operate(home, user_home, "host.browser.click", {"target": "e1"})["ok"] is True
     assert "Input.dispatchMouseEvent" in chrome.methods()
     # a page that reads otherwise: refused, with its snapshot - and that one is what the session saw
-    chrome.snapshot = {"text": '- button "Delete" [ref=e1]', "truncated": False}
+    chrome.snapshot = {"text": '- button "Delete" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
     chrome.calls.clear()
     acting: list[tuple[str, Json]] = [
         ("host.browser.click", {"target": "e1"}),
@@ -2179,7 +2208,7 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
         found = operate(home, user_home, op_type, params)
         shown_now = chrome.snapshot["text"]
         assert (found["ok"], found["error"], found["snapshot"]) == (False, hostchrome.REOPENED, shown_now)
-        chrome.snapshot = {"text": '- button "Keep" [ref=e1]', "truncated": False}
+        chrome.snapshot = {"text": '- button "Keep" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
     assert "Input.dispatchMouseEvent" not in chrome.methods()
     assert "Input.insertText" not in chrome.methods()
     assert operate(home, user_home, "host.browser.type", {"target": "e1", "text": "x", "snapshot": False})["ok"]
@@ -2198,6 +2227,49 @@ def test_after_a_reopen_click_and_type_go_on_only_on_the_page_the_session_saw(
     chrome.blanked = {"frameId": "F", "errorText": "net::ERR_ABORTED"}
     operate(home, user_home, "host.browser.snapshot", {})
     assert hostchrome.SEEN == {}
+
+
+def test_after_a_reopen_only_an_element_the_session_saw_is_acted_on(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 11 of #1044 at 9017e52, defect K: after a reopen a ref acts only on the element with the
+    fingerprint the session saw behind it, a selector only on one of the seen fingerprints, and nothing on a snapshot
+    that was cut (`MAX_SNAPSHOT` or a value); the bridge's reads run in its own world, made again when the browser
+    forgot it."""
+    chrome.history = {"currentIndex": 0, "entries": [{"url": "https://example.com/x"}]}
+
+    def acted(target: str, located: str | None) -> bool:
+        chrome.located = {"x": 1, "y": 1, "print": located}
+        chrome.calls.clear()
+        operate(home, user_home, "host.browser.click", {"target": target})
+        return "Input.dispatchMouseEvent" in chrome.methods()
+
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert [acted("e1", "OTHER"), acted("e1", "P1")] == [False, True]  # another element behind the same ref
+    assert [acted("#a", "OTHER"), acted("#a", "P1"), acted("#a", None)] == [False, True, False]
+    worlds = [call for call in chrome.calls if call["method"] == "Page.createIsolatedWorld"]
+    assert [call["params"] for call in worlds] == [{"frameId": "T1", "worldName": hostchrome.WORLD}]  # once per page
+    evaluated = [call["params"] for call in chrome.calls if call["method"] == "Runtime.evaluate"]
+    assert {found.get("contextId") for found in evaluated} - {None} == {7}
+    assert {found["expression"] for found in evaluated if "contextId" not in found} == {hostchrome.CLOSE_PEERS_JS}
+    # a snapshot cut at its bound, or with a value cut: not comparable after a reopen
+    for cut in ({"truncated": True}, {"partial": True}):
+        chrome.snapshot = {"text": '- link "More" [ref=e1]', "prints": {"e1": "P1"}, **cut}
+        operate(home, user_home, "host.browser.snapshot", {})
+        assert acted("e1", "P1") is False
+    chrome.snapshot = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": "odd"}
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert acted("e1", "P1") is False  # no fingerprint seen behind e1
+    # a world the browser no longer knows is made again; one it does not make fails the operation
+    chrome.snapshot = {"text": '- link "More" [ref=e1]', "truncated": False, "prints": {"e1": "P1"}}
+    chrome.history = {}
+    operate(home, user_home, "host.browser.snapshot", {})  # nothing kept: no reopen below
+    chrome.once = {"Runtime.evaluate": {"code": -32000, "message": "Cannot find context with specified id"}}
+    chrome.calls.clear()
+    assert operate(home, user_home, "host.browser.snapshot", {})["ok"] is True
+    assert chrome.methods().count("Page.createIsolatedWorld") == 2
+    chrome.world = {"executionContextId": "odd"}
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
 
 
 def test_a_download_of_the_tab_is_failed_or_cancelled_and_the_owners_go_on(
@@ -2704,3 +2776,72 @@ def test_a_form_whose_typed_text_is_gone_with_the_reopen_is_never_sent_in_the_re
     assert '[value="1000"]' in sent["snapshot"]
     time.sleep(0.5)
     assert _Pages.chosen == []
+
+
+def test_two_links_that_read_alike_are_never_mixed_up_after_a_reopen_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 11 of #1044 at 9017e52, defect K, in real headless Chromium: two links both named "Open", to
+    `/act?what=view` and `/act?what=delete`, that swap places on every load - the snapshot reads the same. The session
+    reads their addresses with `evaluate` and clicks the ref of "view" in the next operation. At 9017e52 the identical
+    snapshot let the click through and it opened "delete". Now the element behind the ref has another fingerprint
+    (its `href`, its place): the click is refused - it opens the one the session read, or nothing, never the other."""
+    _Pages.loads.clear()
+    _Pages.chosen.clear()
+    links = real_chrome.replace("/start", "/links")
+    operate(home, user_home, "host.browser.navigate", {"url": links, "snapshot": False})
+    for _ in range(4):
+        reading = "Array.from(document.querySelectorAll('a')).map((a) => new URL(a.href).search)"
+        read = operate(home, user_home, "host.browser.evaluate", {"expression": reading})
+        view = "e1" if json.loads(read["value"])[0] == "?what=view" else "e2"
+        clicked = operate(home, user_home, "host.browser.click", {"target": view})
+        assert clicked["ok"] is False or clicked["url"].endswith("?what=view"), clicked
+        if clicked["ok"] is False:
+            assert clicked["error"] == hostchrome.REOPENED
+    time.sleep(0.5)
+    assert "/act?what=delete" not in _Pages.chosen, _Pages.chosen
+
+
+def test_two_icon_buttons_with_swapped_actions_are_never_mixed_up_after_a_reopen_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 11 of #1044 at 9017e52, defect K: two icon-only buttons (no name: `- button ""` each) whose actions
+    swap places on every load. At 9017e52 the click on the ref of the first one ran the other's action. Now the
+    fingerprint (the button's `onclick` and its icon's `src`) differs: refused, no action runs."""
+    _Pages.loads.clear()
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/icons")})
+    assert page["snapshot"].count('- button ""') == 2
+    clicked = operate(home, user_home, "host.browser.click", {"target": "e1"})
+    assert (clicked["ok"], clicked["error"]) == (False, hostchrome.REOPENED)
+    time.sleep(0.5)
+    assert _Pages.chosen == []
+
+
+def test_a_selector_to_an_element_outside_the_snapshot_is_refused_after_a_reopen_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 11 of #1044 at 9017e52, defect K: a CSS selector that names an element the snapshot holds no ref
+    of (a `div` with a handler). At 9017e52 the click after the reopen went through and ran its handler. Now a
+    selector after a reopen acts only on an element whose fingerprint the session saw: refused."""
+    _Pages.chosen.clear()
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome.replace("/start", "/secret")})
+    assert '- button "Go"' in page["snapshot"]
+    clicked = operate(home, user_home, "host.browser.click", {"target": "#secret"})
+    assert (clicked["ok"], clicked["error"]) == (False, hostchrome.REOPENED)
+    time.sleep(0.5)
+    assert _Pages.chosen == []
+    # a selector of an element the session saw goes on
+    assert operate(home, user_home, "host.browser.click", {"target": "button"})["ok"] is True
+
+
+@pytest.mark.parametrize("text", ["", "abc", "x" * 55, "y" * 56, "z" * 64, "Grüße, 東京 " * 40])
+def test_the_fingerprint_is_sha_256_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, text: str
+) -> None:
+    """The fingerprint's hash, as the bridge runs it in the page (`PRINT_JS`), is SHA-256 of the text's UTF-8 - also
+    across the length of one block and with characters beyond ASCII."""
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    expression = f"(() => {{ {hostchrome.PRINT_JS} return sha256({json.dumps(text)}); }})()"
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": expression, "snapshot": False})
+    assert json.loads(found["value"]) == hashlib.sha256(text.encode()).hexdigest()
