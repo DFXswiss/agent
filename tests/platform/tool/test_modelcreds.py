@@ -218,8 +218,8 @@ def test_keys_and_answers_that_are_refused(tool: Tool, hub: HubFake, account: Us
     ):
         hub.hooks[("GET", "/v1/me/model-credentials")] = answering({"credentials": [item], "executors": []})
         assert tool.run("credentials", "provider", "list")[1]["reason"] == "response_invalid"
-    good = {"device": uuid7(), "kem": "k", "certificate": {"cert": {}, "sig": "s"}}
-    for answer in (
+    good: dict[str, Any] = {"device": uuid7(), "kem": "k", "certificate": {"cert": {}, "sig": "s"}}
+    malformed: tuple[dict[str, Any], ...] = (
         {"credentials": {}, "executors": []},
         {"executors": []},
         {"credentials": ["x"], "executors": []},
@@ -233,12 +233,13 @@ def test_keys_and_answers_that_are_refused(tool: Tool, hub: HubFake, account: Us
         {"credentials": [], "executors": [{**good, "kem": None}]},
         {"credentials": [], "executors": [{"device": good["device"], "kem": "k"}]},
         {"credentials": [], "executors": [{**good, "certificate": "c"}]},
-    ):
+    )
+    for answer in malformed:
         hub.hooks[("GET", "/v1/me/model-credentials")] = answering(answer)
         assert tool.run("credentials", "provider", "list")[1]["reason"] == "response_invalid", answer
         # nothing is sealed or sent on such an answer
-        refused = tool.run("credentials", "provider", "set", "--kind", "openai_api_key", stdin="sk-x")[1]
-        assert refused["reason"] == "response_invalid", answer
+        unsent = tool.run("credentials", "provider", "set", "--kind", "openai_api_key", stdin="sk-x")[1]
+        assert unsent["reason"] == "response_invalid", answer
     hub.hooks[("GET", "/v1/me/model-credentials")] = answering({"credentials": [], "executors": [good]})
     assert tool.run("credentials", "provider", "list")[1]["central_executors"] == 1
 
