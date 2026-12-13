@@ -70,6 +70,18 @@ export const TITLE_CASES: Any = parseJson(
   ),
 );
 
+/**
+ * The vector files of formats no browser takes part in: the web client neither seals nor opens them, so src/core has
+ * no implementation to reproduce them; the Python implementations consume them (`tests/platform/runner/crypto`,
+ * `tests/platform/runner/relay`). Each names who seals and who opens.
+ */
+export const NOT_BROWSER: Readonly<Record<string, string>> = {
+  'central-secret':
+    "sealed to a central executor and signed by the platform root's tool, opened by that executor (04-crypto.md section 4.15e)",
+  'relay-grant':
+    "sealed by the central executor to the guest's boot key, opened by the guest (04-crypto.md section 4.15d)",
+};
+
 /** The vector files this package consumes (04-crypto.md sections 1-4); the title cases come on top. */
 export const CONSUMED = [
   'access-key',
