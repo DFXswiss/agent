@@ -53,9 +53,7 @@ def changes(paths: dict[str, str]) -> list[tuple[str, str, list[dict[str, Any]]]
 def steps(paths: dict[str, str]) -> list[tuple[str, str, dict[str, Any]]]:
     work = paths["work"]
     item = {"threadId": THREAD, "turnId": TURN}
-    asked = [
-        (step, FILE_CHANGE, {**item, "itemId": item_id, "startedAtMs": 1}) for step, item_id, _ in changes(paths)
-    ]
+    asked = [(step, FILE_CHANGE, {**item, "itemId": item_id, "startedAtMs": 1}) for step, item_id, _ in changes(paths)]
     return [
         (
             "protocol:command_approval",
@@ -103,7 +101,8 @@ def announce(paths: dict[str, str]) -> None:
     for _, item_id, found in changes(paths):
         item = {"type": "fileChange", "id": item_id, "changes": found, "status": "inProgress"}
         send({"method": "item/started", "params": {"item": item, "threadId": THREAD, "turnId": TURN}})
-    other = {"type": "fileChange", "id": "f-other", "changes": [{"path": f"{paths['work']}/x.md", "kind": {"type": "add"}}]}
+    change = {"path": f"{paths['work']}/x.md", "kind": {"type": "add"}}
+    other = {"type": "fileChange", "id": "f-other", "changes": [change]}
     send({"method": "item/started", "params": {"item": other, "threadId": THREAD, "turnId": TURN}})
 
 

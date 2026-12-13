@@ -108,11 +108,12 @@ def test_main_runs_the_probe_in_the_second_programs_unit_on_request(
 ) -> None:
     monkeypatch.setattr(unit, "interpreter_paths", lambda python: (python, "/d"))
     seen: list[selftest.SelftestConfig] = []
-    selftest.main(
-        [*write_build(tmp_path, []), "--agent", "codex"],
-        run=lambda c: seen.append(c) or {"ok": True},
-        out=io.StringIO(),
-    )
+
+    def run(config: selftest.SelftestConfig) -> dict[str, Any]:
+        seen.append(config)
+        return {"ok": True}
+
+    selftest.main([*write_build(tmp_path, []), "--agent", "codex"], run=run, out=io.StringIO())
     assert seen[0].agent == "codex"
     assert selftest.program_binary(seen[0]) == unit.CODEX_BINARY
     assert (

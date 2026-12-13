@@ -1090,9 +1090,9 @@ class SessionManager:
                 ),
             )
         else:
-            # no model: the program's own default (a hub without the family's named default); every file change is
-            # decided by the session's policy, as the third program's permission requests (ADR-1027 amendment of
-            # 2026-12-13)
+            # every session of the second program: the hub's model (none only from a hub without the family's named
+            # default: then the program's own), and every file change decided by the session's policy, as the third
+            # program's permission requests (ADR-1027 amendment of 2026-12-13)
             rules = Policy(session.workspace, self.paths.harness_file(session_id))
             protocol = CodexStdioSession(
                 process.transport,

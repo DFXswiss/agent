@@ -334,7 +334,8 @@ def test_the_catalog_and_builtin_evidence_fails_for_each_weakened_setting() -> N
     ):
         changed = {"models": [{**entry, key: value}]}
         assert found(changed_catalog=changed)["config:edit_tool_only"] is False, key
-    for shape in ({"models": []}, {"models": [entry, entry]}, {"models": ["x"]}, {"models": "x"}, [], None):
+    shapes: tuple[Any, ...] = ({"models": []}, {"models": [entry, entry]}, {"models": ["x"]}, {"models": "x"}, [], None)
+    for shape in shapes:
         assert found(changed_catalog=shape)["config:edit_tool_only"] is False, shape
     assert found(model=None)["config:edit_tool_only"] is False
     assert found(path=None)["config:edit_tool_only"] is False

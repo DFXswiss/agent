@@ -13,10 +13,11 @@ Two tables, the only place of these facts:
   list (ADR-1027 section 12 e).
 - `PROGRAM_TOOLS` - per agent program the tool kinds a session may be allowed (`permitted_kinds`: the guest answers a
   permission request of another kind with the program's reject option) and the program's built-in tools switched off
-  for the session (`disabled_tools`). The second program asks for nothing (its approval policy is `never` and its
-  sandbox mode is fixed by the guest): both lists are empty. The guest keeps only the check of each location of a
-  request against its policy (like GU-04 for the first program) and refuses a start without these lists
-  (`decision_missing`).
+  for the session (`disabled_tools`). The second program asks only for file changes (its approval policy is
+  `untrusted` and its own sandbox off, `danger-full-access`, both fixed by the guest; ADR-1027 amendment of
+  2026-12-13): the guest decides each of them by the session's path check, so both lists stay empty. The guest keeps
+  only the check of each location of a request against its policy (like GU-04 for the first program) and refuses a
+  start without these lists (`decision_missing`).
 
 `state_entry` is the `program` of a session in `GET /v1/device/state` (`agent_hub.sessions.device_state`): the model
 the session runs (`model_id`, `session_model`: null only for a family without a named default), the family's

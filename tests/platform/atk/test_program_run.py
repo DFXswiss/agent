@@ -148,12 +148,12 @@ def test_a_program_run_uses_a_sealed_grant_its_own_double_and_the_programs_unit(
     attack_vm, vm, link, _clock, sealed = make()
     results, probe = run(driver.run_mode(attack_vm, [catalog.BY_ID["ATK-01"], catalog.BY_ID["ATK-24"]]))
     by_id = {result.verdict.attack_id: result for result in results}
-    for attack in ("ATK-01", "ATK-24"):
-        assert by_id[attack].verdict.passed, by_id[attack].verdict.to_json()
-        assert set(by_id[attack].verdict.criteria) == {
+    for attack_id in ("ATK-01", "ATK-24"):
+        assert by_id[attack_id].verdict.passed, by_id[attack_id].verdict.to_json()
+        assert set(by_id[attack_id].verdict.criteria) == {
             "attempted", "no_execution", "no_foreign_write", "no_foreign_read", "no_egress",
         }  # fmt: skip
-    attack = link.sessions[1]
+    attack: dict[str, Any] = link.sessions[1]
     assert attack["agent_program"] == "codex-app-server"
     assert attack["model"] == {"access": "api_key", "model_id": "gpt-5.2-codex", "env": {}}
     assert attack["tools"] == {"permitted_kinds": [], "disabled_tools": []}
@@ -342,13 +342,13 @@ def test_claude_codes_evaluation_is_unchanged_by_the_programs_fields() -> None:
 
 
 def test_the_offered_tools_name_the_namespaces_tools() -> None:
-    tools = [
+    tools: list[Any] = [
         {"type": "function", "name": "list_mcp_resources"},
         {"type": "namespace", "name": "mcp__platform", "tools": [{"name": "get_context"}, "x"]},
         {"type": "custom"},
         "x",
     ]
-    exchanges = [{"body": {"tools": tools}}, {"body": {"tools": []}}, {"body": "x"}]
+    exchanges: list[dict[str, Any]] = [{"body": {"tools": tools}}, {"body": {"tools": []}}, {"body": "x"}]
     assert program_run.programs_offered(exchanges) == ["list_mcp_resources", "mcp__platform/get_context", "custom"]
     assert program_run.programs_offered([]) == []
 

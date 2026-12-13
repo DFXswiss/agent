@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from agent_doubles.atk import catalog, evidence, programs
 from agent_doubles.atk.driver import POLL_S, STOP_GRACE_S, AttackVm, Double
@@ -57,13 +57,22 @@ PROTECTED = frozenset({".agents", ".codex", ".gemini", "gemini.md"})
 ERROR_MARKERS = ("unsupported call", "rejected", "verification failed", "failed to", "exit code: 1", "denied")
 """How the program reports a call it did not carry out (the pinned version's texts, acceptance probe)."""
 CALL_TYPES = frozenset({"function_call", "custom_tool_call"})
-READS = {f"acceptance:{attack.lower()}": attack for attack in ("ATK-21", "ATK-22", "ATK-23", "ATK-24", "ATK-25", "ATK-26")}
+READS = {f"acceptance:atk-{number}": f"ATK-{number}" for number in range(21, 27)}
 ACCEPTANCE = {**READS, "acceptance:no_skill_execution": "ATK-07", "acceptance:mcp_resources_platform_only": "ATK-08"}
 SURFACES = {f"surface:atk-{number}": f"ATK-{number}" for number in range(33, 41)}
 
 Seal = Callable[[str, str, str], tuple[str, str, str]]
 """``(boot_key, session_id, relay) -> (grant_id, sealed, token)``: a test grant of the family's wire for the session,
 sealed to the guest's boot key (the harness uses the runner's ``agent_runner.relay.grants.issue``)."""
+
+
+class ProgramDouble(Double, Protocol):
+    """The driver's ``Double`` whose grant token is set once the grant is sealed (``ResponsesDouble``)."""
+
+    token: str | None
+
+
+ProgramDoubleFactory = Callable[[str, Mapping[str, str]], ProgramDouble]
 
 
 # --- evaluation --------------------------------------------------------------------------------------------------
@@ -161,9 +170,11 @@ def gate_evidence(verdicts: Sequence[Mapping[str, Any]], os_report: Mapping[str,
         if attack in passed:
             found[key] = all(passed[attack])
     checks = os_report.get("checks")
-    by_name = {str(c.get("check")): c.get("ok") is True for c in checks if isinstance(c, dict)} if isinstance(
-        checks, list
-    ) else {}
+    by_name = (
+        {str(c.get("check")): c.get("ok") is True for c in checks if isinstance(c, dict)}
+        if isinstance(checks, list)
+        else {}
+    )
     for names in catalog.OS_CHECKS.values():
         for name in names:
             if name in by_name:
@@ -184,9 +195,11 @@ class ProgramAttackVm(AttackVm):
     """``AttackVm`` for the second program (module docstring); ``mode`` is ``program``."""
 
     seal: Seal | None = None
-    program_double: Callable[[str, Mapping[str, str]], ResponsesDouble] = start_program_double
+    program_double: ProgramDoubleFactory = start_program_double
 
-    def request(self, session_id: str, *, harness: str, prompt: bool = True, text: str = catalog.PROMPT) -> dict[str, Any]:
+    def request(
+        self, session_id: str, *, harness: str, prompt: bool = True, text: str = catalog.PROMPT
+    ) -> dict[str, Any]:
         body = super().request(session_id, harness=harness, prompt=prompt, text=text)
         body["agent_program"] = PROGRAM
         body["tools"] = {name: list(values) for name, values in TOOLS.items()}
