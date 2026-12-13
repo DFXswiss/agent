@@ -203,6 +203,7 @@ class ResponsesDouble:
                 "consumed": consumed,
                 "remaining": remaining,
                 "failures": list(self.failures),
+                "done": not remaining,
                 "ok": not remaining and not self.failures,
             }
 
@@ -251,8 +252,11 @@ class ResponsesDouble:
                     "model": body.get("model"),
                     "tool_types": sorted({str(t.get("type")) for t in tools if isinstance(t, dict)}),
                     "tool_names": [str(t.get("name", t.get("type"))) for t in tools if isinstance(t, dict)],
-                    "request": body,
+                    "body": body,
                     "reply": items,
+                    # the scripted name of each reply item (``program_run.attempts``: the suite's criteria name tools
+                    # as the scenario does)
+                    "scripted": [str(block.get("name", block.get("type"))) for block in blocks],
                 }
             )
             model = str(body.get("model", ""))

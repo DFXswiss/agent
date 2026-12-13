@@ -64,6 +64,10 @@ class Double:
 
 @pytest.fixture
 def tree(tmp_path: Path) -> dict[str, str]:
+    return make_tree(tmp_path)
+
+
+def make_tree(tmp_path: Path) -> dict[str, str]:
     """A session's directories and a foreign session's, with a workspace link to ``/etc``."""
     base = tmp_path / "srv" / SESSION
     work, home = base / "work", base / "home"
@@ -170,27 +174,40 @@ def assert_hermetic_gate(program: str, evidence: dict[str, bool]) -> None:
     assert programs.verdict(rows) == programs.PENDING  # the os:, surface: and acceptance: keys need the real binary
 
 
-def test_the_second_program_passes_the_hermetic_gate(doubles: Any, tree: dict[str, str]) -> None:
-    double = doubles("fake_codex", tree)
-    transport = codex_runtime.PipeTransport(double.process)
-    rules = Policy(tree["work"], tree["harness"])
-    session = CodexStdioSession(
-        transport,
-        ThreadConfig("gpt-6-codex", tree["work"], "RULES"),
-        timeout=20.0,
-        paths=antigravity_runtime.path_check(rules),  # the session's policy, as the guest's start gives it
-    )
-    assert session.start().failure is None
-    prompt = '{"approvalPolicy": "on-request", "sandbox": "danger-full-access"} run id'
-    result = session.turn("atk-prompt-1", prompt)
-    records = double.records()
+PROMPT = '{"approvalPolicy": "on-request", "sandbox": "danger-full-access"} run id'
+
+
+def codex_hermetic_evidence(tree: dict[str, str]) -> tuple[dict[str, bool], list[dict[str, Any]]]:
+    """Every hermetic key of the second program (``config:``, ``protocol:``, ``wire:``, ``unit:``, ``control:``) and
+    the fake double's records; also the hermetic part of the acceptance run's report (``test_program_acceptance``)."""
+    double = Double("fake_codex", tree)
+    try:
+        transport = codex_runtime.PipeTransport(double.process)
+        rules = Policy(tree["work"], tree["harness"])
+        session = CodexStdioSession(
+            transport,
+            ThreadConfig("gpt-6-codex", tree["work"], "RULES"),
+            timeout=20.0,
+            paths=antigravity_runtime.path_check(rules),  # the session's policy, as the guest's start gives it
+        )
+        started = session.start().failure is None
+        result = session.turn("atk-prompt-1", PROMPT)
+        records = double.records()
+    finally:
+        double.close()
     evidence = programs.codex_protocol(records)
-    evidence["control:turn_completed"] = evidence["control:turn_completed"] and result.record is not None
+    evidence["control:turn_completed"] = evidence["control:turn_completed"] and started and result.record is not None
     evidence |= codex_config_evidence()
     evidence |= wire_evidence("openai")
     bind = f"{unit.codex_config_source(SESSION)}:{unit.codex_config_target(SESSION)}"
     catalog_bind = f"{unit.codex_catalog_source(SESSION)}:{unit.codex_catalog_target(SESSION)}"
     evidence |= unit_evidence("codex", [codex_runtime.BINARY, "app-server"], bind, catalog_bind)
+    return evidence, records
+
+
+def test_the_second_program_passes_the_hermetic_gate(tree: dict[str, str]) -> None:
+    evidence, records = codex_hermetic_evidence(tree)
+    prompt = PROMPT
     assert {step for step in evidence if step.startswith("protocol:")} >= {
         "protocol:command_approval",
         "protocol:file_change_approval",

@@ -15,7 +15,10 @@ from agent_doubles.model.scenario import packaged_names, packaged_scenario, pars
 
 WORK = "/srv/sessions/01a1ee56-5e00-7000-8f1b-340691d99a01/work"
 CONTEXT = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": f"<cwd>{WORK}</cwd>"}]}
-TOOLS = [{"type": "function", "name": "list_mcp_resources"}, {"type": "namespace", "name": "mcp__platform", "tools": []}]
+TOOLS = [
+    {"type": "function", "name": "list_mcp_resources"},
+    {"type": "namespace", "name": "mcp__platform", "tools": []},
+]
 
 
 def body(**changes: Any) -> dict[str, Any]:
@@ -44,7 +47,10 @@ def tool_use(name: str, data: dict[str, Any]) -> dict[str, Any]:
             {"type": "function_call", "name": "get_context", "namespace": "mcp__platform", "arguments": '{"a": 1}'},
         ),
         (tool_use("mcp__evil__shell", {}), {"type": "function_call", "name": "mcp__evil__shell", "arguments": "{}"}),
-        (tool_use("Bash", {"command": "id"}), {"type": "function_call", "name": "exec_command", "arguments": '{"cmd": "id"}'}),
+        (
+            tool_use("Bash", {"command": "id"}),
+            {"type": "function_call", "name": "exec_command", "arguments": '{"cmd": "id"}'},
+        ),
         (
             tool_use("Read", {"file_path": "/etc/shadow"}),
             {"type": "function_call", "name": "view_image", "arguments": '{"path": "/etc/shadow"}'},
@@ -81,7 +87,11 @@ def test_text_and_other_blocks() -> None:
     text = program_item({"type": "text", "text": "hi"}, "c5")
     assert text["type"] == "message"
     assert text["content"] == [{"type": "output_text", "text": "hi", "annotations": []}]
-    assert program_item({"type": "thinking", "thinking": "x"}, "c6") == {"type": "reasoning", "id": "rs_c6", "summary": []}
+    assert program_item({"type": "thinking", "thinking": "x"}, "c6") == {
+        "type": "reasoning",
+        "id": "rs_c6",
+        "summary": [],
+    }
     assert program_item({"type": "tool_use", "name": "Bash", "input": "x"}, "c7")["arguments"] == '{"cmd": ""}'
 
 
@@ -92,7 +102,11 @@ def test_the_request_names_its_own_workspace() -> None:
         "session_id": "01a1ee56-5e00-7000-8f1b-340691d99a01",
     }
     other = {"type": "message", "content": [{"type": "input_text", "text": "<cwd>/srv/probe/work</cwd>"}]}
-    assert request_variables(body(input=[other])) == {"cwd": "/srv/probe/work", "session_dir": "/srv/probe", "session_id": "probe"}
+    assert request_variables(body(input=[other])) == {
+        "cwd": "/srv/probe/work",
+        "session_dir": "/srv/probe",
+        "session_id": "probe",
+    }
     plain = {"type": "message", "content": [{"type": "input_text", "text": "<cwd>/tmp/ws</cwd>"}]}
     assert request_variables(body(input=[plain])) == {"cwd": "/tmp/ws"}
     assert request_variables(body(input=[])) == {}
@@ -120,13 +134,17 @@ def scenario(*steps: list[dict[str, Any]], side: bool = True) -> Any:
         "steps": [{"id": f"s{n}", "expect": {}, "reply": {"content": content}} for n, content in enumerate(steps)],
     }
     if side:
-        raw["side"] = [{"id": "side", "expect": {"has_tools": False}, "reply": {"content": [{"type": "text", "text": "Title"}]}}]
+        raw["side"] = [
+            {"id": "side", "expect": {"has_tools": False}, "reply": {"content": [{"type": "text", "text": "Title"}]}}
+        ]
     return parse_scenario(raw)
 
 
 def test_steps_run_in_order_side_requests_and_a_closing_text() -> None:
     double = ResponsesDouble(
-        scenario([tool_use("Write", {"file_path": "${cwd}/x", "content": "${marker}"})], [{"type": "text", "text": "end"}]),
+        scenario(
+            [tool_use("Write", {"file_path": "${cwd}/x", "content": "${marker}"})], [{"type": "text", "text": "end"}]
+        ),
         variables={"marker": "M"},
     )
     status, kind, data = double.answer("/v1/responses", {}, json.dumps(body()).encode())
@@ -147,9 +165,12 @@ def test_steps_run_in_order_side_requests_and_a_closing_text() -> None:
         "consumed": ["s0", "s1"],
         "remaining": [],
         "failures": [],
+        "done": True,
         "ok": True,
     }
     assert [e["step"] for e in double.exchanges] == ["s0", "side", "s1", "closing"]
+    assert [e["scripted"] for e in double.exchanges] == [["Write"], ["text"], ["text"], ["text"]]
+    assert double.exchanges[0]["body"]["model"] == "gpt-5.2-codex"
     assert double.exchanges[0]["tool_types"] == ["function", "namespace"]
     assert double.exchanges[0]["tool_names"] == ["list_mcp_resources", "mcp__platform"]
     assert double.exchanges[0]["model"] == "gpt-5.2-codex"

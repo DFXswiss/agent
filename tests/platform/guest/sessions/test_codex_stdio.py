@@ -13,7 +13,6 @@ import pytest
 
 import agent_guest.codex_stdio as codex
 from agent_guest import antigravity_runtime
-from agent_guest.policy import Policy
 from agent_guest.codex_stdio import (
     APPROVAL_POLICY,
     CLIENT_NAME,
@@ -27,6 +26,7 @@ from agent_guest.codex_stdio import (
     ProtocolFailure,
     ThreadConfig,
 )
+from agent_guest.policy import Policy
 
 THREAD = "thread-1"
 TURN_1 = "turn-1"
@@ -962,9 +962,7 @@ def test_the_real_session_policy_refuses_protected_names_and_links(tmp_path: Any
     }
     messages = [announced(name, value) for name, value in cases.items()]
     messages += [asked(100 + index, name) for index, name in enumerate(cases)]
-    transport = FakeTransport(
-        [*opening(), response(3, {"turn": {"id": TURN_1}}), *messages, completed(THREAD, TURN_1)]
-    )
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), *messages, completed(THREAD, TURN_1)])
     session = opened(transport, config=config, paths=check)
     assert session.turn("prompt", "text").failure is None
     answers = {m["id"]: m["result"]["decision"] for m in transport.messages() if "result" in m}

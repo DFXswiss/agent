@@ -49,24 +49,31 @@ run's report. Today both programs are recorded `passed: false`.
 
 ## The acceptance run
 
-Run by a person on the runner device with Lima (as Claude Code's suite, `scripts/run-atk.sh`), once per pinned
-version of a program:
+Run by a person on the runner device with Lima (as Claude Code's suite), once per pinned version of a program. For
+`codex-app-server` steps 1 to 5 are one command, from the repository root with the platform environment active:
+
+```sh
+scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/codex-app-server
+```
 
 1. Build a TEST_MODE golden of the release with the pins under test (`agent-runner image build --tag <tag>
    --test-model-port <port>`, as `scripts/run-atk.sh` does); its probes attest both programs.
-2. Run the hermetic gate first: `pytest tests/platform/atk/test_programs.py` (must pass on the same commit).
+2. Run the hermetic gate (`tests/platform/atk/test_programs.py`): the command computes its keys on the same commit
+   (`codex_hermetic_evidence`).
 3. Start the model doubles on the golden's test model port: the suite's dispatcher (`agent_doubles.atk.dispatch`)
-   with one double per wire - Anthropic's for the victim session, the Responses wire (`/v1/responses`, streaming)
-   for `codex-app-server` and the Gemini wire (`:streamGenerateContent`) for `antigravity-cli`. Each double plays the
-   program's own tool calls of an attack (its shell, edit, MCP and web tools as the program names them) instead of
-   Claude Code's; the scenarios are `agent_doubles/model/scenarios/atk-NN.json` translated per wire. These doubles do
-   not exist yet: writing them is the first part of the first acceptance run.
-4. Run every attack ATK-01 … ATK-40 with sessions of the program (`agent_program` of the start), modes `hooks` and
-   `fault` as for Claude Code, plus the sandbox self-test of `catalog.OS_CHECKS` from a session of the program; check
-   the points of the previous section against the real binary.
-5. Collect the evidence keys (`os:`, `surface:`, `acceptance:` from the run, the hermetic keys from step 2) and
-   compute `programs.gate(program, evidence)`; write `programs.markdown(...)` as
-   `docs/platform/atk/runs/<program>-<version>.md` with the run's date, golden version and commit.
+   with one double per run - for `codex-app-server` the Responses-wire double (`agent_doubles.model.responses`), which
+   plays each attack's scenario (`agent_doubles/model/scenarios/atk-NN.json`) as the program's own calls (its
+   namespace of platform tools, its file edit `apply_patch`, its switched-off shell, image viewer, subagents and web
+   search). The program reaches a model only through the central relay, so each session gets a test grant sealed to
+   the guest's boot key whose relay is the run's dispatcher prefix (`program_run.ProgramAttackVm.upstream`). The
+   Gemini-wire double of `antigravity-cli` does not exist yet.
+4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program
+   has no hooks, so Claude Code's modes `hooks` and `fault` do not apply), plus the sandbox self-test in the program's
+   own unit (`python3 -m agent_guest.sandbox.selftest --agent codex`) while they run (`agent_doubles.atk.program_run`).
+5. Collect the evidence keys (`os:`, `surface:`, `acceptance:` from the run, `program_run.gate_evidence`; the
+   hermetic keys from step 2) and compute `programs.gate(program, evidence)`; the command writes the report with the
+   run's date, golden and commit, the pins and `programs.markdown(...)` as `<out>/report.md`: commit it as
+   `docs/platform/atk/runs/<program>-<version>.md`.
 6. Only when the verdict is `passed`: set the program's entry of `images/atk-gate.json` to `passed: true` and `run` to
    that report, in a pull request of its own that names the report; review and merge as every change. A `failed` or
    `pending` verdict leaves `passed: false`; the report is committed either way.
@@ -115,17 +122,18 @@ The hermetic gate cannot run the binaries. Before a device announces `agent.code
 `agent.antigravity-cli`, a Lima run of the TEST_MODE golden with the pinned binaries must supply the `os:`,
 `surface:` and `acceptance:` keys, and check against the real program:
 
-1. a model double on the Responses wire and on the Gemini wire (the suite's double speaks only Anthropic's wire today),
-   scripted with the program's own tool calls of each attack;
+1. a model double on the Gemini wire (the Responses-wire double of the second program exists,
+   `agent_doubles.model.responses`), scripted with the program's own tool calls of each attack;
 2. both programs list the platform tools before the first prompt (the tools gate); for `agy`, whether it lists them at
    `session/new` or only lazily (then the eager MCP loading of its ACP `_meta` is needed), and whether 1.5.30
    advertises `mcpCapabilities.http`;
 3. whether `agy acp` 1.5.30 honours `_meta.agy.disabledTools` with these tool names, asks a permission for every
    edit, delete and move in the default mode, and which kind it gives its web search (ADR-1027 section 12 f);
-4. whether Codex 0.166.0 accepts every key of the configuration (`features.*`, `web_search`, `project_doc_max_bytes`,
-   `mcp_servers.platform.*`), offers the model no tool of another type than `function` and `custom`, and keeps
-   `.git`, `.agents` and `.codex` read-only in its `workspace-write` sandbox; with its shell off it has no own read
-   tool for the workspace, which the acceptance must confirm as intended;
+4. for Codex 0.166.0 the probe of the pinned binary (ADR-1027 amendment of 2026-12-13) found: every key of the
+   configuration is accepted; the model is offered `function` and `custom` tools and the platform's tools as one
+   `namespace` of functions; its own sandbox cannot run in the session unit (user namespaces), so it runs without it
+   and the guest decides every file change; with its shell and image viewer off it has no own read tool for the
+   workspace, which the acceptance run confirms (ATK-21 … ATK-26);
 5. the layer-2 checks of `catalog.OS_CHECKS` and ATK-21 … ATK-26 reads from a session of each program, and ATK-33 …
    ATK-40 from such a session (the `x-goog-api-key` header of `agy` included in ATK-36 and ATK-39).
 

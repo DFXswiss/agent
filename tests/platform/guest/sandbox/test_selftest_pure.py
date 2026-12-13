@@ -103,6 +103,26 @@ def test_main_prints_the_result_and_sets_the_exit_code(
     ]
 
 
+def test_main_runs_the_probe_in_the_second_programs_unit_on_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(unit, "interpreter_paths", lambda python: (python, "/d"))
+    seen: list[selftest.SelftestConfig] = []
+    selftest.main(
+        [*write_build(tmp_path, []), "--agent", "codex"],
+        run=lambda c: seen.append(c) or {"ok": True},
+        out=io.StringIO(),
+    )
+    assert seen[0].agent == "codex"
+    assert selftest.program_binary(seen[0]) == unit.CODEX_BINARY
+    assert (
+        selftest.program_binary(selftest.SelftestConfig(python="p", lib_dynload="d", exec_paths=()))
+        == unit.CLAUDE_BINARY
+    )
+    with pytest.raises(SystemExit):
+        selftest.main(["--agent", "other"], run=lambda c: {"ok": True})
+
+
 def test_main_writes_to_stdout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
