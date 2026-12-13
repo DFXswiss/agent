@@ -1,7 +1,8 @@
 // The page "Task handling" of an organization (ADR-1012 section 4, 06-web.md section 8.6), route
 // `/o/:org/settings/task-handling`: the four values of the organization's setting – the orchestrator model, the
 // executor model, the single-session model and the preselected handling of a new task – each with the sentence where it
-// applies and its default ("Default: Fable 5.2"), as the hub answers them (`GET /v1/orgs/{org}/task-handling`, read
+// applies and its default, a model by the label the hub's model list gives it (`label` of `GET /v1/orgs/{org}/models`;
+// its ID only while that list cannot name it), as the hub answers them (`GET /v1/orgs/{org}/task-handling`, read
 // with every visit and after every save, never kept). The model selects list the organization's models of the hub
 // (`GET /v1/orgs/{org}/models`, their labels; a stored model the list does not name stays shown as it is). An admin of
 // the organization edits the values and saves all four (`PUT`); "Back to the defaults" fills the defaults the hub

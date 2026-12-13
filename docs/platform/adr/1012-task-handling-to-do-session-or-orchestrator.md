@@ -154,7 +154,9 @@ orchestrator session delegates to a subagent.
     stores it as the child's requested model (`session.requested_model`, ADR-818 §5) marked `requested_by_role`, so
     the child prefers it - not required, like a role model (see "A preference, not a choice" below); a `model_id` of
     the request wins and is required, and a child of a subagent whose request named its own model inherits that
-    model's binding as before (ADR-791).
+    model's binding as before (ADR-791), unless a person chose the task's model, which it then runs on (required,
+    without its parent's binding, `access.CHOSEN_MODEL`); only where the task's combination allows the executor model
+    (section 7).
   - `default_handling`: the choice the web dialog preselects once it has read the setting, and the hub's handling of
     a task with a prompt that names none (`todo` preselects to-do in the web; the hub then takes `session`). A client
     that has not read it, and the agent tool without `--handling`, send no handling and leave the choice to the hub.

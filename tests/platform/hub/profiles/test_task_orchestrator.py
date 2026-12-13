@@ -200,7 +200,8 @@ def _by_role(ops: Ops, session: str) -> tuple[Any, Any]:
 def test_the_executor_model_is_the_default_of_every_subagent_at_any_depth(ops: Ops) -> None:
     """ADR-1012 section 4: a subagent of an executing subagent - depth 2 and below - that names no model prefers the
     executor model too (never the orchestrator model of the main session), registered through `subagent.request`; a
-    child of a subagent whose request named its own model inherits that model's binding as before."""
+    child of a subagent whose request named its own model inherits that model's binding as before, unless a person chose
+    the task's model, which it then runs on (that case: `models/test_role_preference.py`)."""
     task, session = _orchestrating(ops)
     # as a task handled by `orchestrator` is created: the organization's role model, a preference
     ops.desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = true WHERE id = %s", ORCHESTRATOR_MODEL, task)

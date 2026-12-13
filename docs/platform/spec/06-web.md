@@ -918,9 +918,11 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   single task by hand, with the agent tool.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
-  its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
-  §8.2 (while the feature `task_handling` is on, the hub then stores the organization's role model of the task's
-  handling, §8.6, ADR-1012 §4). Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
+  its own). The first entry sends no `model_id`: while the feature `task_handling` is off it is "Default (settings)" /
+  "Standard (Einstellungen)", the person's default of §8.2; while it is on it is "Default" / "Standard", and a line
+  below the select names what applies without a chosen model - the model of the workgroup's default agent (only while
+  `multi_agent` is on, ADR-1027), else the organization's model of the task's handling (§8.6, ADR-1012 §4 and §7),
+  else the person's default of §8.2. Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
   no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
   `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
   filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
@@ -1593,7 +1595,10 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
-  task (`task_row.model_id`; "Default (settings)" when none is chosen), for the task's owner with its reason when no
+  task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default" and a
+  line: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
+  started the person's default, since a role model is stored only with a new task, a to-do's first agent or a change
+  of the role, ADR-1012 §4), for the task's owner with its reason when no
   access offers it now (the words of §4.1); the model the task's main session runs on has its one place in the head
   of the conversation (rule E-61, ADR-642), not here - for a bound session (`session_row.binding`, ADR-791) the model
   it is bound to with its provider family ("Opus 5.5 (Claude subscriptions and API keys)", "… (DFX access over OpenRouter)", the
@@ -1601,7 +1606,7 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   binding without a model), else the model it runs on (`core/sessions/binding.ts`). Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8"). Only the task's owner
   (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
-  `PUT /v1/tasks/{task}/model` ("Default (settings)" sends `null`): the list describes the caller's own accesses and
+  `PUT /v1/tasks/{task}/model` (the default entry sends `null`): the list describes the caller's own accesses and
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). The form says that
   a change applies to the task's next session and that a session keeps the model it was started on until it ends
   (ADR-791). A list that cannot be read is
@@ -2629,7 +2634,9 @@ as before; while one is open the actions are away. German addresses the person a
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model
   IDs per access kind come only from `GET /v1/config` (`models`); there is no build-time list. `platform` explains it is available only on DFX devices.
   This model is the person's default: a task that chooses a model of its own (§4.1 and §5.2b, ADR-641) runs on that
-  one instead; "Default (settings)" there means this setting.
+  one instead; "Default (settings)" there means this setting. While `task_handling` is on, a new task without a model
+  takes the model of its workgroup's default agent or the organization's role model first (§4.1, ADR-1012 §7), and
+  this setting only when neither applies.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
   up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on). Not shown for a hub whose settings carry
@@ -2911,7 +2918,8 @@ the client shows nothing of this section and sends no `handling`.
   four fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`)
   and preselected handling (the three options) -, each with one sentence where it applies (ADR-1012 §4 and §7: a role
   model only when nobody chose a model and the workgroup's default agent names none, and only where the task's agent
-  runs that model; an orchestrator session always runs Claude Code) and the default next to it ("Default: claude-fable-5-2"); "Save" for an admin (`PUT`), read-only for a member; "Back to the
+  runs that model; an orchestrator session always runs Claude Code) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
+  ID only while that list cannot name it); "Save" for an admin (`PUT`), read-only for a member; "Back to the
   defaults" fills the defaults the hub answered. A calm page (§12.3c): four fields, no list.
 
 ## 9. Monitoring and audit

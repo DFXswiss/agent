@@ -11,7 +11,8 @@ clients preselect.
 - `role_model(connection, org, handling)`: the model of a task handled by `session` or `orchestrator` that is started
   without a model the person chose; `child_model(connection, org, parent, requested)`: the model of a subagent - its
   own, else in an orchestrator task the executor model at any depth below the orchestrator session (unless its parent
-  runs on a model its own request named), else none.
+  runs on a model its own request named: then none, and it follows that parent, unless a person chose the task's
+  model, which it then runs on - `agent_hub.models.access.CHOSEN_MODEL`), else none.
 - With the agent programs of ADR-1027 (the owner's decisions of 2026-12-13): a model the hub chooses - a role model or
   the executor model - is stored only where the task's combination allows it (`fits`, `combinations.model_allowed`);
   otherwise none is stored and the task runs as it would without one (#1027's own default). A workgroup default
@@ -177,8 +178,9 @@ def child_model(
     (ADR-1012 section 4; a preference, like a role model: `hub.session.requested_by_role`) - for a child of the
     orchestrator session and for a child of a subagent that itself runs on the executor model - where the task's
     combination allows it (`fits`); else none: a child of a subagent whose request named its own model inherits that
-    model's binding as before (ADR-791), and outside an orchestrator task the task's model or the owner's default
-    applies as before."""
+    model's binding as before (ADR-791), unless a person chose the task's model, which it then runs on
+    (`access.CHOSEN_MODEL`), and outside an orchestrator task the task's model or the owner's default applies as
+    before."""
     if requested is not None:
         return requested, False
     if orchestrating(connection, parent) or _on_executor_model(connection, parent):

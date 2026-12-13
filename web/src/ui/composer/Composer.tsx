@@ -16,7 +16,8 @@
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
 // the task as `modes` (left out when none is chosen).
 // The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
-// /v1/orgs/{org}/models`), "Default (settings)" first; a chosen model goes with the task as `model_id`. While the list
+// /v1/orgs/{org}/models`), its default entry first (`useDefaultModel`: what applies without a chosen model); a chosen
+// model goes with the task as `model_id`. While the list
 // is not read (or a hub of an older release has none) the field is not shown and the task takes the default.
 // The field "Agent" (`AgentChoice`, ADR-1027) appears only while the hub has `multi_agent` on: the combinations the
 // hub lists for the workgroup, preselected on the workgroup's default; the chosen one goes with the task as

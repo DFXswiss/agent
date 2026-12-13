@@ -102,6 +102,37 @@ describe('the form "New task"', () => {
     }
   });
 
+  it('names the default model by what applies without a chosen model, by the switches', async () => {
+    const first = async () => within(await screen.findByTestId('composer.model')).getAllByRole('option')[0]!;
+    const order = () => screen.queryByTestId('composer.model.default-order');
+    // task handling on: the organization's model of the handling comes before the settings
+    await composer();
+    expect(await first()).toHaveTextContent(/^Default$/);
+    expect(order()).toHaveTextContent(
+      "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.",
+    );
+    cleanup();
+    // with the agent combinations on as well, the model of the workgroup's default agent comes first (ADR-1012 §7 (a))
+    await composer({ config: { ...ON, features: { task_handling: true, multi_agent: true } } as PlatformConfig });
+    expect(await first()).toHaveTextContent(/^Default$/);
+    expect(order()).toHaveTextContent(
+      "Without a chosen model: the model of the workgroup's default agent, else the organization's model for how the " +
+        'task is handled, else the model of your settings.',
+    );
+    cleanup();
+    // task handling off: the settings, as before, and no line
+    await composer({ config: OFF });
+    expect(await first()).toHaveTextContent(/^Default \(settings\)$/);
+    expect(order()).toBeNull();
+    cleanup();
+    await composer({ locale: 'de' });
+    expect(await first()).toHaveTextContent(/^Standard$/);
+    expect(order()).toHaveTextContent(
+      'Ohne gewähltes Modell: das Modell der Organisation für die Bearbeitung des Tasks, sonst das Modell deiner ' +
+        'Einstellungen.',
+    );
+  });
+
   it("offers the three options above the prompt, preselected with the organization's choice", async () => {
     let release: (value: unknown) => void = () => undefined;
     const { t } = await composer({ handling: () => new Promise((resolve) => (release = resolve)) });
@@ -685,6 +716,35 @@ describe('the handling on the tab "Details"', () => {
   it('shows nothing of it while the hub has the feature off', async () => {
     await details({ config: OFF });
     expect(screen.queryByTestId('task.handling')).toBeNull();
+  });
+
+  it('names the default model of a task without one by what it runs on', async () => {
+    const chosen = () => screen.getByTestId('task.model.chosen');
+    const order = () => screen.queryByTestId('task.model.chosen.order');
+    // a to-do takes the organization's model of its handling with its first agent
+    await details({ task: { handling: 'todo', model_id: null } });
+    expect(chosen()).toHaveTextContent(/^Default$/);
+    expect(order()).toHaveTextContent(
+      "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.",
+    );
+    cleanup();
+    // a task whose agent has started keeps the model of the settings: a role model is stored only with a new task
+    await details({ task: { handling: 'session', model_id: null } });
+    expect(chosen()).toHaveTextContent(/^Default$/);
+    expect(order()).toHaveTextContent(
+      "Without a chosen model: the model of your settings; the organization's model for how a task is handled " +
+        'applies only to a new task and to the first agent of a to-do.',
+    );
+    // the picker names the same below its default entry
+    fireEvent.click(screen.getByTestId('task.model.change'));
+    expect(await screen.findByTestId('task.model.select.default-order')).toHaveTextContent(
+      'Without a chosen model: the model of your settings;',
+    );
+    cleanup();
+    // task handling off: the settings, as before
+    await details({ config: OFF, task: { model_id: null } });
+    expect(chosen()).toHaveTextContent(/^Default \(settings\)$/);
+    expect(order()).toBeNull();
   });
 
   it('shows the hub\'s handling, "Not named" for an older hub\'s row', async () => {
