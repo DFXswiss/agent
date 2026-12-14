@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.attention import store as attention_store
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER
@@ -260,26 +261,95 @@ def test_a_real_quota_wait_wins(keys: Keys) -> None:
     assert _holds(keys, session)[0][2] == "quota_wait"
 
 
-def test_a_hold_that_takes_over_the_time_of_a_quota_wait_is_recorded(keys: Keys) -> None:
-    """The session waits for the release of its used-up subscription, ten minutes ahead. A new reading frees it, but
-    the figure stays below the threshold: the hold begins, and its time of the next look is the time the order waits
-    for already (`recheck`). The order compares equal - kind, source, key, wait - and the hold alone records it."""
+def _record(keys: Keys, session: str) -> tuple[Any, ...]:
+    """`(category, reason, wait_until)` of the attention record of the session's task."""
+    return tuple(
+        keys.rows(
+            "SELECT a.category, a.reason, a.wait_until FROM hub.task_attention a"
+            " JOIN hub.session s ON s.task_id = a.task_id WHERE s.id = %s",
+            session,
+        )[0]
+    )
+
+
+def _derived(keys: Keys, session: str) -> None:
+    """Derive the task's attention record as the placement's caller does after the decision."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        task = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
+        attention_store.refresh(connection, task, _now(keys), Effects())
+
+
+def _frames(effects: Effects) -> list[str]:
+    """The names of the browser frames a decision recorded, in order."""
+    return [frame for audience, frame, _data, _wg in effects.frames if audience.kind == "org"]
+
+
+def _quota_wait(keys: Keys) -> tuple[str, str, str]:
+    """A session that waits for the release of its used-up further subscription, ten minutes ahead, with its task's
+    record derived (`blocked/quota_wait`); `(record, session, resets)`."""
     record = _further(keys, keys.bill.scene.writer.id)
     resets = format_time(_now(keys) + timedelta(minutes=10))
-    writer = keys.bill.scene.writer.id
-    _read(keys, record, writer, [window("five_hour", 100.0, resets)], _now(keys))
+    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", 100.0, resets)], _now(keys))
     session = _obeying(keys)
     waited = _placed(keys, session)
     assert waited is not None
     assert (waited.wait_until, waited.reason) == (_now(keys) + timedelta(minutes=10), None)
+    _derived(keys, session)
+    assert _record(keys, session) == ("blocked", "quota_wait", _now(keys) + timedelta(minutes=10))
+    return record, session, resets
+
+
+def test_a_hold_that_takes_over_the_time_of_a_quota_wait_is_recorded(keys: Keys) -> None:
+    """The session waits for the release of its used-up subscription, ten minutes ahead. A new reading frees it, but
+    the figure stays below the threshold: the hold begins, and its time of the next look is the time the order waits
+    for already (`recheck`). The order compares equal - kind, source, key, wait - and the hold alone records it. The
+    wait of the session does not change, yet the decision derives the task again and announces it: the record is
+    `blocked/urgency_hold` without `wait_until` at once, not after the next look (ADR-1148 section 6 point 4)."""
+    record, session, resets = _quota_wait(keys)
     _later(keys, 1)
-    _read(keys, record, writer, [window("five_hour", 95.0, resets)], _now(keys))
-    _again(keys, session)
+    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", 95.0, resets)], _now(keys))
+    effects = _again(keys, session)
     assert _current(keys, session)[0] == 2
     assert _current(keys, session)[4] == {"until": resets, "dfx_choice": False}
     assert _current(keys, session)[5]["reason"] == rule.REASON
     assert _holds(keys, session) == [("normal", None, None)]
     assert [action for action, _detail in _audits(keys, session)] == ["session.urgency_held"]
+    assert _record(keys, session) == ("blocked", "urgency_hold", None)
+    # the session frame once, and the task's frames with its new record
+    frames = _frames(effects)
+    assert frames.count("session") == 1
+    assert "attention" in frames
+
+
+def test_a_release_that_keeps_the_time_of_a_quota_wait_is_recorded(keys: Keys) -> None:
+    """The mirror case: a hold over a quota wait still ahead ends because the subscription is used up again - the
+    quota wait takes over with the same time and no choice of DFX access, so the wait of the session stays as it is.
+    The decision derives the task again all the same: the record is the quota wait with its time again."""
+    record, session, resets = _quota_wait(keys)
+    _later(keys, 1)
+    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", 95.0, resets)], _now(keys))
+    _again(keys, session)
+    assert _record(keys, session) == ("blocked", "urgency_hold", None)
+    waits = _waits(keys, session)
+    _later(keys, 1)
+    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", 100.0, resets)], _now(keys))
+    effects = _again(keys, session)
+    assert _holds(keys, session)[0][2] == "quota_wait"
+    assert _current(keys, session)[4] == {"until": resets, "dfx_choice": False}
+    assert _waits(keys, session) == waits  # the wait of the session did not change
+    assert _record(keys, session) == ("blocked", "quota_wait", waits[0])
+    assert _frames(effects).count("session") == 1
+
+
+def test_a_decision_without_a_change_of_the_hold_derives_nothing_more(keys: Keys) -> None:
+    """A decision made again whose order and hold stay as they are records nothing and sends no frame."""
+    record, session, resets = _quota_wait(keys)
+    _later(keys, 1)
+    _read(keys, record, keys.bill.scene.writer.id, [window("five_hour", 95.0, resets)], _now(keys))
+    _again(keys, session)
+    _later(keys, 1)
+    assert _frames(_again(keys, session)) == []
+    assert _holds(keys, session) == [("normal", None, None)]
 
 
 def test_a_raised_urgency_releases_at_once_through_the_task_route(keys: Keys) -> None:

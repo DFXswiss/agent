@@ -1381,7 +1381,8 @@ def decide(
         bind(connection, facts, order, catalog)
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
         _held(connection, task, judged)
-        found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
+        held = judged.verdict is not None and judged.verdict.differs
+        found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects, held=held)
         if notices is not None:
             notices.extend(found)
         if again and effects is not None:
@@ -1718,13 +1719,17 @@ def _written(
     catalog: ModelCatalog,
     task: TaskRow | None,
     effects: Effects | None,
+    held: bool = False,
 ) -> list[Notification]:
     """What the hub writes with a recorded order for a runner that obeys (ADR-818 section 6;
     `agent_hub.models.moves`); the notification rows of a switch.
 
     - The wait of a main session follows its order (`hub.session.wait_until`, `dfx_choice`, `wait_at`); a decision
-      made again also sends the `session` frame and derives the task (`task`: its locked row). The placement of a
-      session derives its task itself, after the decision.
+      made again also sends the `session` frame and derives the task (`task`: its locked row) when the wait changed,
+      or when a hold by urgency began or ended with the order (`held`, ADR-1148 section 6 point 4) - a hold that takes
+      over the time of a quota wait still ahead keeps the wait as it is (`recheck`), and so does a release that the
+      quota wait takes over, yet the task's attention record changes with the hold. Once per decision, never twice.
+      The placement of a session derives its task itself, after the decision.
     - A session that ran on an access before (`former`): another access label is a switch (`moves.switched`); a
       subscription of the organization that does not cover the session's model is `model_unavailable` while the
       session has to wait for one that does, and `renewed` when another subscription of the organization takes it
@@ -1733,7 +1738,7 @@ def _written(
         return []
     until = None if order.kind is None else order.wait_until
     waits = facts.depth == 0 and moves.wait(connection, facts.session, until, order.dfx_choice, facts.now)
-    if waits and task is not None:
+    if (waits or held) and task is not None:
         sink = Effects() if effects is None else effects
         sink.org_frame(task.org_id, "session", session_rows.session_frame(connection, facts.session))
         refresh_task(connection, task, facts.now, HUB, sink)
