@@ -29,7 +29,7 @@ What exists at the time of this decision and bears on the rule:
 - The hub's own time of an API answer in the header `Server-Timing: hub;dur=<ms>` (`agent_hub.http.headers`): it is taken when the response starts, before the body is sent.
 - The page budget (`CONTRIBUTING.md`, "Every page within 100 ms"; 06-web.md section 12.2a): a held page shows its content within 100 ms, and every request it waits for answers within 50 ms at the hub, checked by the volume gate for the pages of `HELD`.
 - A statement timeout of 10 s for the task queries with `query`, `tz` or `group` (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions), [ADR-906](906-work-management.md) §6).
-- Tests marked `timing` that hold single routes or the work behind them to time bounds, most of them longer than 100 ms or taken as a percentile; section 9 lists them.
+- Tests, most of them marked `timing`, that hold single routes or the work behind them to time bounds, most of them longer than 100 ms or taken as a percentile; section 9 lists them.
 - No other statement timeout of a request, and no metric or alarm of the duration of a hub request.
 
 ## Decision
@@ -77,17 +77,18 @@ Not allowed:
 
 ### 5. Calls whose nature does not fit a 100 ms answer
 
-Some calls do not end with one answer by their nature: a live channel that stays open, a long poll that waits on purpose, a large upload or download.
-Only the owner decides an exemption for such a call.
+Some calls do not end with one answer within 100 ms by their nature or by their present design: a live channel that stays open, a long poll or a held request that waits on purpose, a large upload or download, and a call to another system inside the request.
+Only the owner decides an exemption for such a call; for a call to another system the way of section 4 (accept and return, or a job) is the proposal, and nothing here implies an exemption.
 No exemption is granted by this decision.
 Until the owner decides, each such call is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
+The list is derived from the code with the searches named in the pull request that wrote it (routes with a body limit above the default of 1 MiB, answers bounded in MiB or not bounded, holds and waits, outbound clients).
 The calls known at the time of this decision:
 
 - `GET /v1/stream` (the browser live channel, server-sent events, 03-api.md section 5).
   - Reason: it stays open and sends frames as events arrive; a heartbeat every 15 s.
   - Proposal: the opening (time to the start of the response) and the preparation of every frame each within 100 ms; the time the channel stays open is no answer time.
 - `GET /v1/device/ws` (the device WebSocket, 03-api.md section 6.2), the terminal channels `/v1/sessions/{session}/terminal/{request}` and `/v1/device/terminal/{request}` and the remote screen channels `/v1/vnc/{request}` and `/v1/device/vnc/{request}`.
-  - Reason: WebSockets that stay open while the device or the person is connected.
+  - Reason: WebSockets that stay open while the device or the person is connected; the terminal and remote screen channels wait up to 120 s for their other end (`agent_hub.vnc.relay.PAIR_SECONDS`, 05-runner.md).
   - Proposal: the upgrade answered and every received message handled within 100 ms.
 - `POST /v1/me/host/poll` (the laptop bridge, 03-api.md section 4.1).
   - Reason: a long poll held up to 20 s (`agent_hub.hostbridge.routes.HOLD`) until a request of the user waits.
@@ -98,9 +99,31 @@ The calls known at the time of this decision:
 - `GET /downloads/runner/{name}` for the runner package.
   - Reason: the whole package in one answer.
   - Proposal: the start of the response within 100 ms, the transfer bounded by its size and the network.
-- The chunked transfers: `PUT` and `GET` of `/v1/device/contexts/{object}/chunks/{index}`, the attachment chunks of the browser and of the devices, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`, and the outbox push `POST /v1/device/outbox`.
-  - Reason: a chunk holds up to 2 MiB and 28 B, and a body may be up to 4 MiB.
+- The chunked transfers: `PUT` and `GET` of `/v1/device/contexts/{object}/chunks/{index}`, `PUT` and `GET` of `/v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, `GET /v1/device/attachments/{object}/chunks/{index}` and `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`.
+  - Reason: a chunk holds up to 2 MiB and 28 B, and the body of a `PUT` may be up to 4 MiB (`EVENT_BATCH_BYTES`).
   - Proposal: a chunk size at which the hub's whole time, the body included, stays within 100 ms.
+- The other routes whose request body may be up to 4 MiB (`max_body=EVENT_BATCH_BYTES`, `agent_hub.http.routing`; `event_batch_bytes` in `agent_hub.config`), against the default of 1 MiB.
+  They are `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps`, `POST /v1/device/pr-watch`, `POST /v1/device/renewal-handovers`, `POST /v1/device/platform-key/wraps` and `POST /v1/platform/key`.
+  Likewise `POST /v1/me/agents`, `POST /v1/agent/identity`, `POST /v1/me/credentials/rotate`, `PUT /v1/personal-rules/{id}`, `PUT /v1/github-identities/{id}`, `PUT /v1/mailboxes/{id}`, `PUT /v1/subscriptions/{id}` and `PUT /v1/vault/items/{id}`.
+  - Reason: a batch of events or log entries, wraps or sealed records of up to 4 MiB is received, checked and stored in one request.
+  - Proposal: a body bound at which the hub's whole time, receiving and storing included, stays within 100 ms, with larger batches split by the client.
+- `PUT /v1/device/tasks/{task}/monitor/runs/{run}`.
+  - Reason: the report of a monitor run may be about 1.85 MiB (`REPORT_BODY_MAX` in `agent_hub.monitor.routes`), above the default of 1 MiB.
+  - Proposal: as for the other large bodies.
+- `GET /v1/device/pull` and `GET /v1/scopes/{scope_id}/events`.
+  - Reason: a page holds up to 4 MiB of stored event bytes (`agent_hub.events.read.PAGE_BYTES`, used by `agent_hub.device.pull`), below 6 MiB of JSON by the comment of that constant.
+  - Proposal: a page bound in bytes at which the hub's whole time, the body included, stays within 100 ms.
+- `GET /v1/wraps`, `GET /v1/orgs/{org}/catch-up`, `GET /v1/device/wraps` and the membership of `GET /v1/orgs/{org}`.
+  - Reason: key material and the membership answer complete, without a page bound, by design (03-api.md section 1, "Pagination").
+  - Proposal: pages that each answer within 100 ms, or a bound that keeps the complete answer within 100 ms.
+- The lists answered without paging up to a hard cap (03-api.md section 1, "Pagination").
+  They are `GET /v1/whiteboards/{entry}/history` (10 000 events), `GET /v1/orgs/{org}/devices` and `GET /v1/workgroups/{wg}/device-candidates` (10 000), `GET /v1/platform/enrollments` (10 000 log entries), `GET /v1/orgs/{org}/invites` and `GET /v1/platform/invites` (1 000), `GET /v1/monitoring/overview` (2 000 sessions).
+  - Reason: an answer of that many rows can exceed the bound at production volume.
+  - Proposal: paging, which these routes take already, required, or a cap at which the answer stays within 100 ms.
+- `POST /v1/device/loki/query` (production logs, 03-api.md section 6.1, ADR-775).
+  - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, used in `agent_hub.loki.routes`); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
+    It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
+  - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
 A call found later that belongs to this kind is added to the same place, as open, in the pull request that finds it.
 
@@ -120,6 +143,7 @@ The rule requires the following; this decision states them as requirements, not 
 - A view for the operator of the routes and statements that broke the bound recently, with their figures.
 - A test in CI that fails when a route exceeds its budget at the test volume.
 - A statement timeout and pool settings that fit the rule: no statement may hold a connection for seconds, and no call may wait 30 s for a connection.
+- A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: no request path sets a `lock_timeout` today, so such a wait has no bound (section 9).
 - A bound on identical work that runs at the same time: the same expensive request of several callers does not run several times side by side.
 - An inventory in the repository that lists every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
 
@@ -136,11 +160,14 @@ These texts, settings and tests state a bound, a wait or a timeout of the hub th
 Texts:
 
 - [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions) and [ADR-906](906-work-management.md) §6: a statement of a task query may take 10 s, and a request may take a multiple of that.
-- [03-api.md section 4.1](../spec/03-api.md#41-configuration-and-identity) `POST /v1/me/host/poll`: the long poll of the laptop bridge, held up to 20 s.
+- [03-api.md section 4.1](../spec/03-api.md#41-configuration-and-identity) `POST /v1/me/host/poll`: the long poll of the laptop bridge, held up to 20 s; [11-agent-access.md](../spec/11-agent-access.md) (`host on`) describes the same long poll.
 - [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/host/request`: the device's request, held up to 20 s.
 - [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/loki/query`: the hub sends the query to the log store inside the request and answers with its result ([ADR-775](775-production-logs-through-the-hub.md)); the request to the log store may take 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`).
 - [03-api.md section 5](../spec/03-api.md#5-browser-live-channel), [01-requirements.md](../spec/01-requirements.md) and [09-milestones.md](../spec/09-milestones.md): an event reaches the browser's live channel within 300 ms at the 95th percentile.
-- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the routes of the pull requests of the core repositories answer within 100 ms at the 95th percentile, tested and alerted as a percentile.
+- [07-testing.md](../spec/07-testing.md) PERF-03 (and PERF-05, which holds PERF-03), restated by [ADR-048](048-outbox-push-pacing-start-to-start.md) and [ADR-050](050-hedged-outbox-push.md): runner outbox write to browser frame within 300 ms at the 95th percentile, a chain that holds the outbox push and the live channel of the hub.
+- [05-runner.md section 7](../spec/05-runner.md#7-terminal-recording-adr-016): pane to browser within 1 s at the 95th percentile, a chain that holds the same calls of the hub.
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): it states a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
+  At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears only in that ADR).
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
 
 Settings of the hub without a text of the specification:
@@ -148,8 +175,17 @@ Settings of the hub without a text of the specification:
 - The pool of the hub process: a request waits up to 30 s for a connection (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, passed to `agent_hub.db.pool.open_pool`).
 - The read log: a repeated read waits up to 30 s until the first row of its key is stored (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`).
 - `GET /v1/health` waits up to 2 s for a connection (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
+- Advisory locks: the hub takes transaction-level advisory locks (`pg_advisory_xact_lock`) at 55 places of the Python code of `src/agent_hub` and in two triggers of migration `20261212172315_issue_types`.
+  No request path sets a `lock_timeout` (it is set only by backup, restore, migration and storage reclaim), so a request waits for such a lock without a bound; only the statements of a task query end at their statement timeout of 10 s.
+  The audit lock `AUDIT_LOCK` is taken by `agent_hub.audit.chain.append_audit` (chain.py:276), which the write audit and the first read of every read-log key run, so every request may wait for it; it is also taken at attention/store.py:253 and :338, automerge/store.py:769, capacity/marks.py:331, capacity/rebalance.py:106, capacity/stuck.py:273, contexts/watch.py:872 and :1104.
+  Further `AUDIT_LOCK` places: failover/sweep.py:306 and :347, failover/watchdog.py:184, handling/settings.py:106, milestones/service.py:673 and :738, models/access.py:744, operations/jobs.py:47, operations/register.py:915, sessions/overflow.py:124, whiteboards/projection.py:134.
+  The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:885 and db/migrate.py:243.
+  Also `hub.fx_rate` billing/fx.py:111, `hub.price_list` billing/prices.py:238, `hub.market_price` consumption/prices.py:140, `EPOCH_LOCK` community/distribution.py:76, `MESSAGE_LOCK` community/store.py:339, `CONTEXT_LOCK` and `COMMIT_LOCK` contexts/store.py:337 and :448, `PROMPT_LOCK` contexts/watch.py:865, tasks/queue.py:230 and tasks/service.py:780.
+  Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
+  Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:44 and :70, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
+  A lock taken only by a job still makes a request that takes the same lock wait (section 3).
 
-Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule (all marked `timing`):
+Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; all but `tests/platform/hub/stream/test_latency.py` are marked `timing`:
 
 - `tests/platform/hub/tasks/test_query_cost.py`: a request of the worst task-query trees within 5 s (`BUDGET`).
 - `tests/platform/hub/contexts/test_pr_links_timing.py`: `GET /v1/workgroups/{wg}/pr-links` within 100 ms at the 95th percentile (`BUDGET_MS`), not for every request.
@@ -158,7 +194,9 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 - `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).
 - `tests/platform/hub/models/test_subscription_summary_rules.py`: the computation of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`) within 0.5 s, 2 s and 2.5 s.
-- `tests/platform/hub/stream/test_latency.py`: an event from the hub's receive to the browser's frame within 300 ms at the 95th percentile (`P95_LIMIT_SECONDS`).
+- `tests/platform/hub/stream/test_latency.py` (not marked `timing`): an event from the hub's receive to the browser's frame within 300 ms at the 95th percentile (`P95_LIMIT_SECONDS`).
+- `tests/platform/hub/stream/test_terminal_e2e.py`: the median time from a key to its echo through the hub's terminal WebSocket `/v1/sessions/{session}/terminal/{request}` below 1000 ms (line 436).
+- `web/e2e/volume/page-budget.ts` (the page budget): it reads the hub's time from `Server-Timing`, which ends at the start of the response, and scales its 50 ms by the calibrated slowdown of the test device; it is no proof that a call holds this rule, and the page budget itself stays as it is (section 8).
 
 ## Consequences
 

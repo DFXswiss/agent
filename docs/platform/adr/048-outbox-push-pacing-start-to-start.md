@@ -9,6 +9,7 @@ Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more
 ## Context
 - PERF-03 (07-testing.md §2.2) requires runner outbox write → browser frame p95 < 300 ms on every topology and while
   30 sessions write (PERF-05).
+  That percentile above 100 ms is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 9).
   The final performance measurement (PFM-01, decisions PFM-01 items 8 and 12) missed it on
   T2 (354 ms, wireless link between the devices) and under PERF-05 (483 ms); T1 passed with 270 ms.
 - The decomposition put the time on the way runner → hub, not on the hub → browser leg (p95 10–13 ms quiet): the

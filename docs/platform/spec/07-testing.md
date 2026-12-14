@@ -519,7 +519,8 @@ and the agent tool.
   - Pass criterion: pool held empty (the runner's pool is fixed at 1; the suite holds it empty with `AGENT_RUNNER_TEST_POOL_EMPTY=1` in test mode, ADR-009 addendum), 10 runs: max < 10 s and p95 < 10 s
 - ID: PERF-03
   - Name: Event latency
-  - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2)
+  - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
+    The chain holds the outbox push and the live channel of the hub; its percentile above 100 ms is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9), and so is PERF-05, which holds PERF-03
 - ID: PERF-04
   - Name: Terminal live latency – retired
   - Pass criterion: Gone with the terminal view (KONZEPT E-46); the live latency of the session's text is PERF-03
