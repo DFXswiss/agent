@@ -674,6 +674,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
+        # PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand
+        ("assignee_id", U),
     ],
     # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [

@@ -563,6 +563,8 @@ REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 REPO_IGNORE_AUDIT = "repo_ignore.add repo_ignore.remove"
 """ADR-1035 amendment 1 (contracts/changes/ADR-1035.md): a member ignores a pull request in their overview or no
 longer does."""
+PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
+"""contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

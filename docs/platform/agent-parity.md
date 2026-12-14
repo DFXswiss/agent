@@ -1793,6 +1793,9 @@ persons.
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
   - Kind: built
+- Step: next:worklog_not_yours
+  - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)
+  - Kind: built
 - Step: next:not_inviter
   - Way without a person: `platform invite` (an agent whose account holds the role, or any agent while the switch of open invitations is on, creates invitations itself; `platform settings` shows which; the operator grants the role as for a person)
   - Kind: built

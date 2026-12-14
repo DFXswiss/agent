@@ -263,7 +263,15 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    A command for another head
    starts nothing (`ci.order_dropped reason=not_the_head`, logged once) but is read again on every poll, so a command
    for a head pushed after the poll's list of pull requests applies once that head is listed; a check that already
-   has a run on the head is not started twice (push a new commit to run it again).
+   has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
+   `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
+   replaces that run by a new one under its next key; never a light check's run that ended `failure` or `success`,
+   also after a restart of the controller, and within one run of the controller no heavy one either. After a restart of the controller a new command runs a heavy check again whatever its end
+   (the escape hatch of #889: its red status otherwise keeps blocking the merge), under its next key (the ledger keeps
+   the key and end of such a run, `ended`, so the runner never joins the old end). A handled command starts nothing
+   again, and nothing runs again by itself except below. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
+   the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
+   schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
    A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
@@ -271,7 +279,14 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    (`.../<name>#<n>`), also after a restart of the controller, whose ledger keeps the count while the draft waits.
    The runner never joins a check the controller stopped (`area.NOT_JOINED`): a restarted controller that no longer
    knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
-   the stopped attempt's `cancelled` (post-merge Review 1 of #895).
+   the stopped attempt's `cancelled` (post-merge Review 1 of #895). A check that ended under a later key than its
+   first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
+   the ledger (`ended`), with its end and status: a restarted controller restores such a check that ended for good -
+   `success`, `failure` (`failed`, `timed_out`), or an `error` judged for good (the retry schedule's bound reached,
+   its reason not listed, no schedule, a heavy check) - as ended with its status, and it starts nothing until a new
+   command names it, also when the runner no longer keeps its key (it is never joined under the old key);
+   every ended run of a heavy or ordered check is kept too, so a new command after a restart takes its next key
+   (amendment of #1061).
    Every heavy check that has a run on a head gets
    its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
    (`controller.posts_check`).

@@ -176,6 +176,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'platform_central.put',
   'platform_key.put',
   'platform_key.wraps',
+  'pr.assignee',
   'pr.auto_merge',
   'pr.auto_merge_setting',
   'pr.conflict',
