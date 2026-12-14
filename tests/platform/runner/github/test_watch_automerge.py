@@ -746,6 +746,19 @@ def test_the_watch_remembers_the_newest_heads_of_an_assigned_link_only() -> None
     assert gone not in kept.seen
 
 
+def test_a_tell_without_a_text_hands_no_notice() -> None:
+    """`_tell_notice`: a `tell` of the head a round read whose event or waiting reason has no text
+    (`automerge.tell_text` None) hands nothing; one with a text is handed."""
+    link = watch.Link(WG, 1, "t" * 43, TASK, "session", REPO, 1, None, b"", b"")
+    kept = watch.Memory()
+    kept.seen[link.report_key] = {"k": ("h" * 40, None)}
+    assert watch._tell_notice(kept, link, {"event": "waiting", "head_key": "k", "reason": "no_such_reason"}) is None
+    assert watch._tell_notice(kept, link, {"event": "no_such_event", "head_key": "k"}) is None
+    found = watch._tell_notice(kept, link, {"event": "merged", "head_key": "k"})
+    assert found is not None
+    assert "h" * 40 in found[0]
+
+
 def test_the_answer_starts_the_light_checks_and_tells_the_session(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
