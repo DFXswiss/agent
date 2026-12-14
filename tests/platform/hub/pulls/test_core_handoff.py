@@ -784,6 +784,31 @@ def test_any_error_rolls_back_the_hand_off_only_and_is_counted(
     assert failures(writer) == [("issues", 2)]
 
 
+def test_a_count_that_fails_is_logged_and_never_fails_the_delivery(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #1232: the count of a failed hand-off runs in its own savepoint; when it fails as well, the caller's
+    transaction stays usable and the line says the failure was not counted."""
+    listed(writer)
+
+    def broken(hand: handoff.Hand) -> list[Read]:
+        raise OverflowError("x")
+
+    def count_fails(connection: Any, *_: Any) -> None:
+        connection.execute("SELECT 1 / 0")
+
+    monkeypatch.setitem(handoff.HANDLERS, "issues", broken)
+    monkeypatch.setattr(handoff.store, "count", count_fails)
+    with writer.transaction():
+        with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+            assert handoff.hand_off_safely(writer, "issues", gh.issues(double(), 1, "opened", 1), 6, FIXED_NOW) == []
+        writer.execute("UPDATE hub.core_repo SET read_at = %s", (FIXED_NOW,))
+    assert writer.execute("SELECT read_at FROM hub.core_repo").fetchone() == (FIXED_NOW,)
+    assert "pulls.handoff event=issues seq=6 failed (OverflowError)" in caplog.text
+    assert "pulls.handoff event=issues not counted (DivisionByZero)" in caplog.text
+    assert failures(writer) == []
+
+
 def test_a_lone_surrogate_or_a_nul_counts_as_a_missing_field(writer: Connection) -> None:
     repo = listed(writer)
     for seq, title in enumerate(["\ud800 broken", "nul \x00"], start=1):
