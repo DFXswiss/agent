@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking.response.json",
+  "title": "GET /v1/workgroups/{wg}/mac-booking response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/mac-booking (03-api.md section 4.5, ADR-1106): the workgroup's live booking of a dedicated Mac with its holders (null without one), the agents a member may give it to, the bounds of the hours and the prices of the list in force (mac_hour_micro_usd, minimum_charge_micro_usd: of the live booking, else of a new one; null while no price list is in force).",
+  "type": "object",
+  "properties": {
+    "booking": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "a booking of a dedicated Mac by the workgroup (ADR-1106); booked_by: the member who booked it in the web client, null when an agent's mac.request booked it",
+          "properties": {
+            "booking_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "active",
+                "ended",
+                "void"
+              ]
+            },
+            "device_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "booked_by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "minimum_hours": {
+              "type": "integer",
+              "minimum": 24,
+              "maximum": 10080
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "started_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "minimum_until": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "ends_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "ended_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ended_by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "minimum_charged": {
+              "type": "boolean"
+            },
+            "holders": {
+              "type": "array",
+              "description": "every session of the workgroup that held the booked Mac, oldest first; the one without unassigned_at holds it now",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "assigned_by": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "assigned_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "unassigned_at": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "moved",
+                          "released",
+                          "ended"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "task_id",
+                  "assigned_by",
+                  "assigned_at",
+                  "unassigned_at",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 100000
+            }
+          },
+          "required": [
+            "booking_id",
+            "state",
+            "device_id",
+            "booked_by",
+            "minimum_hours",
+            "created_at",
+            "started_at",
+            "minimum_until",
+            "ends_at",
+            "ended_at",
+            "ended_by",
+            "minimum_charged",
+            "holders"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "can_end": {
+      "type": "boolean",
+      "description": "the live booking is active and its minimum period passed, so a member may end it now (false without one)"
+    },
+    "agents": {
+      "type": "array",
+      "description": "the live sessions of the workgroup, newest first: takes_mac - the session can take the Mac now (on the booking's device; without a booking: on a device that carries one)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "task_number": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subagent": {
+            "type": "boolean"
+          },
+          "device_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "takes_mac": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "task_id",
+          "task_number",
+          "subagent",
+          "device_id",
+          "takes_mac"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "hours": {
+      "type": "object",
+      "description": "the hours a member books: at least the minimum period, at most a week",
+      "properties": {
+        "minimum": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 10080
+        },
+        "maximum": {
+          "type": "integer",
+          "minimum": 24,
+          "maximum": 10080
+        }
+      },
+      "required": [
+        "minimum",
+        "maximum"
+      ],
+      "additionalProperties": false
+    },
+    "mac_hour_micro_usd": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "minimum_charge_micro_usd": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "booking",
+    "can_end",
+    "agents",
+    "hours",
+    "mac_hour_micro_usd",
+    "minimum_charge_micro_usd"
+  ],
+  "additionalProperties": false
+}

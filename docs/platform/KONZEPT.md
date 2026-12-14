@@ -3346,24 +3346,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
-- **Nachtrag 2026-12-14 (Auftraggeber, owner decision 14.12.2026, Pull Request #1069):** Die offene Abweichung von
-  [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
-  Die Erweiterung
-  beruht auf seinem Entscheid, wie ihn seine Anweisung vom 2026-12-14 liest.
-  Wortlaut des Auftraggebers: „codex und
-  claude vollständig identisch machen“.
-  Die Anweisung vom 2026-12-14, die die Plattform als vom Auftraggeber über
-  seinen eigenen Agenten gesendet bestätigt hat, liest diesen Satz so (Lesart seines Agenten, neutral wiedergegeben):
-  „keep security parity: a key of the second program is handled exactly like a credential of the first program is
-  handled today“.
-  Damit sind
-  `openai_api_key` und `openai_subscription` Datensätze unter dem `CK` des Owners; auf dem direkten Weg öffnet sie
-  ein Runner-Gerät und gibt sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des
-  ersten Programms ([E-81](#e-81), Nachtrag vom 2026-12-14;
-  [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md),
-  [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
-  Die Erweiterung endet mit P6 von ADR-538 zusammen
-  mit dem ersten Programm; weitere Erweiterungen erlaubt sie nicht.
+- **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
+  Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
+  Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
+  Die Anweisung vom 2026-12-14 (10:05 UTC) hat die Plattform als Anweisung des Auftraggebers bestätigt, gesendet über seinen Orchestrator.
+  Sie berichtet die Worte des Auftraggebers „entscheide das selbst“ und im selben Text die Wahl des Orchestrators, Entscheid A mit seinen vier Bedingungen.
+  Wer die Übertragung berichtet, ist also dieselbe Partei, die gewählt hat: der Orchestrator; gesendet hat diese Anweisung der Auftraggeber (von der Plattform bestätigt).
+  **Entscheid A**: Runner-Geräte dürfen `openai_api_key` und `openai_subscription` auf dem direkten Weg genau so öffnen, wie sie die Zugangsdaten des ersten Programms öffnen.
+  Das ersetzt den Entscheid vom 2026-12-12 „nie über ein Runner-Gerät“ für die Familie `openai` und gilt nur bis P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
+  **Die Abweichung von E-62 wird damit breiter:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  Vier verbindliche Bedingungen:
+  1. Jeder Schutz der Zugangsdaten des ersten Programms gilt auch für sie, nachgewiesen mit denselben, erweiterten Tests.
+  2. Dieser Nachtrag hält den Entscheid fest.
+  3. Zuerst DEV; Staging und Produktion nur über den normalen Release-Weg, und dort bleibt `multi_agent` aus, bis die Abnahme auf DEV bestanden ist.
+  4. Sonst ändert sich nichts am Sicherheitsmodell; würde A eine Eigenschaft schwächen, die das erste Programm heute hat, hält die Arbeit an und meldet es.
+
+  Die frühere Anweisung des Auftraggebers vom 2026-12-14 (06:39 UTC) sagt wörtlich: „If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it.“
+  Bedingung 4 der Anweisung zu Entscheid A (10:05 UTC) setzt diesen Satz um.
+  Weitere Erweiterungen erlaubt der Nachtrag nicht ([E-81](#e-81), Nachtrag vom 2026-12-14; [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Nachtrag vom 2026-12-14; [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
 
 <a id="e-79"></a>
 
@@ -3496,7 +3496,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-81"></a>
 
-### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang nur über das zentrale Relay
+### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang über das zentrale Relay (für OpenAI seit 2026-12-14 auch direkt)
 
 - **Datum:** 2026-12-12
 - **Regel:** (owner decision 12.12.2026, Pull Request #1027)
@@ -3505,6 +3505,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Runner-Gerät.
      Sie trägt das zentrale Modell-Relay von ADR-538 §3 (Paket P3); der Runner öffnet, prüft,
      speichert und liefert sie nie.
+     *Für OpenAI ersetzt durch Entscheid A vom 2026-12-14 (Nachtrag unten, [E-78](#e-78) Nachtrag), bis P6 von ADR-538; für Google gilt Punkt 1 weiter.*
   2. **Weitere Agentenprogramme.**
      Neben Claude Code sind **Codex** (OpenAI) und die **Antigravity CLI `agy`**
      (Google, Modell Gemini 4 Neon) erlaubte Agentenprogramme.
@@ -3526,7 +3527,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** die Entscheide 1–7 des Auftraggebers vom 12.12.2026, wie sie der Auftrag des Pull Requests #1027
   festhält (oben sinngleich wiedergegeben).
 - **Bezug:** **Ändert** [§4 Punkt 1](#k-4-b1) (Claude Code nicht mehr einzige Agentensoftware) und erfüllt
-  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
+  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme für `google`; für `openai` erweitert Entscheid A (Nachtrag vom 2026-12-14, [E-78](#e-78) Nachtrag) die offene Abweichung bis P6 von ADR-538; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
   #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3
@@ -3547,10 +3548,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Das erweitert die offene
   Abweichung von [E-62](#e-62) auf die Familie `openai`:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und
   geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
-  Das
-  darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber; die Erweiterung beruht auf seinem Entscheid vom 2026-12-14,
-  wie ihn seine Anweisung dieses Tages liest (Nachtrag zu E-78).
-  Die erweiterte Abweichung endet für beide Programme mit P6 von ADR-538.
+  Das darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber.
+  Die Anweisung vom 2026-12-14 (10:05 UTC), von der Plattform als Anweisung des Auftraggebers bestätigt und über seinen Orchestrator gesendet, berichtet seine Worte „entscheide das selbst“ und im selben Text die Wahl des Orchestrators; wer die Übertragung berichtet, ist also die Partei, die gewählt hat.
+  Entscheid A: Runner-Geräte öffnen die Zugangsdaten von OpenAI auf dem direkten Weg genau so wie die des ersten Programms, anstelle von Punkt 1,
+  nur bis P6 von ADR-538 und unter den vier Bedingungen des Nachtrags zu E-78 vom 2026-12-14 (gleicher Schutz mit erweiterten Tests, dieser Nachtrag, zuerst DEV mit `multi_agent` aus in Staging und Produktion bis zur Abnahme, Anhalten und Melden, wenn A eine heutige Eigenschaft des ersten Programms schwächen würde).
   Der
   ChatGPT-Plan-Login ist erlaubt wie ein Claude-Abo.
   Es bleiben drei Sicherheitsausnahmen: das Abnahme-Gate der
@@ -3640,6 +3641,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „wir zahlen 10% Refferal“ und „10% auf jeden umsatz, unbefristet, als guthaben“
 - **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
 - **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
+
+<a id="e-86"></a>
+
+### E-86 – Ein ganzer Mac mini wird vom Workspace für mindestens 24 Stunden gebucht und ist jederzeit zwischen seinen Agenten wechselbar
+
+- **Datum:** 2026-12-14
+- **Regel:**
+  1. **Mindestens 24 Stunden.**
+     Ein ganzer Mac mini ([E-08](#e-08), [ADR-325](adr/325-dedicated-mac.md)) wird für mindestens 24 Stunden am Stück gebucht und für mindestens 24 Stunden berechnet.
+     Grund ist die Lizenz von macOS: Apple erlaubt die Vermietung eines Mac nur für mindestens 24 aufeinanderfolgende Stunden (Lizenzvertrag von macOS, Abschnitt 3A(ii)).
+  2. **Die Buchung gehört dem Workspace.**
+     Workspace heisst hier die Arbeitsgruppe: Buchung, Belastung und Mitglieder der Plattform hängen an ihr und an ihrer Organisation.
+     Die Buchung gehört weder einem Agenten noch einer Session noch einer Aufgabe; belastet wird die Organisation der Arbeitsgruppe, gleich welcher Agent den Mac benutzt.
+  3. **Zuweisen und Wechseln jederzeit.**
+     Innerhalb der Buchung ist der Mac genau einem Agenten (einer Session) der Arbeitsgruppe zugewiesen.
+     Er wechselt jederzeit zu einem anderen Agenten derselben Arbeitsgruppe, ohne dass die Buchung endet und ohne neue Mindestdauer.
+     Ein Mitglied mit Schreibrecht bucht den Mac im Web oder im Werkzeug für einen Agenten und gibt ihn einem anderen; ein Agent nimmt ihn mit seiner eigenen Anforderung.
+     Die Sitzungen der Arbeitsgruppe starten bevorzugt auf dem Gerät, das den gebuchten Mac steuert, damit jeder ihrer Agenten ihn nehmen kann.
+     Beim Wechsel wird der Mac nicht gelöscht: Dateien und Konto gehören der Arbeitsgruppe; laufende Jobs des bisherigen Agenten werden beendet.
+  4. **Nie ein anderer Kunde.**
+     Während einer laufenden Buchung geht der Mac nie an eine andere Arbeitsgruppe oder Organisation.
+     Gelöscht und neu aufgesetzt wird er erst, wenn die Buchung endet.
+- **Wortlaut:** „das mit den 24h ist korrekt, der mac soll für mindestens 24h gebucht werden müssen, er kann dann aber innerhalb vom workspace einem agenten zugewiesen werden, und der wechsel innerhalb des workflows ist jederzeit möglich. de buchung läuft auf workspace ebene“
+  (Entscheid des Auftraggebers vom 2026-12-14.)
+- **Bezug:** [ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md); ändert [ADR-325](adr/325-dedicated-mac.md) (bisher je Aufgabe oder Session, ohne Mindestdauer); Preis nach [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) und dem Paketpreis des Mac.
+- **Umsetzung:** hinter dem Feature-Schalter `mac_booking` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
+  Der Hub entscheidet die Buchung, der Runner des Geräts, in dessen Bestand der Mac steht, führt sie aus ([E-76](#e-76)).
+  Ein Agent übernimmt den Mac der Arbeitsgruppe mit `mac.request` und gibt ihn mit `mac.release` frei; ein Mitglied beendet die Buchung frühestens nach der Mindestdauer.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4011,8 +4040,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
-    Seit 2026-12-14 erweitert auf die Familie `openai`, gestützt auf den Entscheid des Auftraggebers, wie ihn seine Anweisung dieses Tages liest ([E-78](#e-78), Nachtrag vom 2026-12-14):
-    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut)
+    Seit 2026-12-14 breiter: Entscheid A, den der Orchestrator des Auftraggebers wählte und mit dessen Worten „entscheide das selbst“ in der von der Plattform bestätigten Anweisung des Auftraggebers vom 2026-12-14 (10:05 UTC) berichtete ([E-78](#e-78), Nachtrag vom 2026-12-14), erweitert die Abweichung auf die Familie `openai`:
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut; nur bis P6 und unter den vier Bedingungen des Nachtrags)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,

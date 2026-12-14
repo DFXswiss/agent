@@ -1,0 +1,44 @@
+{
+  "description": "Endpoints added by ADR-1106: the booking of a dedicated Mac by a workgroup - its read, a member's booking for an agent, the assignment to another agent and its end by a member; 03-api.md section 4.5.",
+  "rights": [
+    "wg:read",
+    "wg:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/mac-booking",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/mac-booking",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/mac-booking/holder",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/mac-booking/end",
+      "rights": [
+        "wg:write"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

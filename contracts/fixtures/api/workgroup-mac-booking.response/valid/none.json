@@ -1,0 +1,20 @@
+{
+  "booking": null,
+  "can_end": false,
+  "agents": [
+    {
+      "session_id": "0193000a-0000-7000-8000-0000000000c3",
+      "task_id": "0193000a-0000-7000-8000-0000000000c4",
+      "task_number": 42,
+      "subagent": false,
+      "device_id": "0193000a-0000-7000-8000-0000000000c2",
+      "takes_mac": true
+    }
+  ],
+  "hours": {
+    "minimum": 24,
+    "maximum": 168
+  },
+  "mac_hour_micro_usd": null,
+  "minimum_charge_micro_usd": null
+}
