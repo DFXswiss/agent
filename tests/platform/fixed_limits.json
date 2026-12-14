@@ -2599,6 +2599,7 @@
    "/$defs/metric_sample/properties/cpus/maximum": "integer",
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/psi_percent/anyOf/0/maximum": "integer",
+   "/$defs/urgency_percent/maximum": "integer",
    "/$defs/fit_share/anyOf/0/maximum": "integer",
    "/$defs/resolution/properties/position/maximum": "integer",
    "/$defs/task_move/properties/blocked_by/maxItems": "open",

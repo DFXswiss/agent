@@ -5803,7 +5803,7 @@
         "reason"
       ],
       "additionalProperties": false,
-      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer), for an order without an access or a child that would have to wait the reason (a session failure reason), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it; detail (ADR-1027) only with the reason combination_unavailable"
+      "description": "why an access order was made (ADR-818 sections 5 and 6): the trigger of the decision (start, child, observation, reading, refusal, runner, setting, consent, model, credential, release, timer; urgency: the task's urgency changed, ADR-1148 section 4), for an order without an access or a child that would have to wait the reason (a session failure reason; urgency_hold: an order that keeps its access with a wait because the organization's free subscription quota is below the threshold of the task's urgency, ADR-1148, contracts/changes/URGENCY-HOLD.md), and - for a session that ran on an access before this order - former: what it ran on and why it leaves it; detail (ADR-1027) only with the reason combination_unavailable"
     },
     "access_former": {
       "type": "object",

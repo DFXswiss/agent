@@ -13,6 +13,9 @@
     },
     "fable": {
       "$ref": "#/$defs/variant"
+    },
+    "urgency_holds": {
+      "$ref": "#/$defs/urgency_holds"
     }
   },
   "required": [
@@ -22,6 +25,65 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "urgency_holds": {
+      "type": "object",
+      "description": "ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md): the thresholds of the urgencies below which the hub holds a task's main session on its organization's subscriptions (`urgent` never), and per organization of the caller how many tasks it holds now and the net free figure of the subscriptions the organization's sessions may use in each variant (null: no figure, nothing is held for it); absent while the hub's feature urgency_quota_pause is off and from an older hub",
+      "properties": {
+        "thresholds": {
+          "type": "object",
+          "properties": {
+            "low": {
+              "$ref": "#/$defs/percent"
+            },
+            "normal": {
+              "$ref": "#/$defs/percent"
+            },
+            "high": {
+              "$ref": "#/$defs/percent"
+            }
+          },
+          "required": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "additionalProperties": false
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "held": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "general": {
+                "$ref": "#/$defs/percent_or_null"
+              },
+              "fable": {
+                "$ref": "#/$defs/percent_or_null"
+              }
+            },
+            "required": [
+              "org_id",
+              "held",
+              "general",
+              "fable"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "thresholds",
+        "orgs"
+      ],
+      "additionalProperties": false
+    },
     "percent": {
       "type": "number",
       "minimum": 0,

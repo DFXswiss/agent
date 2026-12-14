@@ -385,7 +385,8 @@ SPEC_ATTENTION = {
         " vm_set_aside"  # HOT-34
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable"  # ADR-433 section 5
-        " conflict_untold",  # ADR-608 amendment of 2026-12-12
+        " conflict_untold"  # ADR-608 amendment of 2026-12-12
+        " urgency_hold",  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted

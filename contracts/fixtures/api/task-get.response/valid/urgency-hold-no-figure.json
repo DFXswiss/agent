@@ -1,0 +1,55 @@
+{
+  "task": {
+    "task_id": "01930003-0000-7000-8000-000000000003",
+    "org_id": "01930001-0000-7000-8000-000000000001",
+    "wg_id": "01930002-0000-7000-8000-000000000002",
+    "owner_id": "0193000a-0000-7000-8000-00000000000a",
+    "state": "working",
+    "state_reason": null,
+    "created_at": "2026-11-21T12:00:00.000Z",
+    "state_at": "2026-11-21T12:00:00.000Z",
+    "last_activity_at": "2026-11-21T12:00:00.000Z",
+    "closed_at": null,
+    "main_session_id": "01930004-0000-7000-8000-000000000004",
+    "title_event_id": "01930029-0000-7000-8000-000000000029",
+    "pr_links": 0,
+    "pr_open": 0
+  },
+  "sessions": [],
+  "transitions": [],
+  "attention": {
+    "task_id": "01930003-0000-7000-8000-000000000003",
+    "category": "blocked",
+    "reason": "urgency_hold",
+    "ref_kind": "session",
+    "ref_id": "01930004-0000-7000-8000-000000000004",
+    "since": "2026-11-21T12:00:00.000Z",
+    "seq": 1,
+    "subagents_total": 0,
+    "subagents_active": 0,
+    "updated_at": "2026-11-21T12:00:00.000Z",
+    "agent_state": "paused",
+    "since_kind": "paused",
+    "overview": "no_agent",
+    "situation": "paused",
+    "next_action": "urgency",
+    "waits_for": "0193000a-0000-7000-8000-00000000000a"
+  },
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_tokens": 0,
+    "value_micro_usd": 0,
+    "value_bases": [],
+    "context_share": null,
+    "updated_at": null
+  },
+  "urgency_hold": {
+    "session_id": "01930004-0000-7000-8000-000000000004",
+    "urgency": "low",
+    "threshold": 10,
+    "variant": "fable",
+    "held_since": "2026-11-21T12:00:00.000Z",
+    "figure": null
+  }
+}

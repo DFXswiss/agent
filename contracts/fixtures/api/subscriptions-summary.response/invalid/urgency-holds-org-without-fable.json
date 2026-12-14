@@ -1,0 +1,61 @@
+{
+  "at": "2026-11-21T12:00:02.223Z",
+  "general": {
+    "subscriptions": [],
+    "orders": {
+      "least_free": [],
+      "usable_again": []
+    },
+    "sections": [],
+    "preview": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "to": "2026-11-28T12:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-28T12:00:02.223Z"
+      ],
+      "lines": []
+    },
+    "ahead": null,
+    "history": null
+  },
+  "fable": {
+    "subscriptions": [],
+    "orders": {
+      "least_free": [],
+      "usable_again": []
+    },
+    "sections": [],
+    "preview": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "to": "2026-11-28T12:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-28T12:00:02.223Z"
+      ],
+      "lines": []
+    },
+    "ahead": null,
+    "history": null
+  },
+  "urgency_holds": {
+    "thresholds": {
+      "low": 10,
+      "normal": 6,
+      "high": 3
+    },
+    "orgs": [
+      {
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "held": 2,
+        "general": 5.5
+      },
+      {
+        "org_id": "01930001-0000-7000-8000-0000000000a1",
+        "held": 0,
+        "general": null,
+        "fable": null
+      }
+    ]
+  }
+}

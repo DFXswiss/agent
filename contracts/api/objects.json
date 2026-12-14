@@ -942,6 +942,74 @@
         "operator"
       ]
     },
+    "urgency_percent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "a share in percent of the free subscription quota (ADR-1148)"
+    },
+    "urgency_hold": {
+      "type": "object",
+      "description": "the open hold of a task's main session while the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency (ADR-1148 sections 6 and 7, contracts/changes/URGENCY-HOLD.md): the held session, the task's urgency and its threshold at the hold, the variant of the figure (general, or fable for a session on a model of the Fable family), since when it is held, and the figure of that variant now with the time of its oldest reading (null: the organization has no figure now). The hold continues by itself once the figure is at the threshold, or when the urgency is raised; no field names a time it continues",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "urgency": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ]
+        },
+        "threshold": {
+          "$ref": "#/$defs/urgency_percent"
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "general",
+            "fable"
+          ]
+        },
+        "held_since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "figure": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "free_percent": {
+                  "$ref": "#/$defs/urgency_percent"
+                },
+                "measured_at": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "free_percent",
+                "measured_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "urgency",
+        "threshold",
+        "variant",
+        "held_since",
+        "figure"
+      ],
+      "additionalProperties": false
+    },
     "task_consumption_figures": {
       "type": "object",
       "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds, null when never measured), memory_peak (bytes, null when never measured), runtime (milliseconds of the sessions), equivalent (the USD equivalent at market prices in micro-USD, ADR-477 section 7: a comparison value, never money spent); a null figure orders after every measured one",
@@ -1165,14 +1233,15 @@
                 "continue",
                 "consent",
                 "automatic",
-                "retry"
+                "retry",
+                "urgency"
               ]
             },
             {
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the next step a person may take on the record (ADR-076 section 8, agent_hub.attention.derive.next_action); null: none but opening the task"
+          "description": "contracts/changes/ATTENTION-STATE.md: the next step a person may take on the record (ADR-076 section 8, agent_hub.attention.derive.next_action); urgency: raise the task's urgency, which lifts a hold of blocked/urgency_hold (ADR-1148 section 7, contracts/changes/URGENCY-HOLD.md); null: none but opening the task"
         },
         "waits_for": {
           "anyOf": [
@@ -6234,11 +6303,11 @@
         },
         "open_stuck": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait)"
+          "description": "open tasks that are stuck: somebody must push them (category blocked except quota_wait and urgency_hold)"
         },
         "open_paused": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait)"
+          "description": "open tasks waiting for model quota that continue by themselves (blocked/quota_wait; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency)"
         },
         "open_result": {
           "$ref": "../common.json#/$defs/count",
