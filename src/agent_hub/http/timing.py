@@ -30,11 +30,11 @@ none. Not timed: the `DECLARE` of a server-side cursor, which runs its query on 
 itself; its `FETCH`es, which return the rows, are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which
 connects outside the pool, and the listening connection of the live bus. A command of the command line that opens a
 pool times its statements in its own process. A statement over `BUDGET_SECONDS` writes one line `hub.statement`
-(WARNING). The shape is the SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex
-and Unicode strings, and decimal, hex, octal, binary and exponent numbers - and the whitespace folded, so it names
-placeholders as the code wrote them and never a value; a statement holding a constant the pattern does not know is
-named by its hash alone, and a composed query (`psycopg.sql`) keeps its SQL parts and identifiers, its literals become
-`?` (`shape_of`).
+(WARNING). The shape is the SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex,
+national and Unicode strings, and decimal, hex, octal, binary, exponent and underscore numbers - and the whitespace
+folded, so it names placeholders as the code wrote them and never a value; a statement holding a constant the pattern
+does not know is named by its hash alone, and a composed query (`psycopg.sql`) keeps its SQL parts and identifiers,
+its literals become `?` (`shape_of`).
 
 **Figures.** `Timings` keeps, per route (method, template, kind), the count, the count over the budget, the sum, the
 largest duration of the interval and a histogram with the fixed bounds `BUCKETS` (100 ms is one of them); per

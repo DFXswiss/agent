@@ -432,7 +432,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - a task of the process (`task lifespan`, `task read_log`, `task live.leases`).
 
   `(unattributed)` is a statement none of these claims; the running hub has none.
-  Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex and Unicode strings, decimal, hex, octal, binary and exponent numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
+  Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex, national and Unicode strings, decimal, hex, octal, binary, exponent and underscore numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
   A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (psycopg_pool's check of a lent connection) is `(empty statement)`.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):

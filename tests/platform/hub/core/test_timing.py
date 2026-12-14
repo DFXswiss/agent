@@ -543,9 +543,9 @@ def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any]
 
 
 def test_a_server_side_cursor_is_timed_by_fixed_names(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
-    """A real server-side cursor (as `agent-hub export` and `restore` use): its `FETCH`, `MOVE`, `CLOSE` and the check
-    `SELECT PG_CURSORS` pass the hook and count under fixed names, never with the cursor's name; its `DECLARE` is sent
-    by the cursor itself and is not timed."""
+    """A real server-side cursor (as `agent-hub export`, `restore` and `storage cleanup` use): its `FETCH`, `MOVE`,
+    `CLOSE` and the check `SELECT PG_CURSORS` pass the hook and count under fixed names, never with the cursor's name;
+    its `DECLARE` is sent by the cursor itself and is not timed."""
     with timing.attributed("cursor", "task"), hub_pool.connection() as connection:
         with connection.cursor(name="timing_rows_7") as cursor:
             cursor.execute("SELECT generate_series(1, 10)")
