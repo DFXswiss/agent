@@ -239,7 +239,15 @@ RULES: tuple[TableRule, ...] = (
     TableRule("workflow_transition", ORG_ROWS),
     TableRule("resolution", ORG_ROWS),
     TableRule("topic_workflow", ORG_ROWS),
+    # the own issue types of the org and the types each topic offers (ADR-906 section 2): before the task rows, whose
+    # own type refers to them
+    TableRule("issue_type", ORG_ROWS),
+    TableRule("topic_type", ORG_ROWS),
     TableRule("task", ORG_ROWS),
+    # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
+    # numbers, so each topic's counter continues
+    TableRule("topic_key_counter", ORG_ROWS),
+    TableRule("task_key", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
@@ -323,6 +331,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
+    # the org's role models and preselected task handling (ADR-1012 section 4)
+    TableRule("org_task_handling", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
@@ -347,6 +357,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
+    # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
+    TableRule("cost_hour", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)

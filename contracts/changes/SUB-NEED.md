@@ -1,6 +1,7 @@
 # SUB-NEED – contract changes
 
-ADR-027 section 3 (additive). Decision of 2026-12-01: a subscription never stays "not readable"; what it needs is
+ADR-027 section 3 (additive).
+Decision of 2026-12-01: a subscription never stays "not readable"; what it needs is
 named, renewed by the platform where it can, otherwise asked of its owner (05-runner.md section 10.6a).
 
 ## API

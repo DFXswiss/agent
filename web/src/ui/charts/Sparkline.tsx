@@ -5,6 +5,7 @@
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
 // of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
 // (`stacked`).
+import '../../core/i18n/lazy/monitoring';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
 import { sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
@@ -92,7 +93,7 @@ export function sparkAhead(
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   // the colours of the page's theme (`colors.ts`)
-  const colors = useChartColors();
+  const colors = useChartColors(props.palette);
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
   // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
   // named as now, and the preview by its caption, so the dashes are not its only sign

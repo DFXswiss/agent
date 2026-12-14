@@ -61,14 +61,17 @@
 
 ### VM-01  Memory admission formula of the device
 - where: `src/agent_runner/vm/capacity.py` `compute` (158), constants (56-62, 289-304)
-- names: `agent_runner.vm.capacity:compute`, `agent_runner.vm.capacity:MEMORY_OVERCOMMIT`, `agent_runner.vm.capacity:HOST_BASE_MIB`, `agent_runner.vm.capacity:VM_HOST_MIB`, `agent_runner.vm.capacity:LOW_FRACTION`, `agent_runner.vm.capacity:SLOT_STATES`, `agent_runner.vm.capacity:host_reserve_mib`, `agent_runner.vm.capacity:vm_footprint_mib`, `agent_runner.vm.capacity:Capacity.fits`, `agent_runner.vm.capacity:Capacity.capacity_low`, `agent_runner.vm.capacity:Capacity.measured_short`
+- names: `agent_runner.vm.capacity:compute`, `agent_runner.vm.capacity:MEMORY_OVERCOMMIT`, `agent_runner.vm.capacity:HOST_BASE_MIB`, `agent_runner.vm.capacity:VM_HOST_MIB`, `agent_runner.vm.capacity:LOW_FRACTION`, `agent_runner.vm.capacity:SLOT_STATES`, `agent_runner.vm.capacity:host_reserve_mib`, `agent_runner.vm.capacity:vm_footprint_mib`, `agent_runner.vm.capacity:Capacity.fits`,
+  `agent_runner.vm.capacity:Capacity.capacity_low`, `agent_runner.vm.capacity:Capacity.measured_short`
 - kind: threshold, measure-decide, admit, local-state
 - decides: how much RAM a new VM may take now (overcommit x2, host reserve 4 GiB or `AGENT_RUNNER_MEMORY_RESERVE_MIB`, 208 MiB per VM, "low" below 10 %).
 - inputs: physical RAM, `vm_stat`, `runner.vm` rows, VMs in flight, other areas' `Usage`, setting `MEMORY_RESERVE_MIB`, `VM_MEMORY_MIB`.
-- hub knows today: the outcome and most inputs as heartbeat counters; it derives its own "low" verdict from them with its own divisor (`agent_hub/scheduler/core.py`, `LOW_DIVISOR`, `host_free_mib`). The overcommit factor and reserve are not sent by the hub.
+- hub knows today: the outcome and most inputs as heartbeat counters; it derives its own "low" verdict from them with its own divisor (`agent_hub/scheduler/core.py`, `LOW_DIVISOR`, `host_free_mib`).
+  The overcommit factor and reserve are not sent by the hub.
 - two devices differ: a device with another reserve setting or release admits more or fewer VMs for the same real load; the hub's warning and the device's refusal can disagree.
 - verdict: moves
-- why: the device keeps measuring and reporting raw figures (RAM, really used, promised, in flight); the hub sends overcommit, reserve and the low bound in the desired state and decides admission. The device keeps only the physical refusal "does not fit into really free RAM", reported loudly.
+- why: the device keeps measuring and reporting raw figures (RAM, really used, promised, in flight); the hub sends overcommit, reserve and the low bound in the desired state and decides admission.
+  The device keeps only the physical refusal "does not fit into really free RAM", reported loudly.
 - adr538: none
 - risk: high
 
@@ -91,7 +94,8 @@
 - kind: threshold, fallback, measure-decide
 - decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room`/`vm_slots_free` so that the hub arrives at the device's own verdict.
 - inputs: core count, load average, idle-core sample of `admission` (outside this group), setting `CPU_LOAD_MAX_PERCENT`.
-- hub knows today: the outcome (`cpu_load_pct`, `cpu_load_max_pct`, zero slots); it compares them in `agent_hub/scheduler/core.py`. It does not know the raw load when the device clamped it.
+- hub knows today: the outcome (`cpu_load_pct`, `cpu_load_max_pct`, zero slots); it compares them in `agent_hub/scheduler/core.py`.
+  It does not know the raw load when the device clamped it.
 - two devices differ: different bounds or releases (load-average rule vs idle-core rule) make equal hosts look differently full to the scheduler.
 - verdict: moves
 - why: the device reports raw load, idle cores and core count; the hub owns the bound and the verdict.
@@ -165,7 +169,8 @@
 
 ### VM-09  Which VM of the workgroup a session gets
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134)
-- names: `agent_runner.vm.lifecycle:VmManager.ensure_vm`, `agent_runner.vm.lifecycle:VmManager._choose`, `agent_runner.vm.lifecycle:VmManager._choose_once`, `agent_runner.vm.lifecycle:VmManager._preferred`, `agent_runner.vm.lifecycle:VmManager._from_stopped_or_new`, `agent_runner.vm.lifecycle:VmManager._from_stopped`, `agent_runner.vm.lifecycle:VmManager._open`, `agent_runner.vm.lifecycle:VmManager._room_on`, `agent_runner.vm.records:of_workgroup`
+- names: `agent_runner.vm.lifecycle:VmManager.ensure_vm`, `agent_runner.vm.lifecycle:VmManager._choose`, `agent_runner.vm.lifecycle:VmManager._choose_once`, `agent_runner.vm.lifecycle:VmManager._preferred`, `agent_runner.vm.lifecycle:VmManager._from_stopped_or_new`, `agent_runner.vm.lifecycle:VmManager._from_stopped`, `agent_runner.vm.lifecycle:VmManager._open`,
+  `agent_runner.vm.lifecycle:VmManager._room_on`, `agent_runner.vm.records:of_workgroup`
 - kind: choose, rank, fallback
 - decides: the order preferred VM, running VM with room (smallest ID first), stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`).
 - inputs: the hub's `vm_id_pref`/parent/own VM, local VM rows, VM-12 room, VM-14 size, golden version, cordons, broken marks, `avoid`.
@@ -204,7 +209,8 @@
 
 ### VM-12  Room judgement of a running VM
 - where: `src/agent_runner/vm/room.py` `judge` (221), `measure` (284), `checker` (298), constants (79-105)
-- names: `agent_runner.vm.room:judge`, `agent_runner.vm.room:checker`, `agent_runner.vm.room:measure`, `agent_runner.vm.room:reserve_bytes`, `agent_runner.vm.room:stalls`, `agent_runner.vm.room:swapping`, `agent_runner.vm.room:pressured`, `agent_runner.vm.room:RESERVE_FRACTION`, `agent_runner.vm.room:RESERVE_MIB`, `agent_runner.vm.room:PRESSURE_SOME_THRESHOLD`, `agent_runner.vm.room:SWAP_USED_MIB`, `agent_runner.vm.room:PENDING_MIB`, `agent_runner.vm.room:PENDING_LOAD`, `agent_runner.vm.room:GUEST_TIMEOUT_S`, `agent_runner.vm.room:UNMEASURED`, `agent_runner.vm.pool:_room_unmeasured`
+- names: `agent_runner.vm.room:judge`, `agent_runner.vm.room:checker`, `agent_runner.vm.room:measure`, `agent_runner.vm.room:reserve_bytes`, `agent_runner.vm.room:stalls`, `agent_runner.vm.room:swapping`, `agent_runner.vm.room:pressured`, `agent_runner.vm.room:RESERVE_FRACTION`, `agent_runner.vm.room:RESERVE_MIB`, `agent_runner.vm.room:PRESSURE_SOME_THRESHOLD`,
+  `agent_runner.vm.room:SWAP_USED_MIB`, `agent_runner.vm.room:PENDING_MIB`, `agent_runner.vm.room:PENDING_LOAD`, `agent_runner.vm.room:GUEST_TIMEOUT_S`, `agent_runner.vm.room:UNMEASURED`, `agent_runner.vm.pool:_room_unmeasured`
 - kind: measure-decide, estimate, threshold, fallback
 - decides: whether one more task fits on a VM: it estimates the new task as large as the largest one there, keeps a reserve (25 % or 2 GiB), bars on pressure, swap > 256 MiB, load > `VM_LOAD_MAX_PERCENT`, free disk < `VM_DISK_FREE_MIN_MIB`; an unanswered guest (2 s) has no room.
 - inputs: the guest's `GET /v1/metrics`, the VM's vCPUs, local session-to-task rows, settings `VM_LOAD_MAX_PERCENT`, `VM_DISK_FREE_MIN_MIB`.
@@ -276,7 +282,8 @@
 - hub knows today: nothing found in `src/agent_hub`.
 - two devices differ: the same session runs in a VM with or without operator root depending on the device: a rights difference.
 - verdict: moves
-- why: the value comes from the hub per device; the fail-closed check of the booted value stays on the device as an interlock. Unsure: ADR-538 section 1 names `GUEST_OPERATOR_ROOT` as a setting that stays; listed because it is a device setting that changes rights across devices.
+- why: the value comes from the hub per device; the fail-closed check of the booted value stays on the device as an interlock.
+  Unsure: ADR-538 section 1 names `GUEST_OPERATOR_ROOT` as a setting that stays; listed because it is a device setting that changes rights across devices.
 - adr538: none (ADR-538 section 1 keeps it)
 - risk: high
 
@@ -380,7 +387,8 @@
 - hub knows today: the outcomes (session failures, VM states).
 - two devices differ: counters are lost at a restart; sessions are failed after 15 s here, later elsewhere.
 - verdict: moves
-- why: the probe and its report stay; the hub decides to fail sessions, restart or stop. Unsure: it may remain a rule on the device whose limits the hub sends, because of the 15 s reaction time.
+- why: the probe and its report stay; the hub decides to fail sessions, restart or stop.
+  Unsure: it may remain a rule on the device whose limits the hub sends, because of the 15 s reaction time.
 - adr538: none
 - risk: medium
 
@@ -432,7 +440,8 @@
 - hub knows today: nothing directly.
 - two devices differ: lost at restart only.
 - verdict: removed
-- why: needed only because the device admits (VM-05, VM-08); with hub admission the hub counts its own orders in flight. A device-side counter of running `limactl` calls stays as measurement.
+- why: needed only because the device admits (VM-05, VM-08); with hub admission the hub counts its own orders in flight.
+  A device-side counter of running `limactl` calls stays as measurement.
 - adr538: none
 - risk: low
 
@@ -464,7 +473,8 @@
 
 ### VM-32  The switch of workgroup VMs to the newest golden
 - where: `src/agent_runner/vm/golden_switch.py` `judge` (188), `GoldenSwitch.run_pass` (249), `GoldenSwitch._switch` (337), `_pause` (425), `_release` (431), `_replace` (474); `src/agent_runner/vm/lifecycle.py` `replacement` (1143)
-- names: `agent_runner.vm.golden_switch:judge`, `agent_runner.vm.golden_switch:Verdict.blocking`, `agent_runner.vm.golden_switch:GoldenSwitch.run_pass`, `agent_runner.vm.golden_switch:GoldenSwitch._visit`, `agent_runner.vm.golden_switch:GoldenSwitch._switch`, `agent_runner.vm.golden_switch:GoldenSwitch._pause`, `agent_runner.vm.golden_switch:GoldenSwitch._release`, `agent_runner.vm.golden_switch:GoldenSwitch._replace`, `agent_runner.vm.golden_switch:GoldenSwitch.replace`, `agent_runner.vm.golden_switch:SESSION_HOLDS`, `agent_runner.vm.golden_switch:REFRESHABLE`, `agent_runner.vm.golden_switch:STAYING`, `agent_runner.vm.golden_switch:RESTING_PARENT`, `agent_runner.vm.lifecycle:VmManager.replacement`, `agent_runner.vm.lifecycle:VmManager._movable`
+- names: `agent_runner.vm.golden_switch:judge`, `agent_runner.vm.golden_switch:Verdict.blocking`, `agent_runner.vm.golden_switch:GoldenSwitch.run_pass`, `agent_runner.vm.golden_switch:GoldenSwitch._visit`, `agent_runner.vm.golden_switch:GoldenSwitch._switch`, `agent_runner.vm.golden_switch:GoldenSwitch._pause`, `agent_runner.vm.golden_switch:GoldenSwitch._release`,
+  `agent_runner.vm.golden_switch:GoldenSwitch._replace`, `agent_runner.vm.golden_switch:GoldenSwitch.replace`, `agent_runner.vm.golden_switch:SESSION_HOLDS`, `agent_runner.vm.golden_switch:REFRESHABLE`, `agent_runner.vm.golden_switch:STAYING`, `agent_runner.vm.golden_switch:RESTING_PARENT`, `agent_runner.vm.lifecycle:VmManager.replacement`, `agent_runner.vm.lifecycle:VmManager._movable`
 - kind: schedule, choose, admit, policy-check
 - decides: which outdated VM moves when; that idle main sessions are paused for it, that resting subagents are ended, that a stopped VM is started for fresh checkpoints, and the order (requested VMs first, then by ID).
 - inputs: local session states, the retire hooks' checkpoint judgement, the hub's `vm_switch` request list.
@@ -490,7 +500,8 @@
 
 ### VM-34  Retry schedule and attempt counters of the switch
 - where: `src/agent_runner/vm/golden_switch.py` `retry_delay` (131), `_held` (438), `_refresh` (457), `_failed` (495), `_still_free` (406-411)
-- names: `agent_runner.vm.golden_switch:retry_delay`, `agent_runner.vm.golden_switch:RETRY_BASE_S`, `agent_runner.vm.golden_switch:RETRY_CAP_S`, `agent_runner.vm.golden_switch:MAX_REFRESHES`, `agent_runner.vm.golden_switch:MAX_UNREAD`, `agent_runner.vm.golden_switch:GoldenSwitch._held`, `agent_runner.vm.golden_switch:GoldenSwitch._refresh`, `agent_runner.vm.golden_switch:GoldenSwitch._failed`, `agent_runner.vm.records:put_attempt`, `agent_runner.vm.records:take_requests`
+- names: `agent_runner.vm.golden_switch:retry_delay`, `agent_runner.vm.golden_switch:RETRY_BASE_S`, `agent_runner.vm.golden_switch:RETRY_CAP_S`, `agent_runner.vm.golden_switch:MAX_REFRESHES`, `agent_runner.vm.golden_switch:MAX_UNREAD`, `agent_runner.vm.golden_switch:GoldenSwitch._held`, `agent_runner.vm.golden_switch:GoldenSwitch._refresh`, `agent_runner.vm.golden_switch:GoldenSwitch._failed`,
+  `agent_runner.vm.records:put_attempt`, `agent_runner.vm.records:take_requests`
 - kind: retry-policy, threshold, local-state
 - decides: 5 min doubling to 1 h between attempts, at most three starts for fresh checkpoints, and that after three unreadable passes the VM is stopped on the store's judgement alone.
 - inputs: `runner.golden_switch_attempt`, device clock.
@@ -523,7 +534,8 @@
 - hub knows today: nothing.
 - two devices differ: the way back to the previous golden exists on one device and not on another.
 - verdict: moves
-- why: which goldens a device holds follows VM-30 (the hub names the wanted and the fallback golden); the deletion itself is carried out locally. Unsure: could stay as disk housekeeping.
+- why: which goldens a device holds follows VM-30 (the hub names the wanted and the fallback golden); the deletion itself is carried out locally.
+  Unsure: could stay as disk housekeeping.
 - adr538: none
 - risk: low
 
@@ -575,7 +587,8 @@
 - hub knows today: nothing of a failed build.
 - two devices differ: a device whose kernel fails has no golden; visible only as no capacity.
 - verdict: stays
-- why: only the device can test what its hypervisor and kernel produce; it refuses loudly. The result should be reported to the hub.
+- why: only the device can test what its hypervisor and kernel produce; it refuses loudly.
+  The result should be reported to the hub.
 - adr538: none
 - risk: low
 
@@ -666,7 +679,8 @@
 - hub knows today: nothing of the resolution.
 - two devices differ: only by release.
 - verdict: stays
-- why: resolving from the carrying session protects a box from a forged call (a check that protects the device). The rule which session may use which Mac was split off as RV-04 by Review 2.
+- why: resolving from the carrying session protects a box from a forged call (a check that protects the device).
+  The rule which session may use which Mac was split off as RV-04 by Review 2.
 - adr538: none (the content of `mac.*` is outside P7)
 - risk: low
 
@@ -718,7 +732,8 @@
 - hub knows today: nothing.
 - two devices differ: only devices with a stock.
 - verdict: stays
-- why: only the controller has the cable to the box's DFU port; the limits are those of this hardware step. Its MDM follow-up (`follow`) moves with VM-50.
+- why: only the controller has the cable to the box's DFU port; the limits are those of this hardware step.
+  Its MDM follow-up (`follow`) moves with VM-50.
 - adr538: P4 keeps the restore on the controller
 - risk: low
 
@@ -731,7 +746,8 @@
 - hub knows today: the request kind (`agent_hub/requests/store.py`, migration `0056_mac_restore.sql`); the list of allowed users is not at the hub.
 - two devices differ: a person is an operator on one device and refused on another; nobody sees the list centrally.
 - verdict: moves
-- why: the right belongs to the platform's roles; the hub refuses before it routes. The device may keep a check of a hub-signed grant as zero-trust protection.
+- why: the right belongs to the platform's roles; the hub refuses before it routes.
+  The device may keep a check of a hub-signed grant as zero-trust protection.
 - adr538: none
 - risk: high
 
@@ -770,7 +786,8 @@
 - hub knows today: four counters; no box, no specification.
 - two devices differ: the hub cannot choose a box (VM-41) or tell a user what Mac exists.
 - verdict: moves
-- why: the stock becomes a record of the platform; the controller reports what it measures (host key, generation, reachability) and carries out erase and retire on order. `mac ready --host-key` stays a local act of the operator at the box (VM-49).
+- why: the stock becomes a record of the platform; the controller reports what it measures (host key, generation, reachability) and carries out erase and retire on order.
+  `mac ready --host-key` stays a local act of the operator at the box (VM-49).
 - adr538: P4 (`mac devices` asks the central executor)
 - risk: medium
 
@@ -783,7 +800,8 @@
 - hub knows today: `idle_seconds` passes through it sealed to the client; the hub itself cannot read it.
 - two devices differ: by release only.
 - verdict: moves
-- why: how long a person's screen stays open is a platform setting the hub sends with the request. Low priority.
+- why: how long a person's screen stays open is a platform setting the hub sends with the request.
+  Low priority.
 - adr538: none
 - risk: low
 
@@ -802,7 +820,8 @@
 
 ## Notes
 
-All 54 files of the group were read completely. Hub files named above were located by search in `src/agent_hub`, not read in full.
+All 54 files of the group were read completely.
+Hub files named above were located by search in `src/agent_hub`, not read in full.
 
 **Remarks on modules without an item of their own.**
 
@@ -818,15 +837,22 @@ All 54 files of the group were read completely. Hub files named above were locat
 - `guestlink/reader.py`: `JournalRewound` is an integrity refusal towards the guest and stays.
 - `procmem.py`: measures only; its consumer `selfcheck.check.RESTART_MEMORY_BYTES` is outside this group.
 
-**The centre of this group is placement.** VM-01, VM-03, VM-05, VM-08, VM-09, VM-10, VM-12 and VM-14 are one decision cut into pieces: the hub chooses the device (`agent_hub/scheduler/core.py`) from heartbeat counters, then the device chooses or refuses the VM by rules the hub does not know. They should be one work package with this order:
+**The centre of this group is placement.**
+VM-01, VM-03, VM-05, VM-08, VM-09, VM-10, VM-12 and VM-14 are one decision cut into pieces: the hub chooses the device (`agent_hub/scheduler/core.py`) from heartbeat counters, then the device chooses or refuses the VM by rules the hub does not know.
+They should be one work package with this order:
 
 1. The device reports raw facts per host and per VM (measured RAM, load, per-VM room figures, golden, size, cordon, broken).
 2. The hub decides and sends a complete order (VM id or "new VM of size S from golden G", with a mark when it must be taken).
 3. The device-side rules are removed and only physical refusals remain.
 
-**Dependency outside this group: `src/agent_runner/admission.py`.** It holds the CPU verdict (`cpu_ok`, `cpu_within`, `cpu_load_max`, `START_S`), the start queue and its order ("fewest active first", `ahead_mib`, `refused`, `reserving`). VM-03, VM-05, VM-07, VM-08, VM-21, VM-27 and VM-29 call it and cannot move without it. The same holds for `agent_runner.workvm` (`RECLAIM`, the pressure pass) in VM-06.
+**Dependency outside this group: `src/agent_runner/admission.py`.**
+It holds the CPU verdict (`cpu_ok`, `cpu_within`, `cpu_load_max`, `START_S`), the start queue and its order ("fewest active first", `ahead_mib`, `refused`, `reserving`).
+VM-03, VM-05, VM-07, VM-08, VM-21, VM-27 and VM-29 call it and cannot move without it.
+The same holds for `agent_runner.workvm` (`RECLAIM`, the pressure pass) in VM-06.
 
-**Per-VM room needs a fresh measurement (VM-12).** Today it is measured right before each placement under the workgroup lock. A hub decision needs either a measurement the hub requests at placement time or per-VM figures in the heartbeat that are fresh enough; VM-13 then falls away because the hub counts its own placements in flight.
+**Per-VM room needs a fresh measurement (VM-12).**
+Today it is measured right before each placement under the workgroup lock.
+A hub decision needs either a measurement the hub requests at placement time or per-VM figures in the heartbeat that are fresh enough; VM-13 then falls away because the hub counts its own placements in flight.
 
 **Decided on both sides today:**
 
@@ -835,7 +861,9 @@ All 54 files of the group were read completely. Hub files named above were locat
 - the refusal of an agent for a screen: VM-54 and `agent_hub/vnc/routes.py`;
 - the credit state: the hub computes it, the device applies the consequence (VM-44).
 
-**Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14), `VM_LOAD_MAX_PERCENT`, `VM_DISK_FREE_MIN_MIB` (VM-12), `VM_IDLE_SECONDS` (VM-06, VM-24), `GUEST_OPERATOR_ROOT` (VM-17), `GOLDEN_TEMPLATE` (VM-30), `TEST_POOL_EMPTY` (VM-21), `MAC_QUEUE_SECONDS` (VM-42), `MAC_IDLE_SECONDS`, `MAC_LOST_SECONDS` (VM-45), `MAC_OPERATORS` (VM-52), `MAC_MDM_COMMAND` (VM-50, already refused after ADR-538 P4/P6). `VM_PREFIX` only scopes the device's own instances and stays.
+**Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14), `VM_LOAD_MAX_PERCENT`, `VM_DISK_FREE_MIN_MIB` (VM-12), `VM_IDLE_SECONDS` (VM-06, VM-24), `GUEST_OPERATOR_ROOT` (VM-17), `GOLDEN_TEMPLATE` (VM-30), `TEST_POOL_EMPTY` (VM-21), `MAC_QUEUE_SECONDS` (VM-42),
+`MAC_IDLE_SECONDS`, `MAC_LOST_SECONDS` (VM-45), `MAC_OPERATORS` (VM-52), `MAC_MDM_COMMAND` (VM-50, already refused after ADR-538 P4/P6).
+`VM_PREFIX` only scopes the device's own instances and stays.
 
 **State only the device holds that changes behaviour:**
 
@@ -843,9 +871,11 @@ All 54 files of the group were read completely. Hub files named above were locat
 - the marker file `golden-wanted` (VM-31);
 - memory lost at every restart: `VmEnv.held` (VM-13), `VmManager._failures`, `_recovered` (VM-25), `_rebuild` (VM-26), `GoldenSwitch._unread` (VM-34), `Macs.queue` (VM-42), `Macs.last_call`, `Macs.lost` (VM-45), `capacity.HELD` (VM-02).
 
-**Golden items belong together:** VM-30 (which golden), VM-31 (build on demand), VM-32 to VM-34 (switch), VM-36 (clean-up), VM-38 (minimum guest). ADR-538 P3 raises the minimum guest stand and P6 requires every VM on a P3 guest; both rely on VM-38 and VM-32 as they run on the device today, so moving them should be ordered against P3/P6.
+**Golden items belong together:** VM-30 (which golden), VM-31 (build on demand), VM-32 to VM-34 (switch), VM-36 (clean-up), VM-38 (minimum guest).
+ADR-538 P3 raises the minimum guest stand and P6 requires every VM on a P3 guest; both rely on VM-38 and VM-32 as they run on the device today, so moving them should be ordered against P3/P6.
 
-**ADR-538 overlap in this group is small:** only VM-50 (and parts of VM-48, VM-49, VM-55) through P4, and VM-54 through P1/P6/P7. ADR-538 section 1 explicitly keeps `GUEST_OPERATOR_ROOT` on the device, which VM-17 questions under the owner's rule of 2026-12-08; this needs a decision.
+**ADR-538 overlap in this group is small:** only VM-50 (and parts of VM-48, VM-49, VM-55) through P4, and VM-54 through P1/P6/P7.
+ADR-538 section 1 explicitly keeps `GUEST_OPERATOR_ROOT` on the device, which VM-17 questions under the owner's rule of 2026-12-08; this needs a decision.
 
 **Items with the verdict "stays" that should gain a report to the hub:** VM-23, VM-28, VM-35, VM-40, VM-49 refuse or delete locally and are visible only in the device log today.
 

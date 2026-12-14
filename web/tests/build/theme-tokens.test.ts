@@ -120,6 +120,8 @@ const MARK_PAIRS: readonly (readonly [string, readonly string[]])[] = [
   ['chart-series-2', ['surface', 'surface-page']],
   ['chart-series-3', ['surface', 'surface-page']],
   ['chart-series-4', ['surface', 'surface-page']],
+  ['chart-series-5', ['surface', 'surface-page']],
+  ['chart-series-6', ['surface', 'surface-page']],
 ];
 
 function sources(directory: string): string[] {

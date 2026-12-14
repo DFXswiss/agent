@@ -4,10 +4,12 @@ section 7).
 It runs after the base handler of the item kind `audit` (which checked the action, its detail and `device:session`
 and wrote the audit row) in the same savepoint. For the two restore outcomes a runner reports on a new main session
 
-- `session.context_restored {object_id, workspace, stale}`: `context_restore = restored`; the reason is
-  `workspace_partial` or `workspace_omitted` when the workspace came back `partial` or not at all (`omitted`: too
-  large), else `golden_switch` when the detail says `moved: golden` (ADR-093 section 4), none otherwise (`stale` stays
-  in the audit row),
+- `session.context_restored {object_id, workspace, stale, unsaved?}`: `context_restore = restored`; the reason is
+  `workspace_from_git` or `workspace_unsaved` for a checkpoint without workspace (`git`: git held all of it, the
+  session checks its repositories out again; `git_unsaved`: changes git did not hold are lost or were not counted -
+  ADR-072 addendum 2026-12-12), `workspace_partial` or `workspace_omitted` when the workspace of a checkpoint sealed
+  before came back `partial` or not at all (`omitted`: too large), else `golden_switch` when the detail says `moved:
+  golden` (ADR-093 section 4), none otherwise (`stale` and `unsaved` stay in the audit row),
 - `session.context_fallback {reason}`: `context_restore = fallback`, `context_reason = reason` (the reported emergency
   path: the session continued with a new conversation),
 
@@ -66,8 +68,14 @@ FACT_COLUMNS = {
 }
 """The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`)."""
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
-WORKSPACE_REASONS = {"partial": "workspace_partial", "omitted": "workspace_omitted"}
-"""The `workspace` of a restore that the session row names as its `context_reason`."""
+WORKSPACE_REASONS = {
+    "partial": "workspace_partial",
+    "omitted": "workspace_omitted",
+    "git": "workspace_from_git",
+    "git_unsaved": "workspace_unsaved",
+}
+"""The `workspace` of a restore that the session row names as its `context_reason`: `git`/`git_unsaved` of a
+checkpoint without workspace (the hub stores no copies of code, ADR-072 addendum 2026-12-12)."""
 MOVED_REASON = "golden_switch"
 """`context_reason` of a complete restore after the session's VM was switched to a newer golden (ADR-093 section 4)."""
 COUNTS: Counter[tuple[str, str]] = Counter()

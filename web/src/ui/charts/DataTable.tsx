@@ -11,6 +11,7 @@
 // the mouse and the keyboard of the chart. The points of a preview come on top of that bound (ADR-091 section 3d: now
 // and at most one per reset or release within the preview's length, the chart's range), and on a centred axis
 // (`ChartPreview.span`) the one step before it that holds its left end.
+import '../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { useI18n } from '../i18n';

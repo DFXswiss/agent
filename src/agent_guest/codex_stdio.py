@@ -8,8 +8,13 @@ enabled runtime.  Image and sandbox acceptance remain independent requirements u
 
 The protocol is one JSON object per UTF-8 line.  Initialization starts one thread with fixed provider, approval and
 sandbox selections.  Prompt text is used only as the text item of ``turn/start``; it cannot select a thread, model,
-provider or permission.  Server requests are never executed.  A representable request id receives one generic
-``Unsupported`` error without reflecting its method, parameters or diagnostics.
+provider or permission.  The guest executes no server request itself (ADR-1027 amendment of 2026-12-13, point 5): a
+file change approval (``item/fileChange/requestApproval``) is answered ``accept`` only when every location the
+program announced for that item (``item/started``, ``item/updated``: each path and each rename target) passes the
+session's path check, the rights profile's write right included (``paths``), and ``decline`` otherwise - also when
+the item, its thread or its locations cannot be matched (fail closed); the program then applies or drops the change.
+Every other server request with a representable id receives one generic ``Unsupported`` error without reflecting its
+method, parameters or diagnostics.
 
 Every public failure is a ``ProtocolFailure`` containing only a typed code.  In particular, app-server errors and
 ``response.failed`` payloads are never forwarded.  Lines, messages, prompts, remembered prompt ids and normalized
@@ -37,8 +42,18 @@ from agent_guest.transcript import MAX_TEXT, Record, cut
 CLIENT_NAME = "agent-guest"
 CLIENT_VERSION = "1"
 MODEL_PROVIDER = "agent-gateway"
-APPROVAL_POLICY = "never"
-SANDBOX_MODE = "workspace-write"
+APPROVAL_POLICY = "untrusted"
+SANDBOX_MODE = "danger-full-access"
+"""ADR-1027 amendment of 2026-12-13 (a layer-1 change): the program's own sandbox needs user namespaces, which the
+session unit refuses (ATK-31), so it is off; the OS layer of the unit keeps writes to the session's directories, exec
+to the program's binary and egress to the gateway port, and every file change of the program is asked for
+(``untrusted``) and decided by the guest against the session's policy (``FILE_CHANGE_APPROVAL``, ``paths``) - the
+mechanism of the third program's permission requests."""
+FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
+ACCEPT, DECLINE = "accept", "decline"
+PathCheck = Callable[[str, str], bool]
+"""``(kind, path) -> allowed``: the session policy's decision for one location (``antigravity_runtime.path_check``);
+the program's file changes are asked as kind ``edit``."""
 MAX_LINE = 1024 * 1024
 READ_CHUNK = 64 * 1024
 MAX_MESSAGES = 65536
@@ -164,6 +179,9 @@ class CodexStdioSession:
     # ``None`` intentionally preserves the injected command timeout for hermetic callers and tests.  The guest
     # session owner supplies its already-enforced unit lifetime for production turns.
     turn_timeout: float | None = None
+    paths: PathCheck | None = None
+    """The session policy's check of a file change's locations; None refuses every file change (fail closed)."""
+    _changes: dict[str, tuple[str, ...] | None] = field(default_factory=dict, init=False)
     _state_lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _call_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _write_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
@@ -394,7 +412,7 @@ class CodexStdioSession:
                 return self._finish_turn(active, failure, truncated=truncated, terminal=True)
             method = message.get("method")
             if isinstance(method, str) and "id" in message:
-                continue  # server request; it was denied above and is never executed as a notification
+                continue  # a server request, answered above (file change decision or generic error); no notification
             params = message.get("params")
             if method == "response.failed":
                 if isinstance(params, dict):
@@ -496,7 +514,7 @@ class CodexStdioSession:
             if failure is not None:
                 return failure
             if isinstance(message.get("method"), str) and "id" in message:
-                continue  # a denied or unrepresentable server request is never also a response to our request
+                continue  # an answered or unrepresentable server request is never also a response to our request
             if message.get("method") == "response.failed":
                 params = message.get("params")
                 if isinstance(params, dict) and ("threadId" in params or "turnId" in params):
@@ -577,15 +595,77 @@ class CodexStdioSession:
         return None
 
     def _deny_server_request(self, message: Mapping[str, Any], deadline: float) -> ProtocolFailure | None:
+        """Answer a server request of the program: a file change approval with the session policy's decision
+        (``_file_change_decision``), every other request with the generic error. A notification of a file change item
+        is remembered for its approval (``_note_file_change``)."""
         if not isinstance(message.get("method"), str) or "id" not in message:
+            self._note_file_change(message)
             return None
         request_id = message.get("id")
         if not self._representable_request_id(request_id):
             return None
+        if message.get("method") == FILE_CHANGE_APPROVAL:
+            decision = self._file_change_decision(message.get("params"))
+            return self._send({"id": request_id, "result": {"decision": decision}}, deadline)
         return self._send(
             {"id": request_id, "error": {"code": UNSUPPORTED_CODE, "message": UNSUPPORTED_MESSAGE}},
             deadline,
         )
+
+    def _note_file_change(self, message: Mapping[str, Any]) -> None:
+        """Remember the locations of a file change item the program announces (``item/started``, ``item/updated``)
+        for the approval that follows: every ``path`` and every ``move_path`` of a rename; None when one of them is not
+        a plain string (the approval is then refused)."""
+        if message.get("method") not in ("item/started", "item/updated"):
+            return
+        params = message.get("params")
+        item = params.get("item") if isinstance(params, dict) else None
+        if not isinstance(item, dict) or item.get("type") != "fileChange":
+            return
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not self._protocol_id(item_id):
+            return
+        found: list[str] | None = []
+        changes = item.get("changes")
+        for change in changes if isinstance(changes, list) and changes else [None]:
+            kind = change.get("kind") if isinstance(change, dict) else None
+            path = change.get("path") if isinstance(change, dict) else None
+            moved = kind.get("move_path") if isinstance(kind, dict) else None
+            if found is None or not isinstance(path, str) or not isinstance(kind, dict):
+                found = None
+                break
+            found.append(path)
+            if moved is not None:
+                if not isinstance(moved, str):
+                    found = None
+                    break
+                found.append(moved)
+        with self._state_lock:
+            if len(self._changes) >= REMEMBERED_PROMPTS and item_id not in self._changes:
+                self._changes.pop(next(iter(self._changes)))
+            self._changes[item_id] = None if found is None else tuple(found)
+
+    def _file_change_decision(self, params: object) -> str:
+        """``accept`` only for an item of this thread whose locations were announced and each passes the session
+        policy (``paths``, kind ``edit``) as an absolute path without ``..``; ``decline`` for everything else."""
+        if not isinstance(params, dict) or self.paths is None:
+            return DECLINE
+        item_id = params.get("itemId")
+        with self._state_lock:
+            thread_id = self._thread_id
+            found = self._changes.pop(item_id, None) if isinstance(item_id, str) else None
+        if thread_id is None or params.get("threadId") != thread_id or not found:
+            return DECLINE
+        for path in found:
+            if "\x00" in path or not os.path.isabs(path) or ".." in path.split("/"):
+                return DECLINE
+            try:
+                allowed = self.paths("edit", path)
+            except Exception:  # a check that cannot decide refuses
+                allowed = False
+            if allowed is not True:
+                return DECLINE
+        return ACCEPT
 
     @staticmethod
     def _matches(params: object, active: _ActiveTurn) -> bool:

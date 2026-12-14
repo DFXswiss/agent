@@ -8,6 +8,7 @@
 // failure with reload and the empty state as the course shows them. Read when shown (or with the page that shows it,
 // `hours`), when the range changes and every `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
 // chart stands alone with the range switch of its own.
+import '../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCompact, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';

@@ -50,6 +50,18 @@ export interface FeatureHandle {
 /** The `handle` of every route of work management. */
 export const WORK_ROUTE: FeatureHandle = { feature: WORK_MANAGEMENT };
 
+/** The task handling (ADR-1012, `core/tasks/handling.ts`): the second feature, gated the same way. */
+export const TASK_HANDLING = 'task_handling';
+
+/** Whether this hub has the task handling switched on. */
+export const taskHandlingOn = (state: StoreState): boolean => featureOn(state.config.config, TASK_HANDLING);
+
+/** `hidden` of a navigation entry of the task handling: hidden while the hub has it switched off. */
+export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(state);
+
+/** The `handle` of every route of the task handling. */
+export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
+
 /** The central repository overview (ADR-1035): its pages and navigation entry exist only where the hub has it on. */
 export const REPO_OVERVIEW = 'repo_overview';
 
@@ -58,6 +70,18 @@ export const repoOverviewOff = (state: StoreState): boolean => !featureOn(state.
 
 /** The `handle` of every route of the repository overview. */
 export const REPO_ROUTE: FeatureHandle = { feature: REPO_OVERVIEW };
+
+/** The cost monitoring of an organization (ADR-1010): its routes `/o/:org/costs…` and the navigation entry "Costs". */
+export const COST_MONITORING = 'cost_monitoring';
+
+/** Whether this hub has the cost monitoring switched on. */
+export const costMonitoringOn = (state: StoreState): boolean => featureOn(state.config.config, COST_MONITORING);
+
+/** `hidden` of the navigation entry "Costs": hidden while the hub has the cost monitoring switched off. */
+export const costMonitoringOff = (state: StoreState): boolean => !costMonitoringOn(state);
+
+/** The `handle` of every route of the cost monitoring. */
+export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {

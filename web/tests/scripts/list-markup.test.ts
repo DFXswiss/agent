@@ -192,6 +192,21 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
   },
+  // how a task is handled (ADR-1012)
+  'src/ui/composer/HandlingChoice.tsx': {
+    count: 1,
+    reason: 'the three ways a task is handled (to-do, one session, orchestrator session: a closed list)',
+  },
+  'src/ui/screens/tasks/HandlingFilter.tsx': {
+    count: 1,
+    reason: 'native <option>s of the three ways a task is handled',
+  },
+  'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
+    count: 2,
+    reason:
+      "the three model fields of the organization's setting and the native <option>s of the models of the catalog " +
+      '(the hub lists at most 256, ADR-641)',
+  },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:
@@ -474,6 +489,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/task-tabs/operations/OperationsTab.tsx': {
     count: 1,
     reason: 'transitions of one operation (at most 100, hub operations/read.py)',
+  },
+  // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
+  'src/ui/screens/costs/parts.tsx': {
+    count: 1,
+    reason: 'the cost types of one kind (a closed list: at most six computed, two real)',
   },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,

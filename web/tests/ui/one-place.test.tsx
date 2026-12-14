@@ -6,7 +6,7 @@
 //   one page and every such page has its route;
 // - every view below is rendered by its one module only (`VIEWS`); a view component rendered by several modules is
 //   named with the reason in `SHARED` (the same place at another scope, or a building block that shows nothing of its
-//   own) – a new second rendering fails here until it is removed or named;
+//   own), or as a kept overlap in `KEPT` – a new second rendering fails here until it is removed or named;
 // - a link to the one place of a view comes only from the places listed in `LINKS` (literal paths, the paths of the
 //   link helpers and the settings pages named through `pagePath`).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -58,6 +58,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-1012: how a task is handled, its one line and change on the tab "Details"
+  TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
@@ -151,6 +153,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   },
   Chart: {
     modules: [
+      // the course of the cost monitoring (ADR-1010)
+      'src/ui/screens/costs/parts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
@@ -162,6 +166,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
+  ResponsiveTable: { modules: [], reason: 'the bounded table of a landing page that never scrolls sideways (ADR-796)' },
   ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
@@ -175,6 +180,26 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       "the select of the organization's models (ADR-641 section 7): choosing the model of a new task, and the " +
       "owner's change of it on the tab Details - the same field of one value",
+  },
+  // ADR-1012: the three options of how a task is handled (`composer/HandlingChoice.tsx`)
+  HandlingChoice: {
+    modules: [
+      'src/ui/composer/Composer.tsx',
+      'src/ui/screens/tasks/CaptureForm.tsx',
+      'src/ui/task-tabs/details/TaskHandling.tsx',
+      'src/ui/screens/task-handling/TaskHandlingScreen.tsx',
+    ],
+    reason:
+      "one field 'how a task is handled' (ADR-1012): chosen for a new task in the composer and the capture form, " +
+      "changed on the tab Details, and preselected for the organization's new tasks on the settings page " +
+      '"Task handling" - the same field of one value',
+  },
+  // ADR-1012: the overview's filter of the handling (`screens/tasks/HandlingFilter.tsx`)
+  HandlingSelect: {
+    modules: ['src/ui/screens/tasks/HandlingFilter.tsx', 'src/ui/screens/tasks/TableView.tsx'],
+    reason:
+      'one filter of the handling of the task overview: in "More filters" or in the header of the column ' +
+      '"Handling", never both at once',
   },
   // the load score of a device (ADR-819 section 10, E-71): one figure, one component
   LoadFigure: {
@@ -266,8 +291,10 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   },
 };
 
-/** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names. */
-const VIEW_NAME = /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab)$/;
+/** The names of view components the generic scan looks at: overviews, lists, figures and forms by their names, and the
+ *  fields of how a task is handled (ADR-1012). */
+const VIEW_NAME =
+  /(View|List|Table|Overview|Chart|Card|Section|Group|Board|Timeline|Manager|Usage|Tab|Handling|HandlingChoice|HandlingSelect)$/;
 
 /** The one places a link may lead to from elsewhere, and the modules that may link there. */
 const LINKS: Readonly<Record<string, readonly string[]>> = {
@@ -287,6 +314,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the way back of its sub-pages while the subscriptions are read
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the cost monitoring: subscription quotas are shares of a flat fee, not costs (ADR-1010 section 2)
+    'src/ui/screens/costs/CostsScreen.tsx',
   ],
   // the full list of the people of "Who used how much" (ADR-796): from its landing page and from the people above the
   // bars of a workspace (ADR-896 section 8)
@@ -317,14 +346,21 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
-  '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  '/o/:org/billing': [
+    'src/ui/shell/header/billing.tsx',
+    'src/ui/subscriptions/UsageOverview.tsx',
+    // the cost monitoring links an admin to the market prices of the span in the section "Credit and usage", their one
+    // place with its sources (ADR-1010, ADR-477 section 7)
+    'src/ui/screens/costs/parts.tsx',
+  ],
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   '?tab=charges': ['src/ui/task-tabs/details/DetailsTab.tsx'],
-  '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
+  '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
 };
@@ -359,6 +395,15 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
+  '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },
+  '/o/:org/costs/people/:user': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPersonScreen.tsx' },
+  '/o/:org/costs/tasks': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsTasksScreen.tsx' },
+  '/o/:org/costs/models': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsModelsScreen.tsx' },
+  '/o/:org/costs/people/:user/models': {
+    landing: '/o/:org/costs',
+    module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
   },
   '/platform/fleet/all': {
     landing: '/platform/fleet',
@@ -558,7 +603,11 @@ describe('every view in one place', () => {
       ),
     );
     const several = [...exported].filter((name) => VIEW_NAME.test(name) && exportedRenderers(name).length > 1).sort();
-    expect(several).toEqual(Object.keys(SHARED).sort());
+    // a kept overlap of several modules is named in `KEPT` (checked at its places above)
+    const kept = Object.entries(KEPT)
+      .filter(([name, entry]) => VIEW_NAME.test(name) && entry.modules.length > 1)
+      .map(([name]) => name);
+    expect(several).toEqual([...Object.keys(SHARED), ...kept].sort());
     for (const [name, shared] of Object.entries(SHARED))
       if (shared.modules.length > 0) expect(renderers(name), name).toEqual([...shared.modules].sort());
   });

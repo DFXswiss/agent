@@ -172,6 +172,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per session, VM, resource and price: the capacity it reserved (ADR-477 section 7)",
         ),
+        "cost_hour": (
+            "record",
+            "the computed costs per UTC hour, session, type, model and price (ADR-1010 section 4): an update only"
+            " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
+            " (org_id, hour) and a span of at most 92 days",
+        ),
         "user_settings": ("latest", "one row per user"),
         "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
         "push_subscription": (
@@ -203,6 +209,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_session": ("entity", "the signed-in browsers of a user, removed at sign-out"),
         "agent": ("entity", "the paired agents of a user, removed when revoked"),
         "agent_profile": ("entity", "the rights profiles of an org"),
+        "org_task_handling": ("entity", "at most one per org: its role models and preselected handling (ADR-1012)"),
         "device": ("entity", "one per device"),
         "device_enrollment": ("entity", "one per device enrollment"),
         "device_request": ("entity", "the requests to a user's devices"),
@@ -234,6 +241,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "resolution": ("entity", "one per resolution of an organization, at most 100 (ADR-906 section 1)"),
         "topic_workflow": ("entity", "one per topic that was given a workflow (ADR-906 section 1)"),
+        "issue_type": ("entity", "one per own issue type of an organization, at most 100 (ADR-906 section 2)"),
+        "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
+        "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
+        "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),

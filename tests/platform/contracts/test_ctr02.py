@@ -85,11 +85,11 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
-    # context checkpoints: contracts/changes/KOR-33.md
+    # context checkpoints: contracts/changes/KOR-33.md; trees and unsaved: contracts/changes/CONTEXT-NO-WORKSPACE.md
     ("POST", "/v1/sessions/{id}/context/export"): (
-        "workspace_max_bytes transcript_max_bytes",
+        "workspace_max_bytes transcript_max_bytes trees",
         "v agent_kind agent_version claude_session_id session_id task_id cwd created_at transcript_files workspace"
-        " workspace_files workspace_bytes",
+        " workspace_files workspace_bytes workspace_omitted unsaved",
     ),
     ("POST", "/v1/contexts/{id}/stage"): ("", "files bytes"),
     ("POST", "/v1/sessions/{id}/pings"): ("ping_id kind level ref", ""),
@@ -736,6 +736,8 @@ def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Co
 # ---------------------------------------------------------------------------------------------- operations (03 9)
 # 03-api.md section 9: type -> params | result fields | dedupe fields (as normalised by 04-crypto.md section 4.10 and
 # agent_hub.crypto.dedupe) | window in seconds.
+HOST_PAGE = "ok error url title snapshot truncated value image"
+"""The result of every `host.browser.*` (ADR-904 stage S4b): the page after the action."""
 SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
@@ -952,6 +954,19 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-904 stage S4b: AppleScript (the result of host.exec) and the owner's Chrome (the page after the action)
+    "host.applescript": (
+        "script timeout_seconds wait_seconds",
+        "exit_code stdout stderr stdout_bytes stderr_bytes truncated timed_out duration_ms",
+        "",
+        None,
+    ),
+    "host.browser.navigate": ("url wait_until snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.snapshot": ("wait_seconds", HOST_PAGE, "", None),
+    "host.browser.click": ("target snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.type": ("target text clear submit snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.evaluate": ("expression snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.screenshot": ("full_page snapshot wait_seconds", HOST_PAGE, "", None),
     # ADR-904 stage S2b: the owner's Telegram account from the vault, no dedupe (telegram.send: an idempotency key)
     "telegram.find": ("item chat query before_id limit", "chat chats messages truncated", "", None),
     "telegram.send": ("item chat text reply_to", "chat message_id date", "", None),

@@ -850,6 +850,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.costs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.person",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
@@ -1290,11 +1298,23 @@
       "group": "task"
     },
     {
+      "action": "org.task_handling",
+      "group": "org"
+    },
+    {
+      "action": "task.handling",
+      "group": "task"
+    },
+    {
       "action": "read.org.quotas",
       "group": "read"
     },
     {
       "action": "read.org.models",
+      "group": "read"
+    },
+    {
+      "action": "read.org.task_handling",
       "group": "read"
     },
     {
@@ -1647,6 +1667,38 @@
     },
     {
       "action": "read.task.transitions",
+      "group": "read"
+    },
+    {
+      "action": "issue_type.put",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.archive",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.types",
+      "group": "settings"
+    },
+    {
+      "action": "topic.keys_start",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.issue_types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.key",
       "group": "read"
     }
   ]

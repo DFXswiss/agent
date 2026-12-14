@@ -18,6 +18,7 @@
 // one of the chart above it (`ChartProps.axis`), and it takes the focus: the arrow keys, Page Up and Page Down (a day),
 // Home and End choose a bar on the time axis (`shownBars`), whose tooltip shows and is read out
 // (a live region); a click that focuses it leaves the cursor to the mouse.
+import '../../core/i18n/lazy/monitoring';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
@@ -282,7 +283,7 @@ export default function UPlotChart(props: ChartProps) {
   // the bar chosen with the keyboard (a bar chart, `bars`); null while none is
   const chosen = useRef<number | null>(null);
   // the colours of the page's theme (`colors.ts`); a new look builds the chart again
-  const colors = useChartColors();
+  const colors = useChartColors(props.palette);
   // the focus comes from a click (not from the keyboard)
   const pointer = useRef(false);
   useLayoutEffect(() => {
