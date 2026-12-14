@@ -721,8 +721,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "you read; make a task a monitor with `task mode on --task <task_id> --mode monitor`."
     ),
     ("hub_refused", "monitor_off"): (
-        "The task's mode `monitor` is off, so its monitor takes no change: switch the mode on again with `task mode on "
-        "--task <task_id> --mode monitor`, or leave it off."
+        "The task's monitor is off, so it takes no change: either the mode `monitor` is off - switch it on again with "
+        "`task mode on --task <task_id> --mode monitor` - or the task is closed - reopen the task first."
     ),
     ("hub_refused", "paused_only"): (
         "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "

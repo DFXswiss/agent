@@ -504,7 +504,7 @@ The page "Monitors" opens with the hub's figures and the newest ten rows; its fu
 - `hub.monitor (task_id PK, org_id, wg_id, state running|degraded|stale|paused, reason, interval_s, wakes_per_hour,
   daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, last_reported_at, last_hit_at,
   last_error_code, paused_by, cap_since, cost_day, cost_base_micro_usd, state_at, created_at, updated_at)`; `off` is
-  the API's word for a record whose mode is off.
+  the API's word for a record whose mode is off or whose task is closed (closing the task ends the monitor).
 - `hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)`.
   Every version is kept.
 - `hub.monitor_run (id, task_id, session_id, device_id, check_version, state ordered|ok|error|timeout, error_code,
