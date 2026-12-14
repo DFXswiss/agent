@@ -408,10 +408,10 @@ subscriptions of the operator, records measured by the central executor, and end
        The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
        says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
        Each item of `held` also names its subscriptions by their keys, in the order of the list.
-       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8),
-       unless the measuring device stored a need of its own.
        So
        the line reaches 100 % (or the value of the subscriptions that recover) and never ends lower unexplained.
+       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8),
+       unless the measuring device stored a need of its own.
        Not
        chosen: keeping them at 0 % in the line – that is the value the list will show if nobody acts, but it hides
        which subscriptions hold the line down and makes "when 100 % again" never come.
