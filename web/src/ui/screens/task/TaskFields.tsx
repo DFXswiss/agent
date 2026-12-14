@@ -38,6 +38,7 @@ import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
+import { KeyedText, useKeyScope } from '../../work/KeyText';
 import { valueError } from '../tasks/fieldkit';
 import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
@@ -107,6 +108,7 @@ export function TaskFields({
   const assignee = taskAssignee(row);
   const topic = taskTopic(row);
   const none = t('tickets.panel.none');
+  const keys = useKeyScope();
   const run = async (kind: 'status' | 'edit', action: () => Promise<unknown>) => {
     setBusy(true);
     setCode(null);
@@ -225,7 +227,14 @@ export function TaskFields({
           <div className="flex flex-col sm:col-span-2">
             <dt className="text-xs text-gray-600">{t('tickets.field.description')}</dt>
             <dd className="whitespace-pre-wrap break-words" data-testid="task.fields.description">
-              {meta.description || none}
+              {/* work management on: a key in the description is a link to its task (ADR-906 section 2; WM-06) */}
+              {meta.description === '' ? (
+                none
+              ) : keys === null ? (
+                meta.description
+              ) : (
+                <KeyedText text={meta.description} scope={keys} />
+              )}
             </dd>
           </div>
         </dl>

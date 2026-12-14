@@ -612,6 +612,40 @@ def test_a_ci_vm_is_admitted_as_kind_ci_and_metered_for_the_owner(world: World, 
     assert any(job.state == "killed" for job in world.helper.jobs.values())
 
 
+def test_calls_of_one_key_wait_for_each_other_and_release_the_key_after_the_last(world: World) -> None:
+    """`Area._locked`: a second call of a key waits while the first holds it; the key stays reserved until the last
+    call of it ended, and is released then."""
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        order: list[str] = []
+        first_in = asyncio.Event()
+        release = asyncio.Event()
+
+        async def first() -> Mapping[str, Any]:
+            order.append("first in")
+            first_in.set()
+            await release.wait()
+            order.append("first out")
+            return {"check_id": "first"}
+
+        async def second() -> Mapping[str, Any]:
+            order.append("second in")
+            return {"check_id": "second"}
+
+        one = asyncio.create_task(area._locked("k", first))
+        await first_in.wait()
+        two = asyncio.create_task(area._locked("k", second))
+        await asyncio.sleep(0)
+        assert area._keys["k"][1] == 2  # both hold the reservation, the second waits for the lock
+        release.set()
+        assert await one == {"check_id": "first"}  # it left while the second still held the reservation
+        assert await two == {"check_id": "second"}
+        assert "k" not in area._keys
+        assert order == ["first in", "first out", "second in"]
+
+    _run(world, body)
+
+
 def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool: Path) -> None:
     world.scripts[PASSING] = (b"", "exited", 0)
 

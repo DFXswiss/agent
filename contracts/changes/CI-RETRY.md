@@ -30,10 +30,19 @@ device's desired state").
   The controller audits and counts an `error` end at once, but the retry decision of a light check waits until the
   answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule", at most 300 s
   (`UNJUDGED_KEEP_S`), then it is judged as without a schedule.
-  A person's new command that names such a check runs it again under its next key; a newer head, a closed pull
-  request or a pause on a draft drops the waiting decision and cancels nothing.
+  A person's new command that names such a check runs it again under its next key.
+  A newer head or a closed pull request drops the waiting decision and cancels nothing; a newer head posts `error`
+  "superseded by a newer head" on the old head's statuses.
+  A draft without the label `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts
+  nothing.
   The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock time of the end), so a restarted
   controller judges it for the rest of its 300 s instead of starting the check afresh.
+  It follows the pull request for that also when it is a draft without the label `ci` now, but only for a decision of
+  the base's current definition, the only one it can restore; when the pull request has a newer head now, the old
+  head gets `error` "superseded by a newer head", and a closed one gets no further status.
+  A decision of the current head that can never be restored ends as an orphan of the ledger ends: under an earlier
+  definition of the base with `error` "superseded by a changed .agent/ci.json on the base", for a head refused now
+  with `error` "stopped: the head is no longer checked", each on the check's status and the aggregate.
   An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts").

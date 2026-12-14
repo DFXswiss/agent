@@ -472,9 +472,9 @@ class VmManager:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); a new VM has
         `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, a size of the table of the device's
         class, else `vm_start_failed` `vm_size_invalid`); None only for a session the hub does not list: the pool's
-        `VM_POOL_CPUS`. With `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
-        session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
-        failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
+        `VM_POOL_CPUS`. With `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says
+        what ties the session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a
+        start just failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
         (`vm.placement`) and counted (`placements`). A resume (`bond.vm_id`: the session has a VM already; it is not
         booked here, `prompts.resume` moves its row once the guest took it) is held on the chosen VM instead
         (`VmEnv.held`) until its guest runs it, so concurrent placements see its room taken (ADR-364 addendum 1).

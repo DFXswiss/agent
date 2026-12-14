@@ -149,6 +149,7 @@ end tracks them.
 
 - Where (web): `core/subscriptions/subscriptions.ts:110,114,891` `needStatus`, `asksOwner`, `ownerRequests`
   - What: status from `need`, "asks the owner", the decision list (its count in the tile is the hub's `subscription_requests` since #898; the need of an unreadable reading is the hub's, `store.need_of`)
+  - Moved by #1143: the figure "Action needed" of "My subscriptions" and its list "Waiting for your login or check" (with the full list `/subscriptions/all?waiting=1`) are the page's rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary` (`core/subscriptions/overview-view.ts` `waiting`); `asksOwner` decides them only for an older hub without that field.
   - Hub data: `need` (`hub/subscriptions/need.py`)
   - CLI twin: `cli/subscriptions.py:340`
   - Target: `need.status`, `need.asks_owner` per item

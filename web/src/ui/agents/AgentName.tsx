@@ -63,15 +63,19 @@ export function AgentName({
   ids,
   className,
   titled = false,
+  handle = true,
 }: {
   row: TaskRow;
   ids: AgentNameIds;
   className?: string;
   titled?: boolean;
+  /** Whether the handle is shown: not where the shared part that names the task shows the same `#<number>` before
+   *  its title (work management, ADR-906 section 2; the number is then shown once, rule E-70). */
+  handle?: boolean;
 }) {
   const label = useAgentLabel(row);
   const text = useLabelText();
-  const number = taskNumber(row);
+  const number = handle ? taskNumber(row) : null;
   return (
     <span className={`inline-flex flex-wrap items-baseline gap-x-1 ${className ?? ''}`} data-testid={ids.root}>
       <span

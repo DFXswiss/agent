@@ -9,6 +9,7 @@ import type { Responsible, ResponsibleTask } from '../../core/pulls/responsible'
 import { CopyButton } from '../calm/CopyButton';
 import { useI18n } from '../i18n';
 import { useDirectory } from '../screens/tasks/hooks';
+import { keyedWords, useStoredLabel } from '../work/TaskName';
 
 /** The person of a task: the directory's name, else the catalog word with the ID behind a copy control. */
 function Person({ org, task }: { readonly org: string; readonly task: ResponsibleTask }) {
@@ -47,7 +48,13 @@ function TaskLine({
   readonly lead: boolean;
 }) {
   const { t } = useI18n();
-  const label = `${task.number === null ? '' : `#${task.number} `}${task.title ?? t('pulls.task.untitled')}`;
+  const title = task.title ?? t('pulls.task.untitled');
+  // work management on: the task's key before its title where its topic has keys (ADR-906 section 2; WM-06)
+  const label = keyedWords(
+    useStoredLabel(task.taskId),
+    title,
+    `${task.number === null ? '' : `#${task.number} `}${title}`,
+  );
   const error = task.personError;
   return (
     <li
