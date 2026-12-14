@@ -373,8 +373,9 @@ MANDATORY = [
     " refuses every operation of an agent, task, subagent or bot that would add `ci`",
     "So an agent sets `ci` on a draft only after that comment",
     # ADR-1145: the platform dispatches the gate when it adds ci, and a second Review 1 of the same head is refused
-    "the platform dispatches the gate when it adds `ci` (ADR-1145), and after a person set `ci` by hand a person starts"
-    " the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).",
+    "the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI"
+    " controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever"
+    " set the label (ADR-1145).",
     "The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same"
     " kind for the same head with the same result (`review_duplicate`, ADR-1145).",
     "it sets `ci` right before the comment, so the gate finds the label (ADR-1145).",

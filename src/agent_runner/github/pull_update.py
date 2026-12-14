@@ -87,7 +87,7 @@ async def start_gate(ctx: OperationContext, client: GitHubClient, repo: str, num
     for its head (`GATE`, ADR-1145) - the gate itself checks the defect-free Review 1 comment of the current head among
     every comment of the pull request, so the label set after that comment starts the light checks without a second
     comment. A repository without the gate (`404`) gets nothing; any other refusal is logged and leaves the labels as
-    they are (a person starts the gate by hand)."""
+    they are (the CI controller starts the gate on a later poll, `agent_runner.ci.controller`, step 1b)."""
     base = pull.get("base")
     found = base.get("repo") if isinstance(base, dict) else None
     branch = found.get("default_branch") if isinstance(found, dict) else None

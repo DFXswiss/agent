@@ -729,11 +729,18 @@ def _decide(
         refused = _combination_refusal(connection, request, task)
     if refused is not None:
         return refused[0], refused[1], None
-    if request.dedupe is None:
-        return "accepted", None, None
-    slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
-    held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
-    return ("duplicate", None, held) if held is not None else ("accepted", None, None)
+    held = None
+    if request.dedupe is not None:
+        slot = dedupe.Slot(wg_id=task.wg_id, epoch=request.dedupe.epoch, tag=request.dedupe.tag)
+        held = dedupe.claim(connection, slot, UUID(request.operation_id), now + window(request.type), now)
+    if held is not None:
+        return "duplicate", None, held
+    # H3b: one live review of a kind per pull request and head, also against a registration close before (ADR-1145)
+    if not reviews.claim(
+        connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
+    ):
+        return "rejected", reviews.CODE, None
+    return "accepted", None, None
 
 
 def _child_placement(

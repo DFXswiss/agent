@@ -39,7 +39,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   these facts (`label_forbidden`), and it refuses such a type without them;
 - `review_once` (ADR-1145): for a type that can write a review comment (`github.review_once.HUB_TYPES`) that passed
   the local checks, the facts its pre-check read - whether the comment is a review, its kind, the pull request's head,
-  its number of defects and the reviews of the same kind the pull request's author already posted for that head -,
+  its number of defects and the reviews of the same kind the pull request's author already posted for that head -
+  with the pull request as its link tag (`review_field`),
   and for a `web.request` whether its body carries the review marker (`review_once.web_facts`), in plaintext, only
   towards a hub with `limits.api` 3 or more (`review_facts`, `review_once.hub_takes_facts`): the hub refuses on these
   facts (`review_duplicate`), and it refuses such a type without them.
@@ -286,7 +287,7 @@ async def build(
         facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
         if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
-        body.update(review_field(op.type, params, noted) if review_facts else {})
+        body.update(review_field(op.type, params, noted, workgroup_key=key, epoch=epoch) if review_facts else {})
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
         body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
@@ -294,13 +295,28 @@ async def build(
     return Built(body=body, size_exceeded=size_exceeded)
 
 
-def review_field(op_type: str, params: Mapping[str, Any], noted: Mapping[str, Any]) -> dict[str, Any]:
+def review_field(
+    op_type: str, params: Mapping[str, Any], noted: Mapping[str, Any], *, workgroup_key: bytes, epoch: int
+) -> dict[str, Any]:
     """`review_once` of a type that can write a review comment (module docstring): the facts of the pre-check data, for
-    a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type."""
+    a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type. A review comment
+    names its pull request as `pull`: the epoch and tag of `crypto.pr_link_tag` of repository and number under the
+    workgroup's current key, as a link of a pull request is named (`milestone_fields`), so the hub keeps one review of
+    a kind per pull request and head without reading either (`agent_hub.operations.reviews.claim`)."""
     found = review_once.web_facts(params).registration() if op_type == review_once.WEB else noted.get(review_once.DATA)
     if op_type not in review_once.HUB_TYPES or not isinstance(found, Mapping):
         return {}
-    return {review_once.DATA: review_once.registration(found)}
+    pull = None
+    repo, number = params.get("repo"), params.get("number")
+    if (
+        op_type == review_once.COMMENT
+        and found.get("review") is True
+        and isinstance(repo, str)
+        and isinstance(number, int)
+    ):
+        tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), repo, number)
+        pull = {"epoch": epoch, "tag": tag}
+    return {review_once.DATA: {**review_once.registration(found), "pull": pull}}
 
 
 async def person_request(

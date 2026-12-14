@@ -63,7 +63,16 @@ written anywhere and never leave the controller.
   controller applies the judged commands of an incomplete read, but forgets no handled command and ends no seeding
   with it (Review 1 of #900 at b4030829).
 
-Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. Every
+- `gate_started` (ADR-1145): `GET /repos/{repo}/actions/runs?head_sha=<sha>&event=workflow_dispatch` -> whether a run
+  of a dispatch exists for the head (the gate dispatched its light checks; Actions read);
+- `dispatch_gate` (ADR-1145): `POST /repos/{repo}/actions/workflows/ci-after-review-1.yml/dispatches` with `ref` (the
+  pull request's base branch) and `inputs.pr` -> `dispatched`, or `absent` when GitHub answers `404` (no such workflow;
+  Actions write).
+
+Permissions (manifest of `setup.py`): Pull requests write, Contents read, Commit statuses write, Checks write. The
+installation tokens are not narrowed, so `gate_started` and `dispatch_gate` work where the installation grants Actions
+(the approval gate of ADR-871, `github.approval_gate`, asks for Actions write); where it does not, GitHub refuses
+them, the controller logs it (`ci.github_failed call=gate`) and asks again on a later poll. Every
 failure is
 `GitHubUnavailable(<kind>)`. `GET` answers are kept in one response cache of the app (`cache`), so an unchanged answer
 is asked again with `If-None-Match` and its `304` is not counted; the answers of an installation's tokens are kept
@@ -150,6 +159,9 @@ def run_phase(state: str, description: str) -> tuple[str, str | None]:
 
 
 COMMENT_PAGES = 10
+GATE = "ci-after-review-1.yml"
+"""The gate of the light checks of GitHub Actions (ADR-902) the controller starts for a label `ci` that came after the
+Review 1 comment (`dispatch_gate`, ADR-1145)."""
 """At most 1000 comments of a pull request are read for its Review 1 comment."""
 ORDER_PAGE = 100
 """The newest comments of a repository `orders` reads per poll."""
@@ -770,6 +782,43 @@ class AppGitHub:
             return count
 
         found: int | None = await self._call(repository, read)
+        return found
+
+    async def gate_started(self, repository: Repository, sha: str) -> bool:
+        """Whether a run of a `workflow_dispatch` exists for the commit `sha` (module docstring, `gate_started`)."""
+
+        async def read(client: GitHubClient) -> bool:
+            answer = await client.request(
+                "GET",
+                f"/repos/{repository.repo}/actions/runs",
+                params={"head_sha": sha, "event": "workflow_dispatch", "per_page": 1},
+            )
+            count = answer.data.get("total_count") if isinstance(answer.data, dict) else None
+            if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+                raise GitHubError("invalid_response", status=answer.status)
+            return count > 0
+
+        found: bool = await self._call(repository, read)
+        return found
+
+    async def dispatch_gate(self, repository: Repository, number: int, ref: str) -> str:
+        """Start the gate `GATE` on `ref` for pull request `number`: `dispatched`, or `absent` when the repository has
+        no such workflow (`404`; module docstring, `dispatch_gate`)."""
+
+        async def post(client: GitHubClient) -> str:
+            try:
+                await client.request(
+                    "POST",
+                    f"/repos/{repository.repo}/actions/workflows/{GATE}/dispatches",
+                    body={"ref": ref, "inputs": {"pr": str(number)}},
+                )
+            except GitHubError as error:
+                if error.kind == "not_found":
+                    return "absent"
+                raise
+            return "dispatched"
+
+        found: str = await self._call(repository, post)
         return found
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int:

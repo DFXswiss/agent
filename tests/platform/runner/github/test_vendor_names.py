@@ -306,12 +306,13 @@ NO_TEXT = (
     re.compile(r"/repos/o/r/merge-upstream"),
     re.compile(r"/repos/o/r/actions/runs/1/[^/]+"),
     re.compile(r"/repos/o/r/actions/workflows/[^/]+/dispatches"),
+    re.compile(r"/repos/o/r/issues/1/labels/[^/]+"),
     re.compile(r"/app/installations/1/access_tokens"),
     re.compile(r"/app-manifests/1/conversions"),
 )
 """The write requests of `agent_runner` that carry no text: file content, refs, forks, the new run of a workflow (an
-empty body), the dispatch of the gate (a ref and the pull request's number, ADR-1145), App tokens and the App's
-manifest."""
+empty body), the dispatch of the gate (a ref and the pull request's number, ADR-1145), the removal of a label (no body,
+ADR-1145), App tokens and the App's manifest."""
 
 
 def _sample(path: str) -> str:

@@ -145,8 +145,8 @@ a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR 
 before a defect-free Review 1 of the current head; the platform refuses it from every agent, task, subagent and bot
 until then.
 On a draft an agent therefore sets `ci` only after that comment, and then the platform dispatches the gate of GitHub
-Actions for the head ([ADR-1145](1145-one-review-comment-per-head.md)); after a person set `ci` by hand a person starts
-it by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`); the CI controller polls and needs neither.
+Actions for the head ([ADR-1145](1145-one-review-comment-per-head.md)); after a person set `ci` on GitHub the platform's
+CI controller starts it once per pull request and head; the controller's own checks need neither.
 The platform's own defect-free Review 1 comment on a draft without `ci` gets the label right before the comment
 (ADR-1145).
 

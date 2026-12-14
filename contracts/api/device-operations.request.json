@@ -159,7 +159,7 @@
         },
         "review_once": {
           "type": "object",
-          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the pull request's current head; defects: the new review's number of defects; posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID and its defects (null: its block names none); null where a fact was not read. The hub refuses a review with review_duplicate when run, head, defects or posted is null, or a posted review has the same or an unknown number of defects, and refuses such a type without review_once with params_invalid (fail closed, with a code every runner knows)",
+          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the pull request's current head; defects: the new review's number of defects; posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID and its defects (null: its block names none); null where a fact was not read. pull: the pull request as its link tag (null for a comment that is no review and for web.request). The hub refuses a review with review_duplicate when run, head, defects, posted or pull is null, when another accepted operation that has not failed holds the same pull request, head, kind and defects, or a posted review has the same or an unknown number of defects, and refuses such a type without review_once with params_invalid (fail closed, with a code every runner knows)",
           "properties": {
             "review": {
               "type": "boolean"
@@ -237,6 +237,30 @@
                   "type": "null"
                 }
               ]
+            },
+            "pull": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "description": "the pull request of a review comment as a link of a pull request is named: crypto.pr_link_tag of repository and number under the workgroup key of epoch; the hub keeps one live review of a kind per pull request, head and number of defects under it (hub.review_claim) and reads neither repository nor number",
+                  "properties": {
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "tag": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    }
+                  },
+                  "required": [
+                    "epoch",
+                    "tag"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -244,7 +268,8 @@
             "run",
             "head",
             "defects",
-            "posted"
+            "posted",
+            "pull"
           ],
           "additionalProperties": false
         },

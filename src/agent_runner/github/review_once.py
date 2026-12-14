@@ -16,10 +16,16 @@ fact it cannot read it names as unknown (`None`), and the hub refuses (fail clos
   ID and its `defects`; `None` where nothing was read or a read failed.
 - `read_facts(client, repo, number, body, a38_review)` reads them: the pull request (`GET /repos/{r}/pulls/{n}`: its
   head and author), then its comments (at most `COMMENT_PAGES` pages).
-- `checked(request)`: the pre-check of `github.comment` - the comment gate (`text_gate.checked`), then the facts in the
-  pre-check data (`DATA`), read with the resolved identity; a comment that is no review record reads nothing.
-- `web_facts(params)`: the facts of a `web.request` - a request whose body carries the review marker is a review whose
-  other facts stay unknown, so the hub refuses it; nothing is read.
+- `checked(request)`: the pre-check of `github.comment` - the comment gate (`text_gate.checked`), then for a review
+  record the guard's parser (`unreadable`): a block the guard does not read, or one without a non-negative integer
+  `defects`, is a local rejection `params_invalid` with the guard's reason (never the hub's `review_duplicate`); then
+  the facts in the pre-check data (`DATA`), read with the resolved identity; a comment that is no review record reads
+  nothing. The registration adds the pull request as its link tag (`operations.register.review_field`), under which
+  the hub keeps one live review of a kind per pull request and head (`agent_hub.operations.reviews.claim`).
+- `web_facts(params)`: the facts of a `web.request` - a request whose decoded texts (`web_texts`: the body and its
+  percent and form decodings, JSON at any depth with JSON inside strings and GraphQL variables, as `label_names`
+  reads a label write, and the query string) carry the review marker in any case, or that do not decode to the end, is
+  a review whose other facts stay unknown, so the hub refuses it; nothing is read.
 - `message(facts, repo, number)`: the sentence of the refusal `review_duplicate`, naming the existing comment (the hub
   answers only the code; `operations.pipeline` adds it).
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
@@ -27,12 +33,14 @@ fact it cannot read it names as unknown (`None`), and the hub refuses (fail clos
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
-from agent_cli.a38_review import RUNS, parse_review_block
-from agent_runner.github import text_rules
+from agent_cli.a38_review import RUNS, ReviewError, parse_review_block
+from agent_runner.github import label_names, text_rules
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_ci import SHA
 
@@ -102,6 +110,26 @@ def block(body: object) -> dict[str, Any] | None:
         return parse_review_block(body)
     except (ValueError, RecursionError):
         return None
+
+
+REFUSED = "The A38 guard would not count this comment, so it was not posted: "
+"""The beginning of the refusal of a review comment whose block the guard does not read (`github.a38.REFUSED`)."""
+DEFECTS_REASON = "review defects must be an integer >= 0"
+"""The guard's reason for a review block without a number of defects (`a38_review.validate_declaration`)."""
+
+
+def unreadable(body: str) -> str | None:
+    """The guard's reason why it does not read the review block of `body` (`a38_review.parse_review_block`, then a
+    non-negative integer `defects`), None when it reads it: such a comment is refused locally with that reason in the
+    pre-check (`checked`), so the hub's `review_duplicate` stays for a repeat that parsed or for comments that did not
+    read."""
+    try:
+        data = parse_review_block(body)
+    except ReviewError as error:
+        return str(error)
+    except (ValueError, RecursionError):
+        return "JSON is invalid: nested too deep or a number too long"
+    return None if count(data.get("defects")) is not None else DEFECTS_REASON
 
 
 def run_of(data: Mapping[str, Any]) -> str:
@@ -177,6 +205,10 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     if text_rules.kind(body, a38_review=flagged) != text_rules.REVIEW:
         facts = NOT_A_REVIEW
     else:
+        reason = unreadable(body)
+        if reason is not None:
+            # the guard would not count it: a local rejection with the guard's reason, never `review_duplicate`
+            raise extensions.CheckFailed("params_invalid", pointers=["/params/body"], message=f"{REFUSED}{reason}.")
         try:
             async with ops.identity_client(request.context, request.operation, identity.current().data()) as client:
                 facts = await read_facts(
@@ -187,9 +219,44 @@ async def checked(request: PrecheckRequest) -> PrecheckResult:
     return extensions.PrecheckResult(dedupe=result.dedupe, data={**result.data, DATA: facts.registration()})
 
 
+def web_texts(body: str, query: str) -> list[str] | None:
+    """Every text a `web.request` may carry a comment in, decoded as `label_names` decodes a label write: the body and
+    every reading of its percent escapes (a form or a percent-encoded body), the keys and values of each reading as
+    form fields, each of them read as JSON with the texts at any depth, also of JSON inside JSON strings and GraphQL
+    variables (`label_names.graphql_texts`), and the same of the URL's query string. None when it cannot be read to
+    the end: escapes left after `label_names.DECODE_ROUNDS`, JSON nested too deep, with a key twice or inside
+    `label_names.JSON_ROUNDS` JSON texts."""
+    readings, escaped = label_names.readings(body)
+    if escaped:
+        return None
+    pieces = [*readings, *(text for reading in readings for pair in label_names.params(reading) for text in pair)]
+    found: list[str] = []
+    for piece in pieces:
+        try:
+            value: object = label_names.load(piece)
+        except json.JSONDecodeError:
+            value = piece  # no JSON: searched as the text it is
+        except (ValueError, RecursionError):
+            return None  # JSON that does not read to the end: a key twice, nested or an integer too long
+        if label_names.too_deep(value):
+            return None  # nested deeper than the texts are walked
+        texts = label_names.graphql_texts(value, "")
+        if texts is None:
+            return None
+        found.extend(texts)
+    query_texts = label_names.graphql_texts(None, query)
+    return None if query_texts is None else [*found, *query_texts]
+
+
 def web_facts(params: Mapping[str, Any]) -> Facts:
-    """The facts of a `web.request` (module docstring)."""
-    return Facts(review=True) if MARKER in str(params.get("body", "")) else NOT_A_REVIEW
+    """The facts of a `web.request` (module docstring): a request whose decoded texts (`web_texts`) carry the review
+    marker in any case, or whose texts cannot be read to the end, is a review whose other facts are unknown."""
+    url = params.get("url")
+    query = urlsplit(url).query if isinstance(url, str) else ""
+    texts = web_texts(str(params.get("body", "")), query)
+    if texts is None or any(MARKER.casefold() in text.casefold() for text in texts):
+        return Facts(review=True)
+    return NOT_A_REVIEW
 
 
 def registration(facts: Mapping[str, Any]) -> dict[str, Any]:

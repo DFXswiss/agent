@@ -4348,7 +4348,7 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,workspace_copy?:{object_id,memory_mib},label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,posted}}`
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,workspace_copy?:{object_id,memory_mib},label_ci?:{requested,present,review1},review_once?:{review,run,head,defects,posted,pull}}`
 → `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,handed_to?,executor_id?}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
@@ -4357,9 +4357,9 @@ now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can se
 sees the parameters, so it fails closed, with a code an older runner knows) and with `label_forbidden` when
 `requested` is not `false`, `present` is not `true` and `review1` is not `true`; H3b one review comment of a kind per
 head (ADR-1145): a type that can write a review comment (`github.comment`, `web.request`) is `rejected` with
-`params_invalid` when its registration names no `review_once` (`{review,run,head,defects,posted}`, read at GitHub,
+`params_invalid` when its registration names no `review_once` (`{review,run,head,defects,posted,pull}`, read at GitHub,
 sent only to a hub with `limits.api` 3) and with `review_duplicate` when it is a review whose `run`, `head`,
-`defects` or `posted` is `null`, or a posted review of the same kind and head has the same or an unknown `defects`; H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
+`defects`, `posted` or `pull` is `null`, or a posted review of the same kind and head has the same or an unknown `defects`, or (after H5) another accepted operation that has not failed holds the same pull request, head, kind and defects (`hub.review_claim`); H4 type-specific limits (subagents: depth, parallel, total; budget); H5 duplicate:
 `dedupe_slot` (`wg_id`,`epoch`,`tag`) held by an operation in `accepted|executing|succeeded` whose slot has not
 expired → `duplicate`; H6 accept: take the slot with `expires_at = now + window`.
 `local_check:"rejected"` is

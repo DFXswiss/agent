@@ -695,6 +695,9 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   then the comment; ADR-902).
   On GitHub, leaving draft
   starts no workflow run.
+- The gate of GitHub Actions (ADR-1145): for a pull request whose light checks may start and whose current head has the Review 1 comment the A38 guard counts, the controller starts `ci-after-review-1.yml` once per pull request and head (`ci.gate number=<n> sha=<head> outcome=dispatched`), also when a person set `ci` on GitHub after the comment.
+  It starts nothing when a run of a dispatch exists for the head already (`outcome=ran`: the comment event started the gate), and a repository without the gate logs `outcome=absent`.
+  The started heads are kept in the ledger (`gated`); a refused start logs `ci.github_failed call=gate` and is asked again on a later poll (the App's installation needs Actions).
 - A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
   `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
   rule for Ready is not held by it.

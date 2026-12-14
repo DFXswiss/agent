@@ -29,7 +29,10 @@ Instead the platform starts the gate itself:
   The hub lets `ci` through only once a defect-free Review 1 comment names the head (ADR-983), and a dispatched gate looks for that comment among every comment of the pull request with the same parser as on a comment event.
   A repository without the gate answers `404` and gets nothing; a refused dispatch is logged and leaves the labels as they are.
   The App asks for `actions: write` for such an update.
-- After a person set `ci` by hand on GitHub, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
+- After a person set `ci` on GitHub, the platform's CI controller starts the gate: it already polls the open pull requests, and for a pull request whose light checks may start (no draft, or a draft with `ci`) and whose current head has a Review 1 comment the A38 guard counts, it dispatches the gate once per pull request and head (kept in its ledger).
+  It dispatches nothing when a run of a dispatch exists for the head already, because then the comment event started the gate.
+  This also covers a Review 1 comment whose spaced JSON the gate's job condition skipped.
+  The installation tokens of the platform App are not narrowed; where the installation does not grant Actions, GitHub refuses the start and the controller logs it and asks again on a later poll.
 
 ### 2. The platform's own Review 1 comes after the label
 
@@ -51,7 +54,12 @@ Only the comments of the pull request's author count as held reviews, because on
 The hub never sees the parameters and does not read GitHub, so the runner's pre-check reads the facts and names them in plaintext in the registration (`review_once`: `review`, `run`, `head`, `defects`, `posted`), as ADR-983 does for the label.
 A fact the runner cannot read stays `null`, and the hub refuses (fail closed).
 A `github.comment` or `web.request` registered without `review_once` is refused with `params_invalid`, a code every runner knows.
-A `web.request` whose body carries the review marker is a review whose other facts are unknown, so it is refused.
+Two registrations close together both read no posted review, so the hub also keeps one live row of the new table `hub.review_claim` per workgroup, pull request, head, kind and number of defects, written in the registration's transaction when it accepts the operation (unique index `review_claim_live`).
+The registration names the pull request as the device names a link of one (`pull`: the link tag of repository and number under the workgroup key); the hub reads neither.
+A second operation for a held row is refused with `review_duplicate` while the first one is pending, executing or succeeded; when the first one fails or expires its row is released, never deleted.
+A review comment whose machine block the guard's parser does not read, or that names no non-negative integer of defects, is refused in the runner's pre-check with `params_invalid` and the guard's reason, never with `review_duplicate`.
+A `web.request` is decoded as the label facts of ADR-983 decode a request - percent and form encodings, JSON at any depth with JSON inside strings and GraphQL variables, the query string -; one that carries the review marker in any of them, or that does not decode to the end, is a review whose other facts are unknown, so it is refused.
+A comment whose post fails after the executor added `ci` takes the label back (`DELETE …/labels/ci`) and logs it.
 The platform has no operation that edits a comment.
 The runner names the existing comment in the message of the refusal; a guest without this change gets `params_invalid` with the same message.
 
@@ -59,5 +67,6 @@ The runner names the existing comment in the message of the refusal; a guest wit
 
 - The incident of #1105 is refused: the second Review 1 of `8379f042` with `defects` 0 next to the first one.
 - A runner older than this change, registering at a hub with this change, has every `github.comment` and `web.request` refused (`params_invalid`) until it is updated: fail closed.
+- The hub migration `20261214153012_review_claims` adds the table `hub.review_claim`; the previous hub code names none of it.
 - The pre-check of a review comment reads the pull request and up to ten pages of its comments.
 - A review comment whose machine block names no number of defects is refused as well; the guard would not count it either.

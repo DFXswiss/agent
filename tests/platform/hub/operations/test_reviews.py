@@ -15,7 +15,7 @@ from agent_hub.operations import reviews
 from agent_hub.operations.device_state import API
 from agent_runner.subagents.guest_features import REVIEW_CODES
 from tests.platform.hub.conftest import contracts_registry
-from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops
+from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops, tag
 
 HEAD = "8379f042" + "0" * 32
 """The head of the incident (its first eight digits; the rest stands for the full SHA)."""
@@ -25,6 +25,12 @@ FIRST = 7697300374
 REVIEW_TYPES = ("github.comment", "web.request")
 
 
+PULL = {"epoch": 1, "tag": tag("DFXswiss/agent#1105")}
+"""The pull request of the incident as the device names it (the link tag of repository and number)."""
+OTHER_PULL = {"epoch": 1, "tag": tag("DFXswiss/agent#1142")}
+KEEP: Any = object()
+
+
 def facts(
     run: str | None = "first",
     head: str | None = HEAD,
@@ -32,8 +38,10 @@ def facts(
     posted: list[dict[str, Any]] | None = None,
     *,
     review: bool = True,
+    pull: Any = KEEP,
 ) -> dict[str, Any]:
-    return {"review": review, "run": run, "head": head, "defects": defects, "posted": posted}
+    named = (PULL if review else None) if pull is KEEP else pull
+    return {"review": review, "run": run, "head": head, "defects": defects, "posted": posted, "pull": named}
 
 
 def held(defects: int | None = 0, comment_id: int = FIRST) -> dict[str, Any]:
@@ -95,6 +103,73 @@ def test_a_new_head_gets_its_own_review(ops: Ops) -> None:
     assert decide(ops, session, "github.comment", facts(head=NEWER, posted=[]))[1] == {"state": "accepted"}
 
 
+def claims(ops: Ops) -> list[tuple[Any, ...]]:
+    return [
+        tuple(row)
+        for row in ops.desk.rows(
+            "SELECT operation_id::text, run, defects, released_at IS NOT NULL FROM hub.review_claim"
+            " ORDER BY created_at, operation_id"
+        )
+    ]
+
+
+def test_two_registrations_from_the_same_empty_read_post_one_review(ops: Ops) -> None:
+    """The race of Review 1 of #1145: two registrations close together both read no posted review of the head; the
+    hub's claim (`hub.review_claim`, written in the registration's transaction) refuses the second."""
+    _task, session = ops.session()
+    first, answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert answer == {"state": "accepted"}
+    second, answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert answer == REFUSED
+    assert ops.operation(second)[:2] == ("rejected", "review_duplicate")
+    assert claims(ops) == [(first, "first", 0, False)]
+
+
+def test_another_result_kind_head_or_pull_request_claims_its_own_row(ops: Ops) -> None:
+    _task, session = ops.session()
+    for review_once in (
+        facts(posted=[]),
+        facts(defects=2, posted=[]),
+        facts(run="second", posted=[]),
+        facts(head=NEWER, posted=[]),
+        facts(posted=[], pull=OTHER_PULL),
+    ):
+        assert decide(ops, session, "github.comment", review_once)[1] == {"state": "accepted"}, review_once
+    assert len(claims(ops)) == 5
+
+
+@pytest.mark.parametrize("state", ["failed", "expired"])
+def test_a_review_that_failed_may_be_posted_again(ops: Ops, state: str) -> None:
+    """The claim is released (kept, never deleted) when its operation fails or expires."""
+    _task, session = ops.session()
+    first, _answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert decide(ops, session, "github.comment", facts(posted=[]))[1] == REFUSED
+    ops.finish(first, state)
+    again, answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert answer == {"state": "accepted"}
+    assert claims(ops) == [(first, "first", 0, True), (again, "first", 0, False)]
+
+
+def test_a_review_that_succeeded_keeps_its_claim(ops: Ops) -> None:
+    _task, session = ops.session()
+    first, _answer = decide(ops, session, "github.comment", facts(posted=[]))
+    ops.finish(first, "succeeded")
+    assert decide(ops, session, "github.comment", facts(posted=[]))[1] == REFUSED
+    assert claims(ops) == [(first, "first", 0, False)]
+
+
+def test_a_duplicate_of_the_dedupe_slot_claims_nothing(ops: Ops) -> None:
+    _task, session = ops.session()
+    _first, _answer = decide(ops, session, "github.comment", facts(posted=[]))
+    body = ops.request(session, "github.comment", review_once=facts(defects=1, posted=[]))
+    assert ops.register(body).json()["state"] == "accepted"
+    held_row = ops.request(session, "github.comment", dedupe="slot", review_once=facts(defects=4, posted=[]))
+    assert ops.register(held_row).json() == {"state": "accepted"}
+    twin = ops.request(session, "github.comment", dedupe="slot", review_once=facts(defects=5, posted=[]))
+    assert ops.register(twin).json()["state"] == "duplicate"
+    assert [row[2] for row in claims(ops)] == [0, 1, 4]
+
+
 @pytest.mark.parametrize(
     "review_once",
     [
@@ -105,7 +180,8 @@ def test_a_new_head_gets_its_own_review(ops: Ops) -> None:
         facts(head=None, posted=None),  # the pull request did not read
         facts(run=None, defects=None, posted=None),  # the comment's block did not read
         facts(defects=None, posted=[]),  # the comment names no number of defects
-        facts(review=True, run=None, head=None, defects=None, posted=None),  # a web request with the marker
+        facts(review=True, run=None, head=None, defects=None, posted=None, pull=None),  # a web request with the marker
+        facts(posted=[], pull=None),  # a review that does not name its pull request
     ],
 )
 def test_a_repetition_or_a_fact_that_was_not_read_is_rejected(ops: Ops, review_once: dict[str, Any]) -> None:
@@ -157,6 +233,9 @@ def test_the_facts_come_only_with_a_registration_that_passed_the_local_checks(op
         facts(posted=[{"comment_id": 0, "defects": 0}]),
         facts(posted=[{"comment_id": 1}]),
         {**facts(posted=[]), "review": "yes"},
+        {k: v for k, v in facts(posted=[]).items() if k != "pull"},
+        facts(posted=[], pull={**PULL, "repo": "DFXswiss/agent"}),
+        facts(posted=[], pull={"epoch": 0, "tag": PULL["tag"]}),
     ],
 )
 def test_facts_outside_the_contract_are_refused(ops: Ops, review_once: dict[str, Any]) -> None:

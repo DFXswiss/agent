@@ -32,15 +32,30 @@ row `operation.rejected` like every refusal (`refusal`):
 
 Facts are what a device reports (`agent_runner.github.review_once`, which reads them and refuses nothing itself, KONZEPT
 E-76 and E-78); the runner names the existing comment in the message of the refusal (`review_once.message`).
+
+**Two registrations** of the same review close together both read the pull request before either comment is posted,
+so their facts alike name no posted review. The hub therefore keeps one live row of `hub.review_claim` per workgroup,
+pull request (`pull`: the device's `crypto.pr_link_tag` of repository and number, as a link of a pull request is named;
+the hub reads neither), head, kind and number of defects, written in the registration's transaction when it accepts the
+operation (`claim`, after the dedupe slot): a second operation for that row is refused with `CODE` while the first one
+is pending, executing or succeeded. A review without `pull` cannot be told apart and is refused (`repeated`). When the
+operation fails or expires the row is released (`release`, from `agent_hub.outbox.handlers_operation`), never deleted
+(KONZEPT E-66), so the review can be posted again.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
+import psycopg
 from pydantic import Field, StringConstraints
 
-from agent_hub.auth.fields import Strict
+from agent_hub.auth.fields import B64u32, Strict
+
+Connection = psycopg.Connection[Any]
+Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
 
 CODE = "review_duplicate"
 OUTDATED_CODE = "params_invalid"
@@ -62,6 +77,14 @@ class PostedReview(Strict):
     defects: Count | None
 
 
+class PullTag(Strict):
+    """The pull request of a review comment as the device names a link of a pull request (`crypto.pr_link_tag` of
+    repository and number under the workgroup key of `epoch`): the hub never reads repository or number."""
+
+    epoch: Epoch
+    tag: B64u32
+
+
 class ReviewFacts(Strict):
     """`review_once` of a registration (module docstring)."""
 
@@ -70,14 +93,47 @@ class ReviewFacts(Strict):
     head: Sha | None
     defects: Count | None
     posted: Annotated[list[PostedReview], Field(max_length=POSTED_MAX)] | None
+    pull: PullTag | None
 
 
 def repeated(facts: ReviewFacts) -> bool:
     """A review whose repetition cannot be ruled out: a fact that was not read, or a posted review of the same kind and
     head with the same (or an unknown) number of defects."""
-    if facts.run is None or facts.head is None or facts.defects is None or facts.posted is None:
+    if facts.run is None or facts.head is None or facts.defects is None or facts.posted is None or facts.pull is None:
         return True
     return any(posted.defects is None or posted.defects == facts.defects for posted in facts.posted)
+
+
+def claim(
+    connection: Connection,
+    operation_type: str,
+    facts: ReviewFacts | None,
+    *,
+    wg_id: UUID,
+    operation: UUID,
+    now: datetime,
+) -> bool:
+    """Record the review of an operation the hub accepts (module docstring, "Two registrations"): one live row of
+    `hub.review_claim` per workgroup, pull request, head, kind and number of defects (the unique index
+    `review_claim_live`); False when another operation holds that row - one still pending, executing or succeeded -,
+    so this one is refused with `CODE`. Every other operation claims nothing (True)."""
+    if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
+        return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
+    row = connection.execute(
+        "INSERT INTO hub.review_claim (operation_id, wg_id, pull_epoch, pull_tag, head, run, defects, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, pull_tag, head, run, defects)"
+        " WHERE released_at IS NULL DO NOTHING RETURNING operation_id",
+        (operation, wg_id, facts.pull.epoch, facts.pull.tag, facts.head, facts.run, facts.defects, now),
+    ).fetchone()
+    return row is not None
+
+
+def release(connection: Connection, operation: UUID, now: datetime) -> None:
+    """The operation failed or expired: its review row stops holding (`released_at`, kept - the hub deletes nothing,
+    KONZEPT E-66), so the review can be posted again."""
+    connection.execute(
+        "UPDATE hub.review_claim SET released_at = %s WHERE operation_id = %s AND released_at IS NULL", (now, operation)
+    )
 
 
 def refusal(operation_type: str, facts: ReviewFacts | None) -> str | None:

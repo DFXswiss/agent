@@ -45,6 +45,10 @@
         "defects": 0
       }
     ],
+    "pull": {
+      "epoch": 2,
+      "tag": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
+    },
     "url": "https://example.com"
   }
 }

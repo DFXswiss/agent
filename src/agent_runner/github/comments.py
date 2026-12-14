@@ -11,7 +11,8 @@ A defect-free Review 1 comment the guard would count on a draft pull request tha
 the label first (`label_first`, ADR-1145): `POST /repos/{r}/issues/{n}/labels {labels: ["ci"]}`, then the comment. So
 the gate of the light checks (`.github/workflows/ci-after-review-1.yml`, ADR-902), which starts them for a draft only
 when it carries `ci` at the time of the comment, finds the label, and no second comment is ever needed. A refusal of
-the label fails the operation and posts nothing (the order would be wrong again)."""
+the label fails the operation and posts nothing (the order would be wrong again); a comment that fails after the label
+was added takes the label back (`label_back`)."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import time
 from typing import Any
 
 from agent_runner.github import a38, a38_models, a38_report, ops, review_once, text_rules, vendor_names
-from agent_runner.github.client import GitHubClient
+from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_names import has_ci
 from agent_runner.operations.extensions import OperationContext
 
@@ -39,19 +40,38 @@ async def label_first(client: GitHubClient, repo: str, number: int, checked: a38
     return True
 
 
+async def label_back(ctx: OperationContext, client: GitHubClient, repo: str, number: int) -> None:
+    """The comment was not posted after `label_first` added `ci`: the label is removed again (`DELETE
+    /repos/{r}/issues/{n}/labels/ci`), so no `ci` stays without its Review 1 (ADR-983); the outcome is logged, and a
+    refused removal leaves the comment's own failure as the operation's."""
+    try:
+        await client.request("DELETE", f"/repos/{repo}/issues/{number}/labels/{CI}")
+    except GitHubError as error:
+        outcome = f"refused:{error.kind}"
+    else:
+        outcome = "removed"
+    ctx.context.log.write(f"runner.github a38_review operation_id={ctx.operation.id} label_back={outcome}\n")
+
+
 async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number, body = str(ctx.params["repo"]), int(ctx.params["number"]), str(ctx.params["body"])
     found = text_rules.kind(body, a38_review=ctx.params.get("a38_review") is True)
     checked = await a38.check(ctx, client, repo, number, body) if found == text_rules.REVIEW else None
     if found == text_rules.REPORT:
         await a38_report.check(ctx, client, repo, number, body)
-    if checked is not None and await label_first(client, repo, number, checked, body):
+    labelled = checked is not None and await label_first(client, repo, number, checked, body)
+    if labelled:
         ctx.context.log.write(f"runner.github a38_review operation_id={ctx.operation.id} label=ci\n")
     post_began = time.monotonic()
     # the verified model texts of an A38 review record pass the client's name rule for this one request (KONZEPT E-80)
     permitted = frozenset(a38_models.permitted_of(ctx.data)) if found == text_rules.REVIEW else frozenset()
-    with vendor_names.permitting(permitted):
-        answer = await client.request("POST", f"/repos/{repo}/issues/{number}/comments", body={"body": body})
+    try:
+        with vendor_names.permitting(permitted):
+            answer = await client.request("POST", f"/repos/{repo}/issues/{number}/comments", body={"body": body})
+    except GitHubError:
+        if labelled:
+            await label_back(ctx, client, repo, number)
+        raise
     data = ops.obj(answer.data)
     result: dict[str, Any] = {
         "comment_id": ops.integer(data.get("id")),

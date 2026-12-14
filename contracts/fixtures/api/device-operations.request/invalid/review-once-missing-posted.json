@@ -38,6 +38,10 @@
     "review": true,
     "run": "first",
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "defects": 0
+    "defects": 0,
+    "pull": {
+      "epoch": 2,
+      "tag": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
+    }
   }
 }

@@ -736,7 +736,7 @@ A new head needs a new Review 1 comment before its next full run.
   Then only the light checks (format, lint, types, build, unit tests without
   services) start automatically, a draft only with the label `ci`.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
-  If the label comes after the comment, GitHub starts nothing by itself: the platform dispatches the gate when it adds `ci` (ADR-1145), and after a person set `ci` by hand a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
+  If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
   The CI controller polls, so
   for the checks of `.agent/ci.json` either order works.

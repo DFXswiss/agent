@@ -15,16 +15,18 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
 
 from agent_cli.a38_review import CommentCheck
+from agent_runner.crypto import context as crypto_context
 from agent_runner.github import a38, app, comments, pull_update, review_once, text_gate
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import register
-from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.subagents import guest_features
 
 from ..operations.kit import OKit
@@ -224,25 +226,143 @@ def test_an_identity_that_cannot_open_leaves_the_facts_unknown(store_dsn: str, m
     with_double(store_dsn, handle, body)
 
 
+MALFORMED = [
+    (review_body().replace('"defects":0', '"defects":0,"defects":1'), "JSON contains duplicate key: defects"),
+    (review_body().replace("}\n```", "\n```"), "JSON is invalid: "),
+    (review_body() + "\n<!-- /A38-REVIEW:v1 -->", "review markers missing or duplicated"),
+    (review_body(defects="x"), review_once.DEFECTS_REASON),
+    (review_body(defects=-1), review_once.DEFECTS_REASON),
+    (review_body(defects=None), review_once.DEFECTS_REASON),
+]
+
+
+@pytest.mark.parametrize(("body", "reason"), MALFORMED, ids=[str(index) for index in range(len(MALFORMED))])
+def test_a_review_the_guard_does_not_parse_is_refused_locally_with_the_guard_s_reason(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, body: str, reason: str
+) -> None:
+    """Review 1 of #1145: a malformed review is a local rejection (`params_invalid` with the guard's reason) in the
+    pre-check, never the hub's `review_duplicate`; nothing is read at GitHub for it."""
+    seen: list[str] = []
+
+    async def gate(_request: Any) -> Any:
+        return SimpleNamespace(dedupe={}, data={})
+
+    monkeypatch.setattr(text_gate, "checked", gate)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        answers = {"/user": {"id": AUTHOR, "login": "octo-user"}, f"/repos/{REPO}": {"full_name": REPO}}
+        found = answers.get(request.url.path)
+        return httpx.Response(200, json=found) if found is not None else httpx.Response(404, json={})
+
+    async def run(env: Any) -> None:
+        params = {"repo": REPO, "number": 1105, "body": body, "a38_review": True}
+        with pytest.raises(CheckFailed) as failed:
+            await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert failed.value.code == "params_invalid"
+        assert failed.value.pointers == ["/params/body"]
+        assert str(failed.value.message).startswith(review_once.REFUSED + reason)
+        assert not any("/pulls/" in path or "/comments" in path for path in seen)
+
+    with_double(store_dsn, handle, run)
+
+
+def test_the_guard_s_reasons_of_a_block() -> None:
+    assert review_once.unreadable(review_body()) is None
+    assert review_once.unreadable(review_body(defects=3)) is None
+    assert review_once.unreadable("no block") == "review markers missing or duplicated"
+    deep = review_body().replace('"lanes":', '"x":' + "[" * 20_000 + "]" * 20_000 + ',"lanes":')
+    assert str(review_once.unreadable(deep)).startswith("JSON is invalid")
+
+
 # --- the registration -------------------------------------------------------------------------------------------------
 
 
-def test_the_facts_of_a_web_request() -> None:
-    marked = {"url": "https://api.github.com/repos/o/r/issues/1/comments", "body": review_body()}
-    escaped = {"body": json.dumps({"body": review_body()}).replace("<", "\\u003c")}
-    assert review_once.web_facts(marked) == review_once.Facts(review=True)
-    assert review_once.web_facts(escaped) == review_once.Facts(review=True)
+def escaped_marker(text: str) -> str:
+    """`text` with every character of the review marker written as a JSON `\\u` escape."""
+    marker = "A38-REVIEW:v1"
+    return text.replace(marker, "".join(f"\\u{ord(char):04x}" for char in marker))
+
+
+GRAPHQL = 'mutation C($b: String!) { addComment(input: {subjectId: "I", body: $b}) { clientMutationId } }'
+WEB_REVIEWS = [
+    {"url": "https://api.github.com/repos/o/r/issues/1/comments", "body": review_body()},
+    {"body": json.dumps({"body": review_body()}).replace("<", "\\u003c")},
+    {"body": escaped_marker(json.dumps({"body": review_body()}))},  # the marker itself in `\u` escapes
+    {"body": "body=" + quote(review_body(), safe="")},  # a form body, percent-encoded
+    {"body": "body=" + quote(quote(review_body(), safe=""), safe="")},  # percent-encoded twice
+    {"body": quote(json.dumps({"body": review_body()}), safe="")},  # a percent-encoded JSON text
+    {"body": json.dumps({"query": GRAPHQL, "variables": escaped_marker(json.dumps({"b": review_body()}))})},
+    {"body": json.dumps([{"query": GRAPHQL, "variables": {"b": review_body()}}])},  # a GraphQL batch
+    {"url": "https://api.github.com/graphql?variables=" + quote(json.dumps({"b": review_body()}), safe=""), "body": ""},
+    {"body": review_body().lower()},  # the marker in another case
+]
+
+
+def quoted(text: str, rounds: int) -> str:
+    for _round in range(rounds):
+        text = quote(text, safe="")
+    return text
+
+
+UNDECODABLE = [
+    {"body": '{"body": "a", "body": "b"}'},  # a key twice: which one a server keeps is unknown
+    {"body": quoted(review_body(), 12)},  # escapes left after every round of decoding
+    {"body": "[" * 100 + "]" * 100},  # nested deeper than the decoding walks
+    {"url": "https://api.github.com/x?q=" + quoted("<x>", 12), "body": ""},
+]
+
+
+@pytest.mark.parametrize("params", WEB_REVIEWS, ids=[str(index) for index in range(len(WEB_REVIEWS))])
+def test_a_web_request_that_writes_a_review_in_any_encoding_is_named(params: dict[str, Any]) -> None:
+    """Review 1 of #1145: the marker is found in every decoding `label_names` reads - JSON with `\\u` escapes, nested
+    JSON texts and GraphQL variables, form fields and percent escapes, the query string - not by a substring search."""
+    assert review_once.web_facts(params) == review_once.Facts(review=True)
+
+
+def test_the_escaped_markers_escape_a_substring_search() -> None:
+    """The bodies of the bypass Review 1 of #1145 named: no plain marker in them, the decoding finds it."""
+    for params in (WEB_REVIEWS[2], WEB_REVIEWS[3], WEB_REVIEWS[4], WEB_REVIEWS[6]):
+        assert "A38-REVIEW:v1" not in str(params["body"])
+
+
+@pytest.mark.parametrize("params", UNDECODABLE, ids=[str(index) for index in range(len(UNDECODABLE))])
+def test_a_web_request_that_does_not_decode_is_a_review_with_unknown_facts(params: dict[str, Any]) -> None:
+    assert review_once.web_facts(params) == review_once.Facts(review=True)
+
+
+def test_other_web_requests_are_no_review() -> None:
     assert review_once.web_facts({"body": "hello"}) == review_once.NOT_A_REVIEW
     assert review_once.web_facts({}) == review_once.NOT_A_REVIEW
+    assert review_once.web_facts({"body": json.dumps({"body": "Looks good.", "n": [1, {"a": "b"}]})}) == (
+        review_once.NOT_A_REVIEW
+    )
+    assert review_once.web_facts({"url": 7, "body": "title=A%20bug"}) == review_once.NOT_A_REVIEW
+
+
+KEY = bytes(range(32))
 
 
 def test_the_registration_field() -> None:
+    """A review comment names its pull request as the link tag of repository and number under the workgroup key (the
+    hub keeps one live review of a kind per pull request and head under it, `hub.review_claim`)."""
     noted = {review_once.DATA: {**facts(), "extra": 1}}
-    assert register.review_field("github.comment", {}, noted) == {review_once.DATA: facts()}
-    assert register.review_field("github.comment", {}, {}) == {}
-    assert register.review_field("github.get_issue", {}, noted) == {}
-    web = register.review_field("web.request", {"body": review_body()}, {})
-    assert web == {review_once.DATA: {"review": True, "run": None, "head": None, "defects": None, "posted": None}}
+    params = {"repo": REPO, "number": 1105}
+    found = register.review_field("github.comment", params, noted, workgroup_key=KEY, epoch=4)
+    tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(KEY), REPO, 1105)
+    assert found == {review_once.DATA: {**facts(), "pull": {"epoch": 4, "tag": tag}}}
+    other = register.review_field("github.comment", {**params, "number": 1142}, noted, workgroup_key=KEY, epoch=4)
+    assert other[review_once.DATA]["pull"]["tag"] != tag
+    plain = {review_once.DATA: review_once.NOT_A_REVIEW.registration()}
+    assert register.review_field("github.comment", params, plain, workgroup_key=KEY, epoch=4) == {
+        review_once.DATA: {**review_once.NOT_A_REVIEW.registration(), "pull": None}
+    }
+    assert register.review_field("github.comment", params, {}, workgroup_key=KEY, epoch=4) == {}
+    assert register.review_field("github.get_issue", params, noted, workgroup_key=KEY, epoch=4) == {}
+    web = register.review_field("web.request", {"body": review_body()}, {}, workgroup_key=KEY, epoch=4)
+    assert web == {
+        review_once.DATA: {"review": True, "run": None, "head": None, "defects": None, "posted": None, "pull": None}
+    }
 
 
 def test_the_hub_takes_the_facts_only_from_limits_api_3() -> None:
@@ -262,7 +382,7 @@ def test_the_registration_names_the_facts_to_a_hub_that_takes_them(
         assert op.state == "succeeded", op.answer
         (registration,) = kit.hub.requests
         if sent:
-            assert registration[review_once.DATA] == review_once.NOT_A_REVIEW.registration()
+            assert registration[review_once.DATA] == {**review_once.NOT_A_REVIEW.registration(), "pull": None}
         else:
             assert review_once.DATA not in registration
 
@@ -387,6 +507,9 @@ class Hub:
         return self.write(path, body)
 
     def write(self, path: str, body: Any) -> httpx.Response:
+        if path == f"/repos/{REPO}/issues/1105/labels/ci":
+            self.labels = [name for name in self.labels if name != "ci"]
+            return httpx.Response(200, json=[{"name": name} for name in self.labels])
         if path == f"/repos/{REPO}/issues/1105/labels":
             self.labels += [name for name in body["labels"] if name not in self.labels]
             return httpx.Response(200, json=[{"name": name} for name in self.labels])
@@ -511,6 +634,50 @@ def test_a_comment_the_guard_would_not_count_gets_no_label(monkeypatch: pytest.M
         post(hub, comment_ctx([]))
     assert hub.writes == []
     assert hub.labels == []
+
+
+UNLABEL = ("DELETE", f"/repos/{REPO}/issues/1105/labels/ci", None)
+
+
+@pytest.mark.parametrize(("removal", "outcome"), [(None, "removed"), (403, "refused:forbidden")])
+def test_a_comment_that_fails_after_the_label_takes_the_label_back(
+    monkeypatch: pytest.MonkeyPatch, removal: int | None, outcome: str
+) -> None:
+    """Review 1 of #1145: the label was added, then GitHub refused the comment - `ci` must not stay without its Review 1
+    (ADR-983), so it is removed again (`DELETE …/labels/ci`) and logged; the comment's failure stays the operation's."""
+    hub = Hub()
+    hub.refuse[f"/repos/{REPO}/issues/1105/comments"] = 422
+    if removal is not None:
+        hub.refuse[UNLABEL[1]] = removal
+
+    async def check(*_args: Any) -> a38.Checked:
+        return checked()
+
+    monkeypatch.setattr(a38, "check", check)
+    log: list[str] = []
+    with pytest.raises(GitHubError):
+        post(hub, comment_ctx(log))
+    expected = [LABEL, UNLABEL] if removal is None else [LABEL]
+    assert hub.writes == expected
+    assert hub.labels == ([] if removal is None else ["ci"])
+    assert log == [
+        "runner.github a38_review operation_id=op label=ci\n",
+        f"runner.github a38_review operation_id=op label_back={outcome}\n",
+    ]
+
+
+def test_a_failed_comment_without_a_label_of_its_own_removes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub(labels=("ci",))  # a person's `ci`: not the executor's to take back
+    hub.refuse[f"/repos/{REPO}/issues/1105/comments"] = 422
+
+    async def check(*_args: Any) -> a38.Checked:
+        return checked()
+
+    monkeypatch.setattr(a38, "check", check)
+    with pytest.raises(GitHubError):
+        post(hub, comment_ctx([]))
+    assert hub.writes == []
+    assert hub.labels == ["ci"]
 
 
 def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
