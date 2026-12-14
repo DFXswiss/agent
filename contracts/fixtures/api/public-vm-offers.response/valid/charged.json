@@ -22,58 +22,16 @@
       "price_per_hour_usd": 0.144
     },
     {
-      "cores": 3,
-      "memory_gib": 6,
-      "disk_gib": 45,
-      "price_per_hour_usd": 0.216
-    },
-    {
       "cores": 4,
       "memory_gib": 8,
       "disk_gib": 60,
       "price_per_hour_usd": 0.288
     },
     {
-      "cores": 5,
-      "memory_gib": 10,
-      "disk_gib": 75,
-      "price_per_hour_usd": 0.36
-    },
-    {
-      "cores": 6,
-      "memory_gib": 12,
-      "disk_gib": 90,
-      "price_per_hour_usd": 0.432
-    },
-    {
-      "cores": 7,
-      "memory_gib": 14,
-      "disk_gib": 105,
-      "price_per_hour_usd": 0.504
-    },
-    {
       "cores": 8,
       "memory_gib": 16,
       "disk_gib": 120,
       "price_per_hour_usd": 0.576
-    },
-    {
-      "cores": 9,
-      "memory_gib": 18,
-      "disk_gib": 135,
-      "price_per_hour_usd": 0.648
-    },
-    {
-      "cores": 10,
-      "memory_gib": 20,
-      "disk_gib": 150,
-      "price_per_hour_usd": 0.72
-    },
-    {
-      "cores": 11,
-      "memory_gib": 22,
-      "disk_gib": 165,
-      "price_per_hour_usd": 0.792
     },
     {
       "cores": 12,
@@ -83,6 +41,8 @@
     }
   ],
   "estimate": {
+    "requested_packages": 12,
+    "rounded_up": false,
     "packages_per_agent": 12,
     "cores": 12,
     "memory_gib": 28,

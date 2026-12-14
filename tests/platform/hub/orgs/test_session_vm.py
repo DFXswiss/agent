@@ -11,8 +11,9 @@ from tests.platform.hub.orgs.support import OrgDraft, World, new_id
 
 INVALID = [
     (None, "cores_missing"),
-    (0, "cores_out_of_range"),
-    (13, "cores_out_of_range"),
+    (0, "cores_not_offered"),
+    (3, "cores_not_offered"),
+    (13, "cores_not_offered"),
     ("standard", "size_name"),
     ("large", "size_name"),
     ("xlarge", "size_name"),
@@ -27,7 +28,7 @@ def _size(world: World, wg: str) -> int:
     return int(world.rows("SELECT session_vm_cpus FROM hub.wg WHERE id = %s", wg)[0][0])
 
 
-@pytest.mark.parametrize("cpus", [1, 6, 12])
+@pytest.mark.parametrize("cpus", [1, 8, 12])
 def test_a_new_organization_names_the_size_of_its_default_workgroup(world: World, cpus: int) -> None:
     draft = world.org()
     response = draft.founder.browser.post("/v1/orgs", json={**draft.create_body(), "session_vm_cpus": cpus})

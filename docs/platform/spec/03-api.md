@@ -196,11 +196,12 @@ The hub is operated as exactly one process
   - Right: anon
   - Request → Response: `?agent_ram_gib=&agents=` (both or none) → `{vm_class:"M6",currency:"USD",per_package_hour_usd,vm_billing_granularity:"millisecond",charged,price_list_valid_from,mac_per_hour_usd,mac_minimum_hours,mac_minimum_charge_usd,offers,estimate?}` (`agent_hub.offers.routes`).
     `offers` are `[{cores,memory_gib,disk_gib,price_per_hour_usd}]`; `estimate` is `{packages_per_agent,cores,memory_gib,disk_gib,packages_total,cost_per_hour_usd,cost_per_day_usd,cost_per_month_usd,hours_per_month:730}`.
-    The twelve offers of class M6, the only class sold (owner decision of 2026-12-14): class M5 never appears.
+    The five offers of class M6, the only class sold (owner decision of 2026-12-14): the offered sizes 1, 2, 4, 8 and 12 cores (`sizes` of `contracts/vm/packages.json`); class M5 never appears.
     The offer of 12 cores gets all the VM memory of its device (owner decision of 2026-12-14): its `memory_gib` is the smallest `vm_memory_budget_mib` an online platform device of class M6 reports in its capacity (`hub.device.capacity`), null while none reports one; its price stays 12 packages and its disk 180 GiB.
     The figures are those of the price list in force when it names `per_package_hour` (`charged` true, `price_list_valid_from` its start), else those of the price list of 2026-12-14 (`12-billing.md` §2; `charged` false and `price_list_valid_from` null while billing is off).
     The Mac hour is `mac_packages` × `per_package_hour` and its minimum charge `mac_minimum_hours` × that hour, both derived; a VM is charged by its held milliseconds (`vm_billing_granularity`).
-    The estimate of the calculator, not a request, puts each agent in a VM of its own of `packages_per_agent` packages, the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), names that VM's cores, RAM and disk, and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h).
+    The estimate of the calculator, not a request, puts each agent in a VM of its own: `requested_packages` is the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), `packages_per_agent` the next offered size of at least N (`rounded_up` when larger).
+    It names that VM's cores, RAM and disk and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h).
     One parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.
     The hub computes every figure; the page shows them (rule E-58).
 - Endpoint: `POST /v1/invites/lookup`
@@ -5216,7 +5217,7 @@ Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pai
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);
 the orchestrator on platform hardware (ADR-082 §6): `orchestrator_unavailable` (409, `detail.reason` one of `not_main`, `analysis` (a session of an analysis task, ADR-097 §2), `not_private`, `not_platform`, `not_running`, `not_requested`, `exists` (`POST /v1/tasks` with `orchestrator: true` while the user has a hosted orchestrator, ADR-763));
 `forbidden` (403) with `detail.reason` `analysis` when the profile of an analysis task would be widened or cleared (ADR-097 §2).
-VM packages (`13-work-vm.md` §2): `vm_size_invalid` (400, `detail.reason` `cores_missing`, `cores_out_of_range` or `size_name` with the pointer of the field) for a request that creates a workgroup or changes its session VM without a number of packages from 1 to 12.
+VM packages (`13-work-vm.md` §2): `vm_size_invalid` (400, `detail.reason` `cores_missing`, `cores_not_offered` or `size_name` with the pointer of the field) for a request that creates a workgroup or changes its session VM without one of the offered sizes (`sizes` of `contracts/vm/packages.json`: 1, 2, 4, 8 or 12 cores); `cores_out_of_range` is the former code of an older hub.
 Client-only codes (never sent by the hub): `login_automation_failed`, `prf_missing`, `log_rollback`, `log_fork`, `platform_root_mismatch`, `pairing_mismatch`.
 All enumerations of this section are closed lists in `contracts/enums/` (`error-codes.json`, `operation-error-codes.json`, `session-failure-reasons.json`); every document and implementation references them.
 Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_not_allowed`,

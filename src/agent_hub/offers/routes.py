@@ -3,7 +3,8 @@
 Without sign-in the route answers what the public page shows; the hub computes every figure and the page computes
 none (rule E-58):
 
-- `offers`: the twelve sizes of the class sold, M6 (`agent_hub.vm_size.catalogue`), each with its cores, RAM, disk and
+- `offers`: the offered sizes of the class sold, M6 (`agent_hub.vm_size.catalogue`: 1, 2, 4, 8 and 12 cores, the
+  list `sizes` of `contracts/vm/packages.json`), each with its cores, RAM, disk and
   price per hour - its packages times the package price; class M5, the operator's own workspace devices, is never
   offered (owner decision of 2026-12-14). The largest size, 12 cores, gets all the VM memory of its device ("wer 12
   Kerne kauft bekommt allen RAM", owner decision of 2026-12-14): its RAM is the smallest VM memory budget an online
@@ -18,7 +19,8 @@ none (rule E-58):
   installed with the package; a test compares them);
 - `vm_billing_granularity`: a VM is charged by its held milliseconds (`agent_hub.billing.prices.runtime_charge`);
 - `estimate`, only with both query parameters `agent_ram_gib` (the RAM one agent needs, 1 to 24) and `agents` (1 to
-  `AGENTS_MAX`): each agent in a VM of its own of the fewest packages whose RAM holds it, that VM, the packages of all
+  `AGENTS_MAX`): each agent in a VM of its own of the smallest offered size whose RAM holds it (`requested_packages`
+  the packages its RAM needs, `rounded_up` when the offered size is larger), that VM, the packages of all
   and their cost per hour, day (24 h) and month (`HOURS_PER_MONTH` h) - a calculator, not a request; one parameter
   without the other, or a value outside its range, is `400 request_invalid` with the pointer of the parameter.
 """
@@ -118,10 +120,14 @@ def top_memory_mib(connection: Any, now: datetime, online_seconds: int) -> int |
 def estimate(terms_: Terms, agent_ram_gib: int, agents: int, top_mib: int | None = None) -> dict[str, Any]:
     """The cost of `agents` agents of `agent_ram_gib` GiB each, every one in a VM of its own (module docstring)."""
     per_gib = vm_size.CLASSES[vm_size.SOLD].memory_mib_per_core // 1024
-    per_agent = max(vm_size.MIN_CPUS, math.ceil(agent_ram_gib / per_gib))
+    requested = max(1, math.ceil(agent_ram_gib / per_gib))
+    # rounded up to the next offered size (`vm_size.SIZES`); the largest size holds every RAM the query admits
+    per_agent = vm_size.next_size(requested) or vm_size.MAX_CPUS
     total = per_agent * agents
     hourly = total * terms_.per_package_hour
     return {
+        "requested_packages": requested,
+        "rounded_up": per_agent != requested,
         "packages_per_agent": per_agent,
         "cores": per_agent,
         "memory_gib": memory_gib(per_agent, top_mib),

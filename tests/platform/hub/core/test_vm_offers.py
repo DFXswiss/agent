@@ -69,15 +69,16 @@ def test_twelve_cores_get_the_vm_memory_budget_of_the_m6_devices(hub: HubHarness
     _device(fleet, 8_192, vm_class="M5")  # an M5 device never counts
     _device(fleet, 4_096, online=False)  # an offline M6 device does not count
     body = _get(hub, agent_ram_gib="24", agents="2").json()
-    top = body["offers"][11]
+    top = body["offers"][-1]
     assert top == {"cores": 12, "memory_gib": 28, "disk_gib": 180, "price_per_hour_usd": 0.864}
-    assert [offer["memory_gib"] for offer in body["offers"][:11]] == [2 * cores for cores in range(1, 12)]
+    assert [offer["memory_gib"] for offer in body["offers"][:-1]] == [2, 4, 8, 16]
     estimate = body["estimate"]
     assert (estimate["packages_per_agent"], estimate["memory_gib"], estimate["packages_total"]) == (12, 28, 24)
     assert estimate["cost_per_hour_usd"] == pytest.approx(24 * 0.072)
 
 
-def test_the_offers_are_the_twelve_sizes_of_class_m6_only(hub: HubHarness) -> None:
+def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness) -> None:
+    """Owner decision of 2026-12-14: only 1, 2, 4, 8 and 12 cores are offered (`sizes` of the catalogue)."""
     response = _get(hub)
     assert response.status_code == 200, response.text
     body = response.json()
@@ -90,7 +91,7 @@ def test_the_offers_are_the_twelve_sizes_of_class_m6_only(hub: HubHarness) -> No
             "disk_gib": 15 * cores,
             "price_per_hour_usd": float(Decimal("0.072") * cores),
         }
-        for cores in range(1, 13)
+        for cores in (1, 2, 4, 8, 12)
     ]
     # class M5 never appears
     assert "M5" not in json.dumps(body)
@@ -121,21 +122,28 @@ def test_the_prices_are_those_of_the_list_of_2026_12_14() -> None:
 
 
 @pytest.mark.parametrize(
-    ("query", "per_agent", "total", "hourly"),
+    ("query", "expected"),
     [
-        (("1", "1"), 1, 1, 0.072),
-        (("2", "10"), 1, 10, 0.72),
-        (("3", "1"), 2, 2, 0.144),
-        (("6", "20"), 3, 60, 4.32),
-        (("24", "1000"), 12, 12000, 864.0),
+        (("1", "1"), (1, 1, 1, 0.072)),
+        (("2", "10"), (1, 1, 10, 0.72)),
+        (("3", "1"), (2, 2, 2, 0.144)),  # 3 GiB -> 2 cores
+        (("6", "20"), (3, 4, 80, 5.76)),  # 3 packages are no offered size: 4
+        (("10", "1"), (5, 8, 8, 0.576)),  # 10 GiB -> 8 cores
+        (("20", "1"), (10, 12, 12, 0.864)),  # 20 GiB -> 12 cores
+        (("24", "1000"), (12, 12, 12000, 864.0)),
     ],
 )
-def test_the_estimate_of_the_calculator(
-    hub: HubHarness, query: tuple[str, str], per_agent: int, total: int, hourly: float
+def test_the_estimate_rounds_up_to_the_next_offered_size(
+    hub: HubHarness, query: tuple[str, str], expected: tuple[int, int, int, float]
 ) -> None:
+    """Owner decision of 2026-12-14: the estimate puts each agent into the next offered size (1, 2, 4, 8 or 12 cores)
+    and says when that is more than its RAM needs. `expected`: requested packages, offered size, total, USD/hour."""
     memory, agents = query
+    requested, per_agent, total, hourly = expected
     estimate = _get(hub, agent_ram_gib=memory, agents=agents).json()["estimate"]
     assert estimate == {
+        "requested_packages": requested,
+        "rounded_up": per_agent != requested,
         "packages_per_agent": per_agent,
         "cores": per_agent,
         "memory_gib": 2 * per_agent if per_agent < 12 else None,  # 12: the device budget, none reported here
@@ -146,7 +154,7 @@ def test_the_estimate_of_the_calculator(
         "cost_per_month_usd": round(hourly * 730, 6),
         "hours_per_month": 730,
     }
-    assert 2 * per_agent >= int(memory) > 2 * (per_agent - 1)  # the smallest N with 2N GiB >= the agent's RAM
+    assert 2 * requested >= int(memory) > 2 * (requested - 1)  # the smallest N with 2N GiB >= the agent's RAM
 
 
 @pytest.mark.parametrize(
@@ -184,6 +192,6 @@ def test_charged_only_under_a_list_of_packages_in_force(hub: HubHarness) -> None
     _store(hub, 2, priced, since)
     body = _get(hub, agent_ram_gib="4", agents="2").json()
     assert (body["charged"], body["price_list_valid_from"]) == (True, format_time(since))
-    assert (body["per_package_hour_usd"], body["offers"][11]["price_per_hour_usd"]) == (0.1, 1.2)
+    assert (body["per_package_hour_usd"], body["offers"][-1]["price_per_hour_usd"]) == (0.1, 1.2)
     assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (1.0, 2, 2.0)
     assert (body["estimate"]["packages_total"], body["estimate"]["cost_per_hour_usd"]) == (4, 0.4)

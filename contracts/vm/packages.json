@@ -1,7 +1,12 @@
 {
-  "description": "The one catalogue of the VM packages (rule E-84, ADR-1085 D14) per device class: a Lima VM is N packages, N = cores_min to cores_max; cpus is the only size input, memory_mib is memory_mib_per_core x cpus and disk_gib disk_gib_per_core x cpus of the class of the device the VM runs on (hub.device.vm_class). The ratio of a class is this one configured value. M6 is the class sold to every organization (sold true); M5 devices are the operator's own workspace devices, never sold and never charged, only for the workgroups of the device's own organization and never on the public page. A class with interim true has a ratio set for the time being (owner decision of 2026-12-14: M5 runs with the ratio of M6 until its own is decided); the hub and the runner use it like any other. top_size_memory is the RAM of the largest size, cores_max: per_core (memory_mib_per_core x cores_max, like every other size) or device_budget (owner decision of 2026-12-14, \"wer 12 Kerne kauft bekommt allen RAM\": all the memory the device makes available to VMs, its reported vm_memory_budget_mib; the price stays cores_max packages and the disk disk_gib_per_core x cores_max). error_code and message are the code and the fixed first sentence of every refused size (D2); its RAM figures are those of the class sold, M6. No price: the price per package and hour of class M6 comes from the price list in force (D11).",
-  "cores_min": 1,
-  "cores_max": 12,
+  "description": "The one catalogue of the VM packages (rule E-84, ADR-1085 D14) per device class: a Lima VM is N packages of 1 CPU core, N one of sizes, the one configured list of what can be ordered on every path and for every class (owner decision of 2026-12-14: \"sowas wie 11 CPU oder 9 wird eh niemand kaufen, bitte das angebot auf die sinnvollen grössen reduzieren\"; the owner changes the offer here, in one place); cpus is the only size input, memory_mib is memory_mib_per_core x cpus and disk_gib disk_gib_per_core x cpus of the class of the device the VM runs on (hub.device.vm_class). The ratio of a class is this one configured value. M6 is the class sold to every organization (sold true); M5 devices are the operator's own workspace devices, never sold and never charged, only for the workgroups of the device's own organization and never on the public page. A class with interim true has a ratio set for the time being (owner decision of 2026-12-14: M5 runs with the ratio of M6 until its own is decided); the hub and the runner use it like any other. top_size_memory is the RAM of the largest size of sizes: per_core (memory_mib_per_core x cores, like every other size) or device_budget (owner decision of 2026-12-14, \"wer 12 Kerne kauft bekommt allen RAM\": all the memory the device makes available to VMs, its reported vm_memory_budget_mib; the price stays that many packages and the disk disk_gib_per_core x cores). error_code and message are the code and the fixed first sentence of every refused size (D2); its RAM figures are those of the class sold, M6. No price: the price per package and hour of class M6 comes from the price list in force (D11).",
+  "sizes": [
+    1,
+    2,
+    4,
+    8,
+    12
+  ],
   "classes": {
     "M6": {
       "memory_mib_per_core": 2048,
@@ -19,5 +24,5 @@
     }
   },
   "error_code": "vm_size_invalid",
-  "message": "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB up to 11 cores: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20 or 11/22 (cores/GiB), and 12 cores get all the VM memory of the device."
+  "message": "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 cores get all the VM memory of the device."
 }

@@ -11,14 +11,15 @@ from agent_hub import vm_size
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
 CATALOGUE = CONTRACTS / "vm" / "packages.json"
-KEYS = {"description", "cores_min", "cores_max", "classes", "error_code", "message"}
+KEYS = {"description", "sizes", "classes", "error_code", "message"}
 
 
-def test_the_catalogue_names_the_bounds_and_the_two_classes() -> None:
+def test_the_catalogue_names_the_offered_sizes_and_the_two_classes() -> None:
     document = load_json(CATALOGUE)
     assert set(document) == KEYS
     assert "$schema" not in document  # a data file, no schema (test_ctr02.test_data_files_are_not_schemas)
-    assert (document["cores_min"], document["cores_max"]) == (1, 12)
+    # owner decision of 2026-12-14: only the sizes that make sense, one list the owner changes in one place
+    assert document["sizes"] == [1, 2, 4, 8, 12]
     assert document["classes"] == {
         # owner decision of 2026-12-14: whoever buys 12 cores of M6 gets all the VM memory of the device
         "M6": {
@@ -37,16 +38,15 @@ def test_the_catalogue_names_the_bounds_and_the_two_classes() -> None:
             "top_size_memory": "per_core",
         },
     }
-    # only M6 is sold; the fixed sentence names its RAM (2 GiB per core up to 11, all the device's VM memory at 12)
+    # only M6 is sold; the fixed sentence names the five sizes with the RAM of M6 (all the device's VM memory at 12)
     assert [name for name, item in document["classes"].items() if item["sold"]] == [vm_size.SOLD]
-    assert "1/2, 2/4" in document["message"]
-    assert "11/22 (cores/GiB), and 12 cores get all the VM memory of the device." in document["message"]
-    assert "12/24" not in document["message"]
+    assert "1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 cores get all the VM memory of the device." in document["message"]
+    assert "3/6" not in document["message"]
 
 
 def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
     document = load_json(CATALOGUE)
-    assert (document["cores_min"], document["cores_max"]) == (vm_size.MIN_CPUS, vm_size.MAX_CPUS)
+    assert tuple(document["sizes"]) == vm_size.SIZES
     found = {
         name: (
             item["memory_mib_per_core"],
@@ -87,10 +87,7 @@ def test_ram_and_disk_follow_the_cores_per_class(vm_class: str, cpus: int, memor
 def test_the_contracts_take_exactly_the_catalogue(contracts: Contracts) -> None:
     document = load_json(CATALOGUE)
     common = contracts.schemas["common.json"]["$defs"]
-    assert (common["vm_cpus"]["minimum"], common["vm_cpus"]["maximum"]) == (
-        document["cores_min"],
-        document["cores_max"],
-    )
+    assert common["vm_cpus"]["enum"] == document["sizes"]
     assert common["vm_class"]["enum"] == list(document["classes"])
     codes = {row["code"] for row in load_json(CONTRACTS / "enums" / "error-codes.json")["codes"]}
     assert document["error_code"] in codes

@@ -138,7 +138,8 @@ CASES: list[tuple[str, object, bool]] = [
     ("vm_id", "vm-0a1b2c3d", True),
     ("vm_id", "vm-0A1B2C3D", False),
     # the twelve VM packages (13-work-vm.md section 2): 1 to 12 cores, no size name, no other value
-    *(("vm_cpus", cpus, True) for cpus in range(1, 13)),
+    *(("vm_cpus", cpus, True) for cpus in (1, 2, 4, 8, 12)),
+    *(("vm_cpus", cpus, False) for cpus in (3, 5, 6, 7, 9, 10, 11)),  # owner decision of 2026-12-14: not offered
     ("vm_cpus", 0, False),
     ("vm_cpus", 13, False),
     ("vm_cpus", "standard", False),

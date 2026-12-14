@@ -1,20 +1,22 @@
 """The VM packages of the hub (rule E-84, ADR-1085; 13-work-vm.md section 2).
 
-A Lima VM has `N` packages, `MIN_CPUS <= N <= MAX_CPUS`, so exactly twelve sizes exist per device class. The number of
-cores `N` is the only size input; RAM and disk follow from it and from the class of the device the VM runs on
-(`hub.device.vm_class`, owner decision of 2026-12-14):
+A Lima VM has `N` packages, `N` one of `SIZES` (1, 2, 4, 8 and 12; owner decision of 2026-12-14: "sowas wie 11 CPU
+oder 9 wird eh niemand kaufen"), the one list of what can be ordered, for every class. The number of cores `N` is the
+only size input; RAM and disk follow from it and from the class of the device the VM runs on (`hub.device.vm_class`,
+owner decision of 2026-12-14):
 
 - class M6, the class sold to every organization: 2 GiB RAM and 15 GiB disk per core (ADR-1085 D3), except that its
   largest size, 12 cores, gets all the memory the device makes available to VMs (`top_size_memory`
   `device_budget`, owner decision of 2026-12-14), still billed as 12 packages with 180 GiB disk;
 - class M5, the operator's own workspace devices: never sold and never charged, only for the workgroups of the
   device's own organization; for the time being (`interim`) with the ratio of M6, 2 GiB RAM and 15 GiB disk per core;
-- `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the twelve tuples `(N, memory_mib, disk_gib)`;
-  `CLASSES` is a copy of the one catalogue `contracts/vm/packages.json` (ADR-1085 D14; the contracts directory is not
-  installed with the package, and a test compares the two), like `SENTENCE`, whose RAM figures are those of M6.
+- `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the tuples `(N, memory_mib, disk_gib)` of the
+  offered sizes; `SIZES` and `CLASSES` are a copy of the one catalogue `contracts/vm/packages.json` (ADR-1085 D14; the
+  contracts directory is not installed with the package, and a test compares the two), like `SENTENCE`, whose RAM
+  figures are those of M6; `next_size(n)` is the smallest offered size of at least `n` packages.
 
 `check_cpus` takes a requested size and answers `N` or raises `VmSizeInvalid`, whose message starts with the fixed
-sentence `SENTENCE` and ends with one short reason (missing, out of range - any other value, also a text that is no
+sentence `SENTENCE` and ends with one short reason (missing, not offered - any other value, also a text that is no
 former size name -, or a size name; the hub takes no RAM as an input); `invalid` turns it into the API refusal
 `400 vm_size_invalid` with the pointer of the field and the reason code (`detail.reason`).
 
@@ -33,8 +35,10 @@ from dataclasses import dataclass
 
 from agent_hub.errors import HubError
 
-MIN_CPUS = 1
-MAX_CPUS = 12
+SIZES: tuple[int, ...] = (1, 2, 4, 8, 12)
+"""The offered sizes in cores (`sizes` of `contracts/vm/packages.json`): nothing else can be ordered."""
+MIN_CPUS = SIZES[0]
+MAX_CPUS = SIZES[-1]
 MIB_PER_CPU = 2048
 """The RAM of one package of the class sold (M6) in MiB (2 GiB)."""
 DISK_GIB_PER_CPU = 15
@@ -72,8 +76,8 @@ CLASSES: Mapping[str, VmClass] = {
 }
 """The classes of `contracts/vm/packages.json`."""
 SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB up to 11 cores: 1/2, 2/4, 3/6, 4/8, "
-    "5/10, 6/12, 7/14, 8/16, 9/18, 10/20 or 11/22 (cores/GiB), and 12 cores get all the VM memory of the device."
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), "
+    "and 12 cores get all the VM memory of the device."
 )
 """The fixed first sentence of every refusal `vm_size_invalid` (hub, runner, guest, CLI and web; ADR-1085 D2)."""
 OLD_NAMES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
@@ -124,22 +128,28 @@ def disk_gib(cpus: int, vm_class: str = SOLD) -> int:
 
 
 def catalogue(vm_class: str = SOLD) -> tuple[tuple[int, int, int], ...]:
-    """The twelve sizes `(cores, MiB, disk GiB)` of the class."""
-    return tuple((cpus, memory_mib(cpus, vm_class), disk_gib(cpus, vm_class)) for cpus in range(MIN_CPUS, MAX_CPUS + 1))
+    """The offered sizes `(cores, MiB, disk GiB)` of the class (`SIZES`)."""
+    return tuple((cpus, memory_mib(cpus, vm_class), disk_gib(cpus, vm_class)) for cpus in SIZES)
 
 
 CATALOGUE: tuple[tuple[int, int, int], ...] = catalogue(SOLD)
-"""The twelve sizes of the class sold (M6)."""
+"""The offered sizes of the class sold (M6)."""
+
+
+def next_size(packages_needed: int) -> int | None:
+    """The smallest offered size of at least `packages_needed` packages, None beyond the largest."""
+    return next((cpus for cpus in SIZES if cpus >= packages_needed), None)
 
 
 def check_cpus(value: object) -> int:
-    """The number of cores of a requested size, or `VmSizeInvalid` (module docstring): no rounding, no default."""
+    """The number of cores of a requested size, or `VmSizeInvalid` (module docstring): no rounding, no default; a
+    number that is not one of `SIZES` is `cores_not_offered`."""
     if value is None:
         raise VmSizeInvalid("cores_missing", "cores missing")
     if isinstance(value, str) and (value in OLD_NAMES or value == SESSION_NAME):
         raise VmSizeInvalid("size_name", f"size names are gone: {value}")
-    if isinstance(value, bool) or not isinstance(value, int) or not MIN_CPUS <= value <= MAX_CPUS:
-        raise VmSizeInvalid("cores_out_of_range", f"cores out of range: {str(value)[:32]}")
+    if isinstance(value, bool) or not isinstance(value, int) or value not in SIZES:
+        raise VmSizeInvalid("cores_not_offered", f"cores not offered: {str(value)[:32]}")
     return value
 
 

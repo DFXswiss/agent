@@ -1,5 +1,5 @@
-"""U-HUB-core (VM packages): the twelve sizes of a Lima VM, their derived values and the refusal `vm_size_invalid`
-with its fixed sentence and reason (13-work-vm.md section 2, `agent_hub.vm_size`)."""
+"""U-HUB-core (VM packages): the offered sizes of a Lima VM (1, 2, 4, 8 and 12 cores), their derived values and the
+refusal `vm_size_invalid` with its fixed sentence and reason (13-work-vm.md section 2, `agent_hub.vm_size`)."""
 
 from __future__ import annotations
 
@@ -8,25 +8,20 @@ import pytest
 from agent_hub import vm_size
 
 
-def test_the_catalogue_holds_exactly_the_twelve_sizes() -> None:
+def test_the_catalogue_holds_exactly_the_offered_sizes() -> None:
+    """Owner decision of 2026-12-14: only the sizes that make sense are offered."""
+    assert vm_size.SIZES == (1, 2, 4, 8, 12)
     assert vm_size.CATALOGUE == (
         (1, 2048, 15),
         (2, 4096, 30),
-        (3, 6144, 45),
         (4, 8192, 60),
-        (5, 10240, 75),
-        (6, 12288, 90),
-        (7, 14336, 105),
         (8, 16384, 120),
-        (9, 18432, 135),
-        (10, 20480, 150),
-        (11, 22528, 165),
         (12, 24576, 180),
     )
 
 
-@pytest.mark.parametrize("cpus", list(range(1, 13)))
-def test_every_package_size_is_accepted(cpus: int) -> None:
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12])
+def test_every_offered_size_is_accepted(cpus: int) -> None:
     assert vm_size.check_cpus(cpus) == cpus
     assert vm_size.memory_mib(cpus) == 2 * 1024 * cpus
     assert vm_size.packages(cpus, vm_size.memory_mib(cpus)) == cpus
@@ -36,18 +31,22 @@ def test_every_package_size_is_accepted(cpus: int) -> None:
     ("value", "code", "reason"),
     [
         (None, "cores_missing", "cores missing"),
-        (0, "cores_out_of_range", "cores out of range: 0"),
-        (13, "cores_out_of_range", "cores out of range: 13"),
-        (-1, "cores_out_of_range", "cores out of range: -1"),
-        (4.0, "cores_out_of_range", "cores out of range: 4.0"),
-        (True, "cores_out_of_range", "cores out of range: True"),
-        ([4], "cores_out_of_range", "cores out of range: [4]"),
+        (0, "cores_not_offered", "cores not offered: 0"),
+        (3, "cores_not_offered", "cores not offered: 3"),
+        (5, "cores_not_offered", "cores not offered: 5"),
+        (9, "cores_not_offered", "cores not offered: 9"),
+        (11, "cores_not_offered", "cores not offered: 11"),
+        (13, "cores_not_offered", "cores not offered: 13"),
+        (-1, "cores_not_offered", "cores not offered: -1"),
+        (4.0, "cores_not_offered", "cores not offered: 4.0"),
+        (True, "cores_not_offered", "cores not offered: True"),
+        ([4], "cores_not_offered", "cores not offered: [4]"),
         ("standard", "size_name", "size names are gone: standard"),
         ("large", "size_name", "size names are gone: large"),
         ("xlarge", "size_name", "size names are gone: xlarge"),
         ("session", "size_name", "size names are gone: session"),
-        ("4", "cores_out_of_range", "cores out of range: 4"),
-        ("huge", "cores_out_of_range", "cores out of range: huge"),
+        ("4", "cores_not_offered", "cores not offered: 4"),
+        ("huge", "cores_not_offered", "cores not offered: huge"),
     ],
 )
 def test_every_other_size_is_refused_with_the_fixed_sentence(value: object, code: str, reason: str) -> None:
@@ -56,9 +55,9 @@ def test_every_other_size_is_refused_with_the_fixed_sentence(value: object, code
     assert (raised.value.code, raised.value.reason) == (code, reason)
     assert str(raised.value) == f"{vm_size.SENTENCE} {reason}"
     assert str(raised.value).startswith(
-        "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB up to 11 cores:"
+        "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), "
+        "and 12 cores get all the VM memory of the device."
     )
-    assert "12 cores get all the VM memory of the device." in str(raised.value)
     error = vm_size.invalid(raised.value, "/cpus")
     assert (error.code, error.status, error.detail) == ("vm_size_invalid", 400, {"pointers": ["/cpus"], "reason": code})
 
@@ -66,7 +65,12 @@ def test_every_other_size_is_refused_with_the_fixed_sentence(value: object, code
 def test_a_long_value_is_cut_in_the_reason() -> None:
     with pytest.raises(vm_size.VmSizeInvalid) as raised:
         vm_size.check_cpus("x" * 100)
-    assert raised.value.reason == "cores out of range: " + "x" * 32
+    assert raised.value.reason == "cores not offered: " + "x" * 32
+
+
+@pytest.mark.parametrize(("needed", "offered"), [(1, 1), (2, 2), (3, 4), (5, 8), (8, 8), (9, 12), (12, 12), (13, None)])
+def test_the_next_offered_size(needed: int, offered: int | None) -> None:
+    assert vm_size.next_size(needed) == offered
 
 
 @pytest.mark.parametrize(
@@ -82,7 +86,7 @@ def test_a_long_value_is_cut_in_the_reason() -> None:
 )
 def test_ram_and_disk_follow_the_class(vm_class: str, cpus: int, memory: int, disk: int) -> None:
     assert (vm_size.memory_mib(cpus, vm_class), vm_size.disk_gib(cpus, vm_class)) == (memory, disk)
-    assert len(vm_size.catalogue(vm_class)) == 12
+    assert [cpus for cpus, _memory, _disk in vm_size.catalogue(vm_class)] == [1, 2, 4, 8, 12]
     assert vm_size.CLASSES[vm_class].sold is (vm_class == vm_size.SOLD)
 
 
@@ -99,8 +103,8 @@ BUDGET = 28_672
 """The VM memory budget a Mac mini M6 reports today (28 GiB)."""
 
 
-@pytest.mark.parametrize("cpus", list(range(1, 12)))
-def test_one_to_eleven_cores_keep_two_gib_per_core_also_with_a_budget(cpus: int) -> None:
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8])
+def test_the_smaller_sizes_keep_two_gib_per_core_also_with_a_budget(cpus: int) -> None:
     for vm_class in ("M6", "M5"):
         assert vm_size.memory_mib(cpus, vm_class, BUDGET) == 2048 * cpus
 

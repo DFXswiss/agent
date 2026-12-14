@@ -26,8 +26,8 @@ def _size(desk: Desk) -> int:
     return int(desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()["session_vm_cpus"])
 
 
-@pytest.mark.parametrize("cpus", list(range(1, 13)))
-def test_an_admin_sets_each_of_the_twelve_sizes(desk: Desk, cpus: int) -> None:
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12])
+def test_an_admin_sets_each_of_the_offered_sizes(desk: Desk, cpus: int) -> None:
     assert _size(desk) == 4  # the column default of every existing workgroup
     response = _put(desk, desk.scene.admin, cpus)
     assert response.status_code == 200, response.text
@@ -41,11 +41,13 @@ def test_an_admin_sets_each_of_the_twelve_sizes(desk: Desk, cpus: int) -> None:
 @pytest.mark.parametrize(
     ("value", "reason"),
     [
-        (0, "cores_out_of_range"),
-        (13, "cores_out_of_range"),
-        (-4, "cores_out_of_range"),
-        (4.0, "cores_out_of_range"),
-        (True, "cores_out_of_range"),
+        (0, "cores_not_offered"),
+        (3, "cores_not_offered"),
+        (11, "cores_not_offered"),
+        (13, "cores_not_offered"),
+        (-4, "cores_not_offered"),
+        (4.0, "cores_not_offered"),
+        (True, "cores_not_offered"),
         (None, "cores_missing"),
         ("standard", "size_name"),
         ("large", "size_name"),
@@ -95,7 +97,7 @@ def test_the_device_state_names_the_size_with_every_session(world: World, fleet:
 
 
 def test_the_module_refuses_like_the_routes() -> None:
-    assert session_vm.requested(7) == 7
+    assert session_vm.requested(8) == 8
     with pytest.raises(HubError) as raised:
         session_vm.requested("session")
     assert (raised.value.code, raised.value.detail) == (
@@ -107,7 +109,9 @@ def test_the_module_refuses_like_the_routes() -> None:
     with pytest.raises(HubError) as raised:
         session_vm.for_batch([{"body": {"type": "admit"}}], 4, True)
     assert raised.value.code == "request_invalid"
-    assert session_vm.for_batch([{"body": {"type": "wg_create", "wg": "w"}}], 3, True) == 3
+    assert session_vm.for_batch([{"body": {"type": "wg_create", "wg": "w"}}], 2, True) == 2
+    with pytest.raises(HubError, match="vm_size_invalid"):
+        session_vm.for_batch([{"body": {"type": "wg_create", "wg": "w"}}], 3, True)  # 3 cores are not offered
     with pytest.raises(HubError, match="vm_size_invalid"):
         session_vm.for_batch([{"body": {"type": "wg_create", "wg": "w"}}], None, False)
     assert vm_size.DEFAULT_SESSION_CPUS == 4
