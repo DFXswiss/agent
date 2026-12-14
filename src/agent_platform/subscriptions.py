@@ -147,7 +147,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, subsummary, vnc
+from agent_platform import devicereq, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import valid_mailbox
@@ -1572,8 +1572,15 @@ def usage_overview(
                 **person,
                 "name": people_names.get(person["user_id"]),
                 "you": person["user_id"] == account.user_id,
+                # a task the user reads with the link of its page (`agent_platform.weblinks`), else null
                 "by_session": [
-                    {**row, "title": titles.get(row["task_id"]) if row["readable"] else None}
+                    {
+                        **row,
+                        "title": titles.get(row["task_id"]) if row["readable"] else None,
+                        "url": weblinks.task_url(account, row.get("org_id"), row.get("task_id"))
+                        if row["readable"]
+                        else None,
+                    }
                     for row in person.get("by_session", [])
                 ],
             }

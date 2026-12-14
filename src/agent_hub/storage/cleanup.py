@@ -5,7 +5,8 @@
 every table (`before`) and, per class of `agent_hub.storage.classes` (all, or those named with `--class`), one line
 `{"class", "table", "rows", "bytes", "reason"}` - what the class would remove now. It runs as the hub's writer role
 (the configuration of the hub process), which may read every table. A class whose table does not exist on this hub
-(an archive dropped by `20261214104832_drop_unneeded_archives`) reports 0 rows and adds `"blocked"` with the reason,
+(an archive that `20261214104832_drop_unneeded_archives` dropped before `20261214151831_restore_archives` of #1182
+restored it) reports 0 rows and adds `"blocked"` with the reason,
 in the dry run and in an apply. The classes are counted one by one.
 
 **`--apply --class <name>`** (repeatable; never a default set: `--apply` without a class is refused) removes the named
@@ -18,7 +19,8 @@ One line per class `{"class", "table", "removed", "bytes", "seconds"}`, or `{"cl
 removed; run it again for that class), framed by `before` and `after`.
 
 The archive classes clean the rows already in the archives as the owner decided on 2026-12-14
-(`agent_hub.storage.classes`); what the hub archives from now on is the narrower migration of pull request #1182.
+(`agent_hub.storage.classes`); #1182 restored the archives, and what the hub archives from now on is the narrower
+rule of a later pull request of task 01a2739a.
 
 Since the owner's decision of 2026-12-12 an entry of `browser.action` is text only; the class `browser-pictures` still
 removes the stored record with the older pictures and was run as the phase `browser` on production on 2026-12-12

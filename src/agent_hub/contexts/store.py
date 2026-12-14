@@ -37,9 +37,8 @@ one commit of the task at a time, the commit deletes the complete checkpoints of
 `AGENT_HUB_CONTEXT_KEEP` (default 1, HOT-37). Never deleted are the one just committed and a checkpoint the hub pinned
 for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
 complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
-A deleted checkpoint, log or upload moves to `hub.context_object_removed` (rule E-66, migration
-`20261210092541_removed_archives`), where no reader looks; its chunks are deleted without a copy (owner's decision of
-2026-12-14, migration `20261214104832_drop_unneeded_archives`).
+A deleted checkpoint, log or upload moves with its chunks to `hub.context_object_removed` and
+`hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks.
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
@@ -98,6 +97,19 @@ first report). These are the only things in clear about it; nothing about the pu
 number, title, URL) is. The list and the single read carry `watch`; the row a person's link answers with
 (`link_by_user`) and the CI-02 device route's row do not (`watch` is optional in the contract).
 
+The list (`list_links`) also carries per row, for the pull-request pages of a workgroup (calm pages WP-6, the owner's
+order of 2026-12-14): `assignee_id`, the responsible person a member set for the link by hand (null: the responsible
+person of its task, which the client takes from the task as for a task - its `assignee_id`, else who opened it), and
+`stale`, whether the link is older than `STALE_AFTER` (24 hours; an open pull request should not be): the hub decides
+the age, so a filter, a sort and a counter of the client never draw a line of their own (rule E-58). The first page of
+a workgroup's open list (`state=open`, no task, no cursor) carries `counts` over every open link of the workgroup, not
+only the page's: `open`, `conflict` (kept watch state `conflict`), `untold` (past the bound of ADR-608), `waiting`
+(auto-merge waiting, ADR-695) and `stale` - so the counters of the page never say "of the links loaded so far".
+`set_assignee` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`, `task:write` in the workgroup, the right a
+task's person is changed with) stores the person, an active user member of the organization as for a task
+(`agent_hub.tasks.fields.check_assignee`, else `400 request_invalid` at `/assignee_id`), or null; a change is audited
+`pr.assignee {epoch, assignee_id}`, the same value again changes nothing.
+
 The task row carries the number of the task's links and of those without an outcome (`agent_hub.sessions.rows`,
 `pr_links`, `pr_open`), and the "no PR" mark (contracts/changes/DRAFT-PR.md, `no_pr_at`) is derived from the links as
 well, so every change of a task's links - a device's new or replacing link, a person's link or unlink, and an outcome
@@ -151,6 +163,10 @@ PR_LINKED = "session.pr_linked"
 RESEALED = "session.pr_resealed"
 LINKED = "pr.linked"
 UNLINKED = "pr.unlinked"
+ASSIGNED = "pr.assignee"
+STALE_AFTER = timedelta(hours=24)
+"""A link older than this is `stale` in the list and counted as such (module docstring): an open pull request should
+not be older than a day (the owner's order of 2026-12-14)."""
 LIST_DEFAULT = 100
 LIST_MAX = 200
 _LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at"
@@ -802,26 +818,74 @@ def list_links(
         at, epoch, tag = decode_cursor(cursor)
         where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
     rows = connection.execute(
-        f"SELECT {_LINK_COLUMNS} FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s", (*params, limit + 1)
+        f"SELECT {_LINK_COLUMNS}, assignee_id FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s",
+        (*params, limit + 1),
     ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
     keys = [(row[0], row[1]) for row in rows[:limit]]
-    found = watch.watches(connection, wg_id, keys, now=now)
-    untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
-    merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
-    return {
+    # the first page of a workgroup's open list also counts every open link (`counts`): the reads below then cover
+    # every open link once - the page's keys first, so a link made between the two queries is read too - and serve
+    # both the page's rows and the figures (PR-AGE-RESPONSIBLE)
+    counting = open_only and task_id is None and cursor is None
+    every = rows if not counting or last is None else _open_links(connection, wg_id)
+    read = keys if not counting else list(dict.fromkeys([*keys, *((row[0], row[1]) for row in every)]))
+    found = watch.watches(connection, wg_id, read, now=now)
+    untold = watch.untold(connection, wg_id, read, now=now, online_seconds=online_seconds)
+    merges = automerge.views(connection, wg_id, read)  # ADR-695 section 10 point 7
+    answer: dict[str, Any] = {
         "items": [
             {
                 **_link_row(row),
                 "watch": found.get((row[0], row[1])),
                 "untold": untold.get((row[0], row[1])),
                 "auto_merge": merges[(row[0], row[1])],
+                "assignee_id": None if row[9] is None else str(row[9]),
+                "stale": _stale(row, found.get((row[0], row[1])), now),
                 **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
             }
             for row in rows[:limit]
         ],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in rows[:limit]))),
+    }
+    if counting:
+        answer["counts"] = open_counts(every, found, untold, merges, now=now)
+    return answer
+
+
+def _stale(row: Any, kept: dict[str, Any] | None, now: datetime) -> bool:
+    """Whether a link is older than 24 hours and still open (`stale` of a row): no outcome and no kept watch state
+    `merged` or `closed` - the hub's open filter (`OPEN_FILTER`) -, so an ended pull request is never flagged."""
+    ended = row[7] is not None or (kept or {}).get("state") in ("merged", "closed")
+    return not ended and row[6] <= now - STALE_AFTER
+
+
+def _open_links(connection: Connection, wg_id: UUID) -> list[Any]:
+    """`(epoch, tag, …, created_at at index 6)` of every link of the workgroup the hub keeps as open (`OPEN_FILTER`),
+    in the form of the list's rows as far as `open_counts` reads them."""
+    return connection.execute(
+        f"SELECT epoch, tag, NULL, NULL, NULL, NULL, created_at FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}",
+        (wg_id,),
+    ).fetchall()
+
+
+def open_counts(
+    every: list[Any],
+    kept: dict[tuple[int, str], Any],
+    untold: dict[tuple[int, str], Any],
+    merges: dict[tuple[int, str], Any],
+    *,
+    now: datetime,
+) -> dict[str, int]:
+    """`counts` of a workgroup's open list (module docstring): over every link the hub keeps as open (`every`), from
+    the same `watch`, `untold` and auto-merge reads as the rows (`list_links`), so a figure and its rows agree."""
+    keys = [(row[0], row[1]) for row in every]
+    return {
+        "open": len(keys),
+        "conflict": sum(1 for key in keys if (kept.get(key) or {}).get("state") == "conflict"),
+        "untold": sum(1 for key in keys if untold.get(key) is not None),
+        "waiting": sum(1 for key in keys if merges[key]["state"] == "waiting"),
+        "stale": sum(1 for row in every if row[6] <= now - STALE_AFTER),
     }
 
 
@@ -935,10 +999,54 @@ def unlink(
     mark_frame(connection, effects, row[3])
 
 
+def set_assignee(
+    connection: Connection,
+    user: UUID,
+    wg_id: UUID,
+    *,
+    epoch: int,
+    tag: str,
+    assignee: UUID | None,
+    now: datetime,
+) -> dict[str, Any]:
+    """Set the responsible person of a link by hand, or return it to its task's with None (module docstring):
+    `{assignee_id}` as stored now. `task:write` in the workgroup is checked by the route; the person is checked as a
+    task's (`check_assignee`, an active user member of the organization)."""
+    from agent_hub.tasks.fields import check_assignee  # noqa: PLC0415 - the task fields import this area's readers
+
+    row = _find(connection, wg_id, epoch, tag, lock=True)
+    if row is None:
+        raise HubError("not_found")
+    org = _org_of(connection, wg_id)
+    check_assignee(connection, org, assignee, "/assignee_id")
+    stored = cast(
+        tuple[UUID | None],
+        connection.execute(
+            "SELECT assignee_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag)
+        ).fetchone(),
+    )[0]
+    if stored == assignee:
+        recorder.unchanged()
+    else:
+        connection.execute(
+            "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (assignee, wg_id, epoch, tag),
+        )
+        _user_audit(
+            connection,
+            user,
+            (org, wg_id),
+            now=now,
+            action=ASSIGNED,
+            row=row,
+            assignee_id=None if assignee is None else str(assignee),
+        )
+    return {"assignee_id": None if assignee is None else str(assignee)}
+
+
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move to
-    `hub.context_object_removed` (rule E-66); their chunks are deleted without a copy (owner's decision of
-    2026-12-14). A workspace copy stored before 2026-12-12 stays where it is (KONZEPT E-66)."""
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
+    chunks to the archives (rule E-66). A workspace copy stored before 2026-12-12 stays where it is (KONZEPT E-66)."""
     removed = connection.execute(
         "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",
         (now - STALE_UPLOAD, WORKSPACE),

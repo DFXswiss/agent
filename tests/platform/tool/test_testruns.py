@@ -17,7 +17,7 @@ from .fakes.account_views import views
 from .fakes.runlogs import add_log, logs_of
 from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
-from .seeding import assign_device, new_task
+from .seeding import assign_device, new_task, private_org
 from .test_workvm import at, run_body
 
 CB = runlog.CHUNK_BYTES
@@ -72,6 +72,11 @@ def setup(tool: Tool, hub: HubFake, account: User) -> Setup:
     return wg, device, task, session, {"wg": wg, "task": task, "session": session}
 
 
+def link(hub: HubFake, account: User, task: str) -> str:
+    """The link of a task of `setup` (the user's private organization; `agent_platform.weblinks`)."""
+    return f"{hub.origin}/o/{private_org(hub, account)}/t/{task}"
+
+
 def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     wg, device, task, session, place = setup(tool, hub, account)
     assert tool.run("test", "list", "--session", session)[1]["runs"] == []
@@ -89,6 +94,7 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     ids = [run["run_id"] for run in listed["runs"]]
     assert ids == ["tr-000000000003", "tr-000000000002", "tr-000000000001"]
     assert (listed["task_id"], listed["session_id"], listed["invalid"], listed["locked"]) == (task, session, 1, 0)
+    assert listed["url"] == link(hub, account, task)
     done = listed["runs"][2]
     assert (done["state"], done["summary"]["failed"], done["log"]["bytes"], done["session_id"]) == (
         "failed",
@@ -109,6 +115,7 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     code, shown = tool.run("test", "show", "tr-000000000001", "--session", session)
     assert code == 0, shown
     assert (shown["run"]["tail"], shown["run"]["log"], shown["task_id"]) == ("1 failed, 3 passed", log, task)
+    assert shown["url"] == link(hub, account, task)
     assert tool.run("test", "show", "tr-000000000009", "--session", session)[1]["error"] == "not_found"
     assert tool.run("test", "show", "tr-000000000009", "--task", task)[1]["run"]["session_id"] == other
     # an event of another task or kind that the hub slips in is left out; without the key all are locked
@@ -212,6 +219,7 @@ def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubF
     code, shown = tool.run("test", "show", "j-0000000000ee", "--task", task)
     assert code == 0, shown
     assert (shown["task_id"], shown["job"], shown["memory"]["job_id"]) == (task, None, "j-0000000000ee")
+    assert shown["url"] == link(hub, account, task)  # also a job named only by its timeline
     # a point that lacks only the job's bytes was measured; only the point without any value was missed
     assert (shown["memory"]["summary"]["points"], shown["memory"]["summary"]["missing"]) == (2, 1)
     assert tool.run("test", "show", "j-0000000000ee", "--session", session)[1]["job"] is None
@@ -234,7 +242,7 @@ def test_place_refusals(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_log_window_and_file(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
-    _wg, device, _task, session, place = setup(tool, hub, account)
+    _wg, device, task, session, place = setup(tool, hub, account)
     output = bytes(range(97, 123)) * 12_000 + "é".encode()  # two chunks, ends in a two-byte character
     log = add_log(hub, account, device, ref="tr-0000000000aa", output=output, total=len(output) + 1000, place=place)
     device_event(hub, account, device, "test.run", final("tr-0000000000aa", log), **place)
@@ -243,6 +251,7 @@ def test_log_window_and_file(tool: Tool, hub: HubFake, account: User, tmp_path: 
     assert code == 0, first
     assert (first["offset"], first["end"], first["next_offset"]) == (0, testruns.WINDOW, testruns.WINDOW)
     assert first["text"] == output[: testruns.WINDOW].decode()
+    assert first["url"] == link(hub, account, task)
     assert (first["bytes"], first["stored_bytes"], first["truncated"]) == (len(output) + 1000, len(output), True)
     across = tool.run(*run, "--offset", str(CB - 10), "--limit", "20")[1]
     assert across["text"] == output[CB - 10 : CB + 10].decode()
@@ -265,6 +274,7 @@ def test_log_window_and_file(tool: Tool, hub: HubFake, account: User, tmp_path: 
         str(target),
         log["object_id"],
     )
+    assert written["url"] == link(hub, account, task)
     assert tool.run(*run, "--output", str(tmp_path / "no" / "dir"))[1]["reason"] == "output_unwritable"
 
 

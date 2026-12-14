@@ -6,12 +6,12 @@ names it with `--apply --class <name>`. A class names its table, its reason and 
 empty (idempotent), and it never touches a row outside its predicate.
 
 **The archive classes follow the owner's decision of 2026-12-14** (it replaces the earlier one that dropped the
-archives with migration `20261214104832_drop_unneeded_archives`; task 01a2739a, pull request #1182, is to retire that
-drop and to write the narrower migration for new rows). Delete: checkpoint chunks superseded within the same session,
+archives with migration `20261214104832_drop_unneeded_archives`; task 01a2739a retired that drop and restored the
+archives with pull request #1182, and writes the narrower rule for new rows in a later pull request). Delete: checkpoint chunks superseded within the same session,
 outbox receipts including `dfx_key_state`, request nonces, metric samples that have a rollup. Keep: the last
 checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days. These classes clean the
 rows that already sit in the archives `hub.<table>_removed`; no class deletes attachments or rollups. An archive class
-works on whichever schema the hub has: when a table it reads is missing (develop with the drop, before #1182), it
+works on whichever schema the hub has: when a table it reads is missing (a hub on which the drop ran before #1182 restored it), it
 finds and removes nothing and says why (`blocked`).
 
 The archives and `hub.row_history` (migrations `20261210092541_removed_archives`, `20261210092540_row_history`) are
@@ -262,7 +262,7 @@ class ArchiveClass(Class):
             return None
         return (
             f"finds nothing: {', '.join(missing)} does not exist on this hub (dropped by"
-            " 20261214104832_drop_unneeded_archives; pull request #1182 of task 01a2739a is to bring the archives back)"
+            " 20261214104832_drop_unneeded_archives; #1182 restores it with 20261214151831_restore_archives)"
         )
 
     def condition(self, connection: Connection) -> sql.SQL:
