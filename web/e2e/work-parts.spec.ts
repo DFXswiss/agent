@@ -376,6 +376,9 @@ test('a sign-in directly on the notifications, the audit and a toast name a task
   baseURL,
   newContext,
 }) => {
+  // two people and more than one page of tasks to seed: longer than a test's default time, also beside the other
+  // projects of a run
+  test.setTimeout(120_000);
   // Ada's organization with Bob; the work data, then more than one page of newer tasks (a list loads 50 at a time), so
   // no list Bob or Ada opens holds the bug's row
   const { org, ada, bob } = await team(page, newContext, baseURL!);

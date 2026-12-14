@@ -62,6 +62,17 @@ Each picture is the viewport with the named part in it.
 - `08-move-by-pointer` (desktop only)
   - Screen: a row dragged with the mouse
   - Shows: the item follows the pointer, the target is outlined
+- `09-move-into-a-collapsed-group`
+  - Screen: the task list grouped by status, "Begun" collapsed, a row moved there by keyboard
+  - Shows: below the collapsed header the waiting row with "Waiting for confirmation"; the header has the keyboard
+    focus and names the waiting row (the row's own handle is hidden in the collapsed group)
+
+## A move into a collapsed group
+
+| | Light | Dark |
+|---|---|---|
+| Desktop | ![Collapsed, light, desktop](09-move-into-a-collapsed-group-light-desktop.png) | ![Collapsed, dark, desktop](09-move-into-a-collapsed-group-dark-desktop.png) |
+| Phone | ![Collapsed, light, phone](09-move-into-a-collapsed-group-light-phone.png) | ![Collapsed, dark, phone](09-move-into-a-collapsed-group-dark-phone.png) |
 
 ## The ticket parts of a row
 
