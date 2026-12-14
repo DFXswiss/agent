@@ -459,6 +459,7 @@ BACKGROUND_PULLS = "BackgroundPulls"
 BACKGROUND_FIELDS = (
     "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner }"
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
+    " title body changedFiles author { __typename }"
 )
 """The fields each pull request of that query reads (`agent_runner.github.pullbatch.FIELDS`)."""
 BACKGROUND_ALIAS_RE = re.compile(r"(p[0-9]+): pullRequest\(number: \$(n[0-9]+)\)")
@@ -2173,10 +2174,11 @@ class _Handler(DoubleHandler):
         earlier = pull.mergeable_for if stale else None
         known = True if earlier is not None else repo.read_mergeability(pull)
         mergeable, _state = render.mergeability(repo, pull, known, None if earlier is None else earlier[1])
-        head, base, _changes, _commits = render.pull_changes(repo, pull)
+        head, base, changes, _commits = render.pull_changes(repo, pull)
         source = pull.source or repo
         head_tip, base_tip = source.branch(pull.head), repo.branch(pull.base)
         merged = pull.merged_at is not None
+        author = self.double.world.users.get(pull.user.lower())
         return {
             "number": pull.number,
             "state": "MERGED" if merged else "OPEN" if pull.state == "open" else "CLOSED",
@@ -2189,6 +2191,11 @@ class _Handler(DoubleHandler):
             "baseRefName": pull.base,
             "baseRefOid": base,
             "baseRef": None if base_tip is None else {"target": {"oid": base_tip}},
+            # GitHub's GraphQL answers an empty text as "" (REST as null) and the author's kind as its type name
+            "title": pull.title,
+            "body": pull.body or "",
+            "changedFiles": len(changes),
+            "author": {"__typename": "Bot" if author is not None and author.type == "Bot" else "User"},
         }
 
     def _review_threads(self, call: Call, variables: dict[str, Any]) -> Result:

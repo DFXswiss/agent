@@ -395,7 +395,7 @@ def test_through_the_pipeline_the_refusal_names_the_existing_comment(
     """The hub answers `review_duplicate` only; the runner's answer to the session names the existing comment, and
     nothing is posted."""
     monkeypatch.setattr(text_gate, "review_models", lambda _request: _none())
-    monkeypatch.setattr(text_gate, "judge", lambda _request: _none())
+    monkeypatch.setattr(text_gate, "judge", lambda *_args: _none())  # the comment gate has suites of its own
 
     async def body(kit: OKit) -> None:
         kit.pipeline.env.desired = {"limits": {"api": 3}}

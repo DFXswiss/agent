@@ -55,6 +55,7 @@ infrastructure repository and its operator notes, never to this public document.
   content or credentials of users ([ADR-003](adr/003-zero-knowledge-hub.md)), except the query text of a `loki.query`
   and its result in memory while the hub relays it ([ADR-775](adr/775-production-logs-through-the-hub.md)); the runner device processes plaintext of
   the workgroups it serves and is trusted with it ([00 §3](spec/00-overview.md#3-trust-boundaries)).
+  Second exception ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule E-83): the hub holds the private key of its read-only GitHub App and keeps the state of the core repositories' pull requests in the clear.
 - **Legacy stays untouched**: no legacy module, configuration or legacy runner installation is changed by the
   cutover ([ADR-001](adr/001-platform-packages-and-coexistence.md)).
 

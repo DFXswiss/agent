@@ -34,6 +34,8 @@
   "credit.kind.grant": "Gutschrift von DFX",
   "credit.kind.set": "Guthaben von DFX gesetzt",
   "credit.kind.manual": "Guthaben von DFX geändert",
+  "credit.kind.purchase": "Guthaben gekauft",
+  "credit.kind.referral": "Empfehlungsguthaben für von Ihnen eingeladene Kunden",
   "credit.row": "{kind}: {amount} (Guthaben {balance})",
   "days": "Verbrauch je Tag (30 Tage)",
   "workgroups": "Verbrauch je Workgroup (30 Tage)",

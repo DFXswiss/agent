@@ -8,6 +8,15 @@ message per `send` (binary for bytes, text for a string) and `recv` returns the 
 joined, at most `MAX_MESSAGE` bytes); a ping is answered with a pong, a pong is passed over. A close, a message that is
 too large, a frame of an unknown kind or a connection that ends make `recv` and `send` raise `SocketClosed`. Leaving
 the context sends a close frame and closes the connection.
+
+`open_blocking(url, open_timeout=, max_size=)` is the same protocol without asyncio, for the laptop bridge's
+connection to the developer protocol of the owner's Chrome (`hostchrome`, ADR-904 S4b): `ws://` only, no extra header,
+no `Origin`, no proxy. `BlockingSocket.recv(timeout)` returns the next complete message (at most `max_size` bytes) or
+raises `TimeoutError` when none is complete in `timeout` seconds; bytes already read stay for the next call. Every other
+end - a close, a refused handshake, a message that is too large, a frame the server may not send, a connection that
+ends - raises `Closed`, an `OSError`; from then on every `recv` and `send` raises it with the same reason, also when
+messages arrived behind the end (RFC 6455 section 7.1.7). Leaving the context sends a close frame and closes the
+connection.
 """
 
 from __future__ import annotations
@@ -17,9 +26,13 @@ import base64
 import contextlib
 import hashlib
 import os
+import socket as stdsocket
 import ssl
 import struct
+import time
 from collections.abc import AsyncIterator, Mapping
+from types import TracebackType
+from typing import NoReturn
 from urllib.parse import SplitResult, urlsplit
 
 from agent_runner.vnc.tunnel import SocketClosed
@@ -171,3 +184,185 @@ async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[ClientS
         yield socket
     finally:
         await socket.close()
+
+
+class Closed(OSError):
+    """The connection of a `BlockingSocket` ended or never opened (module docstring)."""
+
+
+READ_BYTES = 256 * 1024
+"""Bytes asked of the socket per read of a `BlockingSocket`."""
+CLOSE_TIMEOUT = 1.0
+"""Seconds the close frame may take to leave."""
+
+
+class BlockingSocket:
+    """An open WebSocket without asyncio (`open_blocking`, module docstring): every complete frame is taken from
+    `buffer`, so a `recv` that runs out of time loses nothing."""
+
+    def __init__(self, sock: stdsocket.socket, max_size: int, buffer: bytes = b"") -> None:
+        self.sock = sock
+        self.max_size = max_size
+        self.buffer = bytearray(buffer)
+        self.parts: list[bytes] = []
+        self.kind = 0
+        """The kind of the message whose fragments `parts` holds (0: none started)."""
+        self.closed = False
+        self.reason = "closed"
+        """Why the connection ended (`Closed`): `closed` (closed here), `refused`, `lost` or `ended` (by the server)."""
+
+    def __enter__(self) -> BlockingSocket:
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None
+    ) -> None:
+        self.close()
+
+    def send(self, message: bytes | str) -> None:
+        data, opcode = (message, BINARY) if isinstance(message, bytes) else (message.encode("utf-8"), TEXT)
+        self._write(frame(opcode, data))
+
+    def _write(self, data: bytes) -> None:
+        if self.closed:
+            raise Closed(self.reason)
+        try:
+            self.sock.settimeout(TIMEOUT)
+            self.sock.sendall(data)
+        except OSError:
+            self._end("lost")
+            raise Closed("lost") from None
+
+    def recv(self, timeout: float | None = None) -> bytes | str:
+        """The next complete message; `TimeoutError` when none is complete within `timeout` seconds (None: no limit;
+        0: only of what has arrived already). Once the connection ended, `Closed` with its reason: what was read behind
+        the end is never handed out (RFC 6455 section 7.1.7)."""
+        if self.closed:
+            raise Closed(self.reason)
+        until = None if timeout is None else time.monotonic() + timeout
+        while True:
+            message = self._message()
+            if message is not None:
+                return message
+            self._fill(until)
+
+    def _fill(self, until: float | None) -> None:
+        left = None if until is None else max(until - time.monotonic(), 0.0)
+        try:
+            self.sock.settimeout(left)  # 0: only what has arrived already
+            chunk = self.sock.recv(READ_BYTES)
+        except OSError as error:
+            if isinstance(error, TimeoutError | BlockingIOError):
+                raise TimeoutError from None  # nothing complete in time: the connection stays
+            self._end("lost")
+            raise Closed("lost") from None
+        if not chunk:
+            self._end("ended")
+            raise Closed("ended")
+        self.buffer += chunk
+
+    def _message(self) -> bytes | str | None:
+        """The next complete message of `buffer`, answering pings and passing over pongs; None while it is not
+        complete."""
+        while (taken := self._frame()) is not None:
+            final, opcode, payload = taken
+            if opcode == PING:
+                self._write(frame(PONG, payload))
+                continue
+            if opcode == PONG:
+                continue
+            if opcode not in (TEXT, BINARY, CONTINUATION) or (opcode == CONTINUATION) != bool(self.kind):
+                self._refuse()
+            self.kind = self.kind or opcode
+            self.parts.append(payload)
+            if sum(len(part) for part in self.parts) > self.max_size:
+                self._refuse()
+            if final:
+                data, kind = b"".join(self.parts), self.kind
+                self.parts, self.kind = [], 0
+                if kind == BINARY:
+                    return data
+                try:
+                    return data.decode("utf-8")
+                except UnicodeDecodeError:
+                    self._refuse()
+        return None
+
+    def _frame(self) -> tuple[bool, int, bytes] | None:
+        """The next frame of `buffer`, taken out of it; None while it is not complete."""
+        buffer = self.buffer
+        if len(buffer) < 2:
+            return None
+        first, second = buffer[0], buffer[1]
+        size, start = second & 0x7F, 2
+        if size == 126:
+            if len(buffer) < 4:
+                return None
+            size, start = struct.unpack(">H", buffer[2:4])[0], 4
+        elif size == 127:
+            if len(buffer) < 10:
+                return None
+            size, start = struct.unpack(">Q", buffer[2:10])[0], 10
+        if second & 0x80 or size > self.max_size:  # a server never masks; nothing larger than a message is taken
+            self._refuse()
+        if len(buffer) < start + size:
+            return None
+        payload = bytes(buffer[start : start + size])
+        del buffer[: start + size]
+        return bool(first & 0x80), first & 0x0F, payload
+
+    def _refuse(self) -> NoReturn:
+        """A frame the server may not send, or more than `max_size`: the connection ends."""
+        self.reason = "refused"
+        self.close()
+        raise Closed("refused")
+
+    def _end(self, reason: str) -> None:
+        self.closed = True
+        self.reason = reason
+        self.sock.close()
+
+    def close(self) -> None:
+        """Send a close frame (once, at most `CLOSE_TIMEOUT`) and close the connection."""
+        if not self.closed:
+            self.closed = True
+            with contextlib.suppress(OSError):
+                self.sock.settimeout(CLOSE_TIMEOUT)
+                self.sock.sendall(frame(CLOSE, struct.pack(">H", 1000)))
+        self.sock.close()
+
+
+def open_blocking(url: str, *, open_timeout: float, max_size: int) -> BlockingSocket:
+    """The open WebSocket of the `ws://` address `url` (module docstring); `TimeoutError` when the connection and the
+    upgrade take longer than `open_timeout` seconds."""
+    parts = urlsplit(url)
+    if parts.scheme != "ws" or not parts.hostname:
+        raise ValueError("a ws:// URL")
+    until = time.monotonic() + open_timeout
+    sock = stdsocket.create_connection((parts.hostname, parts.port or 80), timeout=open_timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        request = (
+            f"GET {target} HTTP/1.1\r\nHost: {parts.netloc}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+        sock.sendall(request.encode("latin-1"))
+        head = bytearray()
+        while b"\r\n\r\n" not in head:
+            if len(head) > HEAD_BYTES:
+                raise Closed("handshake")
+            sock.settimeout(max(until - time.monotonic(), 0.001))
+            chunk = sock.recv(HEAD_BYTES)
+            if not chunk:
+                raise Closed("handshake")
+            head += chunk
+        answer, _, rest = bytes(head).partition(b"\r\n\r\n")
+        status_line, *fields = answer.decode("latin-1").split("\r\n")
+        found = {name.strip().lower(): value.strip() for name, _, value in (f.partition(":") for f in fields)}
+        if status_line.split(" ")[1:2] != ["101"] or found.get("sec-websocket-accept") != accept_of(key):
+            raise Closed("handshake")
+    except BaseException:
+        sock.close()
+        raise
+    return BlockingSocket(sock, max_size, rest)

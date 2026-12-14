@@ -10,7 +10,7 @@
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
-# everything: all twenty-eight shards, the Linux guest tests and the whole coverage gate.
+# everything: the shards the whole suite needs, the Linux guest tests and the whole coverage gate.
 name: platform-runner
 
 on:
@@ -53,8 +53,10 @@ jobs:
     # GitHub's runners are slower than the 4-CPU measurement of six shards (4.2 to 7 minutes of tests per shard, 36 in
     # all, plus about 2.5 minutes of setup): with twelve shards several jobs passed 7 minutes on 4 December. The limit is
     # 9 minutes, under ten; the measured seconds per test file go to the job summary (scripts/pytest_shard.py) so the
-    # shard count can be lowered to what the measurements allow. A manual run runs all of tests/platform in twenty-eight
-    # shards (scripts/affected_tests.py SHARDS: on 9 December runners differed 1.6 times in speed, and nineteen ran out).
+    # table can be renewed from them. A manual run runs all of tests/platform in the fewest shards that keep each within
+    # SHARD_SECONDS, which `plan` computes from the table on every run (scripts/affected_tests.py whole_suite_shards, at
+    # most MAX_SHARDS): on 9 December runners differed 1.6 times in speed, and on 14 December a pinned count of
+    # twenty-eight shards no longer held the suite, and all of them ran out.
     # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
     needs: [plan]

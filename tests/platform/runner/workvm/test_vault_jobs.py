@@ -212,11 +212,8 @@ def run_ctx(params: dict[str, Any]) -> OperationContext:
 
 
 def runs(vms: WorkVms) -> testrun.TestRuns:
-    async def captured(*_args: Any) -> dict[str, Any] | None:
-        return None
-
     store = testrun.Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log)
-    return testrun.TestRuns(workvms=vms, store=store, capture=captured, capture_spool=None, poll_seconds=0.0)
+    return testrun.TestRuns(workvms=vms, store=store, poll_seconds=0.0)
 
 
 RUN = {"kind": "integration", "command": "npm test", "vault": [{"item": ITEM, "name": "REGISTRY_TOKEN"}]}

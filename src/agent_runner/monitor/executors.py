@@ -17,9 +17,10 @@ already holds for the task's events (`agent_runner.monitor.seal`); no new creden
 - `monitor.configure {interval_s}`: `PUT .../monitor/interval`. Result `{interval_s}`.
 
 Refusals: a hub that cannot be reached, answers `429` or `5xx` is `hub_unreachable` (retried by the pipeline); its
-`404` is `not_found` (no such run, no hit of the key, or the operation no longer open); `409 monitor_off` is
-`not_found` with `MODE_OFF`; any other refusal `upstream_error`. A guest that refuses the file keeps the guest's code
-(`agent_runner.github.snapshot.guest_code`: `size_exceeded`, `path_invalid`, `not_found`). A part that does not open
+`404` is `not_found` (no such run, no hit of the key, or the operation no longer open); `409 monitor_off` (the mode
+is off or the task is closed) is `not_found` with `MODE_OFF`, which names both causes; any other refusal
+`upstream_error`. A guest that refuses the file keeps the guest's code (`agent_runner.github.snapshot.guest_code`:
+`size_exceeded`, `path_invalid`, `not_found`). A part that does not open
 here, or a workgroup without a key on this device, is `upstream_error`.
 """
 
@@ -41,7 +42,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 SCRIPT_MAX = 262_144
-MODE_OFF = "The mode monitor is off for this task; nothing was changed."
+MODE_OFF = "The monitor of this task does not run (the mode monitor is off or the task is closed); nothing changed."
 NO_CHECK = "The monitor has no check yet; publish it with monitor.set_check first."
 NO_HIT = "The monitor has never reported a hit of this key."
 UNREACHABLE = "The platform could not reach the hub for the monitor; try again."

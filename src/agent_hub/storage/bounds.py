@@ -13,8 +13,10 @@ of four kinds:
   the keep tables); it grows with the actions, never with copies.
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
-the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load.
+the checkpoint and attachment objects move it to their archive `<table>_removed`, the others copy it into
+`row_history`; both are records that are never deleted and that no reader loads, so the bounds above are bounds on what
+the readers load. The amendment of 2026-12-14 (owner's decision; `history.DELETED`): the retention of the chunks,
+receipts, samples, rollups and nonces deletes again, without a copy - for these tables the bound is on what is stored.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -57,15 +59,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_object": (
             "retention",
             "AGENT_HUB_CONTEXT_KEEP (1) per task at the commit; closed tasks after 30 days"
-            " (storage.context_retention); logs AGENT_HUB_LOG_KEEP per task; uploads without a chunk for 6 h"
-            " (contexts.expire); workspace copies of handed runs and checks (ADR-631 section 8) are never removed"
-            " (KONZEPT E-66), only marked released_at once no open run or check uses them (handover.expire);"
+            " (storage.context_retention); uploads without a chunk for 6 h (contexts.expire); no log and no workspace"
+            " copy is taken any more (owner decision of 2026-12-12), those stored before stay (KONZEPT E-66);"
             " live rows move to context_object_removed",
         ),
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
+            " (0107_context_chunk_autovacuum); deleted without a copy (owner's decision of 2026-12-14)",
         ),
         "context_start_failure": (
             "entity",
@@ -83,15 +84,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "outbox_receipt": (
             "retention",
-            "1 h below the device's position (outbox.prune_receipts); live rows move to outbox_receipt_removed",
+            "1 h below the device's position (outbox.prune_receipts); deleted without a copy (owner's decision of"
+            " 2026-12-14)",
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed",
+            "raw samples 7 h (monitoring rollup pass); deleted without a copy (owner's decision of 2026-12-14)",
         ),
         "metric_rollup": (
             "retention",
-            "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
+            "5-minute rollups 90 days (monitoring rollup pass); deleted without a copy (owner's decision of"
+            " 2026-12-14)",
         ),
         "subscription_sample": (
             "retention",
@@ -109,8 +112,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
-            " to request_nonce_removed",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
+            " a copy (owner's decision of 2026-12-14)",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
@@ -256,6 +259,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
         "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
         "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
+        # the pull requests of the core repositories (ADR-1137 section 4): bound by the list of docs/a38.md and by
+        # what GitHub holds; an unlisted repository or branch is kept (E-66)
+        "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
+        "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
+        "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
+        "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
+        "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
+        "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -335,7 +347,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "attachment_chunk": (
             "entity",
-            "the chunks of attachment_object (cascade); live rows move to attachment_chunk_removed",
+            "the chunks of attachment_object (cascade); deleted without a copy (owner's decision of 2026-12-14)",
         ),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),
         "community_epoch": ("entity", "one per community key epoch"),
@@ -455,8 +467,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "ci_handover": (
             "record",
-            "one per CI check a short device handed to a device with room (ADR-631 section 8), kept with its outcome"
-            " after it ended (KONZEPT E-66; the writer has no DELETE)",
+            "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
+            " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
@@ -464,6 +476,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fx_rate": ("record", "the exchange rates (append-only)"),
         "credit_entry": ("record", "the credit bookings (append-only)"),
         "charge": ("record", "the charges (append-only)"),
+        "referral": ("entity", "one per private organization created through a platform invitation (ADR-1104)"),
+        "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
+        "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
+        "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "referral_earning": (
+            "record",
+            "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"
+            " bounded by a partial index of the rows not yet booked or of one entry",
+        ),
         "charge_daily": ("record", "charges per org and day"),
         "charge_person_daily": ("record", "charges per person and day"),
     }
