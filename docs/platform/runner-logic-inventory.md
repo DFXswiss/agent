@@ -1572,7 +1572,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (794); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
-  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the turn's start (the guest's `prompt_accepted`) after a taken checkpoint (`store.working_since`), and that an orchestrator session or an "impossible" session is never due.
+  - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the guest's `prompt_accepted` that opens the turn (after its end, `store.turn_ended`; a prompt typed into an open turn moves nothing) after a taken checkpoint (`store.working_since`), and that an orchestrator session or an "impossible" session is never due.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium

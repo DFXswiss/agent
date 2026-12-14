@@ -768,6 +768,30 @@ def test_a_guest_working_in_the_middle_of_a_turn_does_not_move_the_clock(rig: Ri
     run(rig, body)
 
 
+def test_a_prompt_accepted_inside_an_open_turn_does_not_move_the_clock(rig: Rig) -> None:
+    """Review 2 of #1135: text typed into the pane while the session works is accepted as a prompt of the open turn
+    (`agent_guest.prompts`), with no end of a turn before it. Only the prompt that opens a turn moves the clock, else
+    each such prompt pushed the periodic checkpoint of a long turn back by up to the interval."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        await idle_for(env, sid, 3600)
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
+        await turn_start(ck, sid)  # opens the turn: the clock starts here
+        assert await worker.round() == 0
+        await idle_for(env, sid, 590)  # 590 s of work ...
+        await turn_start(ck, sid)  # ... a second prompt inside the same turn ...
+        assert await worker.round() == 0
+        await idle_for(env, sid, 20)  # ... and 20 s later the turn has worked 610 s
+        assert await worker.round() == 1  # its periodic checkpoint comes
+        assert len(await objects(ck)) == 2
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("dropped", [True, False])
 def test_a_turn_after_an_unsaved_one_is_checkpointed_at_once(rig: Rig, dropped: bool) -> None:
     """The clock moves only after a taken request: a session whose last request was dropped, or one that is still due
