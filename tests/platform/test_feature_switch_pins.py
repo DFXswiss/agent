@@ -29,9 +29,9 @@ only at its switches; it knows these forms in a module that imports `agent_runne
 - `.enabled` or `.environments` of `<approval_policy>.load()` without a path, directly or through a name bound to it
   in the module or in the same function;
 - a subscript `["environments"]`, whatever it reads;
-- `<approval_gate>.run(...)` in a function that does not put a policy of its own in place of the shipped one
-  (`<monkeypatch>.setattr(<approval_policy>, "load", ...)`, itself or through a top-level function of the module that
-  does).
+- `<approval_gate>.run(...)` in a function that has not put a policy of its own in place of the shipped one on an
+  earlier line (`<monkeypatch>.setattr(<approval_policy>, "load", ...)`, itself or through a top-level function of
+  the module that does).
 
 It allows them only in the form test of that file (`APPROVAL_FORM_TEST`) and in this guard."""
 
@@ -215,10 +215,9 @@ def _bound_to_shipped(scope: ast.AST, policies: set[str], *, nested: bool) -> se
     }
 
 
-def _sets_own_policy(scope: ast.AST, policies: set[str]) -> bool:
-    """Whether a function puts a policy of its own in place of the shipped one
-    (`<monkeypatch>.setattr(<approval_policy>, "load", ...)`)."""
-    return any(
+def _own_policy(node: ast.AST, policies: set[str]) -> bool:
+    """`<monkeypatch>.setattr(<approval_policy>, "load", ...)`: a test's own policy in place of the shipped one."""
+    return (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "setattr"
@@ -227,8 +226,12 @@ def _sets_own_policy(scope: ast.AST, policies: set[str]) -> bool:
         and node.args[0].id in policies
         and isinstance(node.args[1], ast.Constant)
         and node.args[1].value == "load"
-        for node in ast.walk(scope)
     )
+
+
+def _sets_own_policy(scope: ast.AST, policies: set[str]) -> bool:
+    """Whether a function puts a policy of its own in place of the shipped one (`_own_policy`)."""
+    return any(_own_policy(node, policies) for node in ast.walk(scope))
 
 
 def approval_readings(path: Path, text: str) -> Iterator[tuple[int, str | None, str]]:
@@ -247,10 +250,17 @@ def approval_readings(path: Path, text: str) -> Iterator[tuple[int, str | None, 
     scopes += [(top.name, [top]) for top in tops]
     for function, roots in scopes:
         bound = module_bound | {name for root in roots for name in _bound_to_shipped(root, policies, nested=True)}
-        own = any(_sets_own_policy(root, policies) for root in roots) or any(
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in switchers
-            for root in roots
-            for node in ast.walk(root)
+        # the first line where the scope puts a policy of its own in place, itself or through a switcher; a run of the
+        # gate before it runs on the shipped switches
+        own = min(
+            (
+                node.lineno
+                for root in roots
+                for node in ast.walk(root)
+                if isinstance(node, ast.Call)
+                and (_own_policy(node, policies) or (isinstance(node.func, ast.Name) and node.func.id in switchers))
+            ),
+            default=None,
         )
         for root in roots:
             for node in ast.walk(root):
@@ -272,12 +282,12 @@ def approval_readings(path: Path, text: str) -> Iterator[tuple[int, str | None, 
                 ):
                     found = "the shipped approval policy's environments"
                 elif (
-                    not own
-                    and isinstance(node, ast.Call)
+                    isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "run"
                     and isinstance(node.func.value, ast.Name)
                     and node.func.value.id in gates
+                    and (own is None or node.lineno < own)
                 ):
                     found = "the shipped approval policy's switches (approval_gate.run without a policy of its own)"
                 if found is not None:
@@ -422,6 +432,10 @@ def test_the_guard_finds_each_form_of_the_approval_switches(tmp_path: Path) -> N
         "    assert found.enabled('dev') and ap.load(ap.PATH).rule and SHIPPED.rule\n"
         "def test_patched(monkeypatch):\n"
         "    monkeypatch.setattr(ap, 'load', lambda: None)\n"
+        "    approval_gate.run(None)\n"
+        "def test_patched_too_late(monkeypatch):\n"
+        "    approval_gate.run(None)\n"
+        "    own(monkeypatch)\n"
         "    approval_gate.run(None)\n",
         encoding="utf-8",
     )
@@ -442,4 +456,5 @@ def test_the_guard_finds_each_form_of_the_approval_switches(tmp_path: Path) -> N
         f"tests/platform/runner/github/test_pinned_gate.py:11: {reads} enabled",
         f"tests/platform/runner/github/test_pinned_gate.py:12: {reads} environments",
         f"tests/platform/runner/github/test_pinned_gate.py:13: {run}",
+        f"tests/platform/runner/github/test_pinned_gate.py:23: {run}",
     ]
