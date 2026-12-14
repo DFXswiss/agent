@@ -3963,7 +3963,13 @@
           ]
         },
         "scope": {
-          "$ref": "../ops/objects.json#/$defs/workvm_scope"
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "workgroup"
+          ],
+          "description": "task or session (ADR-325), or workgroup: a Mac of the workgroup's booking (ADR-1106); the event's session is its holder, released with reason moved when the Mac went to another session of the workgroup"
         },
         "purpose": {
           "type": "string",
@@ -4032,7 +4038,8 @@
                 "task_closed",
                 "credit_exhausted",
                 "failed",
-                "timeout"
+                "timeout",
+                "moved"
               ]
             },
             {
@@ -4104,12 +4111,14 @@
           "$ref": "../ops/objects.json#/$defs/workvm_scope"
         },
         "size": {
-          "$ref": "../ops/objects.json#/$defs/workvm_size"
+          "$ref": "../ops/objects.json#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
         },
         "cpus": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 64
+          "maximum": 64,
+          "description": "the VM's cores; a VM of the packages has 1 to 12 and 2048 MiB per core (13-work-vm.md section 2), a record of an older size may name more"
         },
         "memory_mib": {
           "type": "integer",
@@ -4170,7 +4179,6 @@
         "workvm_id",
         "state",
         "scope",
-        "size",
         "cpus",
         "memory_mib",
         "disk_gib",
@@ -4215,7 +4223,12 @@
           "maxLength": 4096
         },
         "size": {
-          "$ref": "../ops/objects.json#/$defs/workvm_size"
+          "$ref": "../ops/objects.json#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "the packages of the run's VM (1 CPU core and 2 GiB RAM each, 13-work-vm.md section 2); a record names cpus or, written before the packages, size"
         },
         "state": {
           "$ref": "../ops/objects.json#/$defs/test_run_state"
@@ -4275,7 +4288,6 @@
         "kind",
         "command",
         "cwd",
-        "size",
         "state",
         "exit_code",
         "started_at",
@@ -4665,7 +4677,7 @@
     },
     "body_ci_check": {
       "type": "object",
-      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; the output is the encrypted log named by log (04-crypto.md section 4.12, its ref the job_id)",
+      "description": "one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever its state changes (ADR-691, docs/platform/spec/16-ci-runners.md section 18.1); the header's ref is the run (one head as the CI controller follows it), the session the one that bears the check. Only names, closed codes, times and counts: never the command, its environment or a line of its output; log names the size of the output, which goes with the check's VM (ADR-080 addendum of 2026-12-12); an event written before names the encrypted log (04-crypto.md section 4.12, its ref the job_id)",
       "properties": {
         "repo": {
           "type": "string",
@@ -4919,6 +4931,22 @@
       "required": [
         "key",
         "former_keys"
+      ],
+      "additionalProperties": false
+    },
+    "body_task_worklog": {
+      "type": "object",
+      "description": "The note of a work log (ADR-906 section 9); header task = the task, ref = the work log's ID (hub.work_log), sealed under the key of the task's workgroup. The newest verified event of a ref wins; a log without a readable event has no note. The hub holds the log itself - person, start, seconds - and never the note.",
+      "properties": {
+        "note": {
+          "type": "string",
+          "description": "the note, 1 to 500 characters",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "note"
       ],
       "additionalProperties": false
     }

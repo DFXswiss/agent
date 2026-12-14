@@ -28,6 +28,9 @@ gateway's provisioning, the relay's checks and reports - and the interface of pr
 which ADR-1027 adds further families without changing the relay.
 Amended 2026-12-14 (owner decision 14.12.2026, pull request #1069, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section "Amendment (2026-12-14, pull request #1069)"): §3 - the credentials of the family `openai` are owner records under `CK` like the first program's and take its dual path (the relay while one is online, §3a; the direct provisioning otherwise);
 the family `google` stays relay only.
+Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the read of the pull requests of the core repositories is no function of the central executor; the hub runs it itself with a read-only GitHub App whose key lies in the hub's service environment;
+no runner device holds or reads anything for it.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -94,6 +97,7 @@ request, `adr/README.md`.)
     context and the personal harness rules (`sessions/harness.py`, `rules/session_request.py`).
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
   take these functions over in its own process.
+  Changed by rule E-83 (2026-12-14) for one function: the hub reads the pull requests of the core repositories itself with a read-only GitHub App ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ## Decision
 
@@ -154,6 +158,7 @@ sentence names devices of an organization itself, that sentence holds.
   The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
   rights and metadata only.
+  Changed by rule E-83 (2026-12-14): the hub application also holds the key of a read-only GitHub App and keeps the pull requests of the core repositories in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ### 2. What moves where
 
@@ -252,7 +257,7 @@ sentence names devices of an organization itself, that sentence holds.
   relay also carries the keys and logins of the provider families `openai` and `google` (credential kinds
   `openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription`, sealed only to the central
   executor), for the agent programs Codex and the Antigravity CLI `agy`.
-  There is no exception to E-62: the runner
+  There is no exception to E-62 (for `openai` replaced by decision A of 2026-12-14, next bullet): the runner
   never opens, checks, stores or provisions them, and their check, login and renewal are device requests of the
   central executor (section 2).
   They plug into the relay's interface per provider family (section 3a, pull request
@@ -271,13 +276,15 @@ sentence names devices of an organization itself, that sentence holds.
   **This
   widens the open deviation of E-62 to the family `openai`**: two new credential kinds are opened by runner devices
   and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths.
-  Under
-  [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that; the widening rests on the owner's decision of
-  14.12.2026 (wording only „codex und claude vollständig identisch machen“) as the owner's instruction of that day,
-  verified by the platform as sent by the owner through the owner's own agent, reads it - that agent's reading, in
-  neutral words: "keep security parity: a key of the second program is handled exactly like a credential of the first
-  program is handled today" (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)).
-  The widened deviation ends with P6 for both programs (section 7).
+  Under [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that.
+  The instruction of 14.12.2026 (10:05 UTC) was verified by the platform as the owner's instruction, sent through the owner's orchestrator.
+  It reports the owner's words „entscheide das selbst“ and, in the same text, the orchestrator's choice of decision A with its four conditions; so the party that reports the delegation is the party that made the choice, and the owner sent that instruction (platform-verified).
+  Decision A (amended 2026-12-14, pull request #1176): runner devices may open `openai_api_key` and `openai_subscription` on the direct path exactly as they open the first program's credentials.
+  This replaces the decision of 12.12.2026 that these keys never go through a runner device, for the family `openai`, and holds only until P6, which ends it for both programs (section 7).
+  Four conditions bind it: (1) every protection of the first program's credentials applies, proven by the same tests, extended; (2) the record of ADR-1027 and of the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78); (3) DEV first, staging and production only through the normal release path, with `multi_agent` off there until the acceptance on DEV passed;
+  (4) nothing else of the security model changes, and if decision A would weaken a property the first program has today, the work stops and reports it.
+  The owner's earlier instruction of 14.12.2026 (06:39 UTC) says verbatim: "If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it."
+  Condition 4 of the instruction of decision A (10:05 UTC) implements that clause.
   The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
   token is injected by the gateway or the relay and never reaches the program's sandbox.
   The previous bullet holds
@@ -902,11 +909,8 @@ path is removed only after every running session moved over by itself.
 1. **P0** (this pull request): rule E-62, this decision, the `hardware_only` check next to `login_cli`, the runbooks
    with the strip procedure.
    No behaviour of a running device changes; nothing new is moved onto a runner device.
-   *Amended 2026-12-14 (owner decision 14.12.2026, section 3, [E-78](../KONZEPT.md#e-78) addendum): the one exception
-   to "nothing new" is the family `openai` - its records `openai_api_key` and `openai_subscription`, their opening for
-   the direct path and the OpenAI login and renewal take the first program's paths, resting on the owner's decision as the owner's
-   instruction of 14.12.2026 reads it;
-   P6 removes them from the runner devices together with the first program's.*
+   *Amended 2026-12-14 (decision A, section 3, [E-78](../KONZEPT.md#e-78) addendum): the one exception to "nothing new" is the family `openai` - its records `openai_api_key` and `openai_subscription`, their opening for the direct path and the OpenAI login and renewal take the first program's paths.*
+   *The owner's orchestrator chose this and reported it, with the owner's words „entscheide das selbst“, in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), bound by the four conditions of section 3; P6 removes them from the runner devices together with the first program's.*
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central.
@@ -1228,8 +1232,8 @@ path is removed only after every running session moved over by itself.
   pull-request links, involvement rows, the CI area's link reads and its `ci.check` events of section 4a (with (b)
   like the dedupe tags).
   The same decision places two paths of the work and test VMs: the logs of test runs and work
-  VM jobs, which the runner seals today under `k_log` from the workgroup key (`contexts/logs.py`) - the central
-  executor seals them, the runner carries what the VM gives it to the central executor sealed to its key - and the
+  VM jobs, which the runner sealed under `k_log` from the workgroup key until the ADR-080 addendum of 2026-12-12 (no log is stored since) - the central
+  executor would seal them, the runner carries what the VM gives it to the central executor sealed to its key - and the
   workspace mirror between a session VM and its work and test VMs, which have no boot key: until they get one (a step
   of P7), the runner carries that workspace in plaintext, a residual of section 8.
   It also places the two groups of

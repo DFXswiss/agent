@@ -286,9 +286,20 @@ RULES: tuple[TableRule, ...] = (
     TableRule("repo_snapshot", ORG_ROWS),
     TableRule("repo_item", ORG_ROWS),
     TableRule("repo_change", ORG_ROWS, append_only=True),
+    # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
+    # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
+    TableRule("core_repo", ORG_ROWS),
+    TableRule("core_branch", ORG_ROWS),
+    TableRule("core_pull", ORG_ROWS),
+    TableRule("core_check", ORG_ROWS),
+    TableRule("core_review", ORG_ROWS),
+    TableRule("core_pull_change", ORG_ROWS, append_only=True),
+    TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
+    # the work logs of the org's tasks, live, voided and replaced (ADR-906 section 9)
+    TableRule("work_log", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -378,6 +389,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("reservation_counter", SESSION_ROWS),
     # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
     TableRule("cost_hour", SESSION_ROWS),
+    # the computed consumption of the org's VMs no session held per UTC hour (ADR-1085 D15): the rows of its
+    # workgroups; a pool VM or a Mac between tasks names no organization and is no org's row
+    TableRule("unheld_cost_hour", ORG_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -422,6 +436,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("charge", ORG_ROWS, append_only=True),
     TableRule("charge_pending", ORG_ROWS),
     TableRule("charge_daily", ORG_ROWS),
+    # referral credit (ADR-1104): the relation of a referred org (its own row), its purchased and other credit, the
+    # cover of its charges, its purchases that paid earning deficit and the day rows of what it earned as referrer
+    TableRule("referral", ORG_ROWS, append_only=True),
+    TableRule("credit_origin", ORG_ROWS),
+    TableRule("charge_cover", ORG_ROWS, append_only=True),
+    TableRule("referral_paid", ORG_ROWS, append_only=True),
+    TableRule("referral_earning", ORG_ROWS),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
     # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.

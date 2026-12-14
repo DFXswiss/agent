@@ -1,0 +1,36 @@
+{
+  "description": "Endpoints added by work package WM-16b of ADR-906 (section 9): the work logs of a task; 03-api.md section 4.6. Each belongs to the feature work_management.",
+  "rights": [
+    "task:read",
+    "task:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/worklogs",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/worklogs",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/worklogs/{worklog}/void",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

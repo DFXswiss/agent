@@ -42,15 +42,15 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 ## 2. Operations (03-api.md §9, ADR-012)
 
 - Type: `workvm.request`
-  - Params: `{size?: "standard"|"large"|"xlarge", scope?: "task"|"session", command?, cwd?}`
-  - Result: `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}`
+  - Params: `{cpus?: 1..12, scope?: "task"|"session", command?, cwd?}` (`cpus` is required unless the declaration of `command` names it)
+  - Result: `{workvm_id, state, scope, cpus, memory_mib, disk_gib, created, ready_ms, resources?}`
   - Dedupe: none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`)
 - Type: `workvm.release`
   - Params: `{scope?: "task"|"session"}`
   - Result: `{released, workvm_id?, in_use?}`
   - Dedupe: none (idempotent: nothing to release is `released:false`)
 - Type: `test.run` (KOR-43, §12)
-  - Params: `{kind, command, cwd?, timeout_seconds?, size?}`
+  - Params: `{kind, command, cwd?, timeout_seconds?, cpus?}` (`cpus` is required unless the declaration of `command` names it)
   - Result: `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.25.0)
   - Dedupe: none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12)
 - Type: `browser.open` / `browser.close` (KOR-44, §13)
@@ -63,11 +63,14 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 > What follows
 > is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
-- Sizes: `standard` 4 CPU / 8192 MiB / 50 GiB (default), `large` 8 / 16384 / 100, `xlarge` 16 / 32768 / 200.
-  A size
-  above `AGENT_RUNNER_WORKVM_MAX_SIZE` (default `large`) is `limit_exceeded`.
-  The size a job needs comes from the
-  script itself (§2.1, ADR-390): `workvm.request` gives at least `size` and what the declaration of `command` needs.
+- Sizes (rule E-84, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N CPU cores, N a size of the table of its device's class; RAM and disk follow from that row and are never chosen on their own.
+  Class `M6`, sold to every organization: 1/2048 MiB/15 GiB, 2/4096/30, 4/8192/60, 8/16384/120 and 12 cores with all the VM memory of the device and 180 GiB (the runner gives the 12-core VM 24576 MiB today, ADR-1085 "What stays open").
+  Class `M5`, the operator's own workspace devices (never sold, never charged, handed out several times over as before): 1/2048/25, 2/4096/25, 4/8192/50, 8/16384/100 and 16/49152/200.
+  The class is the device's, as the hub names it (the class of the chip of the device's hardware name, or the one a platform operator chose; 05-runner.md §1.3); a request names only cores - 12 cores only on M6, 16 only on M5 - and a declaration (§2.1) may name only the RAM and disk of that size in its device's table.
+  The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
+  Every invalid or missing size is `vm_size_invalid`, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing`, `cores not offered: <v>`, `RAM <v> does not follow from the cores`, `disk <v> does not follow from the cores`, `size names are gone: <name>`).
+  More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-16, default 8) is `limit_exceeded`.
+  The cores a job needs may come from the script itself (§2.1, ADR-390): `workvm.request` gives the larger of `cpus` and what the declaration of `command` needs; neither is `vm_size_invalid`, there is no default size.
   An existing VM of the scope that is smaller is replaced (`workvm.state` `deleted`, reason `resized`), unless a call
   or a job is in progress in it (`limit_exceeded`, retryable, with the sentence of §2.1); a larger one is returned
   as it is.
@@ -81,7 +84,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 - No fixed number of VMs per task, task owner or organization (ADR-075 addendum 2; the former
   `WORKVM_MAX_PER_TASK`, `WORKVM_MAX_PER_OWNER` and `WORKVM_MAX_PER_ORG` are ignored): the device's free resources
   decide (§7).
-  Unchanged: the size of one VM (`WORKVM_MAX_SIZE`) and the time limits of one request.
+  Unchanged: the cores of one VM at most (`WORKVM_MAX_CPUS`) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
 - Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
@@ -135,7 +138,7 @@ that **before** it chooses or obtains the VM (`agent_runner.workvm.resources`).
 **Format** – one line, the same in every language:
 
 ```text
-agent-resources: cpus=8 memory=16GiB disk=100GiB
+agent-resources: cpus=8 memory=16GiB disk=120GiB
 ```
 
 - Where: a script file (shell, Python, JS/TS, Ruby, …; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`)
@@ -145,7 +148,7 @@ agent-resources: cpus=8 memory=16GiB disk=100GiB
 - Where: Makefile
   - How: a comment line in the comment block directly above the target's rule line (a recipe line, which starts with a tab, is shell and no part of it); a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own
 
-`cpus` (1–256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4096 GiB) are required, `disk` (`<n>GiB`) is optional;
+`cpus` (1-12) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and exactly twice the cores in GiB; `disk` (`<n>GiB`) is optional and exactly 15 GiB per core (§2);
 every key at most once, nothing else.
 **Strict**: a line that starts like a declaration but does not follow the
 format (also a missing colon, `agent-resources=` or another casing such as `Agent-Resources:`), two declarations in
@@ -169,9 +172,9 @@ import pytest
 ```
 
 ```makefile
-# agent-resources: cpus=16 memory=32GiB
+# agent-resources: cpus=12 memory=24GiB
 test-all:
-	pytest -n 16
+	pytest -n 12
 ```
 
 ```json
@@ -212,19 +215,18 @@ A file that exists only in the VM has no declaration.
 > no longer reads the script or the command.
 > Until then this section describes today's state.
 
-**Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
-requested `size`).
-A declaration no size of the device can give fails: `params_invalid` of `workvm_exec`,
-`limit_exceeded` of `workvm.request` and `test.run`, with the sentence of a size above the limit followed by the
-declaration: "This work VM size is above the limit of the device.
-The resource declaration <path:line> (<values>)
-needs more than its largest work VM, …".
+**Format of the size** – `cpus` (a size of a class's table) is required; `memory` is optional and, when given, exactly the RAM of that size (`memory=16GiB` with `cpus=8`); `disk` is optional and, when given, exactly the disk of that size (`disk=120GiB` with `cpus=8` on M6, `disk=100GiB` on M5).
+The file is read before the device's class is applied, so the format accepts the RAM and disk of any class that offers the size, and the choice (below) checks them against the device's class.
+Cores of no table, a declaration without `cpus`, and a RAM or disk that does not follow from the cores are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
 
-- **Implicit start** (`workvm_exec` without a VM): the VM starts with the chosen size; an implicit start of the scope
-  in flight that is smaller is cancelled (what it left is deleted with reason `resized`, log `implicit_start_failed
-  error=resized`) and started again with the larger size.
-  `workvm_browse` runs no script and starts `standard`; its
-  starting answer has no `resources`.
+**Choice** – the larger of the declared cores and the cores the request or the call names (`cpus`), recorded `declared` when the declaration chose them (also when both name the same) and `requested` when the request's cores did; `not_declared` is history only.
+Neither is `vm_size_invalid` when a VM must start: there is no default size.
+More cores than the device gives (`WORKVM_MAX_CPUS`) fail: `params_invalid` of `workvm_exec`, `limit_exceeded` of `workvm.request` and `test.run`, with the sentence of a size above the limit followed by the declaration: "This work VM size is above the limit of the device.
+The resource declaration <path:line> (<values>) needs 12 CPU / 24 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB."
+
+- **Implicit start** (`workvm_exec` or `workvm_browse` without a VM): the VM starts with the chosen cores - the call's optional `cpus` or the declaration, the larger of both; without either the call is the tool error `vm_size_invalid`.
+  An implicit start of the scope in flight that has fewer cores is cancelled (what it left is deleted with reason `resized`, log `implicit_start_failed error=resized`) and started again with more cores; a call without `cpus` and declaration joins a start in flight.
+  The starting answer of `workvm_browse` has no `resources`.
 - **Existing VM too small**: a running or stopped VM of the call's scope that is smaller is replaced (deleted, reason
   `resized`; the next VM starts with the chosen size, in the scope of the replaced one, and its first job gets a full
   mirror of the workspace, also with `sync: none`).
@@ -240,12 +242,12 @@ needs more than its largest work VM, …".
   is left in the VM besides jobs - background processes, services, containers and files only in the VM (the owner's
   decision of ADR-390: the size comes from the script automatically); the tool description tells agents to run the
   declaring script before they start such work.
-- **No declaration**: `standard`, never silent: recorded and shown as "No resource declaration - standard 4 CPU /
-  8 GiB." (or the size of the VM the job runs on).
+- **No declaration**: the cores of the VM the job runs on (or that the request named), never silent: recorded and shown as "No resource declaration - 4 CPU / 8 GiB."
 
 **Record** – every `workvm_exec` job and every `test.run` carries `resources` (`ops/objects.json#/$defs/
-workvm_resources`): `declared` (`{cpus, memory_mib, disk_gib, sources: ["path:line"]}` or null), `size`, `reason`
-(`declared`, `not_declared`, `enlarged` – a smaller VM or requested size was replaced), `message`.
+workvm_resources`): `declared` (`{cpus, memory_mib, disk_gib, sources: ["path:line"]}` or null), `cpus`, `reason`
+(`declared`, `requested`, `enlarged` – a smaller VM was replaced; `not_declared` of older records), `message`.
+A new record names no size name; `workvm.state` events carry `cpus`, `memory_mib` and `disk_gib`, `test.run` events `cpus`.
 It is in the
 tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
 `command`; the runner logs `runner.workvm sized` / `runner.testrun sized`.
@@ -922,7 +924,7 @@ machine-id at first boot (cloud-init new instance-id).
   job's script and was replaced by a larger one, §2.1).
   Runs still `running` at teardown are recorded with
   state `lost`.
-  The teardown is shielded from cancellation and waits (at most 300 s) for the log captures of the VM.
+  The teardown is shielded from cancellation and waits (at most 300 s) for the memory timeline reports of the VM's ended jobs (JOB-TIMELINE); no log is captured any more (ADR-080, addendum of 2026-12-12).
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
   it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry; it is held while the volume of the slot
   homes is away (§6.1).
@@ -954,7 +956,7 @@ machine-id at first boot (cloud-init new instance-id).
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
-- Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
+- Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a task VM of the call's `cpus` or of what the declaration of its script names first (neither: `vm_size_invalid`)
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).
 - Implicit start in flight: a cold start can take minutes, longer than one tool call may wait.
@@ -1004,28 +1006,31 @@ machine-id at first boot (cloud-init new instance-id).
   (`credit_exhausted`).
   The tool waits within its `wait_seconds`; a queued request answers `unavailable` with "capacity
   queue" text and keeps the place.
-- Disk (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
-  allocated disk of all live work VMs plus 50 GiB per pool entry plus the request must stay within it; a request
+- Disk of the device (built, ADR-1085 D3, only on the sold class `M6`): the disks of every VM of the device that is not deleted - workgroup VMs, work, test, browser, login and CI VMs and the entries of both warm pools, stopped ones included - plus the request stay within the VM volume less `HOST_DISK_RESERVE_GIB` (40 GiB, 05-runner.md §3.4, `vm.capacity.disk_room_gib`, `Deps.disk_room_gib`).
+  A device of class `M5` (the operator's own) has no such bound, and its quota below counts every VM with the disk of its former size (50 GiB up to 4 cores, 100 up to 8, 200 above), so it holds as many work VMs as before.
+  A request that does not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
+- Disk quota (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
+  allocated disk of all live work VMs plus the disk of a pool entry (60 GiB) per pool entry plus the request must stay within it as well; a request
   that does not fit waits like RAM, and a ready pool entry gives its disk back first; the pool starts an entry only
-  when two standard disks still fit.
+  when two disks of a pool entry still fit.
 - The organization RAM share is not built (decisions #31): one FIFO queue per device; the per-task, -organization
   and -owner VM counts bound one organization.
-- Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned **standard** clones of the
+- Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned clones of **4 cores** (`POOL_CPUS`, 8 GiB) of the
   current image in `runner.workvm_pool` (`starting` → `ready`).
-  A standard request with an empty queue takes the oldest
+  A request of 4 cores with an empty queue takes the oldest
   `ready` entry: one transaction deletes the entry and inserts the `runner.workvm` row with the same Lima name and
   slot (`running`), then one helper call (`list`, 5 s) confirms it; an unhealthy entry is deleted (`failed`) and the
   request continues on the cold path.
   Runtime starts at the assignment (pool time is device overhead, not attributed).
   The daemon task refills at once after an assignment and every minute: never while a request waits, never when less
-  than two standard VMs of RAM are free (the last one stays for a cold request), never without a ready image and a
+  than two pool entries of RAM are free (the last one stays for a cold request), never without a ready image and a
   passing boundary.
   Entries of an older image are deleted.
-  A waiting standard request at the head of the queue takes a ready
+  A waiting request of 4 cores at the head of the queue takes a ready
   entry; a request that finds no slot or RAM deletes the oldest ready entry first, but only when the RAM of all ready
   entries would make it fit.
   Boundary failure and restart delete the pool.
-  Larger sizes are always cloned on demand.
+  Every other number of cores is always cloned on demand.
   Log lines `runner.workvm pool_ready slot= start_ms=` (cold start time of the device) and `created … pooled=0|1`.
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
   scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
@@ -1103,9 +1108,9 @@ machine-id at first boot (cloud-init new instance-id).
   `started_at` and `ended_at` (as the times of `workvm_status`) are UTC with `Z`: a time read back from the store
   comes in PostgreSQL's session time zone (the device's local zone) and is converted to UTC before it is written,
   never formatted as it is (a device in CET wrote `started_at` one hour late until KOR-29-implicit-start).
-- `workvm.run` of a job whose output is longer than 8 KiB (`RUN_OUTPUT_LIMIT`) carries `log` `{object_id, bytes, stored_bytes,
-  truncated}`: the runner keeps the complete output (at most `LOG_MAX_MIB`, its last part) as an encrypted log object
-  (§12.3) and writes the final event once it is stored.
+- The final `workvm.run` of a job whose output is longer than 8 KiB (`RUN_OUTPUT_LIMIT`) carries `log` `{bytes, kept:
+  "machine"}`: the complete output stays in the job's work VM (or on its Mac) while that lives, read with
+  `workvm_output` and an offset; the hub stores no full log (§12.3, ADR-080 addendum of 2026-12-12).
 - Both kinds are new in `enums/event-kinds.json` (hub before runner).
 
 ## 9. Harness
@@ -1168,9 +1173,10 @@ business (addendum 1).
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail; an event written since the owner decision of 2026-12-12 has no tail and, once the run ended, says "Output not stored:
   the platform keeps no file contents, and the session got the output.", as a `workvm.run` without `output`,
-  06-web.md §5.4a) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
-  full log; the session's chat lists its runs (ADR-642).
-  The log viewer fetches chunks on demand (`GET
+  06-web.md §5.4a); the operation card of `test.run`; the session's chat lists its runs (ADR-642).
+  A log reference `{bytes, kept}` shows "Full log not kept by the hub" with the size and where the output stays
+  (ADR-080, addendum of 2026-12-12); only a card whose log the hub stored before 2026-12-12 offers "Open log".
+  For such a log the viewer fetches chunks on demand (`GET
   /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`), opens them with the workgroup key, shows a window of lines
   and downloads the whole log as a file; it never renders the whole log at once.
   A `starting` event counts down like an
@@ -1189,14 +1195,15 @@ business (addendum 1).
   site address.
 
 ## 12. Test runs (KOR-43, ADR-080)
-Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, log
-and exit code are kept outside the VM.
+Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
+code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
+the VM (ADR-080 addendum of 2026-12-12).
 The work VM stays unrestricted (E-08).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
   as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
-  default 3600), `size` (`standard`, default, `large`, `xlarge`; capped by `WORKVM_MAX_SIZE`), `vault` (ADR-904
+  default 3600), `cpus` (1-12, RAM twice the cores in GiB; required unless the declaration of `command` names the cores, no default; capped by `WORKVM_MAX_CPUS`; a `size` is `vm_size_invalid`), `vault` (ADR-904
   stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file).
 - Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
   obtained, without opening any (`vault.vm.precheck`), so a refusal (`rights_denied`, `not_found`, `params_invalid`;
@@ -1238,7 +1245,7 @@ The work VM stays unrestricted (E-08).
   P7): the session's guest makes the two pre-checks above (public repositories, full suite before Review 1) and hands
   the runner the refusal code; the runner no longer reads the command or `cwd`.
   Until then they are the runner's.
-- Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
+- Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `cpus`,
   `timeout_seconds`, `vault` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
   `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
   `run_id` and result).
@@ -1259,120 +1266,53 @@ The work VM stays unrestricted (E-08).
   `timed_out`), additionally by `RuntimeMaxSec` in the VM.
   A session that ends (`session_ended`), a task that closes
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
-- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the log
+- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the tail
   never needs the VM again (HOT-45).
   A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
-  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail and log.
+  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail.
   A
   job whose end was reported keeps its result when only the rest of its output does not come over.
   A job the VM no
   longer knows ends the run at once (`vm_lost`).
-- Always, in a `finally` shielded from cancellation: the tail is read, the complete output stored as a log (§12.3,
-  at most 300 s; from the host mirror when it holds all of it, else from the VM and, when the VM cannot deliver, from
-  the mirror), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
+- Always, in a `finally` shielded from cancellation: the tail is read (from the VM when the mirror does not hold the
+  whole output, else or when the VM cannot answer from the mirror), the log reference taken (`{bytes, kept:
+  "nowhere"}`, §12.3), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
+  The complete output is kept nowhere: it goes with the run's VM and its scratch directory.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result).
-  After a restart every
-  run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
-  `executing` (`timeout`): a run is never executed twice.
-  A run of this daemon (`active`) is never taken for such a
-  leftover.
-  While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing
-  (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again
-  every round.
-  The log stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs,
-  and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile
-  stays).
-  For a run
-  whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and
-  complete output are kept as in a run's `finally` (log of kind `log`, `ref` = the run ID, at most 300 s), the result
-  carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
-  A VM that is
-  gone or not running, a job that is not found and a failed capture leave the run without log, as before.
-  Log line
-  `runner.testrun ended run_id= state=error reason=restart logged=`.
+  After a restart every run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing` (`timeout`): a run is never executed twice.
+  A run of this daemon (`active`) is never taken for such a leftover.
+  While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
+  The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
+  For a run whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
+  A VM that is gone or not running and a job that is not found leave the run without tail and log, as before.
+  Log line `runner.testrun ended run_id= state=error reason=restart`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
   `failed` with the error code `device_failed`.
   The platform does not run it again; the successor session is told
   how many runs were cancelled (05-runner.md §6.6) and starts them again in a fresh VM when it needs their results.
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
-  ended run_id= state= exit_code= output_bytes= logged=`.
+  ended run_id= state= exit_code= output_bytes=`.
 
-### 12.2a A test run on a device with room (ADR-631 §8)
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
-> P7): the session's guest reads the size declaration and seals the workspace copy with the run's parameters to the
-> guest of the run's VM on the target device; neither runner seals or opens it with the workgroup key, and the
-> result takes the path of the other results of `test.run`.
-> Until then this section describes today's state.
-
-Until ADR-631 a run always started on the device of its session and waited in that device's queue.
-Now, while the hub
-sends `capacity_move` (behind `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged), a run
-whose device would not start its VM now may run on another device:
-- **Session's device** (`agent_runner.handover.runs`): before the registration of a `test.run` that passed its checks,
-  the runner exports the workspace exactly as the run would get it (every file with its content and execute bit) and
-  chooses the run's size as the run would (§2.1).
-  When its admission would start that VM now, nothing is handed: the
-  run stays.
-  Otherwise it packs the export with the run's parameters, seals it with the key of the task's workgroup
-  scope, uploads it as an object of kind `workspace` of the session (the object endpoints of the checkpoints, ADR-072)
-  and registers the run with `workspace_copy {object_id, memory_mib}` (03-api.md §8.3).
-  Any failure on the way keeps
-  the run here.
-- **Hub** (`agent_hub.handover`): while the session's device is short it books the run on the first device with room
-  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it releases the copy and
-  the run starts on the session's device as before.
-  The run stays booked on the target while it is `accepted` and,
-  once `executing`, until a capacity sample of the target came at least one heartbeat interval (15 s) after its start
-  (before, its VM is in no sample the hub has).
-  The copy is released when the operation ends: the hub keeps it
-  (KONZEPT E-66), but nobody reads it any more.
-- **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
-  and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
-  run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
-  result, the state and the log reach the session as for a local run.
-  Once the job ended it sends the job's memory and
-  CPU timeline (`job_memory`, JOB-TIMELINE, §5) under the session's ID; the hub takes it from the device the run was
-  handed to, open or ended (`handover.runs.handled_for`).
-  A handed run is never executed on the session's
-  device.
-  A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
-  it is never started twice.
-  The hub lists a run while it has not started, with `decided_at` (it expires the run 30
-  minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
-  (`task_closed`, `session_ended`): the target then ends it.
-  A run the hub ended itself (the session's end on a
-  failed device, the expiry of an accepted run) or the session's device ended, without a final step of the target, is
-  listed with `cancel` for an hour after its end: `task_closed` or `session_ended` while that is so, else
-  `operation_ended`.
-  Each entry names one operation, and the target ends only the run of that operation: another
-  handed run of the same session on the target keeps running (a run two operations joined ends once both are ended).
-- **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
-  the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
-  device ends such a run from it instead of reading the hub's operation and takes only that attested result.
-  While
-  `handed_runs_out` lists nothing for the run yet, the device takes the first `operation.result` of the operation
-  signed by the device it handed the run to (the target), as soon as it reaches the device's inbox.
-- A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
-  (`ci.handover`, 16-ci-runners.md §18.1 step 5), but only to a device that announces a CI area (feature
-  `ci.checks`).
-  A handed check the target never started comes back to its source and waits there queued at the
-  controller until the source's own admission would start its VM - never in the source's VM queue.
+### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
+A run executes on the device of its session, where its workspace is, and waits there for room (the device's queue,
+§2).
+It is never handed to another device:
+the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
+withdrawn).
+The registration names no `workspace_copy` and the hub answers no `handed_to`.
+A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from one
+(`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is never
+run and never waited for.
+The same holds for a CI check (16-ci-runners.md §18.1 step 5):
+it runs on the device whose controller holds its head archive.
 
 ### 12.3 Logs
-- The output is read from the VM as raw bytes (pieces of 1 MiB, `workvm-job wait` with offset) and sealed into the
-  context object cache as an object of kind `log` (04-crypto.md §4.12): chunks of 256 KiB uncompressed output under
-  `k_log` of the current epoch, manifest with `ref` = the run or job ID, signed by the device.
-  `LOG_MAX_MIB` (default
-  256) per log; a longer output keeps its last part (`truncated`).
-- Upload with the context upload loop (`PUT /v1/device/contexts/{object}/chunks/{index}` with `kind: "log"`, then the
-  commit); a log may belong to a subagent session.
-  A log the hub expired is uploaded again under the same ID; a log
-  the hub refuses for good leaves the cache; a log leaves the cache once the hub holds it and is never evicted before.
-- The hub keeps `AGENT_HUB_LOG_KEEP` (default 500) complete logs per task and `AGENT_HUB_LOG_ORG_BYTES` (default 100
-  GiB) of logs per organization apart from the checkpoints.
-  Members with `task:read` read a log with `GET
-  /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}` and open it in the browser or `agent-platform test log`.
+- The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.
+  No output is sealed or uploaded; a log an older runner sealed into its cache is never sent (`upload_skipped code=log_not_kept`).
+- A result names its log as `{bytes, kept}`: `bytes` the full length of the output, `kept` where the complete output stays - `machine` (a work VM job or a job on a Mac: in that VM or on that Mac while it lives, read with `workvm_output` and an offset) or `nowhere` (a `test.run` and a CI check: their VM goes with them; the result keeps the `tail` and the counts).
+  `null` without output.
+- A log the hub stored before 2026-12-12 (`{object_id, bytes, stored_bytes, truncated}`, an object of kind `log`, 04-crypto.md §4.12) stays (E-66): members with `task:read` read it with `GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}` and open it in the browser or `agent-platform test log`.
   The hub sees sizes, never content.
 
 ### 12.4 Event `test.run`
@@ -1421,7 +1361,7 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
 
 ### 13.2 The browser VM
 - A `runner.workvm` row of scope `browser` (runner migration 0028; `session_id` = the requesting session): pool,
-  queue, slot, RAM, disk, boundary (§6 including §6.6), monitoring and billing as a run VM (§12.2), size `standard`.
+  queue, slot, RAM, disk, boundary (§6 including §6.6), monitoring and billing as a run VM (§12.2), 4 cores and 8 GiB (`BROWSER_CPUS`, named at its request).
 - `runner.browser_session (browser_id PK, operation_id, session_id, task_id, org_id, wg_id, workvm_id, state open|
   closed, seq, idle_seconds, url, ready_ms, opened_at, last_call_at, closed_at, close_reason)`; at most one `open` row
   per session (unique partial index).

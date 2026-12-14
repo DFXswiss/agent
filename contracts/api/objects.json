@@ -493,6 +493,17 @@
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
         },
+        "monitor_state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "stale",
+            "paused",
+            "off"
+          ],
+          "description": "the state of the task's monitor as GET /v1/tasks/{task}/monitor names it (ADR-940 section 8): the record's state while the mode monitor is on and the task open (running while no record is written yet), off for a monitor whose mode is off or whose task is closed (closing the task ends the monitor); absent for a task that never had the mode and from an older hub"
+        },
         "combination": {
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
@@ -581,6 +592,10 @@
             }
           ],
           "description": "the current key of the task, null in a topic without keys; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "time": {
+          "$ref": "objects.json#/$defs/task_time",
+          "description": "the two time estimates and the time spent (ADR-906 section 9); only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -783,7 +798,7 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03)",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -795,6 +810,14 @@
         "children": {
           "$ref": "objects.json#/$defs/task_children",
           "description": "the progress of the task's children (ADR-906 section 2); every task of an answer has it while the hub serves work management"
+        },
+        "time_children": {
+          "$ref": "objects.json#/$defs/task_time_sums",
+          "description": "the time sums over the task's children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
+        },
+        "time_total": {
+          "$ref": "objects.json#/$defs/task_time_sums",
+          "description": "the task's own time plus that of its children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
@@ -3934,10 +3957,59 @@
         },
         "runtime": {
           "type": "object",
+          "description": "exactly one of two forms (12-billing.md section 2, ADR-1085 D11): the package form {per_package_hour, mac_packages} - a Lima VM costs its packages of 1 core, 2 GiB RAM and 15 GiB disk times per_package_hour, a dedicated Mac mac_packages times per_package_hour - or the size form of the lists stored before {per_hour: {<size>..., default}}; the hub refuses a list with both forms or neither",
           "properties": {
+            "per_package_hour": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "M6": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "M6"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "USD per package (1 CPU core and the RAM and disk of its class's size) and hour (package form), keyed by device class (ADR-1085 D16): only a class sold has a price, today M6; a bare number is the price of M6 (a list written before the classes)"
+            },
+            "mac_packages": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "the package hours one hour of a dedicated Mac costs (package form; the price of a whole Mac mini is derived, never a second number)"
+            },
+            "mac_minimum_hours": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 744,
+              "description": "the hours a dedicated Mac costs at least (package form, optional, 0 when absent; the minimum charge is derived: mac_minimum_hours x mac_packages x per_package_hour)"
+            },
             "per_hour": {
               "type": "object",
-              "description": "USD per VM hour per size",
+              "description": "USD per VM hour per size (size form)",
               "properties": {
                 "session": {
                   "anyOf": [
@@ -4016,9 +4088,6 @@
               "additionalProperties": false
             }
           },
-          "required": [
-            "per_hour"
-          ],
           "additionalProperties": false
         },
         "note": {
@@ -4042,8 +4111,23 @@
     },
     "customer_prices": {
       "type": "object",
-      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour (hourly, empty under a list of the package form, which names per_package_hour, mac_usd_per_hour and mac_packages instead)",
       "properties": {
+        "per_package_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (price list key runtime.per_package_hour); absent under a list of the size form"
+        },
+        "mac_usd_per_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per hour of a dedicated Mac under a list of the package form: mac_packages x per_package_hour, computed by the hub; absent under a list of the size form, whose hourly rows name it"
+        },
+        "mac_packages": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the package hours one hour of a dedicated Mac costs (price list key runtime.mac_packages); absent under a list of the size form"
+        },
         "tokens": {
           "type": "array",
           "items": {
@@ -4770,6 +4854,21 @@
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4836,6 +4935,21 @@
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4895,6 +5009,21 @@
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
               "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
+            },
+            "assignee_id": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list (GET /v1/workgroups/{wg}/pr-links) - the responsible person a member set for the link by hand; null: the responsible person of its task (its assignee_id, else who opened it, which the client reads from the task)"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -6095,6 +6224,9 @@
             "current": {
               "type": "boolean",
               "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+            },
+            "text": {
+              "$ref": "#/$defs/pr_text"
             }
           },
           "required": [
@@ -6110,6 +6242,58 @@
           "type": "null"
         }
       ]
+    },
+    "pr_text": {
+      "description": "whether the pull request's title and text keep the binding rule of its repository (CONTRIBUTING.md \"Pull request text\", ADR-702 as amended on 2026-12-14), as the watching device last judged them: codes empty when they keep it, else the refusal codes of the comment gate (text_rules.CODES); checked_at the hub's time of that report; null while no report judged them (also a device or pull request whose rule or changed files could not be read)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "codes": {
+              "$ref": "#/$defs/pr_text_codes"
+            },
+            "checked_at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "codes",
+            "checked_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr_text_codes": {
+      "description": "the codes of the rules a pull request's title and text break, empty when they keep the rule (text_rules.CODES)",
+      "type": "array",
+      "maxItems": 17,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "details_unclosed",
+          "summary_missing",
+          "summary_labels",
+          "summary_too_long",
+          "section_unknown",
+          "section_repeated",
+          "section_too_long",
+          "section_missing",
+          "section_line_missing",
+          "section_line_repeated",
+          "section_line_empty",
+          "section_line_none_reason",
+          "docs_only_impact",
+          "title_prefix",
+          "review_mixed",
+          "review_unmarked",
+          "local_ci_report_invalid"
+        ]
+      }
     },
     "pr_untold": {
       "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
@@ -7112,6 +7296,10 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "by_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "const": true
         }
       },
       "required": [
@@ -7232,6 +7420,15 @@
         },
         "head_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "change_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "type": "string",
+          "enum": [
+            "markdown",
+            "tests",
+            "none"
+          ]
         }
       },
       "required": [
@@ -8555,6 +8752,150 @@
         "todo",
         "inProgress",
         "completed"
+      ],
+      "additionalProperties": false
+    },
+    "task_time": {
+      "type": "object",
+      "description": "the time of a task (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: original and remaining the two estimates (null without one), spent the sum of the task's live work logs - voided and replaced logs count nowhere",
+      "properties": {
+        "original": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/estimate_seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/estimate_seconds"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1209600000
+        }
+      },
+      "required": [
+        "original",
+        "remaining",
+        "spent"
+      ],
+      "additionalProperties": false
+    },
+    "task_time_sums": {
+      "type": "object",
+      "description": "time sums of the per-reader object (ADR-906 section 9; contracts/changes/WM-16b.md), in seconds: the original and the remaining estimates summed over the tasks that hold one (null when none does), the time spent over their live work logs",
+      "properties": {
+        "original": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remaining": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "original",
+        "remaining",
+        "spent"
+      ],
+      "additionalProperties": false
+    },
+    "work_log": {
+      "type": "object",
+      "description": "one work log of a task (ADR-906 section 9; contracts/changes/WM-16b.md): who worked, from when, how long, written by whom and when; voided_at and voided_by once it was voided or replaced, replaces_id the log it replaced. The note is the sealed event task.worklog whose ref is worklog_id",
+      "properties": {
+        "worklog_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "seconds": {
+          "$ref": "../common.json#/$defs/work_seconds"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "voided_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "voided_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replaces_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "worklog_id",
+        "user_id",
+        "started_at",
+        "seconds",
+        "created_at",
+        "created_by",
+        "voided_at",
+        "voided_by",
+        "replaces_id"
       ],
       "additionalProperties": false
     },

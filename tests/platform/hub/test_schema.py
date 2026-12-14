@@ -163,6 +163,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retired_at", TS),
         ("retired_by", U),
         ("retire_reason", T),
+        # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
+        ("vm_class", T),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -241,7 +243,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("removed_seq", INT),
         ("consented", BOOL),
     ],
-    "wg": [("id", U), ("org_id", U), ("is_default", BOOL), ("created_seq", INT), ("archived_seq", INT)],
+    # `session_vm_cpus`: the cores of the workgroup's session VM (ADR-1085 D5, migration 20261214082227_session_vm_cpus)
+    "wg": [
+        ("id", U),
+        ("org_id", U),
+        ("is_default", BOOL),
+        ("created_seq", INT),
+        ("archived_seq", INT),
+        ("session_vm_cpus", INT),
+    ],
     "wg_access": [
         ("wg_id", U),
         ("user_id", U),
@@ -361,6 +371,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("type_id", U),
         ("parent_id", U),
         ("color", T),
+        # the original and the remaining time estimate in seconds (ADR-906 section 9, migration
+        # 20261214072516_work_logs)
+        ("estimate_seconds", INT),
+        ("remaining_seconds", INT),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -498,6 +512,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("user_id", U),
         ("by_id", U),
         ("at", TS),
+    ],
+    # the work logs of a task (ADR-906 section 9, migration 20261214072516_work_logs): IDs, seconds and times; a log
+    # is voided or replaced, never changed or deleted (E-66)
+    "work_log": [
+        ("id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("user_id", U),
+        ("started_at", TS),
+        ("seconds", INT),
+        ("created_at", TS),
+        ("created_by", U),
+        ("voided_at", TS),
+        ("voided_by", U),
+        ("replaces_id", U),
     ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
@@ -655,6 +684,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
         ("outcome_at", TS),
         ("outcome_seen_at", TS),
+        # PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand
+        ("assignee_id", U),
     ],
     # ADR-608, migration 0093_pr_watch: the merge state of a link and the conflict notice that waits for a session
     "pr_link_watch": [
@@ -671,6 +702,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_session_id", U),
         ("conflict_at", TS),  # hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)
         ("reason", T),
+        ("text_codes", A),  # hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)
+        ("text_at", TS),
     ],
     "pr_link_notice": [
         ("wg_id", U),
@@ -979,6 +1012,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("refusals", INT),
         ("updated_at", TS),
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
+        ("classed", BOOL),  # 20261214104512_auto_merge_classed
     ],
     "log_query": [
         ("operation_id", U),
@@ -1115,6 +1149,138 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ref", T),
         ("from_value", T),
         ("to_value", T),
+    ],
+    # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,
+    # migration 20261214110324_core_pulls)
+    "core_repo": [
+        ("id", U),
+        ("org_id", U),
+        ("full_name", T),
+        ("alias", T),
+        ("github_id", BI),
+        ("private", BOOL),
+        ("default_branch", T),
+        ("listed_at", TS),
+        ("unlisted_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("open_issues", INT),
+        ("reader", T),
+        ("reader_reset_at", TS),
+        ("reconcile_seconds", INT),
+    ],
+    "core_branch": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("name", T),
+        ("listed_at", TS),
+        ("unlisted_at", TS),
+        ("head_sha", T),
+        ("ci", T),
+        ("ci_counts", J),
+        ("read_at", TS),
+    ],
+    "core_pull": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("title", T),
+        ("author", T),
+        ("draft", BOOL),
+        ("labels", A),
+        ("state", T),
+        ("base", T),
+        ("head", T),
+        ("head_sha", T),
+        ("merged_by", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("merged_at", TS),
+        ("closed_at", TS),
+        ("review_decision", T),
+        ("mergeable", T),
+        ("mergeable_head_sha", T),
+        ("mergeable_base_sha", T),
+        ("mergeable_current", BOOL),
+        ("mergeable_pending_since", TS),
+        ("ci", T),
+        ("ci_counts", J),
+        ("review1_count", INT),
+        ("review1_result", T),
+        ("review1_head_sha", T),
+        ("review1_on_head", BOOL),
+        ("review2_count", INT),
+        ("review2_result", T),
+        ("review2_head_sha", T),
+        ("review2_on_head", BOOL),
+        ("comments", INT),
+        ("comment_id", BI),
+        ("comment_author", T),
+        ("comment_at", TS),
+        ("class", T),
+        ("counted", BOOL),
+        ("merge_ready", BOOL),
+        ("release", BOOL),
+        ("read_at", TS),
+        ("written_by", T),
+        ("delivery_seq", BI),
+    ],
+    "core_check": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("head_sha", T),
+        ("kind", T),
+        ("workflow", T),
+        ("name", T),
+        ("status", T),
+        ("conclusion", T),
+        ("github_id", BI),
+        ("started_at", TS),
+        ("completed_at", TS),
+        ("updated_at", TS),
+        ("heavy", BOOL),
+        ("read_at", TS),
+    ],
+    "core_review": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("comment_id", BI),
+        ("run", SI),
+        ("head_sha", T),
+        ("result", T),
+        ("defects", INT),
+        ("author", T),
+        ("at", TS),
+        ("read_at", TS),
+    ],
+    "core_pull_change": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("at", TS),
+        ("kind", T),
+        ("from_value", T),
+        ("to_value", T),
+        ("cause", T),
+        ("delivery_seq", BI),
+    ],
+    "core_pull_task": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("task_id", U),
+        ("session_id", U),
+        ("operation_id", U),
+        ("role", T),
+        ("source", T),
+        ("at", TS),
     ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
@@ -1472,6 +1638,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("value_micro_usd", BI),
         ("spread", "boolean"),
     ],
+    # the consumption of VMs no session held per UTC hour (ADR-1085 D15, migration 20261214122510_unheld_cost_hour)
+    "unheld_cost_hour": [
+        ("hour", TS),
+        ("device_id", U),
+        ("bearer_kind", T),
+        ("bearer_id", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("vm_id", T),
+        ("vm_kind", T),
+        ("vm_class", T),
+        ("resource", T),
+        ("price_id", BI),
+        ("quantity", BI),
+    ],
     # the usage counters per session and model (ADR-477, migration 0070_task_consumption)
     "usage_model_counter": [
         ("session_id", U),
@@ -1520,6 +1701,38 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("output_tokens", BI),
         ("cache_read_tokens", BI),
         ("cache_write_tokens", BI),
+    ],
+    # a dedicated Mac booked by a workgroup for at least 24 hours and its holders (ADR-1106, migration
+    # 20261214091252_mac_booking)
+    "mac_booking": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("device_id", U),
+        ("operation_id", U),
+        ("booked_by", U),
+        ("state", T),
+        ("minimum_hours", INT),
+        ("created_at", TS),
+        ("started_at", TS),
+        ("minimum_until", TS),
+        ("ends_at", TS),
+        ("ended_at", TS),
+        ("ended_by", U),
+        ("minimum_charged", BOOL),
+    ],
+    "mac_booking_holder": [
+        ("id", U),
+        ("booking_id", U),
+        ("seq", INT),
+        ("session_id", U),
+        ("task_id", U),
+        ("operation_id", U),
+        ("assigned_by", U),
+        ("assigned_at", TS),
+        ("unassigned_at", TS),
+        ("reason", T),
+        ("release_operation_id", U),
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
@@ -1804,6 +2017,46 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("triggered_by", U),
     ],
     "charge_pending": [("charge_id", U), ("org_id", U), ("amount_micro_usd", BI)],
+    # referral credit (ADR-1104, migration 20261214090514_referral_credit)
+    "referral": [
+        ("org_id", U),
+        ("referrer_org_id", U),
+        ("invite_id", T),
+        ("since", TS),
+        ("created_at", TS),
+    ],
+    "credit_origin": [
+        ("org_id", U),
+        ("purchased_micro_usd", BI),
+        ("other_micro_usd", BI),
+        ("deficit_micro_usd", BI),
+        ("deficit_runtime_micro_usd", BI),
+        ("entry_n", INT),
+        ("referral_earned_micro_usd", BI),
+        ("referral_credited_micro_usd", BI),
+        ("referral_day", "date"),
+        ("updated_at", TS),
+    ],
+    "charge_cover": [
+        ("charge_id", U),
+        ("org_id", U),
+        ("at", TS),
+        ("amount_micro_usd", BI),
+        ("purchased_micro_usd", BI),
+        ("other_micro_usd", BI),
+        ("uncovered_micro_usd", BI),
+    ],
+    "referral_paid": [("org_id", U), ("entry_n", INT), ("earning_micro_usd", BI), ("at", TS)],
+    "referral_earning": [
+        ("org_id", U),
+        ("invite_id", T),
+        ("day", "date"),
+        ("earning_micro_usd", BI),
+        ("sources", INT),
+        ("booked_entry_n", INT),
+        ("booked_at", TS),
+        ("updated_at", TS),
+    ],
     "charge_daily": [
         ("org_id", U),
         ("day", "date"),
@@ -2037,6 +2290,10 @@ APPEND_ONLY = (
     "fx_rate",
     "credit_entry",
     "charge",
+    # referral credit (ADR-1104, migration 20261214090514_referral_credit)
+    "referral",
+    "charge_cover",
+    "referral_paid",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
     # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
     # 20261211141501_monitor)
@@ -2046,6 +2303,10 @@ APPEND_ONLY = (
     "milestone_transition",
     # the kept answer of a session's link to a milestone (ADR-1049 section 8, migration 20261212151830_milestones)
     "milestone_operation",
+    # every change of a core pull request the hub wrote and every task link of one (ADR-1137 section 4, migration
+    # 20261214110324_core_pulls)
+    "core_pull_change",
+    "core_pull_task",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2103,9 +2364,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "token_usage": ("slot", "session_id", "user_id", "access", "model_id"),  # ADR-896 section 8
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
     "cost_hour": ("hour", "session_id", "source", "model_id", "price_id", "spread"),  # ADR-1010 section 4
+    # ADR-1085 D15, migration 20261214122510_unheld_cost_hour
+    "unheld_cost_hour": ("hour", "device_id", "bearer_kind", "bearer_id", "vm_id", "resource", "price_id"),
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
+    "referral_paid": ("org_id", "entry_n"),  # ADR-1104: a purchase earns once
+    "referral_earning": ("org_id", "invite_id", "day"),  # ADR-1104: one row per referrer, invitation and day
     "charge_daily": ("org_id", "day", "wg_id", "device_id", "kind"),
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
@@ -2156,6 +2421,26 @@ PLAINTEXT_ALLOWED = {
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
     ("github_hook", "secret"),
+    # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
+    # 20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at
+    # most) and the newest comment's ID, author and time - never a comment's text
+    ("core_repo", "default_branch"),
+    ("core_branch", "repo_id"),
+    ("core_pull", "repo_id"),
+    ("core_pull", "title"),
+    ("core_pull", "comment_id"),
+    ("core_pull", "comment_author"),
+    ("core_pull", "comment_at"),
+    ("core_pull", "review1_result"),  # closed list no_defect/defects/invalid
+    ("core_pull", "review2_result"),
+    ("core_pull", "labels"),  # the names of a pull request's labels (ADR-1137 sections 4 and 8)
+    ("core_pull", "review_decision"),  # GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only
+    ("core_check", "repo_id"),
+    ("core_review", "repo_id"),
+    ("core_review", "comment_id"),
+    ("core_review", "result"),  # closed list no_defect/defects/invalid
+    ("core_pull_change", "repo_id"),
+    ("core_pull_task", "repo_id"),
 }
 
 
@@ -2187,6 +2472,10 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
         if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
             # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
             # rows a milestone holds, ADR-1049)
+            continue
+        if name.startswith("core_pull"):
+            # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
+            # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
             continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
@@ -2242,6 +2531,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_tree",),
             ("task_workflow_status",),
             ("vault_send_subject",),
+            ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             *((f"{table}_removed",) for table in ARCHIVED),
         ]
     )
@@ -2288,6 +2578,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("audit", "hash"),
         ("invite", "registered_user"),
         ("charge", "device_id, origin_seq, part"),
+        ("referral", "invite_id"),  # ADR-1104: one referred org per invitation
         ("dfx_key", "key_ref"),
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52
@@ -2305,6 +2596,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # per event and person
         ("task_watcher", "task_id, user_id) WHERE (ended_at IS NULL"),
         ("task_mention", "event_id, user_id"),
+        # ADR-906 section 9, migration 20261214072516_work_logs: a log is replaced at most once
+        ("work_log", "replaces_id) WHERE (replaces_id IS NOT NULL"),
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
@@ -2407,6 +2700,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task_watcher", "(task_id, since DESC, id DESC) WHERE (ended_at IS NULL)"),
         ("task_watcher", "(user_id, task_id)"),
         ("task_mention", "(task_id)"),
+        # ADR-906 section 9, migration 20261214072516_work_logs: the logs of a task newest first, and the live logs
+        # with their seconds for the sums
+        ("work_log", "(task_id, created_at DESC, id DESC)"),
+        ("work_log", "(task_id) INCLUDE (seconds) WHERE (voided_at IS NULL)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -2753,6 +3050,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_state",
             "monitor_notice",
             "cost_hour",
+            "unheld_cost_hour",
             "task_combination",
             "wg_agent_default",
             "host_bridge",
@@ -2765,6 +3063,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_app_word",
             "github_owner_word",
             "direct_message",
+            "mac_booking",
+            "mac_booking_holder",
+            "credit_origin",
+            "referral_earning",
         ):
             # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
@@ -2773,12 +3075,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
             # change (ADR-695; a link's rows go with the link), the notices of monitors to their owner's hosted
-            # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour, which an update only
-            # adds to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
-            # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
-            # stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
-            # only added up (ADR-1051, 20261212160512_github_budgets), and the direct messages, whose read time is set
-            # once (ADR-1050): never removed
+            # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour and those of VMs no
+            # session held, which an update only adds to (ADR-1010 section 4, ADR-1085 D15), the combination of a
+            # task (its trigger refuses a change), the default of a workgroup, overwritten by an admin (ADR-1027), the
+            # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
+            # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
+            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
+            # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
+            # their holders, ended once (ADR-1106): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
@@ -2800,6 +3104,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in (
             "task_pin",
             "task_watcher",
+            "work_log",
             "session_access",
             "access_limit",
             "vault_item",
@@ -2826,7 +3131,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "milestone_pr",
             "milestone_task",
             "milestone_item",
+            "core_repo",
+            "core_branch",
+            "core_pull",
+            "core_check",
+            "core_review",
         ):
+            # the current rows of the core repositories' pull requests are overwritten, every version kept by
+            # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
+            # 20261214110324_core_pulls);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);

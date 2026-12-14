@@ -168,6 +168,12 @@ DYNAMIC = {
     # the restore replaces the seeded rows of an empty database by exported ones (`TableRule.seeded`)
     "backup/restore.py": "seeded tables only",
 }
+MANUAL_CLEANUP = {
+    # the owner's manual cleanup (E-67: "Manuelles Löschen zum Aufräumen ist erlaubt"): `agent-hub storage-cleanup
+    # --apply --class <name>` removes a named class of a keep table, as the owner, only by name; no job and no route
+    # reaches it (task 01a2699c). The archives are named by a composed identifier, which the scan does not see.
+    ("storage/classes.py", "delete", "row_history"),
+}
 
 
 def _text(node: ast.AST) -> str | None:
@@ -225,14 +231,18 @@ def sources() -> dict[str, set[tuple[str, str, str]]]:
 def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
     missing = []
     dynamic = set()
+    manual = set()
     for name, operations in sources().items():
         for operation, table, column in operations:
             if operation == "dynamic":
                 dynamic.add(name)
+            elif (name, operation, table) in MANUAL_CLEANUP:
+                manual.add((name, operation, table))
             elif not covered(operation, table, column):
                 missing.append((name, operation, table, column))
     assert missing == []
     assert dynamic == set(DYNAMIC)
+    assert manual == MANUAL_CLEANUP
     # the scan finds the known places (a scan that finds nothing would pass as well)
     found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
     known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("metric_sample", "delete")}
@@ -760,6 +770,12 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
         "personal_rules_use",
+        # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
+        "core_repo",
+        "core_branch",
+        "core_pull",
+        "core_check",
+        "core_review",
     }
 
 

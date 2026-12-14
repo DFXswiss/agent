@@ -400,6 +400,7 @@ def test_model_outside_the_allow_list_is_refused(
     assert (usage["status"], usage["model"], usage["context_window_tokens"]) == (400, "anthropic/claude-opus-5-5", 0)
     assert usage["response_bytes"] == len(answer.body)
     assert usage["request_id"].startswith("gw_")
+    assert usage["gateway_refusal"] is True
     assert api.request("POST", MESSAGES, messages("not a model id")).status == 400
     assert len(usage_records(context)) == 1
 
@@ -426,7 +427,7 @@ def test_missing_credential_is_reported(
     assert answer.json()["error"]["message"] == "Model access is not available for this session right now."
     assert journal_bodies(context, "guest.error") == [(SESSION_ID, {"code": "credential_missing"})]
     [usage] = usage_records(context)
-    assert usage["status"] == 503
+    assert (usage["status"], usage["gateway_refusal"]) == (503, True)
 
 
 def test_budget_is_enforced(start_double: StartDouble, provision: Provision, api: Api, context: ControlContext) -> None:
@@ -444,8 +445,10 @@ def test_budget_is_enforced(start_double: StartDouble, provision: Provision, api
     # the hub counted it: the limit is raised and the observed cost is not counted twice
     provision("platform", started.url, budget={"usd_per_day": 0.005, "spent_usd": 0.004})
     assert api.request("POST", MESSAGES, messages(DEEPSEEK)).status == 400  # double: no step left
-    statuses = [usage["status"] for usage in wait_for_usage(context, 6)]
-    assert statuses == [429, 200, 200, 429, 429, 400]
+    records = wait_for_usage(context, 6)
+    assert [usage["status"] for usage in records] == [429, 200, 200, 429, 429, 400]
+    # only the gateway's own refusals are marked; the provider's answers (also its 400) never are
+    assert [usage.get("gateway_refusal") for usage in records] == [True, None, None, True, True, None]
 
 
 def test_refreshed_credential_replaces_the_old_one(

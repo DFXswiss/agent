@@ -305,14 +305,14 @@ def _answered_page(found: Mapping[str, Any], out: dict[str, Any]) -> None:
 
 
 def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
-    """A result for the session's answer from a result another device stored (a run handed back, ADR-631 section 8,
-    or the original of a duplicate): the stored form of `result` turned back into the type's result contract - the
-    digests left out and every missing content marked: an output or a body empty and `truncated`, a `test.run`'s tail
-    `ELSEWHERE`, a job's excerpts empty and `cut`, a pull request whose patches were left out `truncated` (the stored
-    form sets it, `_pull_request`), a `host.file` read's content empty while `bytes` keeps the size that was read - the
-    contract of `result_host_file` has no other marker, and a guest checks its answers against that contract
-    (`contract_changes/HOST-BRIDGE.json`), so a non-empty file with an empty content is that marker. A whole result
-    (written before 2026-12-12) stays as it is."""
+    """A result for the session's answer from a result another device stored (the original of a duplicate; no run is
+    handed to another device since the ADR-631 addendum of 2026-12-12): the stored form of `result` turned back into
+    the type's result contract - the digests left out and every missing content marked: an output or a body empty
+    and `truncated`, a `test.run`'s tail `ELSEWHERE`, a job's excerpts empty and `cut`, a pull request whose patches
+    were left out `truncated` (the stored form sets it, `_pull_request`), a `host.file` read's content empty while
+    `bytes` keeps the size that was read - the contract of `result_host_file` has no other marker, and a guest checks
+    its answers against that contract (`contract_changes/HOST-BRIDGE.json`), so a non-empty file with an empty content
+    is that marker. A whole result (written before 2026-12-12) stays as it is."""
     out = {key: value for key, value in found.items() if key not in _DIGESTS}
     if op_type == "test.run" and "tail" not in out:
         out["tail"] = ELSEWHERE

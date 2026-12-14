@@ -112,9 +112,12 @@ class FKit:
     async def stored(self, sid: str) -> records.LocalSession:
         return await self.kit.stored(sid)
 
-    def emit(self, status: int, sid: str | None = None, model: str = OPUS, refusal: str | None = None) -> None:
+    def emit(
+        self, status: int, sid: str | None = None, model: str = OPUS, refusal: str | None = None, *, own: bool = False
+    ) -> None:
         """The gateway's `usage` record of one request the upstream answered with `status` (`refusal`: the gateway's
-        reading of the answer, `model_not_in_plan`)."""
+        reading of the answer, `model_not_in_plan`); `own`: the gateway answered the request itself
+        (`gateway_refusal`)."""
         zero = dict.fromkeys(("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"), 0)
         body: dict[str, Any] = {
             "request_id": "req_1",
@@ -128,6 +131,8 @@ class FKit:
         }
         if refusal is not None:
             body["refusal"] = refusal
+        if own:
+            body["gateway_refusal"] = True
         self.guest.emit(sid or session_id(), "usage", body)
 
     async def consume(self) -> None:

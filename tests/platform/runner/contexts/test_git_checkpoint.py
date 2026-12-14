@@ -319,7 +319,8 @@ def test_a_dropped_request_then_an_identical_export_releases_the_hold(rig: Rig) 
         assert store._hold({**worked, "checkpoint_state": "dropped"}) == "checkpoint_missing"  # the hold found
         assert store._hold({**worked, "checkpoint_state": "git"}) is None
         async with ck.pk.env.pool.connection() as conn:
-            await store.drop_due(conn, sid, due_at=ck.contexts.now(), at=ck.contexts.now())
+            # a request in between that ended without a checkpoint (none is due now: only its outcome stays)
+            await store.drop_due(conn, sid, due_seq=0, at=ck.contexts.now())
         assert await checkpoint_state(ck, sid) == "dropped"
         before = len(await objects(ck))
         assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "identical"

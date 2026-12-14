@@ -23,12 +23,13 @@ from uuid import UUID
 import pytest
 
 from agent_hub import cli as hub_cli
-from agent_hub.consumption import cli, prices, read
+from agent_hub import vm_size
+from agent_hub.consumption import cli, prices, read, unheld
 from agent_hub.consumption.outbox import capacity
 from agent_hub.consumption.routes import market_prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.outbox.bodies import RuntimeBody
-from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.billing.support import Bill, package_list
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import new_id
 
@@ -132,7 +133,8 @@ def test_rounding_once_over_the_summed_quantity(bill: Bill) -> None:
         assert bill.runtime(session, 1, cpus=1, memory_mib=512) == ("ok", None)
     equivalent = _consumption(bill, task)["total"]["equivalent"]
     vcpu = next(item for item in equivalent["resources"] if item["resource"] == "vcpu")
-    assert (vcpu["amount_micro_usd"], equivalent["unpriced"]) == (1, ["memory"])
+    # the disk follows from the cores (15 GiB per core of class M6) and has no price here either
+    assert (vcpu["amount_micro_usd"], equivalent["unpriced"]) == (1, ["disk", "memory"])
 
 
 def test_a_part_of_no_time_is_not_recorded(bill: Bill) -> None:
@@ -182,15 +184,148 @@ def test_macs_old_runners_and_org_devices(bill: Bill) -> None:
     task, session = bill.meter.session("platform")  # an org device: nothing is charged, the equivalent counts
     assert bill.runtime(session, 60_000, vm_id="mac-0a1b2c3d", vm_kind="mac", size="mac") == ("ok", None)
     assert bill.runtime(session, 60_000, vm_id="wvm-0a1b2c3d", vm_kind="work", size="large") == ("ok", None)
-    assert bill.runtime(session, 60_000) == ("ok", None)  # a workgroup VM without its capacity: only held
+    # a workgroup VM of an older runner without its capacity: the former device default of 4 cores, 8 GiB, 20 GiB
+    assert bill.runtime(session, 60_000) == ("ok", None)
     assert bill.charges() == []
     equivalent = _consumption(bill, task)["total"]["equivalent"]
     found = {item["resource"]: item for item in equivalent["resources"]}
     assert found["mac"]["unpriced_quantity"] == pytest.approx(60_000 / 3_600_000)
-    assert found["vcpu"]["quantity"] == pytest.approx(8 * 60_000 / 3_600_000)  # the size `large`
-    assert found["disk"]["quantity"] == pytest.approx(100 * 60_000 / (730 * 3_600_000))
+    assert found["vcpu"]["quantity"] == pytest.approx((8 + 4) * 60_000 / 3_600_000)  # the size `large`, the default
+    assert found["disk"]["quantity"] == pytest.approx((100 + 20) * 60_000 / (730 * 3_600_000))
     assert (equivalent["held_ms"], equivalent["total_micro_usd"]) == (180_000, 0)
     assert equivalent["unpriced"] == ["disk", "mac", "memory", "vcpu"]  # the test clock lies before every price
+
+
+PATHS: list[tuple[str, dict[str, Any]]] = [
+    # a workgroup VM, also of a subagent (a child session holds a share of it), a work VM (a session's, a task's, a
+    # test run's and a platform browser's are `work`), a CI VM and a whole Mac mini
+    ("session", {"vm_id": "vm-0000abcd"}),
+    ("work", {"vm_id": "wvm-0a1b2c3d"}),
+    ("ci", {"vm_id": "wvm-0a1b2c3e"}),
+    ("mac", {"vm_id": "mac-0a1b2c3d", "size": "mac"}),
+]
+
+
+@pytest.mark.parametrize(("device_kind", "vm_class"), [("platform", "M6"), ("platform", "M5"), ("org", "M6")])
+def test_every_path_records_its_consumption_with_its_usd_equivalent(
+    bill: Bill, device_kind: str, vm_class: str
+) -> None:
+    """Owner decision of 2026-12-14: whenever capacity is consumed, its consumption is recorded with its USD equivalent
+    at the market prices - on a platform device and on a device of an organization, of class M6 and M5, charged or not;
+    the real cost (a charge against the credit) is kept apart: only a platform device of class M6 is charged for a Lima
+    VM, a dedicated Mac on every platform device."""
+    now = bill.hub.clock()
+    for resource, usd in (("vcpu", "0.02290217"), ("memory", "0.003069707"), ("disk", "0.10"), ("mac", "0.65")):
+        _price(bill, resource, usd, now - timedelta(hours=2))
+    if device_kind == "platform":
+        bill.platform()
+    bill.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_class, bill.device.id)
+    bill.add_prices(package_list(), valid_from=now - timedelta(hours=2))
+    task, session = bill.meter.session("platform")
+    hour = {"from": format_time(now - timedelta(hours=1)), "to": format_time(now)}
+    for kind, fields in PATHS:
+        capacity_fields = {} if kind == "mac" else {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_class)}
+        body = {**hour, "vm_kind": kind, **fields, **capacity_fields}
+        assert bill.runtime(session, 3_600_000, size=fields.get("size"), extra=body, valid=False) == ("ok", None)
+    equivalent = _consumption(bill, task)["total"]["equivalent"]
+    assert equivalent["unpriced"] == []
+    found = {item["resource"]: item["amount_micro_usd"] for item in equivalent["resources"]}
+    # three Lima VMs of 4 cores for an hour, each with the RAM and disk per core of the class, and one Mac hour
+    memory_gib = vm_size.memory_mib(4, vm_class) // 1024
+    # micro-USD, rounded once per VM's counter row
+    assert found["vcpu"] == 3 * round(4 * 22_902.17)
+    assert found["memory"] == 3 * round(memory_gib * 3_069.707)
+    assert found["disk"] == 3 * round(vm_size.disk_gib(4, vm_class) * 100_000 / 730)
+    assert found["mac"] == 650_000
+    charged = [quantity.get("vm_kind") for _k, _amount, _v, quantity in bill.charges()]
+    if device_kind == "org":
+        assert charged == []
+    elif vm_class == "M5":
+        assert charged == ["mac"]
+    else:
+        assert charged == ["session", "work", "ci", "mac"]
+
+
+MAC = "mac-0a1b2c3d"
+
+
+def _push(bill: Bill, body: dict[str, Any], *, valid: bool = True) -> tuple[str, str | None]:
+    if valid:
+        return bill.meter.status("runtime", body)
+    response = bill.meter.push("runtime", body, extensions={"contract": False})
+    assert response.status_code == 200, response.text
+    result = response.json()["results"][0]
+    return result["status"], result.get("error")
+
+
+@pytest.mark.parametrize("vm_class", ["M6", "M5"])
+def test_vms_no_session_held_are_computed_by_their_bearer(bill: Bill, vm_class: str) -> None:
+    """Owner decision of 2026-12-14: a VM no session held consumes all the same - a workgroup VM idle before its stop,
+    a VM of the warm pool, a dedicated Mac between tasks. Each item names its bearer; the hub records its consumption
+    with its USD equivalent by that bearer and charges nothing (no session bears it), on a platform device of either
+    class."""
+    now = bill.hub.clock()
+    for resource, usd in (("vcpu", "0.02290217"), ("memory", "0.003069707"), ("disk", "0.10"), ("mac", "0.65")):
+        _price(bill, resource, usd, now - timedelta(hours=2))
+    bill.platform()
+    bill.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_class, bill.device.id)
+    bill.add_prices(package_list(), valid_from=now - timedelta(hours=2))
+    _task, session = bill.meter.session("platform")
+    wg = str(bill.rows("SELECT wg_id FROM hub.session WHERE id = %s", session)[0][0])
+    hour = {"from": format_time(now - timedelta(hours=1)), "to": format_time(now), "runtime_ms": 3_600_000}
+    lima = {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_class), "vm_class": vm_class}
+    items = {
+        "workgroup": {"bearer_kind": "workgroup", "wg_id": wg, "vm_id": "vm-0000abcd", "vm_kind": "session", **lima},
+        "device": {"bearer_kind": "device", "device_id": bill.device.id, "vm_id": "wvm-0a1b2c3d", "vm_kind": "work"},
+        "mac": {"bearer_kind": "mac", "mac_id": MAC, "vm_id": MAC, "vm_kind": "mac", "size": "mac"},
+    }
+    items["device"].update(lima)
+    for body in items.values():
+        assert _push(bill, {**hour, **body}) == ("ok", None)
+    # no session bore them: nothing charged, no session's counter
+    assert bill.charges() == []
+    assert bill.rows("SELECT count(*) FROM hub.reservation_counter")[0][0] == 0
+    with bill.hub.pool.connection() as connection:
+        found = unheld.totals(connection, now - timedelta(hours=3), now + timedelta(hours=1))
+    usd: dict[tuple[str, str], int] = {}
+    for row in found:
+        assert row["vm_class"] == vm_class  # the hub's record of the device
+        usd[(row["bearer_kind"], row["resource"])] = row["micro_usd"]
+    memory_gib = vm_size.memory_mib(4, vm_class) // 1024
+    for kind in ("workgroup", "device"):
+        # rounded once per hour row: an hour that crosses a whole hour is two rows
+        assert usd[(kind, "vcpu")] == pytest.approx(4 * 22_902.17, abs=1)
+        assert usd[(kind, "memory")] == pytest.approx(memory_gib * 3_069.707, abs=1)
+        assert usd[(kind, "disk")] == pytest.approx(vm_size.disk_gib(4, vm_class) * 100_000 / 730, abs=1)
+        assert usd[(kind, "held")] == 0
+    assert usd[("mac", "mac")] == pytest.approx(650_000, abs=1)
+    assert {row["quantity"] for row in found if row["resource"] == "held"} == {3_600_000}
+
+
+def test_the_bearer_of_an_item_is_checked(bill: Bill) -> None:
+    _task, session = bill.meter.session("platform")
+    wg = str(bill.rows("SELECT wg_id FROM hub.session WHERE id = %s", session)[0][0])
+    now = bill.hub.clock()
+    base = {"from": format_time(now - timedelta(seconds=30)), "to": format_time(now), "runtime_ms": 30_000, "cpus": 2}
+    workgroup = {**base, "bearer_kind": "workgroup", "vm_id": "vm-0000abcd", "vm_kind": "session"}
+    # a workgroup of no org the device serves, another device: refused
+    assert _push(bill, {**workgroup, "wg_id": new_id()}) == ("rejected", "forbidden")
+    device = {**base, "bearer_kind": "device", "vm_id": "wvm-0a1b2c3d", "vm_kind": "work", "device_id": new_id()}
+    assert _push(bill, device) == ("rejected", "forbidden")
+    # exactly the id of the bearer: none, two, or one of another kind is invalid
+    for body in (
+        workgroup,
+        {**workgroup, "wg_id": wg, "session_id": session},
+        {**base, "session_id": session, "wg_id": wg, "vm_id": "vm-0000abcd", "vm_kind": "session"},
+        {**workgroup, "wg_id": wg, "vm_kind": "work"},  # a workgroup bears only its workgroup VM
+        {**base, "bearer_kind": "mac", "mac_id": "mac-0a1b2c3e", "vm_id": MAC, "vm_kind": "mac", "size": "mac"},
+        {**base, "bearer_kind": "device", "device_id": bill.device.id, "vm_id": MAC, "vm_kind": "mac"},
+        {**workgroup, "wg_id": wg, "triggered_by": session},
+    ):
+        assert _push(bill, body, valid=False) == ("rejected", "request_invalid"), body
+    # an older runner names no bearer: a session's item, as before
+    assert _push(bill, {**base, "session_id": session, "vm_id": "vm-0000abcd", "vm_kind": "session"}) == ("ok", None)
+    assert _push(bill, {**workgroup, "wg_id": wg}) == ("ok", None)
 
 
 def test_capacity_of_an_item() -> None:
@@ -206,11 +341,20 @@ def test_capacity_of_an_item() -> None:
         }
         return RuntimeBody.model_validate(base | fields)
 
-    assert capacity(body()) == {}
-    assert capacity(body(cpus=2, memory_mib=4096)) == {"vcpu": 2, "memory": 4096}
+    # every VM has a capacity, so every consumption has its USD equivalent (owner decision of 2026-12-14): a workgroup
+    # VM of an older runner the former device default, an unknown former size the largest one
+    assert capacity(body()) == {"vcpu": 4, "memory": 8192, "disk": 20}
+    assert capacity(body(cpus=2, memory_mib=4096)) == {"vcpu": 2, "memory": 4096, "disk": 30}
     assert capacity(body(cpus=2, memory_mib=4096, disk_gib=20)) == {"vcpu": 2, "memory": 4096, "disk": 20}
     assert capacity(body(vm_kind="work", size="xlarge")) == {"vcpu": 16, "memory": 32768, "disk": 200}
-    assert capacity(body(vm_kind="work", size="tiny")) == {}
+    assert capacity(body(vm_kind="work", size="tiny")) == {"vcpu": 16, "memory": 32768, "disk": 200}
+    # a part the item leaves out follows from the cores and the class of the device
+    assert capacity(body(cpus=4)) == {"vcpu": 4, "memory": 8192, "disk": 60}
+    assert capacity(body(cpus=4), "M5") == {"vcpu": 4, "memory": 8192, "disk": 50}  # the table of M5
+    assert capacity(body(cpus=16), "M5") == {"vcpu": 16, "memory": 49152, "disk": 200}
+    # a device without a class: 2 GiB and 15 GiB per core, never the table of a fallback class (ADR-1085 D16)
+    assert capacity(body(cpus=16), None) == {"vcpu": 16, "memory": 32768, "disk": 240}
+    assert capacity(body(cpus=4), "M9") == {"vcpu": 4, "memory": 8192, "disk": 60}  # a name the catalogue lacks
     assert capacity(body(vm_kind="mac", size="mac", cpus=8, memory_mib=8192)) == {"mac": 1}
     # the capacity is left out or a number, never null (the contract has no null for it)
     for name in ("cpus", "memory_mib", "disk_gib"):

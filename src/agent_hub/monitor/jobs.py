@@ -5,8 +5,10 @@
 locked first (`store.sweep`): the daily cost cap, a run that was not reported in time, a monitor none of whose runs was
 reported for too long (the monitor of the monitors) and the next run that is due, and - in the same transaction - the
 placement of the task's main session for a due run while it has no live one (`agent_hub.monitorops.placement`, P2).
-The notices go to the owners after each commit; a device that got a run or a wake is told (`reconcile {}`), a device a
-session was placed on gets its start hint.
+The notices go to the owners after each commit, the `task` frame of a changed monitor state to the browsers of the
+org - built after the placement in that transaction, so it carries the current row, and left out when the placement
+recorded the task's frame itself; a device that got a run or a wake is told (`reconcile {}`), a device a session was
+placed on gets its start hint.
 """
 
 from __future__ import annotations
@@ -35,7 +37,11 @@ def sweep(context: Any) -> int:
         effects = Effects()
         with transaction(context.pool) as connection:
             swept = store.sweep(connection, task_id, now)
-            placement.place(connection, task_id, now, online_seconds=online, effects=effects)
+            placed = placement.place(connection, task_id, now, online_seconds=online, effects=effects)
+            # built after the placement, so the last `task` frame is the current row; a placement recorded it already
+            frame = None if placed or swept.before is None else store.changed_frame(connection, *swept.before)
+        if frame is not None:
+            effects.org_frame(frame["org_id"], "task", frame)
         for device in swept.devices:
             effects.hint(device, "reconcile", {})
         effects.flush()

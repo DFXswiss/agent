@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-assignee-put.response.json",
+  "title": "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee response",
+  "description": "Body of a successful response to PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee: the responsible person the link holds now (null: the responsible person of its task).",
+  "type": "object",
+  "properties": {
+    "assignee_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "assignee_id"
+  ],
+  "additionalProperties": false
+}

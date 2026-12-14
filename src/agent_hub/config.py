@@ -26,6 +26,7 @@ from agent_core.signing import SEED_RE, HubSigner, b64url_decode, ed25519_public
 from agent_hub import features as feature_file
 from agent_hub.http.forwarded import HEADERS as FORWARDING_HEADERS
 from agent_hub.http.forwarded import X_FORWARDED_FOR, Network
+from agent_hub.pulls import core_repos
 
 PREFIX = "AGENT_HUB_"
 PUBLIC_URL = "AGENT_HUB_PUBLIC_URL"
@@ -70,6 +71,12 @@ LOKI_ACCESS_CLIENT_ID = "AGENT_HUB_LOKI_ACCESS_CLIENT_ID"
 LOKI_ACCESS_CLIENT_SECRET = "AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET"
 CAPACITY_MOVE = "AGENT_HUB_CAPACITY_MOVE"
 COMMIT = "AGENT_HUB_COMMIT"
+CORE_REPOS_ORG = "AGENT_HUB_CORE_REPOS_ORG"
+CORE_REPO_ALIASES = "AGENT_HUB_CORE_REPO_ALIASES"
+GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
+GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
+GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
+"""The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(
@@ -114,6 +121,11 @@ KNOWN_VARIABLES = frozenset(
         LOKI_ACCESS_CLIENT_SECRET,
         CAPACITY_MOVE,
         COMMIT,
+        CORE_REPOS_ORG,
+        CORE_REPO_ALIASES,
+        GITHUB_APP_ID,
+        GITHUB_APP_INSTALLATION_ID,
+        GITHUB_APP_KEY,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING"})
@@ -334,12 +346,13 @@ class HubConfig:
     context_org_bytes: int = DEFAULT_CONTEXT_ORG_BYTES
     """`AGENT_HUB_CONTEXT_ORG_BYTES`: the sealed checkpoint bytes of all tasks of one organisation."""
     log_keep: int = DEFAULT_LOG_KEEP
-    """`AGENT_HUB_LOG_KEEP`: complete logs kept per task; older ones are deleted on a commit (ADR-080 section 3)."""
+    """`AGENT_HUB_LOG_KEEP`: bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12); still read
+    and checked so a deployment that sets it keeps starting."""
     log_org_bytes: int = DEFAULT_LOG_ORG_BYTES
-    """`AGENT_HUB_LOG_ORG_BYTES`: the sealed log bytes of all tasks of one organisation (apart from the checkpoints)."""
+    """`AGENT_HUB_LOG_ORG_BYTES`: bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12)."""
     log_max_object_bytes: int = DEFAULT_LOG_MAX_OBJECT_BYTES
-    """`AGENT_HUB_LOG_MAX_OBJECT_BYTES`: the sealed bytes of one log (ADR-080 section 3); a log is not held to the
-    limit of a checkpoint (`context_max_object_bytes`)."""
+    """`AGENT_HUB_LOG_MAX_OBJECT_BYTES`: bounds nothing since the hub stores no log (ADR-080, addendum of
+    2026-12-12); still named as `log_max_object_bytes` in the device state's `contexts` for older runners."""
     attachment_org_bytes: int = DEFAULT_ATTACHMENT_ORG_BYTES
     """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-109
     section 3)."""
@@ -373,16 +386,15 @@ class HubConfig:
     """`AGENT_HUB_CAPACITY_MOVE` (`1`): the gate of ADR-631 - the hub sends `capacity_move`, lists release requests to
     the devices and asks for the moves of `agent_hub.capacity`, places the child of an accepted `subagent.request`
     on a device with room (`agent_hub.operations.placement.device_for`, called by
-    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`,
-    and hands a `test.run` or a CI check of a device short of room to a device with room (`agent_hub.handover`), so a
-    device state may list `handed_runs`, `ci_handovers` and `handover_room` (default `0`: no release is asked and no
-    operation refused, every child starts on its parent's device, every run and check stays on its session's device,
-    and an open mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its
-    prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
-    completes the move of a session released before - so switching the gate off strands no mark; a run or check handed
-    before the gate went off still ends on its target). Except the queue rule of ADR-953 (`agent_hub.capacity.stuck`):
-    whatever the gate says it asks for the release of a task whose work VM start is stuck, computes the room after a
-    turn it flagged and lists its own release requests to the device, and every device state carries `queue_move`."""
+    `agent_hub.operations.children.create_child`), so a device state may list `remote_children` and `child_prompts`
+    (default `0`: no release is asked and no operation refused, every child starts on its parent's device, and an open
+    mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its prompts for
+    the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which completes
+    the move of a session released before - so switching the gate off strands no mark). A test run or a CI check is
+    never handed to another device, whatever the gate says (ADR-631, addendum of 2026-12-12). Except the queue rule of
+    ADR-953 (`agent_hub.capacity.stuck`): whatever the gate says it asks for the release of a task whose work VM start
+    is stuck, computes the room after a turn it flagged and lists its own release requests to the device, and every
+    device state carries `queue_move`."""
     features: feature_file.Switches = feature_file.OFF
     """The feature switches of this hub's environment, from the versioned file `agent_hub/features.json` and the
     host of `AGENT_HUB_PUBLIC_URL` (ADR-906 section 11, `agent_hub.features`); a configuration built without the file
@@ -390,6 +402,12 @@ class HubConfig:
     commit: str = UNKNOWN_COMMIT
     """`AGENT_HUB_COMMIT`: the full SHA (40 lower-case hex) of the commit the hub image was built from, set in the image
     from its build argument; `unknown` when unset or malformed (`parse_commit`). Reported by `GET /v1/health`."""
+    core_repos_org: str | None = None
+    """`AGENT_HUB_CORE_REPOS_ORG`: the ID (lower-case UUID) of the organization the core repositories belong to
+    (ADR-1137 section 1); None = the job `pulls.sync_repos` writes no list."""
+    core_repo_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """`AGENT_HUB_CORE_REPO_ALIASES`: alias -> `owner/name` in lower case, from `api=DFXswiss/<name>,internal=...`
+    (ADR-1137 section 1); an alias of `core_repos.json` without a mapping is kept with `read_error` `alias_unmapped`."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -759,7 +777,53 @@ def parse_commit(value: str | None) -> str:
     return value.lower()
 
 
-def load_config(environ: Mapping[str, str], *, features_path: Path = feature_file.PATH) -> HubConfig:
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_CORE_ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+_CORE_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+
+
+def parse_core_repos_org(value: str | None) -> str | None:
+    """`AGENT_HUB_CORE_REPOS_ORG` (ADR-1137 section 1): an organization's ID, a UUID in lower case, or unset."""
+    if value is None:
+        return None
+    if _UUID_RE.fullmatch(value) is None:
+        raise ConfigError(f"{CORE_REPOS_ORG} must be an organization ID (a UUID in lower case)")
+    return value
+
+
+def parse_core_repo_aliases(value: str | None, named: frozenset[str] = frozenset()) -> Mapping[str, str]:
+    """`AGENT_HUB_CORE_REPO_ALIASES` (ADR-1137 section 1): comma-separated `alias=owner/name`, each alias once and each
+    repository once, none of `named` (the lower-case names `core_repos.json` lists itself: one repository has one row);
+    the repository in lower case. The message names the variable and the rule, never a value (a private name)."""
+    if value is None:
+        return MappingProxyType({})
+    found: dict[str, str] = {}
+    for part in value.split(","):
+        alias, separator, repo = part.strip().partition("=")
+        if not separator or _CORE_ALIAS_RE.fullmatch(alias) is None or _CORE_REPO_RE.fullmatch(repo) is None:
+            raise ConfigError(f"{CORE_REPO_ALIASES} must be comma-separated alias=owner/name")
+        if alias in found:
+            raise ConfigError(f"{CORE_REPO_ALIASES} names an alias twice")
+        if repo.lower() in found.values():
+            raise ConfigError(f"{CORE_REPO_ALIASES} maps two aliases to the same repository")
+        if repo.lower() in named:
+            raise ConfigError(f"{CORE_REPO_ALIASES} maps an alias to a repository core_repos.json names itself")
+        found[alias] = repo.lower()
+    return MappingProxyType(found)
+
+
+def _core_repo_names(path: Path) -> frozenset[str]:
+    """The lower-case names `core_repos.json` lists itself; a file out of form stops the start."""
+    try:
+        entries = core_repos.load(path)
+    except core_repos.CoreReposInvalid as error:
+        raise ConfigError(f"{path.name}: {error}") from None
+    return frozenset(str(entry.repo).lower() for entry in entries if entry.repo is not None)
+
+
+def load_config(
+    environ: Mapping[str, str], *, features_path: Path = feature_file.PATH, core_repos_path: Path = core_repos.PATH
+) -> HubConfig:
     """The configuration of the hub process from the environment; raises `ConfigError` on the first problem.
 
     An unknown `AGENT_HUB_*` variable is refused (a misspelt optional setting must not silently fall back to its
@@ -858,4 +922,8 @@ def load_config(environ: Mapping[str, str], *, features_path: Path = feature_fil
         loki=_loki(environ),
         features=_features(public, features_path),
         commit=parse_commit(environ.get(COMMIT)),
+        core_repos_org=parse_core_repos_org(_value(environ, CORE_REPOS_ORG)),
+        core_repo_aliases=parse_core_repo_aliases(
+            _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
+        ),
     )

@@ -342,6 +342,10 @@
       "group": "device"
     },
     {
+      "action": "device.vm_class",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -483,6 +487,10 @@
     },
     {
       "action": "pr.involved",
+      "group": "pr"
+    },
+    {
+      "action": "pr.assignee",
       "group": "pr"
     },
     {
@@ -1202,6 +1210,22 @@
       "group": "read"
     },
     {
+      "action": "mac_booking.book",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.assign",
+      "group": "settings"
+    },
+    {
+      "action": "mac_booking.end",
+      "group": "settings"
+    },
+    {
+      "action": "read.workgroup.mac_booking",
+      "group": "read"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },
@@ -1247,6 +1271,18 @@
     },
     {
       "action": "read.task.watchers",
+      "group": "read"
+    },
+    {
+      "action": "task.worklog",
+      "group": "task"
+    },
+    {
+      "action": "task.worklog_void",
+      "group": "task"
+    },
+    {
+      "action": "read.task.worklogs",
       "group": "read"
     },
     {

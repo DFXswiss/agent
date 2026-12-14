@@ -45,7 +45,7 @@ function plannerOf(body: Any): Planner | null {
     case 'wg_archive':
       return archivePlan(body.wg);
     case 'wg_create':
-      return createWorkgroupPlan({ wg: body.wg, name: 'X', grants: {}, devices: [] }, () => 0);
+      return createWorkgroupPlan({ wg: body.wg, name: 'X', grants: {}, devices: [], sessionVmCpus: 4 }, () => 0);
     default:
       return null;
   }

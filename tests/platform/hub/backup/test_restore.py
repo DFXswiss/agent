@@ -29,11 +29,12 @@ from agent_hub.community import store as community
 from agent_hub.config import load_config
 from agent_hub.credentials import records
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
+from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, load_migrations, run_migrate
 from agent_hub.http import nonces
 from agent_hub.log.entries import entry_hash
 from agent_hub.push import store as push_store
 from agent_hub.push.webpush import Subscription
+from agent_hub.storage.history import ARCHIVES_RESTORED_BY
 from tests.platform.hub.backup.support import (
     Estate,
     Json,
@@ -111,6 +112,56 @@ def test_restore_into_an_unmigrated_or_differently_migrated_database_is_refused(
     with target.admin() as admin:
         admin.execute("DELETE FROM hub.schema_version WHERE version = 6")
     assert run(target, exported) == "failed schema"
+    assert empty(target)
+
+
+DROP_STEM = "20261214104832_drop_unneeded_archives"
+
+
+def _checksum_of(stem: str) -> str:
+    return next(migration.checksum for migration in load_migrations() if migration.stem == stem)
+
+
+def _schema(change: Callable[[list[str]], list[str]]) -> Change:
+    """The file with its header's applied migrations changed by `change`."""
+
+    def apply(body: list[Json]) -> None:
+        body[0]["schema"] = change(list(body[0]["schema"]))
+
+    return apply
+
+
+def _written_while_dropped(schema: list[str]) -> list[str]:
+    """The applied migrations of a hub while the drop of #1133 stood: the drop, no `ARCHIVES_RESTORED_BY`."""
+    return [checksum for checksum in schema if checksum != _checksum_of(ARCHIVES_RESTORED_BY)]
+
+
+def test_a_file_written_while_the_drop_stood_restores(estate: Estate, target: HubDatabase) -> None:
+    """ADR-111 addendum 2026-12-14: a file written after the drop of #1133 and before the release that creates the
+    archives again lacks `ARCHIVES_RESTORED_BY`; it restores as it is (it has no archive rows)."""
+    data = estate.export(estate.other_org)
+    assert _checksum_of(DROP_STEM) in _file_header(data)["schema"]
+    assert _checksum_of(ARCHIVES_RESTORED_BY) in _file_header(data)["schema"]
+    dropped = resign(data, estate.hub, _schema(_written_while_dropped))
+    assert run(target, [dropped]) == f"restored {len(lines(data)) - 2}"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        # another migration missing besides the restore of the archives
+        lambda schema: [c for c in _written_while_dropped(schema) if c != schema[5]],
+        # an unknown text of the drop
+        lambda schema: ["f" * 64 if c == _checksum_of(DROP_STEM) else c for c in schema],
+        # the drop missing, not only the restore
+        lambda schema: [c for c in schema if c not in {_checksum_of(DROP_STEM), _checksum_of(ARCHIVES_RESTORED_BY)}],
+    ],
+)
+def test_any_other_schema_of_a_file_is_still_refused(
+    estate: Estate, target: HubDatabase, change: Callable[[list[str]], list[str]]
+) -> None:
+    data = estate.export(estate.other_org)
+    assert run(target, [resign(data, estate.hub, _schema(change))]) == "failed schema"
     assert empty(target)
 
 

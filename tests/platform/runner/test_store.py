@@ -110,6 +110,8 @@ TABLES = {
         "last_session_at",
         # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
         "dedicated_task_id",
+        # 20261214120001_vm_disk (ADR-1085 D3): the disk of the VM, for the device's disk sum
+        "disk_gib",
     ],
     "session": [
         "id",
@@ -425,6 +427,8 @@ TABLES = {
         "impossible_vm_id",
         "checkpoint_refs",  # 20261212201800_checkpoint_references (ADR-072 addendum 2026-12-12)
         "archive_state",
+        "turn_ended",  # 20261214122509_checkpoint_turn_ended
+        "due_seq",  # 20261214134542_checkpoint_request_seq
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [
@@ -478,6 +482,7 @@ TABLES = {
         "ended_at",
         "result",
         "resources",  # 0056 (ADR-390): the size the run got and why
+        "cpus",  # 20261214120000_vm_size_cores: the cores of the run's VM
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [

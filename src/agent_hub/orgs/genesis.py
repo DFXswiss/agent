@@ -16,7 +16,8 @@
 6. the events are exactly the profiles of the new org (`org.profile`, `wg.profile`, `member.profile`, each at least
    once, nothing else: `400 kind_not_allowed`/`request_invalid`), checked and stored through the events interface;
 7. storage as for every append: org row, entry, projections (default workgroup with `write` for the founder), wraps,
-   audit `log.genesis`.
+   audit `log.genesis`; a private org also records who referred it (`agent_hub.billing.referral.record`, ADR-1104:
+   the private org of the invitation's creator, when there is one).
 
 The expiry of a platform invitation governs its registration (`register/begin`), not the genesis that follows within
 the 24 h of the registration (decision HUB-05).
@@ -34,6 +35,7 @@ import psycopg
 
 from agent_hub.audit.invites import audit_invite_use
 from agent_hub.audit.recorder import unchanged
+from agent_hub.billing import referral
 from agent_hub.crypto.encoding import canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -173,6 +175,8 @@ def create_org(
         " log_head_hash, rotation_pending) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, '[]')",
         (org_id, private, access, default_wg, appender.actor_id, now, log.head.seq, log.head.hash),
     )
+    if private:
+        referral.record(connection, org_id, cast(str, platform_invite_id), now)
     persist_range(connection, org_id, batch, first=0, wraps=wraps, appender=appender, now=now)
     projection.update_org(connection, org_id, log, platform, access)
     stored = store_batch_events(connection, events, log, root_key=root_key, author=appender.id, now=now)
