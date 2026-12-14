@@ -102,6 +102,40 @@ describe('the status groups of the task list', () => {
     expect(screen.getByTestId('tasks.move.live')).toHaveTextContent(/^#1 .* is now in Begun\.$/);
   });
 
+  it('keep the keyboard focus on the moved row after a keyboard drop, a refusal and a menu move', async () => {
+    const t = await workWorld();
+    const [first] = serve(t);
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (answer = reject)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const control = (status: string, id: string) => within(rowIn(status, A) as HTMLElement).getByTestId(id);
+    const handle = control('todo', 'tasks.move.handle');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    // pending in "Begun": the row is mounted anew there and its handle has the focus (not the page's body)
+    await waitFor(() => expect(rowIn('inProgress', A)).not.toBeNull());
+    expect(document.activeElement).toBe(control('inProgress', 'tasks.move.handle'));
+    expect(control('inProgress', 'tasks.move.handle')).toHaveAttribute('aria-disabled', 'true');
+    // refused: back in "To do", the handle there has the focus
+    await act(async () => answer(new HubError('conflict', 409, { reason: 'transition' })));
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    expect(document.activeElement).toBe(control('todo', 'tasks.move.handle'));
+    fireEvent.click(screen.getByTestId('tasks.move.refused.dismiss'));
+    expect(document.activeElement).toBe(control('todo', 'tasks.move.handle'));
+    // "Move to …": accepted, the row in "Begun" and its "Move to …" has the focus
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => ({
+      task: { ...first, status: 'inProgress', last_activity_at: '2026-11-21T12:00:01.000Z' },
+    }));
+    control('todo', 'tasks.move.menu').focus();
+    fireEvent.click(control('todo', 'tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await waitFor(() => expect(screen.getByTestId('tasks.move.live')).toHaveTextContent(/is now in Begun\.$/));
+    expect(document.activeElement).toBe(control('inProgress', 'tasks.move.menu'));
+  });
+
   it('show no handle and no menu while the switch is off', async () => {
     const t = await workWorld(false);
     serve(t);

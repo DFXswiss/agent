@@ -65,6 +65,128 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('the focus rule (the keyboard stays with the moved item)', () => {
+  /** A move the test answers: `accept` or `refuse` it. */
+  function held() {
+    const answer: { accept: () => void; refuse: (error: unknown) => void } = {
+      accept: () => undefined,
+      refuse: () => undefined,
+    };
+    const onMove = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          answer.accept = resolve;
+          answer.refuse = reject;
+        }),
+    );
+    return { answer, onMove };
+  }
+  const focused = () => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName;
+  const inZone = (zone: string, id: string) => within(screen.getByTestId(`zone.${zone}`)).getByTestId(id);
+
+  it('keeps the handle focused at the drop place, after the hub accepts and when the store moves the item', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = held();
+    const view = mountWork(t, <Board home={{ a: 'todo', b: 'inProgress' }} onMove={onMove} />);
+    const handle = screen.getByTestId('handle.a');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    // the item is mounted anew at its drop place: its new handle has the focus, not the page's body
+    expect(document.activeElement).toBe(inZone('inProgress', 'handle.a'));
+    expect(document.activeElement).not.toBe(handle);
+    // the write resolves once the store holds the hub's answer (`onMove`'s contract): the page has the item there first
+    view.update(<Board home={{ a: 'inProgress', b: 'inProgress' }} onMove={onMove} />);
+    await act(async () => answer.accept());
+    expect(document.activeElement).toBe(inZone('inProgress', 'handle.a'));
+  });
+
+  it('gives the focus back to the handle at the old place on a refusal and on a failed write, and after "Dismiss"', async () => {
+    for (const error of [new HubError('conflict', 409, { reason: 'transition' }), new Error('network')]) {
+      const t = await workWorld();
+      const { answer, onMove } = held();
+      const view = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+      const handle = screen.getByTestId('handle.a');
+      handle.focus();
+      fireEvent.keyDown(handle, { key: 'Enter' });
+      fireEvent.keyDown(handle, { key: 'ArrowDown' });
+      fireEvent.keyDown(handle, { key: ' ' });
+      await act(async () => answer.refuse(error));
+      expect(screen.getByTestId('work.dnd.refused')).toBeInTheDocument();
+      expect(document.activeElement).toBe(inZone('todo', 'handle.a'));
+      // "Dismiss" goes away with the refusal: the focus returns to the handle
+      screen.getByTestId('work.dnd.refused.dismiss').focus();
+      fireEvent.click(screen.getByTestId('work.dnd.refused.dismiss'));
+      expect(screen.queryByTestId('work.dnd.refused')).toBeNull();
+      expect(document.activeElement).toBe(inZone('todo', 'handle.a'));
+      view.unmount();
+    }
+  });
+
+  it('gives the focus to "Move to …" at the new place after a move from the menu, also on a refusal', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = held();
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+    fireEvent.click(screen.getByTestId('menu.a'));
+    fireEvent.click(within(screen.getByTestId('menu.a.list')).getByText('Completed'));
+    expect(document.activeElement).toBe(inZone('completed', 'menu.a'));
+    await act(async () => answer.refuse(new HubError('forbidden', 403)));
+    expect(document.activeElement).toBe(inZone('todo', 'menu.a'));
+  });
+
+  it('gives the focus to the handle after a drop by pointer and keeps it after a cancel', async () => {
+    const t = await workWorld();
+    const { onMove } = held();
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} />);
+    const handle = screen.getByTestId('handle.a');
+    handle.setPointerCapture = vi.fn();
+    // Escape puts it back: the handle keeps the focus
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'Escape' });
+    expect(document.activeElement).toBe(handle);
+    // a pointer drop elsewhere: the handle at the drop place takes the focus
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 5, clientY: 5 });
+    Object.defineProperty(document, 'elementFromPoint', {
+      value: () => screen.getByTestId('zone.completed'),
+      configurable: true,
+    });
+    fireEvent.pointerUp(handle, { clientX: 9, clientY: 9 });
+    expect(document.activeElement).toBe(inZone('completed', 'handle.a'));
+  });
+
+  it('takes no focus a person moved on purpose, and none after the move is over', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = held();
+    const view = mountWork(
+      t,
+      <>
+        <button type="button" data-testid="elsewhere" />
+        <Board home={{ a: 'todo' }} onMove={onMove} />
+      </>,
+    );
+    const handle = screen.getByTestId('handle.a');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: ' ' });
+    screen.getByTestId('elsewhere').focus();
+    await act(async () => answer.refuse(new HubError('conflict', 409, { reason: 'hierarchy' })));
+    expect(focused()).toBe('elsewhere');
+    fireEvent.click(screen.getByTestId('work.dnd.refused.dismiss'));
+    // the move is over: a later new mount of the item takes no focus from the body
+    (document.activeElement as HTMLElement).blur();
+    view.update(
+      <>
+        <button type="button" data-testid="elsewhere" />
+        <Board home={{ a: 'completed' }} onMove={onMove} />
+      </>,
+    );
+    expect(focused()).toBe('BODY');
+  });
+});
+
 describe('the keyboard', () => {
   it('lifts, chooses a target, drops and waits for the hub, then shows the hub state', async () => {
     const t = await workWorld();
@@ -98,8 +220,14 @@ describe('the keyboard', () => {
       'Waiting for confirmation',
     );
     expect(live()).toBe('Task a moved to Completed, waiting for confirmation.');
-    expect(screen.getByTestId('handle.b')).toBeDisabled();
-    expect(screen.getByTestId('menu.b')).toBeDisabled();
+    // while a move waits the controls stay focusable and ignore activation (aria-disabled, not disabled)
+    expect(screen.getByTestId('handle.b')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('handle.b')).toBeEnabled();
+    expect(screen.getByTestId('menu.b')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(screen.getByTestId('handle.b'), { key: ' ' });
+    expect(screen.getByTestId('handle.b')).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByTestId('menu.b'));
+    expect(screen.queryByTestId('menu.b.list')).toBeNull();
     // the hub accepts: the store holds its answer, so the page has the item there
     await act(async () => accept());
     view.update(<Board home={{ ...home, a: 'completed' }} onMove={onMove} />);
@@ -155,13 +283,15 @@ describe('the hub refuses a move', () => {
     mountWork(t, <Board home={{ a: 'todo' }} onMove={() => Promise.reject(error)} />);
     fireEvent.click(screen.getByTestId('menu.a'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveAttribute('data-reason', reason));
-    expect(screen.getByRole('alert')).toHaveTextContent(words);
+    await waitFor(() => expect(screen.getByTestId('work.dnd.refused')).toHaveAttribute('data-reason', reason));
+    expect(screen.getByTestId('work.dnd.refused')).toHaveTextContent(words);
+    // said once: by the live region, not a second time by an alert
     expect(live()).toBe(words);
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(within(screen.getByTestId('zone.todo')).getByTestId('item.a')).toBeInTheDocument();
     expect(screen.queryByTestId('pending.a')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('work.dnd.refused')).toBeNull();
   });
 
   it('says a refusal in German', async () => {
@@ -171,7 +301,9 @@ describe('the hub refuses a move', () => {
     });
     fireEvent.click(screen.getByTestId('menu.a'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Task a wurde nicht verschoben'));
+    await waitFor(() =>
+      expect(screen.getByTestId('work.dnd.refused')).toHaveTextContent('Task a wurde nicht verschoben'),
+    );
     const t2 = (key: string, values?: Record<string, string | number>) => `${key}${JSON.stringify(values ?? {})}`;
     expect(refusalText(t2, 'condition', [], 'A', 'B')).toContain('work.condition.other');
   });
